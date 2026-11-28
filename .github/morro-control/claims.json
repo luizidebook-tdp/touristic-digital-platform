@@ -2,21 +2,19 @@
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
   "claims": {
-    "MD-MAP-EXPLORE-CSS-20261126": {
+    "MD-RETIREMENT-TEST-ISOLATION-20261128": {
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "infra/acquire-map-explore-css-20261126",
-      "baseSha": "a7aa082767453ad653a4bed196a91dd230739ca2",
+      "branch": "infra/acquire-retirement-test-isolation-20261128",
+      "baseSha": "e140248cdbfa6f4a3b1ccab7e50c2867251413a4",
       "paths": [
-        ".morro/changesets/MD-MAP-EXPLORE-CSS-20261126.json",
-        "apps/morro-digital-platform/public/explore-locations.css",
-        "apps/morro-digital-platform/src/ux/place-search-explore-v2-contract.test.ts",
-        "tooling/ci/entry-css-manifest.json"
+        ".morro/changesets/MD-RETIREMENT-TEST-ISOLATION-20261128.json",
+        "tooling/fabric/claim-retirement-proof.test.mjs"
       ],
-      "domains": ["map", "ci-release"],
+      "domains": ["ci-release"],
       "risk": "P1",
       "status": "IMPLEMENTING",
-      "expiresAt": "2026-11-27T22:21:25.641Z"
+      "expiresAt": "2026-11-28T04:46:00.000Z"
     }
   }
 }
