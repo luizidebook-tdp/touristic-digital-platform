@@ -68,6 +68,27 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-11-30T13:25:37.587Z"
+    },
+    "MD-MAP-CC-SUPPORT-20261129": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "infra/map-cc-support-20261129",
+      "baseSha": "266f583b35c6506f67922373395835515de29d0e",
+      "paths": [
+        ".morro/changesets/MD-MAP-CC-SUPPORT-20261129.json",
+        "tooling/ci/impact-analyzer-exact-path.test.mjs",
+        "tooling/ci/explore-detail-browser-proof.mjs",
+        "tooling/ci/explore-detail-browser-proof.test.mjs",
+        "services/ticketing/src/ticketing-admin-service.ts",
+        "services/ticketing/src/ticketing-admin-service.test.ts",
+        "apps/morro-digital-platform/tooling/ticketing-api.mjs",
+        "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
+        "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs"
+      ],
+      "domains": ["ticketing", "ci-release", "business"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-11-30T13:25:37.587Z"
     }
   }
 }

@@ -46,9 +46,13 @@ const state = (mode) => ({
   camera,
 });
 
-test("binds the two explicit producer call contracts through parsed code", () => {
+test("binds the three explicit producer call contracts through parsed code", () => {
   assert.equal(readDetailContract(source(single)).mode, "LEGACY_SINGLE");
   assert.equal(readDetailContract(source(retained)).mode, "RETAINED_FILTER");
+  assert.equal(
+    readDetailContract(source(retained + ", Boolean(canonicalPlaceId)")).mode,
+    "RETAINED_FILTER",
+  );
   assert.match(
     readDetailContract(source(single)).sourceSha256,
     /^[a-f0-9]{64}$/,
@@ -79,6 +83,12 @@ for (const [label, text] of [
   ],
   ["unknown replacement", source(single.replace("[location]", "[]"))],
   ["unknown focus flag", source(retained.replace(", false,", ", true,"))],
+  ["unknown sixth argument", source(retained + ", true")],
+  ["wrong canonical identity", source(retained + ", Boolean(otherId)")],
+  [
+    "unexpected seventh argument",
+    source(retained + ", Boolean(canonicalPlaceId), false"),
+  ],
   ["missing criteria", source(retained.replace(", datasetCriteria", ""))],
   [
     "different dataset",

@@ -57,6 +57,10 @@ export function readDetailContract(source = readFileSync(controller, "utf8")) {
       "visibleLocations.length?visibleLocations:[location],visibleLocations.length?datasetCategory:category,false,visibleLocations.length>0,datasetCriteria",
       "RETAINED_FILTER",
     ],
+    [
+      "visibleLocations.length?visibleLocations:[location],visibleLocations.length?datasetCategory:category,false,visibleLocations.length>0,datasetCriteria,Boolean(canonicalPlaceId)",
+      "RETAINED_FILTER",
+    ],
   ]);
   assert.ok(modes.has(signature), "DETAIL_MAP_CALL_UNKNOWN");
   return Object.freeze({

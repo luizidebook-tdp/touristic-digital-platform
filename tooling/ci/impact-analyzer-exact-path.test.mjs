@@ -49,7 +49,7 @@ test("ticketing financial API impact is CRITICAL and exact-path", () => {
   }
 });
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { matchesOwnershipPath } from "../fabric/ownership-path.mjs";
 
 const ownershipAdditions = [
@@ -403,6 +403,41 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
     ],
   };
+  const mapR7Paths = [
+    "place-section-return",
+    "detail-viewport-restorer",
+    "detail-surface-lifecycle",
+  ].flatMap((stem) =>
+    [".ts", ".test.ts"].map(
+      (suffix) => "apps/morro-digital-platform/src/map/" + stem + suffix,
+    ),
+  );
+  const mapR7Domains = ["explore-marker-rendering", "assistant-shell-state"];
+  const registered = mapR7Domains.some((domain) =>
+    mapR7Paths.some((path) => after.domains[domain].paths.includes(path)),
+  );
+  const implemented = mapR7Paths.some((path) =>
+    existsSync(new URL("../../" + path, import.meta.url)),
+  );
+  if (registered || implemented) {
+    additions["explore-marker-rendering"].push(...mapR7Paths);
+    additions["assistant-shell-state"] = mapR7Paths;
+    for (const path of mapR7Paths) {
+      const result = analyzeFiles([path]);
+      assert.equal(result.classificationBlocked, false, path);
+      assert.equal(result.risk, "HIGH", path);
+      for (const domain of mapR7Domains) {
+        assert.ok(result.domains.includes(domain), path);
+        for (const suite of before.domains[domain].suites)
+          assert.ok(result.suites.includes(suite), path);
+      }
+      assert.equal(result.needsBrowser, true);
+      assert.equal(result.needsVisual, true);
+      assert.equal(result.qualityProfile, "UI_BUGFIX_FAST");
+      for (const alias of nearCollisions(path))
+        assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+    }
+  }
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
     assert.deepEqual(after.domains[domain].paths, [
