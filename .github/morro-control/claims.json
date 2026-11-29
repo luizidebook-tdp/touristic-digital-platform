@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-BUSINESS-OWNERSHIP-20261128": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "infra/cc-business-ownership-20261128-r2",
-      "baseSha": "411cec15019970355d628349e439fe113eb225a4",
-      "paths": [
-        ".morro/changesets/MD-CC-BUSINESS-OWNERSHIP-20261128.json",
-        ".morro/ownership.json"
-      ],
-      "domains": ["ci-release", "business"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-11-29T03:16:02.168Z"
-    }
-  }
+  "claims": {}
 }
