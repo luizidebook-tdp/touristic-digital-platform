@@ -497,7 +497,13 @@
         "apps/morro-digital-platform/src/assistant/assistant-shell-ui.ts",
         "apps/morro-digital-platform/src/assistant/assistant-shell-ui.test.ts",
         "apps/morro-digital-platform/src/runtime/shell-v1-i18n.ts",
-        "apps/morro-digital-platform/src/runtime/shell-v1-i18n.test.ts"
+        "apps/morro-digital-platform/src/runtime/shell-v1-i18n.test.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.test.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.test.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.test.ts"
       ],
       "risk": "HIGH",
       "dependsOn": [],
@@ -559,7 +565,13 @@
         "apps/morro-digital-platform/src/ux/place-search-explore-v2-contract.test.ts",
         "apps/morro-digital-platform/src/map/public-place-catalog-presentation.ts",
         "apps/morro-digital-platform/src/map/explore-location-actions-v1.ts",
-        "apps/morro-digital-platform/src/map/explore-location-actions-v1.test.ts"
+        "apps/morro-digital-platform/src/map/explore-location-actions-v1.test.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.test.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.test.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.test.ts"
       ],
       "risk": "HIGH",
       "dependsOn": [],
