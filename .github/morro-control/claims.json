@@ -1,5 +1,32 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MAP-MANUAL-COMPLETION-20261129": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "infra/map-manual-governance-r3-20261129",
+      "baseSha": "03a9673424e25bf7877f4f42a2f0dd66e3132a1b",
+      "paths": [
+        ".morro/changesets/MD-MAP-MANUAL-COMPLETION-20261129.json",
+        "tooling/ci/test-impact-manifest.json",
+        "tooling/ci/entry-css-manifest.json",
+        "apps/morro-digital-platform/public/explore-locations.css",
+        "apps/morro-digital-platform/src/map/explore-locations-control.ts",
+        "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
+        "apps/morro-digital-platform/src/map/explore-flow-bottom-sheet.ts",
+        "apps/morro-digital-platform/src/map/explore-flow-bottom-sheet.test.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.ts",
+        "apps/morro-digital-platform/src/map/place-section-return.test.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.ts",
+        "apps/morro-digital-platform/src/map/detail-viewport-restorer.test.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.ts",
+        "apps/morro-digital-platform/src/map/detail-surface-lifecycle.test.ts"
+      ],
+      "domains": ["map", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-11-29T09:54:43.956Z"
+    }
+  }
 }
