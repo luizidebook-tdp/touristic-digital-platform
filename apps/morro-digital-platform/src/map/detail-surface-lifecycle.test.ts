@@ -25,7 +25,11 @@ function fixture() {
     const oldValue = a.get(n) ?? null;
     if (v === null) a.delete(n);
     else a.set(n, v);
-    r.push({ target: s, attributeName: n, oldValue } as MutationRecord);
+    r.push({
+      target: s,
+      attributeName: n,
+      oldValue,
+    } as unknown as MutationRecord);
   }
   const close = vi.fn(),
     reopen = vi.fn(),
