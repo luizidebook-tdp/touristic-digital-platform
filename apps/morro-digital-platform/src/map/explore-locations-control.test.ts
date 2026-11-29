@@ -2973,6 +2973,50 @@ describe("local place selection presents its available detail directly", () => {
     },
   );
 
+  it.each([false, true])(
+    "preserves the current local selection turn when expanding (deferred CSS=%s)",
+    async (deferred) => {
+      let ready!: () => void;
+      const styles = deferred
+        ? new Promise<void>((resolve) => {
+            ready = resolve;
+          })
+        : undefined;
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        unexpectedDetail,
+        styles,
+        true,
+      );
+      const previous = consumer.conversation.transition({
+        cause: "assistant_response",
+        messageKey: "assistant_response",
+        renderedText: "Prior answer",
+        priority: "explicit",
+      });
+      await consumer.select(local());
+      const turn = consumer.conversation.recentTurns().at(-1)!;
+      expect(turn.cause).toBe("place_selected");
+      expect(turn.previousTurnId).toBe(previous.id);
+      if (styles) {
+        expect(consumer.presenter().conversationTurnId).toBe(turn.id);
+        ready();
+        await settleDetailRefresh();
+      }
+      expect(consumer.presenter()).toMatchObject({
+        placeDetailVisual: "true",
+        contextualState: "place_selected",
+        conversationTurnId: turn.id,
+        previousConversationTurnId: previous.id,
+        conversationCause: turn.cause,
+        conversationMessageKey: turn.messageKey,
+        conversationPriority: turn.priority,
+        contextualVoiceCopy: turn.voiceText,
+      });
+      expect(consumer.conversation.recentTurns().at(-1)?.id).toBe(turn.id);
+    },
+  );
+
   it("publishes selection before CSS, including a localized replacement, with the actual listener", async () => {
     let ready!: () => void;
     const styles = new Promise<void>((resolve) => {

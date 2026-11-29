@@ -1839,6 +1839,7 @@ export function installExploreLocationsControl({
     visual?: Readonly<{
       placeId?: string;
       media?: PublicPlaceMediaProjection | null;
+      preserveSelectionContext?: boolean;
     }>,
   ): void => {
     const area = assistantMessagesArea(document);
@@ -1854,6 +1855,26 @@ export function installExploreLocationsControl({
       area.appendChild(message);
     }
 
+    // Expansion of the current local selection is visual only. Do not
+    // carry a different place's or a superseded conversation's metadata.
+    const selectionTurn =
+      visual?.preserveSelectionContext && !turn
+        ? getAssistantConversationOrchestrator(document).recentTurns().at(-1)
+        : undefined;
+    const preserveSelectionContext =
+      selectionTurn?.cause === "place_selected" &&
+      message.dataset.messageType === "place-detail" &&
+      message.dataset.place === location.name &&
+      message.dataset.category === location.category &&
+      message.dataset.contextualState === "place_selected" &&
+      message.dataset.conversationTurnId === selectionTurn.id &&
+      message.dataset.conversationCause === selectionTurn.cause &&
+      message.dataset.conversationMessageKey === selectionTurn.messageKey;
+    const contextualCopy = preserveSelectionContext
+      ? message.querySelector<HTMLElement>(
+          ":scope > .md-assistant-contextual-copy",
+        )
+      : null;
     message.className = "message assistant md-assistant-place-detail-message";
     message.dataset.messageType = "place-detail";
     message.dataset.category = location.category;
@@ -1868,15 +1889,17 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeId;
     }
-    delete message.dataset.contextualState;
-    delete message.dataset.contextualCta;
-    delete message.dataset.contextualVoiceCopy;
-    delete message.dataset.contextualNonBlocking;
-    delete message.dataset.conversationPriority;
-    delete message.dataset.conversationTurnId;
-    delete message.dataset.previousConversationTurnId;
-    delete message.dataset.conversationCause;
-    delete message.dataset.conversationMessageKey;
+    if (!preserveSelectionContext) {
+      delete message.dataset.contextualState;
+      delete message.dataset.contextualCta;
+      delete message.dataset.contextualVoiceCopy;
+      delete message.dataset.contextualNonBlocking;
+      delete message.dataset.conversationPriority;
+      delete message.dataset.conversationTurnId;
+      delete message.dataset.previousConversationTurnId;
+      delete message.dataset.conversationCause;
+      delete message.dataset.conversationMessageKey;
+    }
     if (turn) {
       message.dataset.conversationTurnId = turn.id;
       if (turn.previousTurnId) {
@@ -1932,6 +1955,7 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeDetailVisual;
     }
+    if (contextualCopy) content.push(contextualCopy);
     message.replaceChildren(...content);
     message.classList.remove("hidden");
     message.setAttribute("aria-hidden", "false");
@@ -2735,7 +2759,7 @@ export function installExploreLocationsControl({
           categoryLabel,
           description,
           undefined,
-          { media: null },
+          { media: null, preserveSelectionContext: true },
         );
       });
     };
