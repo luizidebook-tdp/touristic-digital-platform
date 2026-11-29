@@ -68,11 +68,15 @@ function executeActualBackToMenu(
     const clearExploreRuntimeStatus=()=>{},showMainMenu=()=>{},updateMapState=()=>{},restoreCategoryRail=()=>{},emitStateChange=()=>{};
     const loadHybridGlobalMarkers=()=>loads.push("global"),contextualRailScroll=null;
     const syncLocationCounts=()=>counts.push({locations:visibleLocations.length,semantic:activeMarkerMembers?.length??visibleLocations.length});
+    let cancellations=0, cameraRestores=0;
+    const viewportRestorer={cancel:()=>cancellations++};
+    const markerQueue={}; const placeCamera={restore:async()=>{cameraRestores++}};
+    let placeReturnCriteria=[];
     const back=(${expression}); back(false);
     return {initial:locations,visibleLocations,activeStage,activeCategory,activePlace,activePlaceLocation,
       activeSearchQuery,activePlaceActionValues,activeMarkerMembers,markerRegistrySize:markerRegistry.size,
       interactionGeneration,datasetGeneration,retainedMenuContext,writes,loads,counts,
-      datasetGeometryGeneration,externalTourOwnsMap,geometryAttributes:Object.fromEntries(geometryAttributes),geometryRemovals};
+      cancellations,cameraRestores,datasetGeometryGeneration,externalTourOwnsMap,geometryAttributes:Object.fromEntries(geometryAttributes),geometryRemovals};
   `;
   const code = ts.transpileModule(body, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -92,6 +96,8 @@ function executeActualBackToMenu(
     activePlaceActionValues: readonly string[];
     activeMarkerMembers?: readonly object[];
     markerRegistrySize: number;
+    cancellations: number;
+    cameraRestores: number;
     interactionGeneration: number;
     datasetGeneration: number;
     retainedMenuContext: boolean;
@@ -213,9 +219,16 @@ describe("Place + Search/Explore V2 contract", () => {
       expect(flow).toContain(`"${state}"`);
     }
     expect(flow).toContain("explore-flow-sheet-status-skeleton");
-    expect(flow).toContain("button.dataset.sheetStep = direction");
+    expect(flow).toContain('["peek", "half", "full"] as const');
+    expect(flow).toContain("setState(target)");
+    if (flow.includes("createStepButton")) {
+      expect(flow).toContain("button.dataset.sheetStep = direction");
+      expect(flow).toContain("dragStep(direction)");
+    }
     expect(flow).toContain("button.dataset.sheetStateTarget = state");
-    expect(flow).toContain('if (kind === "tour")');
+    expect(flow).toContain(
+      'kind === "tour" ? copy.tourActions : copy.exploreActions',
+    );
     expect(flow).toContain("rebuildStateControls(presentation.kind)");
     expect(flow).toContain('activeKind !== "explore"');
 
@@ -312,6 +325,14 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(result.activeSearchQuery).toBe("");
     expect(result.activePlaceActionValues).toEqual([]);
     expect(result.interactionGeneration).toBe(11);
+    expect(result.cameraRestores).toBe(0);
+    expect(result.cancellations).toBe(
+      control.includes("const viewportRestorer =") ? 1 : 0,
+    );
+    const fromDetail = executeActualBackToMenu(control, "detail");
+    expect(fromDetail.cancellations).toBe(result.cancellations);
+    expect(fromDetail.cameraRestores).toBe(1);
+    expect(fromDetail.activePlace).toBeUndefined();
     expect(result.loads).toEqual(["global"]);
     const backStart = control.indexOf("const backToMenu =");
     const backEnd = control.indexOf("const shareActivePlace =", backStart);
