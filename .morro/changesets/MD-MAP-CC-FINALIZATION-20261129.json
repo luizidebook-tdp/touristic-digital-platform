@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CC-FINALIZATION-20261129",
   "objective": "complete-map-and-control-center-scoped-portals-and-staging-proof",
-  "baseSha": "f6432b47c20f94a4f577274a8ad40ce8592e00ff",
+  "baseSha": "d01b60215cf37ed87dc33c33d235fcd6d487ddbf",
   "branch": "infra/map-cc-finalization-20261129",
   "state": "LOCAL_PROVEN",
   "risk": "critical",
