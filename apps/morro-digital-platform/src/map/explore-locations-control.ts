@@ -1,3 +1,7 @@
+import {
+  registeredWhatsAppUrl,
+  projectMapContactAction,
+} from "./map-contact.js";
 import { createFeatureStyleGate } from "./feature-styles.js";
 import type {
   PublicPlaceCommerceProjection,
@@ -1040,6 +1044,7 @@ export function installExploreLocationsControl({
         description: string;
         commerce?: PublicPlaceCommerceProjection | null;
         media?: PublicPlaceMediaProjection | null;
+        contactAuthorization?: Readonly<{ value: string; url: string }>;
         locale: AssistantLocale;
       }>
     | undefined;
@@ -2243,6 +2248,29 @@ export function installExploreLocationsControl({
   };
 
   const handlePlaceAction = (value: string): void => {
+    if (value.startsWith("whatsapp:")) {
+      const detail = activePlaceDetail;
+      const authorization = detail?.contactAuthorization;
+      const surface = document.getElementById("assistant-messages");
+      if (
+        !destroyed &&
+        activeStage === "detail" &&
+        detail &&
+        detail.location === activePlaceLocation &&
+        detail.locale === currentLocale() &&
+        authorization?.value === value &&
+        activePlaceActionValues.includes(value) &&
+        surface?.getAttribute("aria-hidden") !== "true" &&
+        surface?.hidden !== true
+      ) {
+        document.defaultView?.open(
+          authorization.url,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      }
+      return;
+    }
     placeDetailStyles.cancel();
     // A newer action also cancels selection work still waiting for the map.
     getAssistantConversationOrchestrator(document).issueSequence();
@@ -2430,8 +2458,18 @@ export function installExploreLocationsControl({
     placeName: string,
     locale: AssistantLocale,
   ): HTMLButtonElement | null => {
+    const railLocation = activePlaceLocation;
+    const railDetail = activePlaceDetail;
+    const railGeneration = interactionGeneration;
+    const railIsCurrent = (): boolean =>
+      !destroyed &&
+      activeStage === "detail" &&
+      activePlaceLocation === railLocation &&
+      activePlaceDetail === railDetail &&
+      interactionGeneration === railGeneration &&
+      currentLocale() === locale;
     refreshSavedPlaceActions = () => {
-      if (activeStage === "detail" && activePlace === placeName)
+      if (railIsCurrent())
         renderPlaceActionsRail(placeActions, primaryAction, placeName, locale);
     };
     if (primaryAction?.actionId === "info") {
@@ -2530,7 +2568,11 @@ export function installExploreLocationsControl({
         }
       }
     }
-    activePlaceActionValues = Object.freeze(options.map(({ value }) => value));
+    activePlaceActionValues = Object.freeze(
+      options
+        .filter((option) => option.disabled !== true)
+        .map(({ value }) => value),
+    );
 
     const previousValue =
       document.activeElement instanceof HTMLButtonElement &&
@@ -2542,6 +2584,7 @@ export function installExploreLocationsControl({
       `Ações para ${placeName}`,
       options,
       (option) => {
+        if (!railIsCurrent() || option.disabled === true) return;
         if (option.action === "back-places") {
           returnFromPlaceDetail();
           return;
@@ -2745,7 +2788,22 @@ export function installExploreLocationsControl({
             detail.profile.description,
             detail.profile.shortDescription,
           ].find((text) => typeof text === "string" && text.trim());
+          const contactAction = [
+            detail.actions.primaryAction,
+            ...detail.actions.secondaryActions,
+          ].find(
+            (action) => action?.id === "whatsapp" && action.disabled !== true,
+          );
+          const contactUrl = registeredWhatsAppUrl(
+            detail.profile.contact?.whatsapp,
+            contactAction?.value,
+          );
+          const contactAuthorization =
+            contactAction && contactUrl
+              ? Object.freeze({ value: contactAction.value, url: contactUrl })
+              : undefined;
           activePlaceDetail = Object.freeze({
+            ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
             categoryLabel,
@@ -2754,8 +2812,16 @@ export function installExploreLocationsControl({
             media: detail.media,
             locale,
           });
-          const canonicalActions = detail.actions.secondaryActions.map(
-            (action) =>
+          const canonicalActions = detail.actions.secondaryActions
+            .map((action) =>
+              projectMapContactAction(
+                action,
+                detail.profile.contact?.whatsapp,
+                locale,
+              ),
+            )
+            .filter((action) => action !== null)
+            .map((action) =>
               Object.freeze({
                 actionId: action.id,
                 label: action.label,
@@ -2763,20 +2829,31 @@ export function installExploreLocationsControl({
                 action: "command" as const,
                 disabled: action.disabled,
               }),
-          );
-          const canonicalPrimary = detail.actions.primaryAction
+            );
+          const projectedPrimary = detail.actions.primaryAction
+            ? projectMapContactAction(
+                detail.actions.primaryAction,
+                detail.profile.contact?.whatsapp,
+                locale,
+              )
+            : null;
+          const canonicalPrimary = projectedPrimary
             ? Object.freeze({
-                actionId: detail.actions.primaryAction.id,
-                label: detail.actions.primaryAction.label,
-                value: detail.actions.primaryAction.value,
-                disabled: detail.actions.primaryAction.disabled,
+                actionId: projectedPrimary.id,
+                label: projectedPrimary.label,
+                value: projectedPrimary.value,
+                disabled: projectedPrimary.disabled,
               })
             : null;
           activePlaceActionValues = Object.freeze(
             Array.from(
               new Set([
-                ...canonicalActions.map(({ value }) => value),
-                ...(canonicalPrimary ? [canonicalPrimary.value] : []),
+                ...canonicalActions
+                  .filter((action) => action.disabled !== true)
+                  .map(({ value }) => value),
+                ...(canonicalPrimary && canonicalPrimary.disabled !== true
+                  ? [canonicalPrimary.value]
+                  : []),
               ]),
             ),
           );
