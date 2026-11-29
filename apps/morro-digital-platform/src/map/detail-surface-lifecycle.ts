@@ -27,16 +27,23 @@ export function createDetailSurfaceLifecycle(
   };
   const reconcile = (records: MutationRecord[]): void => {
     if (disposed) return;
-    const attrs = records.filter(
-      (r) => r.target === surface && r.attributeName === "aria-hidden",
+    const attributes = new Map(
+      ["aria-hidden", "class", "hidden"].map(
+        (name) => [name, surface.getAttribute(name)] as const,
+      ),
     );
+    const hidden = () =>
+      attributes.get("aria-hidden") === "true" ||
+      attributes.get("hidden") !== null ||
+      (attributes.get("class") ?? "").split(/[\t\n\f\r ]+/u).includes("hidden");
     let closed = false;
-    for (let i = 0; i < attrs.length; i++) {
-      const next =
-        i + 1 < attrs.length
-          ? attrs[i + 1]?.oldValue
-          : surface.getAttribute("aria-hidden");
-      if (attrs[i]?.oldValue !== "true" && next === "true") closed = true;
+    for (const record of [...records].reverse()) {
+      const name = record.attributeName;
+      if (record.target !== surface || name === null || !attributes.has(name))
+        continue;
+      const after = hidden();
+      attributes.set(name, record.oldValue);
+      if (!hidden() && after) closed = true;
     }
     const now = visible();
     if (closed || (wasVisible && !now)) {
