@@ -460,6 +460,9 @@ function pendingAssistantFixture() {
     querySelector: () => null,
     getElementById: () => ({
       textContent: "Selected place A",
+      isConnected: true,
+      hidden: false,
+      classList: { contains: () => false },
       getAttribute: () => null,
     }),
     dispatchEvent: (event: unknown) => events.push(event),
@@ -510,6 +513,8 @@ function pendingAssistantFixture() {
       details = turn;
     },
     ensureFeatureStyles: () => null,
+    assistantMessagesArea: () => null,
+    ASSISTANT_FLOW_MESSAGE_ID: "assistant-flow-message",
     placeDetailStyles: createFeatureStyleGate(document),
     dispatchAssistantUiState: (_document: Document, state: string) =>
       uiStates.push(state),
@@ -560,16 +565,19 @@ function pendingAssistantFixture() {
   const visit = (node: ts.Node): void => {
     if (
       ts.isVariableDeclaration(node) &&
-      ["readActivePlaceDetail", "handlePlaceAction"].includes(
-        node.name.getText(exploreAst),
-      )
+      [
+        "readActivePlaceDetail",
+        "handlePlaceAction",
+        "isDetailSurfaceVisible",
+        "ownsVisiblePresentation",
+      ].includes(node.name.getText(exploreAst))
     ) {
       detailConsumers.push(`const ${node.getText(exploreAst)};`);
     }
     ts.forEachChild(node, visit);
   };
   visit(exploreAst);
-  if (detailConsumers.length !== 2)
+  if (![2, 4].includes(detailConsumers.length))
     throw new Error("Actual detail action consumers missing");
   const declarations = [
     "runtimeErrorResponse",
@@ -598,6 +606,8 @@ function pendingAssistantFixture() {
   const compiled = ts.transpileModule(
     `
     let destroyed=false, requestGeneration=0, assistantUiGeneration=0, currentPresentation=null, legacyMenuRouting=false;
+    let detailLifecycle, lifecycleTicket;
+    const interactionGeneration=1, sectionOrigins=new WeakMap();
     const activeStage="detail", activePlaceLocation={name:"Praia A",category:"beaches"};
     const activePlaceActionValues=Object.freeze(["place-action:info:place-a"]);
     const activePlaceDetail={placeId:"place-a",location:activePlaceLocation,categoryLabel:"Praias",description:"Confirmed place A details",locale:"pt"};
