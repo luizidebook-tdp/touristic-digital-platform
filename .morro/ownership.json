@@ -85,7 +85,9 @@
         "apps/morro-digital-platform/src/config/tour-catalog.ts",
         "apps/morro-digital-platform/src/config/tour-catalog.test.ts",
         "apps/morro-digital-platform/src/runtime/shell-v1-i18n.ts",
-        "apps/morro-digital-platform/src/runtime/shell-v1-i18n.test.ts"
+        "apps/morro-digital-platform/src/runtime/shell-v1-i18n.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.test.ts"
       ],
       "contracts": []
     },
