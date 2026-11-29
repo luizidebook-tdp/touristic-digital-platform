@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-CC-SUPPORT-20261129",
+  "objective": "resolve-map-gates-and-contextual-ticketing-owner-contracts",
+  "baseSha": "3e1a6c9b23d51f568e587b0130d69f0712a287ba",
+  "branch": "infra/map-cc-support-20261129",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MAP-CC-SUPPORT-20261129.json",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      "tooling/ci/explore-detail-browser-proof.mjs",
+      "tooling/ci/explore-detail-browser-proof.test.mjs",
+      "services/ticketing/src/ticketing-admin-service.ts",
+      "services/ticketing/src/ticketing-admin-service.test.ts",
+      "apps/morro-digital-platform/tooling/ticketing-api.mjs",
+      "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
+      "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs"
+    ],
+    "contracts": ["ticket-fulfillment"]
+  },
+  "reads": {
+    "contracts": ["platform-authz"]
+  },
+  "produces": {
+    "events": [],
+    "routes": ["/api/admin/v1/businesses/:businessId/portal/operations"]
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": ["platform.read", "business.read", "ticketing.read"]
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "map-and-ticketing-owner-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs",
+          "tooling/ci/explore-detail-browser-proof.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
