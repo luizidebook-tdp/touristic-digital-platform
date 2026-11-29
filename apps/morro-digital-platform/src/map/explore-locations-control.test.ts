@@ -15,6 +15,16 @@ import {
   getAssistantConversationOrchestrator,
   type AssistantConversationOrchestrator,
 } from "../assistant/assistant-conversation-orchestrator.js";
+import {
+  normalizeAssistantContextualLanguage,
+  resolveAssistantContextualCategoryLabel,
+  resolveAssistantContextualCopy,
+  resolveExploreContextualState,
+  resolveExploreLocationCount,
+} from "../assistant/assistant-contextual-state.js";
+import { composeConversationResponse } from "../assistant/assistant-conversation-response-composer.js";
+import { composeConversationVoice } from "../assistant/assistant-conversation-voice-composer.js";
+import { evaluateConversationPolicy } from "../assistant/assistant-conversation-policy.js";
 import { morroV1SearchCatalog, normalizeSearchText } from "@touristic/search";
 import {
   executeAssistantV1ResidualCommand,
@@ -32,6 +42,8 @@ import {
 } from "./explore-locations-v1-flow.js";
 
 import {
+  registeredWhatsAppUrl,
+  projectMapContactAction,
   createExploreCameraReturn,
   createPlaceDetailMedia,
   normalizePlaceDetailImageSource,
@@ -429,10 +441,16 @@ interface PlaceDetailConsumer {
   select(location: ExploreMapLocation): Promise<void>;
   changeLocale(locale: string): void;
   execute(command: ExploreLocationsCommand): Promise<boolean>;
+  getRuntimeStatus(): { kind: string } | undefined;
+  setMapInitialized(value: boolean): void;
+  failMarkers(): void;
+  mapFailureCount(): number;
   holdMarkers(): () => void;
   holdPosition(): () => void;
   listenerCount(type: string): number;
   click(value: string): void;
+  clickRail(value: string, rail?: number): void;
+  opened: Array<{ url: string; target: string; features: string }>;
   readState(): { placeId?: string | null; stage: string };
   setFavorites(value: unknown[]): void;
   refreshSaved(): void;
@@ -471,6 +489,7 @@ function actualPlaceDetailConsumer(
   locale: "pt" | "en" | "es" | "he",
   getDetail: (placeId: string, options: { locale: string }) => unknown,
   styleReady?: Promise<void>,
+  contextualEvents = false,
 ): PlaceDetailConsumer {
   const sourcePath = new URL("./explore-locations-control.ts", import.meta.url);
   const ast = ts.createSourceFile(
@@ -480,6 +499,9 @@ function actualPlaceDetailConsumer(
   );
   const names = new Set([
     "CANONICAL_MAP_DESTINATION_ID",
+    "emitStateChange",
+    "renderExploreRuntimeStatus",
+    "setExploreRuntimeStatus",
     "stateSnapshot",
     "renderPlaceDetailMessage",
     "readActivePlaceDetail",
@@ -507,34 +529,61 @@ function actualPlaceDetailConsumer(
   const functions: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && names.has(node.name.getText(ast))) {
-      declarations.push(`const ${node.getText(ast)};`);
+      declarations.push(
+        `const ${node.getText(ast).replace(/^emitStateChange/u, "publishExploreState")};`,
+      );
     }
     if (
       ts.isFunctionDeclaration(node) &&
       node.name &&
-      ["getCurrentPosition", "renderFilters"].includes(node.name.text)
+      ["getCurrentPosition", "renderFilters", "describeExploreError"].includes(
+        node.name.text,
+      )
     ) {
       functions.push(node.getText(ast));
     }
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  if (declarations.length !== names.size || functions.length !== 2)
+  if (declarations.length !== names.size || functions.length !== 3)
     throw new Error(
       "Expected the actual place detail consumers and locale observer",
     );
+
+  let contextualConsumer = "";
+  if (contextualEvents) {
+    const runtime = ts.createSourceFile(
+      "browser-assistant-runtime.ts",
+      readFileSync(
+        new URL("../assistant/browser-assistant-runtime.ts", import.meta.url),
+        "utf8",
+      ),
+      ts.ScriptTarget.Latest,
+    );
+    const visitRuntime = (node: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.name.getText(runtime) === "syncExploreContextualMessage"
+      )
+        contextualConsumer = `const ${node.getText(runtime)};`;
+      ts.forEachChild(node, visitRuntime);
+    };
+    visitRuntime(runtime);
+    if (!contextualConsumer)
+      throw new Error("Actual contextual consumer missing");
+  }
 
   // Run the production consumers together. Only browser/network boundaries
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {createExploreCameraReturn,createPlaceDetailMedia,isExploreLocationVisible,styleReady,publicPlaceCatalogText,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator}=dependencies;
+      const {registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,isExploreLocationVisible,styleReady,publicPlaceCatalogText,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
       let refreshSavedPlaceActions=()=>{};
       let activePlaceActionValues=[],datasetCriteria=[],mapCalls=0,detailRequests=0;
-      const messages=[],events=[],rails=[];
+      const messages=[],events=[],rails=[],opened=[],railCallbacks=[];
       const listeners=new Map();
       let positionRequests=0,holdPosition=false,resolvePosition;
       const elements=new Map();
@@ -548,11 +597,13 @@ function actualPlaceDetailConsumer(
         prepend(node){this.children.unshift(node);}
         replaceChildren(...nodes){
           this.children=nodes;
+          if(this.id==="runtime-status")this.textContent=nodes.map(node=>node.textContent??"").join("");
           if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.textContent).join("");
           if(this.id===ASSISTANT_FLOW_MESSAGE_ID){
             messages.push({name:nodes[0]?.textContent??"",description:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.textContent??"",lineBreaks:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.tagName==="br").length??0});
           }
         }
+        querySelector(selector){return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
         addEventListener(){}
         remove(){if(elements.get(this.id)===this)elements.delete(this.id);if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(node=>node!==this);this.isConnected=false;}
         replaceWith(node){const parent=this.parentNode;if(parent){parent.children=parent.children.map(child=>child===this?node:child);node.parentNode=parent;node.isConnected=true;}this.isConnected=false;if(node.id)elements.set(node.id,node);}
@@ -563,6 +614,7 @@ function actualPlaceDetailConsumer(
       const ASSISTANT_FLOW_MESSAGE_ID="assistant-category-results-message";
       const ASSISTANT_FLOW_RESULTS_ID="assistant-category-results";
       const area=new HTMLElement();
+      const statusElement=new HTMLElement();statusElement.id="runtime-status";elements.set(statusElement.id,statusElement);
       const map=new HTMLElement();map.dataset.exploreState="ready";elements.set("map",map);
       map.getBoundingClientRect=()=>({left:0,top:0,width:390,height:844,right:390,bottom:844});
       let projectedPoint={x:100,y:100};
@@ -571,10 +623,11 @@ function actualPlaceDetailConsumer(
       let storedFavorites=[];
       let mapMarkerElements=[];
       const document={body:{dataset:{mdMode:"explore"}},documentElement:{lang:locale},activeElement:null,
-        defaultView:{localStorage:{getItem:()=>JSON.stringify({favoritePlaces:storedFavorites})},fetch() { throw Error("Unexpected direct network access"); },navigator:{geolocation:{getCurrentPosition(resolve){positionRequests+=1;if(holdPosition)resolvePosition=resolve;else resolve({coords:{latitude:-13.38,longitude:-38.91}});}}}},
+        defaultView:{open:(url,target,features)=>{opened.push({url,target,features});return null;},localStorage:{getItem:()=>JSON.stringify({favoritePlaces:storedFavorites})},fetch() { throw Error("Unexpected direct network access"); },navigator:{geolocation:{getCurrentPosition(resolve){positionRequests+=1;if(holdPosition)resolvePosition=resolve;else resolve({coords:{latitude:-13.38,longitude:-38.91}});}}}},
         querySelector:()=>null,querySelectorAll:selector=>selector.includes("morro-explore-marker")?mapMarkerElements:[],
         getElementById:id=>elements.get(id)??null,
         createElement:(tag)=>Object.assign(new HTMLElement(),{tagName:tag}),
+        createTextNode:text=>({textContent:text}),
         addEventListener:(type,listener)=>{const current=listeners.get(type)??new Set();current.add(listener);listeners.set(type,current);},
         removeEventListener:(type,listener)=>listeners.get(type)?.delete(listener),
         dispatchEvent:event=>{events.push(event);for(const listener of listeners.get(event.type)??[])listener(event);}};
@@ -585,7 +638,7 @@ function actualPlaceDetailConsumer(
       const contextualRailScroll=null,exploreFlowBottomSheet={hide(){},setStatus(){},getState(){return null;}};
       const UNREGISTERED_COMMERCIAL_ACTION_IDS=new Set();
       const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{};
-      const renderContextualRail=(_stage,_label,options)=>{rails.push(options);return null;};
+      const renderContextualRail=(_stage,_label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);return null;};
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
       let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[];
@@ -601,13 +654,17 @@ function actualPlaceDetailConsumer(
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
       const renderFlow=(text)=>{let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}return null;};
-      const setExploreRuntimeStatus=()=>{},emitStateChange=()=>{};
+      let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
+      const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
-      const refreshCategoryPresentation=()=>{},restoreCategoryRail=()=>{},renderExploreRuntimeStatus=()=>{};
-      const exploreRuntimeStatusDescriptor=null,immersiveTourController=null;
+      const refreshCategoryPresentation=()=>{},restoreCategoryRail=()=>{};
+      let exploreRuntimeStatusDescriptor;const immersiveTourController=null;
       ${functions.join("\n")}
       ${declarations.join("\n")}
-      return {document,execute,select:selectLocation,click:handlePlaceAction,readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
+      ${contextualConsumer}
+      if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
+      return {document,execute,select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
         setCamera:(longitude,latitude,zoom)=>{camera={...camera,center:[longitude,latitude],zoom};},camera:()=>({...camera,center:[...camera.center]}),
@@ -616,6 +673,8 @@ function actualPlaceDetailConsumer(
         getFramingCalls:()=>framingCalls,
         setLocations:locations=>{visibleLocations=locations;datasetCategory="search";},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
         listenerCount:type=>listeners.get(type)?.size??0,
+        getRuntimeStatus:()=>exploreRuntimeStatusDescriptor,
+        setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
         holdMarkers:()=>{let release;markerProviderReady=new Promise(resolve=>{release=resolve;});return ()=>{markerProviderReady=Promise.resolve();release();};},
         holdPosition:()=>{holdPosition=true;return ()=>{holdPosition=false;resolvePosition?.({coords:{latitude:-13.38,longitude:-38.91}});};},
         changeLocale:locale=>{document.documentElement.lang=locale;localeObserver.callback([{attributeName:"lang"}]);},
@@ -630,9 +689,20 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    registeredWhatsAppUrl,
+    projectMapContactAction,
     createExploreCameraReturn,
     isExploreLocationVisible,
     styleReady,
+    contextualEvents,
+    normalizeAssistantContextualLanguage,
+    resolveAssistantContextualCategoryLabel,
+    resolveAssistantContextualCopy,
+    resolveExploreContextualState,
+    resolveExploreLocationCount,
+    composeConversationResponse,
+    composeConversationVoice,
+    evaluateConversationPolicy,
     createPlaceDetailMedia,
     publicPlaceCatalogText,
     locale,
@@ -2692,6 +2762,329 @@ describe("manual visual pilot in the active detail flow", () => {
   });
 });
 
+describe("local place selection presents its available detail directly", () => {
+  const local = (name = "Segunda Praia"): ExploreMapLocation => ({
+    name,
+    category: "beaches",
+    latitude: -13.379,
+    longitude: -38.914,
+    source: "local",
+    description: "Descrição disponível no catálogo local.",
+  });
+  const unexpectedDetail = (): never => {
+    throw new Error("Local places must not be resolved through a canonical ID");
+  };
+
+  it.each(["pt", "en", "es", "he"] as const)(
+    "opens an expanded local detail without invented identity or media (%s)",
+    async (locale) => {
+      const consumer = actualPlaceDetailConsumer(locale, unexpectedDetail);
+      await consumer.select(local());
+      expect(consumer.presenter()).toMatchObject({
+        place: "Segunda Praia",
+        placeDetailVisual: "true",
+      });
+      expect(consumer.presenter().placeId).toBeUndefined();
+      expect(consumer.snapshot()).toMatchObject({
+        stage: "detail",
+        detailRequests: 0,
+      });
+      expect(consumer.media()).toEqual({ state: "missing", src: undefined });
+      expect(consumer.detailOrder()).toEqual([
+        "md-assistant-place-detail-title",
+        "md-place-detail-media",
+        "md-assistant-place-detail-meta",
+        "md-assistant-place-detail-description",
+      ]);
+    },
+  );
+
+  it.each(["selection", "action", "conversation", "minimize"] as const)(
+    "does not restore a stale local detail after %s while CSS is pending",
+    async (change) => {
+      let ready!: () => void;
+      const styles = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        unexpectedDetail,
+        styles,
+      );
+      await consumer.select(local());
+      expect(consumer.media()).toBeUndefined();
+      if (change === "selection") await consumer.select(local("Quarta Praia"));
+      if (change === "action") consumer.click("como chegar");
+      if (change === "conversation") consumer.conversation.issueSequence();
+      if (change === "minimize") consumer.setAssistantHidden(true);
+      ready();
+      await settleDetailRefresh();
+      if (change === "selection") {
+        expect(consumer.presenter()).toMatchObject({
+          place: "Quarta Praia",
+          placeDetailVisual: "true",
+        });
+        expect(consumer.media()?.state).toBe("missing");
+      } else expect(consumer.media()).toBeUndefined();
+      expect(consumer.snapshot().detailRequests).toBe(0);
+    },
+  );
+
+  it("refreshes local fallback labels after deferred CSS without moving the map", async () => {
+    let ready!: () => void;
+    const styles = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const consumer = actualPlaceDetailConsumer("pt", unexpectedDetail, styles);
+    await consumer.select(local());
+    const mapCalls = consumer.snapshot().mapCalls;
+    consumer.changeLocale("en");
+    await settleDetailRefresh();
+    ready();
+    await settleDetailRefresh();
+    expect(consumer.presenter()).toMatchObject({
+      place: "Segunda Praia",
+      placeDetailVisual: "true",
+    });
+    expect(consumer.media()?.state).toBe("missing");
+    expect(consumer.snapshot()).toMatchObject({ mapCalls, detailRequests: 0 });
+  });
+
+  it.each([false, true])(
+    "preserves an explicit local answer during a locale refresh (visual=%s)",
+    async (visual) => {
+      const consumer = actualPlaceDetailConsumer("pt", unexpectedDetail);
+      await consumer.select(local());
+      consumer.setPresenterData({
+        placeDetailVisual: visual ? "true" : "",
+        conversationTurnId: "explicit-local-answer",
+        conversationCause: "place_details",
+      });
+      const count = consumer.messages.length;
+      consumer.changeLocale("en");
+      await settleDetailRefresh();
+      expect(consumer.messages).toHaveLength(count);
+      expect(consumer.presenter().conversationTurnId).toBe(
+        "explicit-local-answer",
+      );
+    },
+  );
+
+  it.each([
+    ["action", false],
+    ["action", true],
+    ["conversation", false],
+    ["conversation", true],
+  ] as const)(
+    "does not recover local presentation authority after a newer %s while markers load (deferred CSS=%s)",
+    async (change, deferred) => {
+      let ready!: () => void;
+      const styles = deferred
+        ? new Promise<void>((resolve) => {
+            ready = resolve;
+          })
+        : undefined;
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        unexpectedDetail,
+        styles,
+        true,
+      );
+      const releaseMarkers = consumer.holdMarkers();
+      const selection = consumer.select(local());
+      await settleDetailRefresh();
+      expect(consumer.snapshot().mapCalls).toBe(1);
+      let newerSequence: number | undefined;
+      if (change === "action") consumer.click("como chegar");
+      else newerSequence = consumer.conversation.issueSequence();
+      // A ready stylesheet may already show the detail before the map.
+      // The old map must not replace the newer answer, with either timing.
+      consumer.setPresenterData({
+        conversationTurnId: "newer-answer",
+        conversationCause: "assistant_response",
+      });
+      const presentations = consumer.messages.length;
+      releaseMarkers();
+      await selection;
+      if (styles) {
+        ready();
+        await settleDetailRefresh();
+      }
+      expect(consumer.messages).toHaveLength(presentations);
+      expect(consumer.presenter().conversationTurnId).toBe("newer-answer");
+      if (newerSequence !== undefined)
+        expect(consumer.conversation.isCurrentSequence(newerSequence)).toBe(
+          true,
+        );
+    },
+  );
+
+  it.each([
+    ["uninitialized", false],
+    ["uninitialized", true],
+    ["provider-error", false],
+    ["provider-error", true],
+  ] as const)(
+    "keeps local detail available with real contextual events: %s, deferred CSS=%s",
+    async (failure, deferred) => {
+      let ready!: () => void;
+      const styles = deferred
+        ? new Promise<void>((resolve) => {
+            ready = resolve;
+          })
+        : undefined;
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        unexpectedDetail,
+        styles,
+        true,
+      );
+      if (failure === "uninitialized") consumer.setMapInitialized(false);
+      else consumer.failMarkers();
+      await consumer.select(local());
+      expect(consumer.mapFailureCount()).toBeGreaterThan(0);
+      expect(
+        consumer.document
+          .getElementById("map")
+          ?.getAttribute("data-explore-state"),
+      ).toBe("error");
+      if (styles) {
+        ready();
+        await settleDetailRefresh();
+      }
+      expect(consumer.presenter()).toMatchObject({
+        place: "Segunda Praia",
+        placeDetailVisual: "true",
+      });
+      expect(consumer.media()?.state).toBe("missing");
+      expect(
+        consumer.events.filter(
+          (event) => event.type === "morro:explore-state-changed",
+        ),
+      ).toHaveLength(1);
+      expect(consumer.getRuntimeStatus()?.kind).toBe("map-error");
+      expect(
+        consumer.document.getElementById("runtime-status")?.textContent,
+      ).not.toBe(getV1ExploreUiCopy("pt").selected("Segunda Praia"));
+      consumer.changeLocale("en");
+      await settleDetailRefresh();
+      expect(consumer.getRuntimeStatus()?.kind).toBe("map-error");
+      expect(consumer.presenter().placeDetailVisual).toBe("true");
+    },
+  );
+
+  it.each([false, true])(
+    "preserves the current local selection turn when expanding (deferred CSS=%s)",
+    async (deferred) => {
+      let ready!: () => void;
+      const styles = deferred
+        ? new Promise<void>((resolve) => {
+            ready = resolve;
+          })
+        : undefined;
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        unexpectedDetail,
+        styles,
+        true,
+      );
+      const previous = consumer.conversation.transition({
+        cause: "assistant_response",
+        messageKey: "assistant_response",
+        renderedText: "Prior answer",
+        priority: "explicit",
+      });
+      await consumer.select(local());
+      const turn = consumer.conversation.recentTurns().at(-1)!;
+      expect(turn.cause).toBe("place_selected");
+      expect(turn.previousTurnId).toBe(previous.id);
+      if (styles) {
+        expect(consumer.presenter().conversationTurnId).toBe(turn.id);
+        ready();
+        await settleDetailRefresh();
+      }
+      expect(consumer.presenter()).toMatchObject({
+        placeDetailVisual: "true",
+        contextualState: "place_selected",
+        conversationTurnId: turn.id,
+        previousConversationTurnId: previous.id,
+        conversationCause: turn.cause,
+        conversationMessageKey: turn.messageKey,
+        conversationPriority: turn.priority,
+        contextualVoiceCopy: turn.voiceText,
+      });
+      expect(consumer.conversation.recentTurns().at(-1)?.id).toBe(turn.id);
+    },
+  );
+
+  it("publishes selection before CSS, including a localized replacement, with the actual listener", async () => {
+    let ready!: () => void;
+    const styles = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      unexpectedDetail,
+      styles,
+      true,
+    );
+    await consumer.select(local());
+    expect(consumer.conversation.recentTurns().at(-1)?.cause).toBe(
+      "place_selected",
+    );
+    consumer.changeLocale("en");
+    await settleDetailRefresh();
+    ready();
+    await settleDetailRefresh();
+    expect(consumer.presenter().placeDetailVisual).toBe("true");
+    expect(
+      consumer.events.filter(
+        (event) => event.type === "morro:explore-state-changed",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("clears an old map error after the current local map recovers", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      unexpectedDetail,
+      undefined,
+      true,
+    );
+    consumer.setMapInitialized(false);
+    await consumer.select(local());
+    expect(consumer.getRuntimeStatus()?.kind).toBe("map-error");
+    consumer.setMapInitialized(true);
+    await consumer.select(local("Quarta Praia"));
+    expect(
+      consumer.document
+        .getElementById("map")
+        ?.getAttribute("data-explore-state"),
+    ).toBe("ready");
+    expect(consumer.getRuntimeStatus()?.kind).toBe("selected");
+    expect(
+      consumer.document.getElementById("runtime-status")?.textContent,
+    ).toBe(getV1ExploreUiCopy("pt").selected("Quarta Praia"));
+    expect(consumer.presenter()).toMatchObject({
+      place: "Quarta Praia",
+      placeDetailVisual: "true",
+    });
+  });
+
+  it("keeps the local presentation unexpanded when feature CSS fails", async () => {
+    let fail!: () => void;
+    const styles = new Promise<void>((_, reject) => {
+      fail = () => reject(new Error("styles unavailable"));
+    });
+    const consumer = actualPlaceDetailConsumer("pt", unexpectedDetail, styles);
+    await consumer.select(local());
+    fail();
+    await styles.catch(() => undefined);
+    expect(consumer.media()).toBeUndefined();
+    expect(consumer.snapshot().detailRequests).toBe(0);
+  });
+});
+
 // Media and layout contracts stay beside their owning active controller.
 describe("canonical detail media presentation", () => {
   const media = (
@@ -3362,5 +3755,185 @@ describe("published catalog empty states", () => {
         "pt",
       ),
     ).toContain("Passeio de barco");
+  });
+});
+
+describe("registered map contact actions", () => {
+  const contactDetail = (
+    placeId: string,
+    contact: unknown = "+5575999999999",
+    value = "whatsapp:+5575999999999",
+    disabled = false,
+    primary = false,
+  ) => {
+    const detail = canonicalDetail(placeId);
+    const action = { id: "whatsapp", label: "WhatsApp", value, disabled };
+    return {
+      ...detail,
+      profile: { ...detail.profile, contact: { whatsapp: contact } },
+      actions: {
+        ...detail.actions,
+        primaryAction: primary ? action : null,
+        secondaryActions: [
+          ...detail.actions.secondaryActions,
+          ...(primary ? [] : [action]),
+        ],
+      },
+    };
+  };
+  it.each([
+    ["pt", "Falar com atendente"],
+    ["en", "Contact staff"],
+    ["es", "Hablar con un representante"],
+    ["he", "לדבר עם נציג"],
+  ] as const)(
+    "opens the registered contact from the actual rail in %s",
+    async (locale, label) => {
+      const consumer = actualPlaceDetailConsumer(locale, () =>
+        contactDetail("place-a"),
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      expect(consumer.rails.at(-1)).toContainEqual(
+        expect.objectContaining({ label, value: "whatsapp:+5575999999999" }),
+      );
+      consumer.clickRail("whatsapp:+5575999999999");
+      expect(consumer.opened).toEqual([
+        {
+          url: "https://wa.me/5575999999999",
+          target: "_blank",
+          features: "noopener,noreferrer",
+        },
+      ]);
+      expect(
+        consumer.events.some(
+          (event) => event.type === "morro:assistant-option-selected",
+        ),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    "nightlife",
+    "restaurants",
+    "hotels",
+    "shops",
+    "transport",
+    "emergencies",
+    "tours",
+  ] as const)("handles a registered contact for %s", async (category) => {
+    const consumer = actualPlaceDetailConsumer("pt", () =>
+      contactDetail("place-a"),
+    );
+    await consumer.select({ ...canonicalLocation("place-a"), category });
+    consumer.clickRail("whatsapp:+5575999999999");
+    expect(consumer.opened).toEqual([
+      {
+        url: "https://wa.me/5575999999999",
+        target: "_blank",
+        features: "noopener,noreferrer",
+      },
+    ]);
+  });
+  it("handles a primary contact and rejects disabled actions", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", () =>
+      contactDetail("place-a", undefined, undefined, false, true),
+    );
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.clickRail("whatsapp:+5575999999999");
+    expect(consumer.opened).toHaveLength(1);
+    const disabled = actualPlaceDetailConsumer("pt", () =>
+      contactDetail("place-a", undefined, undefined, true),
+    );
+    await disabled.select(canonicalLocation("place-a"));
+    disabled.click("whatsapp:+5575999999999");
+    disabled.clickRail("whatsapp:+5575999999999");
+    expect(disabled.opened).toEqual([]);
+  });
+  it.each([null, "", "+5575888888888", "javascript:alert(1)"])(
+    "omits an unconfirmed registered contact %s",
+    async (contact) => {
+      const consumer = actualPlaceDetailConsumer("pt", () =>
+        contactDetail("place-a", contact),
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      expect(
+        consumer.rails
+          .at(-1)
+          ?.some((action) => action.value.startsWith("whatsapp:")),
+      ).toBe(false);
+      consumer.click("whatsapp:+5575999999999");
+      expect(consumer.opened).toEqual([]);
+    },
+  );
+  it("rejects a rail from another same-name place even when the number is shared", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) => contactDetail(id));
+    await consumer.select(canonicalLocation("place-a"));
+    const oldRail = consumer.rails.length - 1;
+    await consumer.select(canonicalLocation("place-b"));
+    consumer.clickRail("whatsapp:+5575999999999", oldRail);
+    expect(consumer.opened).toEqual([]);
+    consumer.clickRail("whatsapp:+5575999999999");
+    expect(consumer.opened).toHaveLength(1);
+  });
+  it("rejects contact after close, back, locale change, or a forged number", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) => contactDetail(id));
+    await consumer.select(canonicalLocation("place-a"));
+    const oldRail = consumer.rails.length - 1;
+    consumer.setAssistantHidden(true);
+    consumer.clickRail("whatsapp:+5575999999999");
+    expect(consumer.opened).toEqual([]);
+    consumer.setAssistantHidden(false);
+    consumer.changeLocale("en");
+    consumer.clickRail("whatsapp:+5575999999999", oldRail);
+    consumer.click("whatsapp:+5575888888888");
+    expect(consumer.opened).toEqual([]);
+    await Promise.resolve();
+    await Promise.resolve();
+    consumer.back();
+    consumer.click("whatsapp:+5575999999999");
+    expect(consumer.opened).toEqual([]);
+  });
+});
+
+describe("registered WhatsApp boundary", () => {
+  it("uses only the same explicit international number", () => {
+    expect(
+      registeredWhatsAppUrl("+55 (75) 99999-9999", "whatsapp:+5575999999999"),
+    ).toBe("https://wa.me/5575999999999");
+  });
+  it.each([
+    "whatsapp:+5575888888888",
+    "whatsapp:javascript:alert(1)",
+    "https://wa.me/5575999999999",
+    "whatsapp:+5575999999999?text=x",
+    "whatsapp:+5575999999999/other",
+  ])("rejects unconfirmed action %s", (value) =>
+    expect(registeredWhatsAppUrl("+5575999999999", value)).toBeNull(),
+  );
+  it.each([
+    null,
+    undefined,
+    "",
+    "5575999999999",
+    "+00000000",
+    "+55;alert(1)",
+    "+1234567890123456",
+  ])("rejects malformed or ambiguous registration %s", (contact) =>
+    expect(
+      registeredWhatsAppUrl(contact, "whatsapp:+5575999999999"),
+    ).toBeNull(),
+  );
+  it("preserves the server action contract while relabeling", () => {
+    const action = {
+      id: "whatsapp",
+      label: "WhatsApp",
+      value: "whatsapp:+5575999999999",
+      disabled: true,
+    };
+    expect(projectMapContactAction(action, "+5575999999999", "pt")).toEqual({
+      ...action,
+      label: "Falar com atendente",
+    });
+    const directions = { ...action, id: "directions" };
+    expect(projectMapContactAction(directions, null, "pt")).toBe(directions);
   });
 });

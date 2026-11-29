@@ -1040,6 +1040,7 @@ export function installExploreLocationsControl({
         description: string;
         commerce?: PublicPlaceCommerceProjection | null;
         media?: PublicPlaceMediaProjection | null;
+        contactAuthorization?: Readonly<{ value: string; url: string }>;
         locale: AssistantLocale;
       }>
     | undefined;
@@ -1555,6 +1556,7 @@ export function installExploreLocationsControl({
       : category === undefined || ["places", "search"].includes(category)
         ? Object.freeze([])
         : Object.freeze([{ kind: "category" as const, value: category }]),
+    publishContext = true,
   ): Promise<void> => {
     const focusedMarker =
       document.activeElement instanceof HTMLElement &&
@@ -1628,8 +1630,12 @@ export function installExploreLocationsControl({
     setSheetStatus("loading");
     if (!geospatialEngine?.initialized) {
       updateMapState(renderedMarkers.length, category, "error");
+      setExploreRuntimeStatus({
+        kind: "map-error",
+        error: new Error(getV1ExploreUiCopy(currentLocale()).mapUnknown),
+      });
       showMapFailure(retryDatasetRender);
-      emitStateChange();
+      if (publishContext) emitStateChange();
       return;
     }
 
@@ -1703,8 +1709,16 @@ export function installExploreLocationsControl({
         !isExploreLocationVisible(document, selected, nativeMap ?? currentMap())
       )
         frameLocationsOnMap(document, [selected], geospatialEngine);
+      if (
+        !publishContext &&
+        exploreRuntimeStatusDescriptor?.kind === "map-error" &&
+        activeStage === "detail" &&
+        activePlace
+      ) {
+        setExploreRuntimeStatus({ kind: "selected", place: activePlace });
+      }
       setSheetStatus(locations.length === 0 ? "empty" : "ready");
-      if (!cameraOnly) emitStateChange();
+      if (!cameraOnly && publishContext) emitStateChange();
     } catch (error) {
       if (
         externalTourOwnsMap ||
@@ -1724,7 +1738,7 @@ export function installExploreLocationsControl({
         // Preserve the first provider failure for diagnostics.
       }
       showMapFailure(retryDatasetRender);
-      emitStateChange();
+      if (publishContext) emitStateChange();
       setExploreRuntimeStatus({ kind: "map-error", error });
     }
   };
@@ -1823,8 +1837,9 @@ export function installExploreLocationsControl({
     description: string,
     turn?: ConversationTurn,
     visual?: Readonly<{
-      placeId: string;
+      placeId?: string;
       media?: PublicPlaceMediaProjection | null;
+      preserveSelectionContext?: boolean;
     }>,
   ): void => {
     const area = assistantMessagesArea(document);
@@ -1840,6 +1855,26 @@ export function installExploreLocationsControl({
       area.appendChild(message);
     }
 
+    // Expansion of the current local selection is visual only. Do not
+    // carry a different place's or a superseded conversation's metadata.
+    const selectionTurn =
+      visual?.preserveSelectionContext && !turn
+        ? getAssistantConversationOrchestrator(document).recentTurns().at(-1)
+        : undefined;
+    const preserveSelectionContext =
+      selectionTurn?.cause === "place_selected" &&
+      message.dataset.messageType === "place-detail" &&
+      message.dataset.place === location.name &&
+      message.dataset.category === location.category &&
+      message.dataset.contextualState === "place_selected" &&
+      message.dataset.conversationTurnId === selectionTurn.id &&
+      message.dataset.conversationCause === selectionTurn.cause &&
+      message.dataset.conversationMessageKey === selectionTurn.messageKey;
+    const contextualCopy = preserveSelectionContext
+      ? message.querySelector<HTMLElement>(
+          ":scope > .md-assistant-contextual-copy",
+        )
+      : null;
     message.className = "message assistant md-assistant-place-detail-message";
     message.dataset.messageType = "place-detail";
     message.dataset.category = location.category;
@@ -1854,15 +1889,17 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeId;
     }
-    delete message.dataset.contextualState;
-    delete message.dataset.contextualCta;
-    delete message.dataset.contextualVoiceCopy;
-    delete message.dataset.contextualNonBlocking;
-    delete message.dataset.conversationPriority;
-    delete message.dataset.conversationTurnId;
-    delete message.dataset.previousConversationTurnId;
-    delete message.dataset.conversationCause;
-    delete message.dataset.conversationMessageKey;
+    if (!preserveSelectionContext) {
+      delete message.dataset.contextualState;
+      delete message.dataset.contextualCta;
+      delete message.dataset.contextualVoiceCopy;
+      delete message.dataset.contextualNonBlocking;
+      delete message.dataset.conversationPriority;
+      delete message.dataset.conversationTurnId;
+      delete message.dataset.previousConversationTurnId;
+      delete message.dataset.conversationCause;
+      delete message.dataset.conversationMessageKey;
+    }
     if (turn) {
       message.dataset.conversationTurnId = turn.id;
       if (turn.previousTurnId) {
@@ -1909,7 +1946,7 @@ export function installExploreLocationsControl({
         createPlaceDetailMedia(
           document,
           visual.media ?? null,
-          visual.placeId,
+          visual.placeId ?? "",
           location.name,
           currentLocale(),
           categoryLabel,
@@ -1918,6 +1955,7 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeDetailVisual;
     }
+    if (contextualCopy) content.push(contextualCopy);
     message.replaceChildren(...content);
     message.classList.remove("hidden");
     message.setAttribute("aria-hidden", "false");
@@ -2230,7 +2268,32 @@ export function installExploreLocationsControl({
   };
 
   const handlePlaceAction = (value: string): void => {
+    if (value.startsWith("whatsapp:")) {
+      const detail = activePlaceDetail;
+      const authorization = detail?.contactAuthorization;
+      const surface = document.getElementById("assistant-messages");
+      if (
+        !destroyed &&
+        activeStage === "detail" &&
+        detail &&
+        detail.location === activePlaceLocation &&
+        detail.locale === currentLocale() &&
+        authorization?.value === value &&
+        activePlaceActionValues.includes(value) &&
+        surface?.getAttribute("aria-hidden") !== "true" &&
+        surface?.hidden !== true
+      ) {
+        document.defaultView?.open(
+          authorization.url,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      }
+      return;
+    }
     placeDetailStyles.cancel();
+    // A newer action also cancels selection work still waiting for the map.
+    getAssistantConversationOrchestrator(document).issueSequence();
     if (value.startsWith("place-action:share:")) {
       const location = activePlaceLocation;
       if (
@@ -2415,8 +2478,18 @@ export function installExploreLocationsControl({
     placeName: string,
     locale: AssistantLocale,
   ): HTMLButtonElement | null => {
+    const railLocation = activePlaceLocation;
+    const railDetail = activePlaceDetail;
+    const railGeneration = interactionGeneration;
+    const railIsCurrent = (): boolean =>
+      !destroyed &&
+      activeStage === "detail" &&
+      activePlaceLocation === railLocation &&
+      activePlaceDetail === railDetail &&
+      interactionGeneration === railGeneration &&
+      currentLocale() === locale;
     refreshSavedPlaceActions = () => {
-      if (activeStage === "detail" && activePlace === placeName)
+      if (railIsCurrent())
         renderPlaceActionsRail(placeActions, primaryAction, placeName, locale);
     };
     if (primaryAction?.actionId === "info") {
@@ -2515,7 +2588,11 @@ export function installExploreLocationsControl({
         }
       }
     }
-    activePlaceActionValues = Object.freeze(options.map(({ value }) => value));
+    activePlaceActionValues = Object.freeze(
+      options
+        .filter((option) => option.disabled !== true)
+        .map(({ value }) => value),
+    );
 
     const previousValue =
       document.activeElement instanceof HTMLButtonElement &&
@@ -2527,6 +2604,7 @@ export function installExploreLocationsControl({
       `Ações para ${placeName}`,
       options,
       (option) => {
+        if (!railIsCurrent() || option.disabled === true) return;
         if (option.action === "back-places") {
           returnFromPlaceDetail();
           return;
@@ -2632,6 +2710,63 @@ export function installExploreLocationsControl({
     );
     if (!refreshingLocale) firstPlaceAction?.focus();
 
+    const publishSelection = (): void => {
+      const mapFailed =
+        document.getElementById("map")?.dataset.exploreState === "error";
+      if (mapFailed) {
+        setExploreRuntimeStatus({
+          kind: "map-error",
+          error: new Error(getV1ExploreUiCopy(locale).mapUnknown),
+        });
+      } else {
+        setExploreRuntimeStatus({
+          kind: "selected",
+          place: presentationLocation.name,
+        });
+      }
+      emitStateChange();
+    };
+
+    const presentLocalDetail = (): void => {
+      const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+      if (!message) return;
+      // A locale update may refresh this detail or its pending selection,
+      // but must not replace an explicit answer already presented.
+      if (
+        refreshingLocale &&
+        message.dataset.conversationTurnId &&
+        message.dataset.conversationCause !== "place_selected"
+      )
+        return;
+      publishSelection();
+      const sequence = conversation.issueSequence();
+      placeDetailStyles.run(() => {
+        if (
+          destroyed ||
+          generation !== interactionGeneration ||
+          activeStage !== "detail" ||
+          activePlaceLocation !== presentationLocation ||
+          locale !== currentLocale() ||
+          !conversation.isCurrentSequence(sequence) ||
+          document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !== message ||
+          document
+            .getElementById("assistant-messages")
+            ?.getAttribute("aria-hidden") === "true"
+        )
+          return;
+        renderPlaceDetailMessage(
+          presentationLocation,
+          categoryLabel,
+          description,
+          undefined,
+          { media: null, preserveSelectionContext: true },
+        );
+      });
+    };
+
+    // Local data can be presented before map work; only later user intent cancels it.
+    if (!canonicalPlaceId) presentLocalDetail();
+
     const browserFetch = document.defaultView?.fetch?.bind(
       document.defaultView,
     );
@@ -2649,6 +2784,7 @@ export function installExploreLocationsControl({
         false,
         visibleLocations.length > 0,
         datasetCriteria,
+        Boolean(canonicalPlaceId),
       );
     }
 
@@ -2672,7 +2808,22 @@ export function installExploreLocationsControl({
             detail.profile.description,
             detail.profile.shortDescription,
           ].find((text) => typeof text === "string" && text.trim());
+          const contactAction = [
+            detail.actions.primaryAction,
+            ...detail.actions.secondaryActions,
+          ].find(
+            (action) => action?.id === "whatsapp" && action.disabled !== true,
+          );
+          const contactUrl = registeredWhatsAppUrl(
+            detail.profile.contact?.whatsapp,
+            contactAction?.value,
+          );
+          const contactAuthorization =
+            contactAction && contactUrl
+              ? Object.freeze({ value: contactAction.value, url: contactUrl })
+              : undefined;
           activePlaceDetail = Object.freeze({
+            ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
             categoryLabel,
@@ -2681,8 +2832,16 @@ export function installExploreLocationsControl({
             media: detail.media,
             locale,
           });
-          const canonicalActions = detail.actions.secondaryActions.map(
-            (action) =>
+          const canonicalActions = detail.actions.secondaryActions
+            .map((action) =>
+              projectMapContactAction(
+                action,
+                detail.profile.contact?.whatsapp,
+                locale,
+              ),
+            )
+            .filter((action) => action !== null)
+            .map((action) =>
               Object.freeze({
                 actionId: action.id,
                 label: action.label,
@@ -2690,20 +2849,31 @@ export function installExploreLocationsControl({
                 action: "command" as const,
                 disabled: action.disabled,
               }),
-          );
-          const canonicalPrimary = detail.actions.primaryAction
+            );
+          const projectedPrimary = detail.actions.primaryAction
+            ? projectMapContactAction(
+                detail.actions.primaryAction,
+                detail.profile.contact?.whatsapp,
+                locale,
+              )
+            : null;
+          const canonicalPrimary = projectedPrimary
             ? Object.freeze({
-                actionId: detail.actions.primaryAction.id,
-                label: detail.actions.primaryAction.label,
-                value: detail.actions.primaryAction.value,
-                disabled: detail.actions.primaryAction.disabled,
+                actionId: projectedPrimary.id,
+                label: projectedPrimary.label,
+                value: projectedPrimary.value,
+                disabled: projectedPrimary.disabled,
               })
             : null;
           activePlaceActionValues = Object.freeze(
             Array.from(
               new Set([
-                ...canonicalActions.map(({ value }) => value),
-                ...(canonicalPrimary ? [canonicalPrimary.value] : []),
+                ...canonicalActions
+                  .filter((action) => action.disabled !== true)
+                  .map(({ value }) => value),
+                ...(canonicalPrimary && canonicalPrimary.disabled !== true
+                  ? [canonicalPrimary.value]
+                  : []),
               ]),
             ),
           );
@@ -2767,20 +2937,7 @@ export function installExploreLocationsControl({
       return;
     }
 
-    const mapFailed =
-      document.getElementById("map")?.dataset.exploreState === "error";
-    if (mapFailed) {
-      setExploreRuntimeStatus({
-        kind: "map-error",
-        error: new Error(getV1ExploreUiCopy(locale).mapUnknown),
-      });
-    } else {
-      setExploreRuntimeStatus({
-        kind: "selected",
-        place: presentationLocation.name,
-      });
-    }
-    emitStateChange();
+    if (canonicalPlaceId) publishSelection();
   };
 
   const renderPlaces = (
@@ -4069,4 +4226,38 @@ export function installExploreLocationsControl({
       restoreCategoryRail();
     },
   });
+}
+
+export function registeredWhatsAppUrl(
+  contact: unknown,
+  value: unknown,
+): string | null {
+  if (typeof contact !== "string" || typeof value !== "string") return null;
+  const normalize = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!/^\+[1-9][0-9 ().-]*$/u.test(trimmed)) return null;
+    const digits = trimmed.replace(/[+ ().-]/gu, "");
+    return /^[1-9][0-9]{7,14}$/u.test(digits) ? digits : null;
+  };
+  const number = normalize(contact);
+  if (!number || !value.startsWith("whatsapp:")) return null;
+  if (normalize(value.slice("whatsapp:".length)) !== number) return null;
+  return "https://wa.me/" + number;
+}
+export function contactAttendantLabel(
+  locale: "pt" | "en" | "es" | "he",
+): string {
+  return {
+    pt: "Falar com atendente",
+    en: "Contact staff",
+    es: "Hablar con un representante",
+    he: "לדבר עם נציג",
+  }[locale];
+}
+export function projectMapContactAction<
+  T extends { id: string; label: string; value: string; disabled: boolean },
+>(action: T, contact: unknown, locale: "pt" | "en" | "es" | "he"): T | null {
+  if (action.id !== "whatsapp") return action;
+  if (!registeredWhatsAppUrl(contact, action.value)) return null;
+  return { ...action, label: contactAttendantLabel(locale) };
 }
