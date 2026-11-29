@@ -73,7 +73,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "infra/map-cc-support-20261129",
-      "baseSha": "3e1a6c9b23d51f568e587b0130d69f0712a287ba",
+      "baseSha": "266f583b35c6506f67922373395835515de29d0e",
       "paths": [
         ".morro/changesets/MD-MAP-CC-SUPPORT-20261129.json",
         "tooling/ci/impact-analyzer-exact-path.test.mjs",
