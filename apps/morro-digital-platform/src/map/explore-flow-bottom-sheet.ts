@@ -16,7 +16,26 @@ export interface ExploreFlowBottomSheetPresentation {
   readonly onDismiss: () => void;
 }
 
+export interface ExploreFlowBottomSheetContextualControls {
+  readonly dock: HTMLElement;
+  readonly contextKey: string;
+  readonly accessibleLabel: string;
+  readonly initialState: ExploreFlowBottomSheetState;
+  readonly isCurrent: () => boolean;
+  readonly onBound?: () => void;
+  readonly onCancel?: () => void;
+}
+
 export interface ExploreFlowBottomSheetController {
+  showContextualControls(
+    presentation: ExploreFlowBottomSheetContextualControls,
+  ): void;
+  hideContextualControls(): void;
+  getContextualState(): Readonly<{
+    dock: HTMLElement;
+    contextKey: string;
+    state: ExploreFlowBottomSheetState;
+  }> | null;
   show(presentation: ExploreFlowBottomSheetPresentation): void;
   hide(): void;
   setState(state: ExploreFlowBottomSheetState): void;
@@ -31,6 +50,7 @@ export interface ExploreFlowBottomSheetController {
 
 export interface ExploreFlowBottomSheetOptions {
   readonly document: Document;
+  readonly onStateChange?: (state: ExploreFlowBottomSheetState) => void;
 }
 
 type SheetCopy = Readonly<{
@@ -153,30 +173,17 @@ function createStateButton(
   return button;
 }
 
-function createStepButton(
-  document: Document,
-  direction: "up" | "down",
-  copy: SheetCopy,
-): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "md-icon-button explore-flow-sheet-state-button";
-  button.dataset.sheetStep = direction;
-  button.setAttribute(
-    "aria-label",
-    direction === "up" ? copy.states.full : copy.states.peek,
-  );
-  button.title = direction === "up" ? copy.states.full : copy.states.peek;
-  button.textContent = direction === "up" ? "⌃" : "⌄";
-  return button;
-}
-
 export function installExploreFlowBottomSheet({
   document,
+  onStateChange,
 }: ExploreFlowBottomSheetOptions): ExploreFlowBottomSheetController {
   let destroyed = false;
   const featureStyles = createFeatureStyleGate(document);
   let state: ExploreFlowBottomSheetState = "half";
+  let boundDock: HTMLElement | undefined;
+  let activeContextKey: string | undefined;
+  let requestedContext: ExploreFlowBottomSheetContextualControls | undefined;
+  let boundContext: ExploreFlowBottomSheetContextualControls | undefined;
   const sheet = document.createElement("aside");
   sheet.id = "explore-flow-bottom-sheet";
   sheet.className = "md-bottom-sheet md-card explore-flow-bottom-sheet hidden";
@@ -186,6 +193,7 @@ export function installExploreFlowBottomSheet({
 
   const toolbar = document.createElement("div");
   toolbar.className = "explore-flow-sheet-toolbar";
+  toolbar.dataset.exploreSheetToolbar = "true";
 
   const handle = document.createElement("div");
   handle.className = "md-bottom-sheet-handle explore-flow-sheet-drag-handle";
@@ -318,10 +326,20 @@ export function installExploreFlowBottomSheet({
     }
   };
 
-  const setState = (nextState: ExploreFlowBottomSheetState): void => {
-    if (destroyed) return;
+  const setState = (
+    nextState: ExploreFlowBottomSheetState,
+    notify = true,
+  ): void => {
+    if (
+      destroyed ||
+      (boundDock &&
+        (requestedContext !== boundContext || !boundContext?.isCurrent()))
+    )
+      return;
+    const changed = state !== nextState;
     state = nextState;
     sheet.dataset.sheetState = nextState;
+    if (boundDock) boundDock.dataset.exploreSheetState = nextState;
     const order: readonly ExploreFlowBottomSheetState[] = [
       "peek",
       "half",
@@ -340,10 +358,30 @@ export function installExploreFlowBottomSheet({
         child.setAttribute("aria-pressed", String(target === nextState));
       }
     }
+    if (changed && notify) onStateChange?.(nextState);
   };
 
   let dragStartY: number | null = null;
   let dragPointerId: number | null = null;
+  const resetDrag = (): void => {
+    const pointerId = dragPointerId;
+    dragStartY = null;
+    dragPointerId = null;
+    if (pointerId !== null && handle.hasPointerCapture?.(pointerId)) {
+      handle.releasePointerCapture(pointerId);
+    }
+  };
+  const detachDock = (): void => {
+    if (!boundDock) return;
+    delete boundDock.dataset.exploreSheetState;
+    delete boundDock.dataset.exploreSheetKind;
+    delete boundDock.dataset.exploreSheetLabel;
+    boundDock = undefined;
+    activeContextKey = undefined;
+    boundContext = undefined;
+    sheet.prepend(toolbar);
+    close.hidden = false;
+  };
   const dragStep = (direction: "up" | "down"): void => {
     const order: readonly ExploreFlowBottomSheetState[] = [
       "peek",
@@ -357,7 +395,14 @@ export function installExploreFlowBottomSheet({
     if (next) setState(next);
   };
   handle.addEventListener("pointerdown", (event) => {
-    if (activeKind !== "explore") return;
+    if (
+      destroyed ||
+      activeKind !== "explore" ||
+      (boundDock &&
+        (requestedContext !== boundContext || !boundContext?.isCurrent()))
+    )
+      return;
+    resetDrag();
     dragStartY = event.clientY;
     dragPointerId = event.pointerId;
     handle.setPointerCapture?.(event.pointerId);
@@ -365,15 +410,15 @@ export function installExploreFlowBottomSheet({
   handle.addEventListener("pointerup", (event) => {
     if (dragStartY === null || dragPointerId !== event.pointerId) return;
     const delta = event.clientY - dragStartY;
-    dragStartY = null;
-    dragPointerId = null;
+    resetDrag();
     if (Math.abs(delta) < 36) return;
     dragStep(delta < 0 ? "up" : "down");
   });
-  handle.addEventListener("pointercancel", () => {
-    dragStartY = null;
-    dragPointerId = null;
-  });
+  const cancelPointer = (event: PointerEvent): void => {
+    if (event.pointerId === dragPointerId) resetDrag();
+  };
+  handle.addEventListener("pointercancel", cancelPointer);
+  handle.addEventListener("lostpointercapture", cancelPointer);
 
   const rebuildStateControls = (kind: ExploreFlowBottomSheetKind): void => {
     const copy = currentCopy(document);
@@ -383,25 +428,21 @@ export function installExploreFlowBottomSheet({
       kind === "tour" ? copy.tourActions : copy.exploreActions,
     );
     stateControls.replaceChildren();
-    if (kind === "tour") {
-      for (const target of ["peek", "half", "full"] as const) {
-        const button = createStateButton(document, target, copy);
-        button.addEventListener("click", () => setState(target));
-        stateControls.appendChild(button);
-      }
-    } else {
-      for (const direction of ["down", "up"] as const) {
-        const button = createStepButton(document, direction, copy);
-        button.addEventListener("click", () => dragStep(direction));
-        stateControls.appendChild(button);
-      }
+    for (const target of ["peek", "half", "full"] as const) {
+      const button = createStateButton(document, target, copy);
+      button.addEventListener("click", () => {
+        if (button.isConnected && activeKind) setState(target);
+      });
+      stateControls.appendChild(button);
     }
     close.setAttribute("aria-label", copy.close);
     close.title = copy.close;
-    setState(state);
+    setState(state, false);
   };
 
   const render = (presentation: ExploreFlowBottomSheetPresentation): void => {
+    resetDrag();
+    detachDock();
     const opening = sheet.classList.contains("hidden");
     dismissHandler = presentation.onDismiss;
     clearCompatibilityMessageSource();
@@ -455,8 +496,112 @@ export function installExploreFlowBottomSheet({
   close.addEventListener("click", () => dismissHandler?.());
 
   return Object.freeze({
+    showContextualControls(
+      presentation: ExploreFlowBottomSheetContextualControls,
+    ): void {
+      if (destroyed || !presentation.isCurrent()) return;
+      resetDrag();
+      const previous = requestedContext;
+      requestedContext = presentation;
+      featureStyles.run(
+        () => {
+          if (
+            destroyed ||
+            requestedContext !== presentation ||
+            !presentation.dock.isConnected ||
+            !presentation.isCurrent()
+          ) {
+            if (requestedContext === presentation) {
+              requestedContext = undefined;
+              detachDock();
+              activeKind = undefined;
+              presentation.onCancel?.();
+            }
+            return;
+          }
+          const sameContext =
+            boundDock === presentation.dock &&
+            activeContextKey === presentation.contextKey &&
+            activeKind === "explore";
+          const focused = document.activeElement;
+          const focusState =
+            focused instanceof HTMLButtonElement &&
+            stateControls.contains(focused)
+              ? focused.dataset.sheetStateTarget
+              : undefined;
+          if (boundDock !== presentation.dock) detachDock();
+          clearCompatibilityMessageSource();
+          returnFocusTarget = null;
+          dismissHandler = undefined;
+          activeKind = "explore";
+          boundDock = presentation.dock;
+          boundContext = presentation;
+          activeContextKey = presentation.contextKey;
+          sheet.dataset.flowKind = "explore";
+          sheet.classList.add("hidden");
+          sheet.setAttribute("aria-hidden", "true");
+          boundDock.dataset.exploreSheetKind = "explore";
+          boundDock.dataset.exploreSheetLabel = presentation.accessibleLabel;
+          if (toolbar.parentElement !== boundDock) boundDock.prepend(toolbar);
+          close.hidden = true;
+          if (!sameContext) setState(presentation.initialState, false);
+          rebuildStateControls("explore");
+          if (sameContext && focusState) {
+            Array.from(stateControls.children)
+              .find(
+                (child): child is HTMLButtonElement =>
+                  child instanceof HTMLButtonElement &&
+                  child.dataset.sheetStateTarget === focusState,
+              )
+              ?.focus({ preventScroll: true });
+          }
+          if (requestedContext === presentation && presentation.isCurrent())
+            presentation.onBound?.();
+        },
+        () => {
+          if (requestedContext !== presentation) return;
+          requestedContext = undefined;
+          detachDock();
+          activeKind = undefined;
+          presentation.onCancel?.();
+        },
+      );
+      if (previous && previous.contextKey !== presentation.contextKey)
+        previous.onCancel?.();
+    },
+    hideContextualControls(): void {
+      if (!requestedContext && !boundContext) return;
+      const previous = requestedContext;
+      requestedContext = undefined;
+      featureStyles.cancel();
+      resetDrag();
+      detachDock();
+      activeKind = undefined;
+      previous?.onCancel?.();
+    },
+    getContextualState() {
+      if (
+        destroyed ||
+        !boundDock?.isConnected ||
+        !boundContext ||
+        requestedContext !== boundContext ||
+        !boundContext.isCurrent() ||
+        activeKind !== "explore"
+      )
+        return null;
+      return Object.freeze({
+        dock: boundDock,
+        contextKey: boundContext.contextKey,
+        state,
+      });
+    },
     show(presentation: ExploreFlowBottomSheetPresentation): void {
       if (destroyed) return;
+      const previous = requestedContext;
+      requestedContext = undefined;
+      resetDrag();
+      detachDock();
+      previous?.onCancel?.();
       if (sheet.classList.contains("hidden")) {
         const activeElement = document.activeElement;
         returnFocusTarget =
@@ -471,7 +616,12 @@ export function installExploreFlowBottomSheet({
       });
     },
     hide(): void {
+      const previous = requestedContext;
+      requestedContext = undefined;
       featureStyles.cancel();
+      resetDrag();
+      detachDock();
+      previous?.onCancel?.();
       if (destroyed) return;
       dismissHandler = undefined;
       activeKind = undefined;
@@ -490,7 +640,12 @@ export function installExploreFlowBottomSheet({
     },
     setStatus,
     destroy(): void {
+      const previous = requestedContext;
+      requestedContext = undefined;
       featureStyles.cancel();
+      resetDrag();
+      detachDock();
+      previous?.onCancel?.();
       if (destroyed) return;
       clearCompatibilityMessageSource();
       destroyed = true;

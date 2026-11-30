@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "infra/map-r7-split2-20261130",
-      "baseSha": "c8c2a93a29dc2f87c84c976b1afa95b84c40c84e",
+      "baseSha": "d29ea3e41e6733b0a4b045de4d8650c335145e3c",
       "paths": [
         ".morro/changesets/MD-MAP-R7-SPLIT2-20261130.json",
         "apps/morro-digital-platform/public/explore-locations.css",

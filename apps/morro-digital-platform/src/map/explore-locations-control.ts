@@ -1,9 +1,17 @@
+import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
+import { createDetailViewportRestorer } from "./detail-viewport-restorer.js";
+import {
+  capturePlaceSectionOrigin,
+  createPlaceSectionReturn,
+  type PlaceSectionContext,
+} from "./place-section-return.js";
 import { createFeatureStyleGate } from "./feature-styles.js";
 import type {
   PublicPlaceCommerceProjection,
   PublicPlaceMediaProjection,
   PublicPlaceMediaImage,
 } from "@touristic/business";
+import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import { publicPlaceCatalogText } from "./public-place-catalog-presentation.js";
 import { groupProjectedMarkers } from "./explore-marker-grouping.js";
 import {
@@ -69,6 +77,46 @@ const UNREGISTERED_COMMERCIAL_ACTION_IDS = new Set([
   "shop.products",
   "place.whatsapp",
 ]);
+
+function projectLegacyMapActions(category: string, locale: AssistantLocale) {
+  const actions: Array<
+    Readonly<{
+      actionId: string;
+      label: string;
+      value: string;
+      action: "command" | "back-places";
+    }>
+  > = getV1ExplorePlaceActionOptions(category, locale).filter(
+    ({ actionId }) => !UNREGISTERED_COMMERCIAL_ACTION_IDS.has(actionId),
+  );
+  if (
+    category === "transport" &&
+    !actions.some(({ actionId }) => actionId === "place.directions")
+  ) {
+    actions.push(
+      Object.freeze({
+        actionId: "place.directions",
+        label: `📍 ${getV1ExploreLabel("directions", locale)}`,
+        value: "como chegar",
+        action: "command",
+      }),
+    );
+  }
+  if (
+    category === "attractions" &&
+    !actions.some(({ actionId }) => actionId === "place.share")
+  ) {
+    actions.push(
+      Object.freeze({
+        actionId: "place.share",
+        label: getV1ExploreLabel("share", locale),
+        value: "compartilhar",
+        action: "command",
+      }),
+    );
+  }
+  return Object.freeze(actions);
+}
 
 const CANONICAL_MAP_DESTINATION_ID = "morro-de-sao-paulo";
 const CANONICAL_MAP_BBOX = Object.freeze([
@@ -1040,10 +1088,15 @@ export function installExploreLocationsControl({
         description: string;
         commerce?: PublicPlaceCommerceProjection | null;
         media?: PublicPlaceMediaProjection | null;
+        revisionId?: string;
         contactAuthorization?: Readonly<{ value: string; url: string }>;
         locale: AssistantLocale;
       }>
     | undefined;
+  const sectionOrigins = new WeakMap<
+    object,
+    NonNullable<ReturnType<typeof capturePlaceSectionOrigin>>
+  >();
   let activePlaceActionValues: readonly string[] = Object.freeze([]);
   let activeStage: ExploreStage = "menu";
   let visibleLocations: readonly ExploreMapLocation[] = Object.freeze([]);
@@ -1118,7 +1171,7 @@ export function installExploreLocationsControl({
   let restoreCurrentFlow: (() => void) | undefined;
   let closeMarkerList: (() => void) | undefined;
   let refreshMarkerList: (() => void) | undefined;
-  let returnToMarkerList: (() => void) | undefined;
+  let returnToMarkerList: (() => boolean) | undefined;
 
   const replaceMarkersSerial = (
     markers: readonly MapMarker[],
@@ -1237,6 +1290,7 @@ export function installExploreLocationsControl({
 
   let mainMenuContainer: HTMLElement | undefined;
   let interactionGeneration = 0;
+  let detailSheetEpoch = 0;
   let immersiveTourController: V1ImmersiveTourController | undefined;
   let exploreFlowBottomSheet: ExploreFlowBottomSheetController | undefined;
   let placeReturnLocations: readonly ExploreMapLocation[] = Object.freeze([]);
@@ -1261,7 +1315,168 @@ export function installExploreLocationsControl({
     true,
   ) as HTMLElement | null;
 
+  let contextualRailEpoch = 0;
+  let clusterSheetEpoch = 0;
+  let detailPresentationEpoch = 0;
+  let detailSurface: HTMLElement | null = null;
+  let detailLifecycle:
+    ReturnType<typeof createDetailSurfaceLifecycle> | undefined;
+  let lifecycleTicket: number | undefined;
+  const isDetailSurfaceVisible = (): boolean => {
+    const surface = document.getElementById("assistant-messages");
+    return (
+      !!surface?.isConnected &&
+      !surface.hidden &&
+      !surface.classList.contains("hidden") &&
+      surface.getAttribute("aria-hidden") !== "true"
+    );
+  };
+  const viewportRestorer = createDetailViewportRestorer(
+    () => {
+      if (
+        destroyed ||
+        activeStage !== "detail" ||
+        !activePlaceLocation ||
+        !isDetailSurfaceVisible()
+      )
+        return null;
+      const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+      const area = assistantMessagesArea(document);
+      const dock = document.getElementById("unified-assistant-dock");
+      if (
+        !message?.isConnected ||
+        !area?.contains(message) ||
+        !dock?.isConnected
+      )
+        return null;
+      return {
+        epoch: detailSheetEpoch,
+        presentationEpoch: detailPresentationEpoch,
+        location: activePlaceLocation,
+        detail: activePlaceDetail,
+        locale: currentLocale(),
+        message,
+        area,
+        dock,
+        key: `detail:${detailSheetEpoch}`,
+      };
+    },
+    () => exploreFlowBottomSheet?.getContextualState() ?? null,
+    (height) => exploreFlowBottomSheet?.setState(height),
+  );
+  const invalidateDetailPresentation = (): void => {
+    if (activeStage !== "detail") return;
+    detailPresentationEpoch += 1;
+    viewportRestorer.cancel();
+    if (activePlaceDetail) sectionOrigins.delete(activePlaceDetail);
+    placeDetailStyles.cancel();
+    exploreFlowBottomSheet?.hideContextualControls();
+  };
+  const ensureDetailLifecycle = (): void => {
+    const surface = document.getElementById("assistant-messages");
+    if (surface === detailSurface && detailLifecycle) return;
+    detailLifecycle?.dispose();
+    detailLifecycle = undefined;
+    lifecycleTicket = undefined;
+    detailSurface = surface;
+    if (!surface || !document.defaultView?.MutationObserver) return;
+    let closed: { location: ExploreMapLocation; epoch: number } | undefined;
+    detailLifecycle = createDetailSurfaceLifecycle(
+      surface,
+      () => {
+        closed = undefined;
+        viewportRestorer.cancel();
+        if (
+          destroyed ||
+          document.getElementById("assistant-messages") !== surface
+        )
+          return;
+        if (activeStage !== "detail") {
+          detailPresentationEpoch += 1;
+          return;
+        }
+        invalidateDetailPresentation();
+        if (activePlaceLocation)
+          closed = {
+            location: activePlaceLocation,
+            epoch: detailPresentationEpoch,
+          };
+      },
+      () => {
+        const saved = closed;
+        closed = undefined;
+        if (
+          !saved ||
+          destroyed ||
+          activeStage !== "detail" ||
+          saved.location !== activePlaceLocation ||
+          saved.epoch !== detailPresentationEpoch ||
+          document.getElementById("assistant-messages") !== surface ||
+          !isDetailSurfaceVisible()
+        )
+          return;
+        void selectLocation(saved.location, "restore");
+      },
+    );
+  };
+  const ownsVisiblePresentation = (): boolean =>
+    isDetailSurfaceVisible() &&
+    (!detailLifecycle ||
+      (lifecycleTicket !== undefined &&
+        detailLifecycle.isCurrent(lifecycleTicket))) &&
+    isDetailSurfaceVisible();
+  const bindContextualSheet = (
+    stage: ExploreStage,
+    label: string,
+    railEpoch: number,
+  ): void => {
+    if (stage !== "filters" && stage !== "places" && stage !== "detail") return;
+    const dock = document.getElementById("unified-assistant-dock");
+    if (!dock?.isConnected || contextualRail?.parentElement !== dock) {
+      exploreFlowBottomSheet?.hideContextualControls();
+      return;
+    }
+    const locale = currentLocale();
+    const location = activePlaceLocation;
+    const detailEpoch = detailSheetEpoch;
+    const presentationEpoch = detailPresentationEpoch;
+    const contextKey =
+      stage === "detail"
+        ? `detail:${detailEpoch}`
+        : `${stage}:${interactionGeneration}:${activeMarkerMembers ? clusterSheetEpoch : 0}`;
+    const isCurrent = (): boolean =>
+      !destroyed &&
+      activeStage === stage &&
+      contextualRailEpoch === railEpoch &&
+      currentLocale() === locale &&
+      dock.isConnected &&
+      document.getElementById("unified-assistant-dock") === dock &&
+      contextualRail?.parentElement === dock &&
+      (stage !== "detail" ||
+        (detailSheetEpoch === detailEpoch &&
+          detailPresentationEpoch === presentationEpoch &&
+          activePlaceLocation === location &&
+          ownsVisiblePresentation()));
+    const restoreTicket =
+      stage === "detail" ? viewportRestorer.peek() : undefined;
+    exploreFlowBottomSheet?.showContextualControls({
+      dock,
+      contextKey,
+      accessibleLabel: label,
+      initialState: stage === "detail" ? "full" : "half",
+      isCurrent,
+      onBound: () => {
+        if (stage === "detail" && isCurrent()) viewportRestorer.apply();
+      },
+      onCancel: () => {
+        if (restoreTicket) viewportRestorer.cancel(restoreTicket);
+      },
+    });
+  };
+
   const restoreCategoryRail = (): HTMLButtonElement | null => {
+    contextualRailEpoch += 1;
+    exploreFlowBottomSheet?.hideContextualControls();
     if (!contextualRail || !contextualRailScroll || !categoryRailTemplate) {
       return null;
     }
@@ -1314,6 +1529,13 @@ export function installExploreLocationsControl({
     onSelect: (option: T) => void,
   ): HTMLButtonElement | null => {
     if (!contextualRail || !contextualRailScroll) return null;
+    const railEpoch = ++contextualRailEpoch;
+    const railLocale = currentLocale();
+    const ownsRail = () =>
+      !destroyed &&
+      activeStage === stage &&
+      contextualRailEpoch === railEpoch &&
+      currentLocale() === railLocale;
 
     contextualRail.dataset.railStage = stage;
     if (activeCategory?.value) {
@@ -1356,7 +1578,14 @@ export function installExploreLocationsControl({
         contextualRailBack.title = getV1ExploreLabel("back", currentLocale());
         contextualRailBack.onclick = (event) => {
           event.stopImmediatePropagation();
-          onSelect(backOption);
+          if (
+            ownsRail() &&
+            contextualRailBack.isConnected &&
+            !contextualRailBack.hidden &&
+            !contextualRailBack.disabled &&
+            backOption.disabled !== true
+          )
+            onSelect(backOption);
         };
       } else {
         contextualRailBack.hidden = true;
@@ -1400,7 +1629,8 @@ export function installExploreLocationsControl({
       button.appendChild(label);
       button.addEventListener("click", (event) => {
         event.stopImmediatePropagation();
-        if (button.isConnected && !button.disabled) onSelect(option);
+        if (ownsRail() && button.isConnected && !button.disabled)
+          onSelect(option);
       });
       buttons.push(button);
     }
@@ -1410,6 +1640,7 @@ export function installExploreLocationsControl({
     if (contextualRailBack && !contextualRailBack.hidden) {
       contextualRail.append(contextualRailBack);
     }
+    bindContextualSheet(stage, accessibleLabel, railEpoch);
     return buttons[0] ?? null;
   };
 
@@ -1498,8 +1729,10 @@ export function installExploreLocationsControl({
         document.getElementById("map")?.dataset.mapMarkerCount ?? "0",
       ),
       sheetState:
-        activeStage === "filters" || activeStage === "places"
-          ? (exploreFlowBottomSheet?.getState() ?? null)
+        activeStage === "filters" ||
+        activeStage === "places" ||
+        activeStage === "detail"
+          ? (exploreFlowBottomSheet?.getContextualState()?.state ?? null)
           : null,
       tour,
     });
@@ -1839,6 +2072,7 @@ export function installExploreLocationsControl({
     visual?: Readonly<{
       placeId?: string;
       media?: PublicPlaceMediaProjection | null;
+      restore?: NonNullable<ReturnType<typeof capturePlaceSectionOrigin>>;
       preserveSelectionContext?: boolean;
     }>,
   ): void => {
@@ -1855,6 +2089,22 @@ export function installExploreLocationsControl({
       area.appendChild(message);
     }
 
+    const saved = visual?.restore;
+    const restored =
+      saved &&
+      "source" in location &&
+      location.source === "canonical" &&
+      "placeId" in location &&
+      location.placeId === visual?.placeId &&
+      saved.context.placeId === location.placeId &&
+      saved.context.locale === currentLocale() &&
+      saved.context.message === message &&
+      saved.context.area === area &&
+      message.dataset.placeId === location.placeId &&
+      message.isConnected &&
+      area.contains(message)
+        ? saved
+        : null;
     // Expansion of the current local selection is visual only. Do not
     // carry a different place's or a superseded conversation's metadata.
     const selectionTurn =
@@ -1910,6 +2160,15 @@ export function installExploreLocationsControl({
       message.dataset.conversationPriority = turn.priority;
     }
 
+    if (restored) {
+      message.dataset.placeDetailVisual = "true";
+      message.replaceChildren(...restored.nodes);
+      message.classList.remove("hidden");
+      message.setAttribute("aria-hidden", "false");
+      requestAssistantOpen(document);
+      area.scrollTop = restored.scrollTop;
+      return;
+    }
     const title = document.createElement("strong");
     title.className = "md-assistant-place-detail-title";
     title.textContent = location.name;
@@ -2056,7 +2315,6 @@ export function installExploreLocationsControl({
       container.classList.add("md-contextual-rail-source");
       container.setAttribute("aria-hidden", "true");
       container.setAttribute("inert", "");
-      exploreFlowBottomSheet?.hide();
       contextualFirst = renderContextualRail(
         activeStage,
         text,
@@ -2124,6 +2382,7 @@ export function installExploreLocationsControl({
   };
 
   const backToMenu = (restoreFocus = true): void => {
+    viewportRestorer.cancel();
     const returningFromDetail = activeStage === "detail";
     interactionGeneration += 1;
     datasetGeneration += 1;
@@ -2257,6 +2516,7 @@ export function installExploreLocationsControl({
         !activePlaceDetail.description.trim()) ||
       ![
         `place-action:info:${activePlaceDetail.placeId}`,
+        `place-action:photos:${activePlaceDetail.placeId}`,
         `place-action:menu:${activePlaceDetail.placeId}`,
         `place-action:products:${activePlaceDetail.placeId}`,
         `place-action:offers:${activePlaceDetail.placeId}`,
@@ -2268,6 +2528,23 @@ export function installExploreLocationsControl({
   };
 
   const handlePlaceAction = (value: string): void => {
+    if (destroyed || activeStage !== "detail") return;
+    if (!ownsVisiblePresentation()) {
+      // An explicit request for the currently authorized public information
+      // may open the closed panel; a stale rail, commercial action or callback
+      // may not. Start a fresh presentation before scheduling any CSS work.
+      if (
+        isDetailSurfaceVisible() ||
+        !value.startsWith("place-action:info:") ||
+        !readActivePlaceDetail(value) ||
+        !activePlaceActionValues.includes(value)
+      )
+        return;
+      ensureDetailLifecycle();
+      lifecycleTicket = detailLifecycle?.begin();
+      requestAssistantOpen(document);
+      if (!ownsVisiblePresentation()) return;
+    }
     if (value.startsWith("whatsapp:")) {
       const detail = activePlaceDetail;
       const authorization = detail?.contactAuthorization;
@@ -2310,7 +2587,7 @@ export function installExploreLocationsControl({
       return;
     }
     if (
-      ["info", "menu", "products", "offers"].some((kind) =>
+      ["info", "photos", "menu", "products", "offers"].some((kind) =>
         value.startsWith(`place-action:${kind}:`),
       )
     ) {
@@ -2318,10 +2595,25 @@ export function installExploreLocationsControl({
       if (detail && activePlaceActionValues.includes(value)) {
         const kind = value.split(":")[1];
         if (kind === "info" && !detail.description.trim()) return;
+        const photoCount =
+          kind === "photos"
+            ? resolvePlaceDetailGallery(
+                detail.media,
+                detail.placeId,
+                detail.location.name,
+              ).length
+            : 0;
         const description =
-          kind === "menu" || kind === "products" || kind === "offers"
-            ? publicPlaceCatalogText(kind, detail.commerce, detail.locale)
-            : detail.description;
+          kind === "photos"
+            ? photosCopy(
+                detail.locale,
+                photoCount ? "resolved" : "unavailable",
+                detail.location.name,
+                photoCount,
+              )
+            : kind === "menu" || kind === "products" || kind === "offers"
+              ? publicPlaceCatalogText(kind, detail.commerce, detail.locale)
+              : detail.description;
         const conversation = getAssistantConversationOrchestrator(document);
         // Repeating an explicit action still supersedes a pending answer,
         // even when the conversation deduplicates the unchanged details turn.
@@ -2332,6 +2624,7 @@ export function installExploreLocationsControl({
             ?.getAttribute("aria-hidden") === "true";
         const present = (): void => {
           if (
+            !ownsVisiblePresentation() ||
             !conversation.isCurrentSequence(detailSequence) ||
             readActivePlaceDetail(value) !== detail ||
             !activePlaceActionValues.includes(value) ||
@@ -2341,6 +2634,54 @@ export function installExploreLocationsControl({
                 ?.getAttribute("aria-hidden") === "true")
           )
             return;
+          const area = assistantMessagesArea(document);
+          const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+          const generation = interactionGeneration;
+          const isSection = kind !== "info";
+          const current = (): PlaceSectionContext | null => {
+            if (
+              destroyed ||
+              activeStage !== "detail" ||
+              activePlaceDetail !== detail ||
+              activePlaceLocation !== detail.location ||
+              currentLocale() !== detail.locale ||
+              interactionGeneration !== generation ||
+              !ownsVisiblePresentation() ||
+              !area ||
+              !(message instanceof HTMLElement) ||
+              assistantMessagesArea(document) !== area ||
+              document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !== message ||
+              !message.isConnected ||
+              !area.contains(message) ||
+              message.dataset.placeId !== detail.placeId ||
+              area.getAttribute("aria-hidden") === "true"
+            )
+              return null;
+            return {
+              placeId: detail.placeId,
+              revisionId: detail.revisionId ?? "",
+              locale: detail.locale,
+              generation,
+              detail,
+              message,
+              area,
+            };
+          };
+          const context = isSection ? current() : null;
+          const prior = sectionOrigins.get(detail);
+          const origin = context
+            ? (capturePlaceSectionOrigin(context) ??
+              (prior &&
+              prior.context.generation === generation &&
+              prior.context.message === message &&
+              prior.context.area === area &&
+              prior.context.revisionId === context.revisionId &&
+              prior.context.locale === context.locale
+                ? prior
+                : null))
+            : null;
+          if (origin) sectionOrigins.set(detail, origin);
+          else sectionOrigins.delete(detail);
           const turn = conversation.transition({
             cause: "place_details",
             messageKey: "place_details",
@@ -2367,13 +2708,141 @@ export function installExploreLocationsControl({
               ? { placeId: detail.placeId, media: detail.media ?? null }
               : undefined,
           );
+          if (isSection && current() && message instanceof HTMLElement) {
+            if (kind === "photos") {
+              // Use the authorized public media, never the legacy name lookup.
+              // Do not mark this section as the overview: its nodes must not
+              // overwrite the captured overview on a later section change.
+              message.appendChild(
+                createPlaceDetailMedia(
+                  document,
+                  detail.media,
+                  detail.placeId,
+                  detail.location.name,
+                  detail.locale,
+                  detail.categoryLabel,
+                ),
+              );
+            }
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className =
+              "md-button md-button--secondary md-place-section-return";
+            button.textContent = {
+              pt: "Voltar ao local",
+              en: "Back to place",
+              es: "Volver al lugar",
+              he: "חזרה למקום",
+            }[detail.locale];
+            message.appendChild(button);
+            const sequence = conversation.observability().asyncSequence;
+            const section = { turnId: turn.id, sequence, button };
+            const overview = (
+              saved?: NonNullable<ReturnType<typeof capturePlaceSectionOrigin>>,
+            ): void => {
+              sectionOrigins.delete(detail);
+              const next = conversation.transition({
+                cause: "place_details",
+                messageKey: "place_details",
+                intent: "place_info",
+                userAction: "place-section-return",
+                source: "explore-place-details",
+                place: detail.location.name,
+                category: detail.location.category,
+                mapContext: {
+                  mode: "detail",
+                  activeCategory: detail.location.category,
+                  selectedPlaceId: detail.placeId,
+                },
+                entities: { placeId: detail.placeId },
+                renderedText: detail.description,
+                priority: "explicit",
+              });
+              renderPlaceDetailMessage(
+                detail.location,
+                detail.categoryLabel,
+                next.renderedText,
+                next,
+                {
+                  placeId: detail.placeId,
+                  media: detail.media ?? null,
+                  ...(saved ? { restore: saved } : {}),
+                },
+              );
+              document.dispatchEvent(
+                new CustomEvent("morro:assistant-place-details-presented", {
+                  detail: { turnId: next.id },
+                }),
+              );
+              if (message.isConnected) {
+                message.tabIndex = -1;
+                message.focus({ preventScroll: true });
+              }
+              if (saved) {
+                // The shell's MutationObserver anchors a newly reinserted
+                // heading. Restore the reading position after that observer,
+                // within this microtask checkpoint and only for this turn.
+                const restoreSequence =
+                  conversation.observability().asyncSequence;
+                queueMicrotask(() => {
+                  const restoredContext = current();
+                  if (
+                    !restoredContext ||
+                    restoredContext.message.dataset.placeDetailVisual !==
+                      "true" ||
+                    restoredContext.message.dataset.conversationTurnId !==
+                      next.id ||
+                    conversation.recentTurns().at(-1)?.id !== next.id ||
+                    !conversation.isCurrentSequence(restoreSequence)
+                  )
+                    return;
+                  restoredContext.area.scrollTop = saved.scrollTop;
+                });
+              }
+            };
+            const restore = origin
+              ? createPlaceSectionReturn(
+                  origin,
+                  section,
+                  conversation,
+                  current,
+                  overview,
+                )
+              : null;
+            let consumed = false;
+            button.addEventListener("click", () => {
+              if (
+                consumed ||
+                !current() ||
+                !message.contains(button) ||
+                message.dataset.conversationTurnId !== turn.id ||
+                conversation.recentTurns().at(-1)?.id !== turn.id ||
+                !conversation.isCurrentSequence(sequence)
+              )
+                return;
+              placeDetailStyles.run(() => {
+                if (
+                  consumed ||
+                  !current() ||
+                  !message.contains(button) ||
+                  message.dataset.conversationTurnId !== turn.id ||
+                  conversation.recentTurns().at(-1)?.id !== turn.id ||
+                  !conversation.isCurrentSequence(sequence)
+                )
+                  return;
+                consumed = true;
+                if (!restore?.()) overview();
+              });
+            });
+          }
           document.dispatchEvent(
             new CustomEvent("morro:assistant-place-details-presented", {
               detail: { turnId: turn.id },
             }),
           );
         };
-        if (kind === "info") placeDetailStyles.run(present);
+        if (kind === "info" || kind === "photos")
+          placeDetailStyles.run(present);
         else present();
       }
       return;
@@ -2381,6 +2850,7 @@ export function installExploreLocationsControl({
     const normalized = normalizeSearchText(value);
     const location = activePlaceLocation;
     if (normalized === "compartilhar" || normalized === "share") {
+      if (!activePlaceActionValues.includes(value)) return;
       shareActivePlace();
       return;
     }
@@ -2390,6 +2860,15 @@ export function installExploreLocationsControl({
         normalized,
       )
     ) {
+      // Routing to an explicitly selected public coordinate is not a
+      // commercial action. The rail still validates its own current epoch.
+      if (
+        !Number.isFinite(location.latitude) ||
+        !Number.isFinite(location.longitude) ||
+        Math.abs(location.latitude) > 90 ||
+        Math.abs(location.longitude) > 180
+      )
+        return;
       document.dispatchEvent(
         new CustomEvent("morro:navigation-requested", {
           detail: {
@@ -2481,13 +2960,14 @@ export function installExploreLocationsControl({
     const railLocation = activePlaceLocation;
     const railDetail = activePlaceDetail;
     const railGeneration = interactionGeneration;
-    const railIsCurrent = (): boolean =>
+    const railIsCurrent = () =>
       !destroyed &&
       activeStage === "detail" &&
       activePlaceLocation === railLocation &&
       activePlaceDetail === railDetail &&
       interactionGeneration === railGeneration &&
-      currentLocale() === locale;
+      currentLocale() === locale &&
+      ownsVisiblePresentation();
     refreshSavedPlaceActions = () => {
       if (railIsCurrent())
         renderPlaceActionsRail(placeActions, primaryAction, placeName, locale);
@@ -2628,6 +3108,11 @@ export function installExploreLocationsControl({
     location: ExploreMapLocation,
     reason: "selection" | "locale" | "restore" = "selection",
   ): Promise<void> => {
+    if (destroyed || (reason === "locale" && !isDetailSurfaceVisible())) return;
+    ensureDetailLifecycle();
+    lifecycleTicket = detailLifecycle?.begin();
+    const selectionTicket = lifecycleTicket;
+    const selectionSurface = detailSurface;
     const refreshingLocale =
       reason === "locale" &&
       activeStage === "detail" &&
@@ -2637,11 +3122,21 @@ export function installExploreLocationsControl({
       activeStage === "detail" &&
       activePlaceLocation === location;
     if (!refreshingLocale && !restoringDetail) {
+      detailSheetEpoch += 1;
+      viewportRestorer.cancel();
+      returnToMarkerList = undefined;
       if (visibleLocations.length === 0)
         installDataset([location], location.category, datasetCriteria);
       placeCamera.select(activeStage === "detail");
     }
     const generation = ++interactionGeneration;
+    const presentationEpoch = detailPresentationEpoch;
+    const isPresentationCurrent = () =>
+      !destroyed &&
+      detailPresentationEpoch === presentationEpoch &&
+      lifecycleTicket === selectionTicket &&
+      detailSurface === selectionSurface &&
+      ownsVisiblePresentation();
     const category = location.category;
     const locale = currentLocale();
     const canonicalPlaceId =
@@ -2680,9 +3175,7 @@ export function installExploreLocationsControl({
     const safeFallbackActions =
       "source" in location && location.source === "canonical"
         ? Object.freeze([])
-        : getV1ExplorePlaceActionOptions(category, locale).filter(
-            ({ actionId }) => !UNREGISTERED_COMMERCIAL_ACTION_IDS.has(actionId),
-          );
+        : projectLegacyMapActions(category, locale);
     const description =
       "description" in presentationLocation &&
       typeof presentationLocation.description === "string"
@@ -2728,6 +3221,7 @@ export function installExploreLocationsControl({
     };
 
     const presentLocalDetail = (): void => {
+      if (!isPresentationCurrent()) return;
       const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
       if (!message) return;
       // A locale update may refresh this detail or its pending selection,
@@ -2742,7 +3236,7 @@ export function installExploreLocationsControl({
       const sequence = conversation.issueSequence();
       placeDetailStyles.run(() => {
         if (
-          destroyed ||
+          !isPresentationCurrent() ||
           generation !== interactionGeneration ||
           activeStage !== "detail" ||
           activePlaceLocation !== presentationLocation ||
@@ -2792,6 +3286,7 @@ export function installExploreLocationsControl({
       try {
         const detail = await canonicalDetailPromise;
         if (
+          !isPresentationCurrent() ||
           generation !== interactionGeneration ||
           activeStage !== "detail" ||
           activePlaceLocation !== presentationLocation ||
@@ -2830,6 +3325,17 @@ export function installExploreLocationsControl({
             description: detailDescription?.trim() ?? "",
             commerce: detail.commerce,
             media: detail.media,
+            ...(typeof detail.revision.id === "string" &&
+            detail.revision.id.trim() &&
+            Number.isInteger(detail.revision.number) &&
+            detail.revision.number >= 0
+              ? {
+                  revisionId: JSON.stringify([
+                    detail.revision.id,
+                    detail.revision.number,
+                  ]),
+                }
+              : {}),
             locale,
           });
           const canonicalActions = detail.actions.secondaryActions
@@ -2887,6 +3393,7 @@ export function installExploreLocationsControl({
             const resolvedDetail = activePlaceDetail;
             placeDetailStyles.run(() => {
               if (
+                !isPresentationCurrent() ||
                 generation !== interactionGeneration ||
                 activeStage !== "detail" ||
                 activePlaceDetail !== resolvedDetail ||
@@ -2912,10 +3419,73 @@ export function installExploreLocationsControl({
             refreshSequence !== undefined &&
             conversation.isCurrentSequence(refreshSequence)
           ) {
-            handlePlaceAction(
-              previousTurn?.userAction ??
-                `place-action:info:${canonicalPlaceId}`,
-            );
+            if (previousTurn?.userAction === "place-section-return") {
+              const resolvedDetail = activePlaceDetail;
+              const message = document.getElementById(
+                ASSISTANT_FLOW_MESSAGE_ID,
+              );
+              const area = assistantMessagesArea(document);
+              if (resolvedDetail && message instanceof HTMLElement && area) {
+                placeDetailStyles.run(() => {
+                  if (
+                    destroyed ||
+                    generation !== interactionGeneration ||
+                    activeStage !== "detail" ||
+                    activePlaceDetail !== resolvedDetail ||
+                    activePlaceLocation !== resolvedDetail.location ||
+                    locale !== currentLocale() ||
+                    !conversation.isCurrentSequence(refreshSequence) ||
+                    conversation.recentTurns().at(-1)?.id !== previousTurn.id ||
+                    document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !==
+                      message ||
+                    assistantMessagesArea(document) !== area ||
+                    !message.isConnected ||
+                    !area.contains(message) ||
+                    area.getAttribute("aria-hidden") === "true" ||
+                    message.dataset.placeId !== canonicalPlaceId ||
+                    message.dataset.conversationTurnId !== previousTurn.id
+                  )
+                    return;
+                  const turn = conversation.transition({
+                    cause: "place_details",
+                    messageKey: "place_details",
+                    intent: "place_info",
+                    userAction: "place-section-return",
+                    source: "explore-place-details",
+                    place: resolvedDetail.location.name,
+                    category: resolvedDetail.location.category,
+                    mapContext: {
+                      mode: "detail",
+                      activeCategory: resolvedDetail.location.category,
+                      selectedPlaceId: resolvedDetail.placeId,
+                    },
+                    entities: { placeId: resolvedDetail.placeId },
+                    renderedText: resolvedDetail.description,
+                    priority: "explicit",
+                  });
+                  renderPlaceDetailMessage(
+                    resolvedDetail.location,
+                    resolvedDetail.categoryLabel,
+                    turn.renderedText,
+                    turn,
+                    {
+                      placeId: resolvedDetail.placeId,
+                      media: resolvedDetail.media ?? null,
+                    },
+                  );
+                  document.dispatchEvent(
+                    new CustomEvent("morro:assistant-place-details-presented", {
+                      detail: { turnId: turn.id },
+                    }),
+                  );
+                });
+              }
+            } else {
+              handlePlaceAction(
+                previousTurn?.userAction ??
+                  `place-action:info:${canonicalPlaceId}`,
+              );
+            }
           }
         }
       } catch {
@@ -2929,6 +3499,7 @@ export function installExploreLocationsControl({
     if (refreshingLocale) return;
 
     if (
+      !isPresentationCurrent() ||
       generation !== interactionGeneration ||
       activeStage !== "detail" ||
       activePlaceLocation !== presentationLocation ||
@@ -3078,13 +3649,15 @@ export function installExploreLocationsControl({
   };
 
   const returnFromPlaceDetail = (): void => {
+    viewportRestorer.cancel();
     interactionGeneration += 1;
     if (returnToMarkerList) {
       const restore = returnToMarkerList;
       returnToMarkerList = undefined;
-      restore();
-      void placeCamera.restore(markerQueue);
-      return;
+      if (restore()) {
+        void placeCamera.restore(markerQueue);
+        return;
+      }
     }
     if (placeReturnIsSearch) {
       renderSearchPlaces(
@@ -3123,6 +3696,54 @@ export function installExploreLocationsControl({
     renderPlaces(locations, message, placeReturnCriteria, true);
     void placeCamera.restore(markerQueue);
   };
+
+  function returnFromInvalidatedCluster(): void {
+    interactionGeneration += 1;
+    placeDetailStyles.cancel();
+    activePlace = undefined;
+    activePlaceLocation = undefined;
+    activePlaceDetail = undefined;
+    activePlaceActionValues = Object.freeze([]);
+    closeMarkerList = undefined;
+    refreshMarkerList = undefined;
+    returnToMarkerList = undefined;
+    activeMarkerMembers = undefined;
+    restoreCurrentFlow = undefined;
+    removeAssistantFlowResults(document);
+    activeStage = "places";
+    if (datasetCategory === "search" && placeReturnIsSearch) {
+      const locations = visibleLocations.filter(
+        (location): location is ExploreSearchResult =>
+          "source" in location &&
+          (location.source === "canonical" ||
+            location.source === "local" ||
+            location.source === "mapbox"),
+      );
+      renderSearchPlaces(
+        locations,
+        getV1ExploreUiCopy(currentLocale()).searchResults(
+          activeSearchQuery,
+          locations.length,
+        ),
+        activeSearchQuery,
+        undefined,
+        undefined,
+        datasetCriteria,
+        true,
+      );
+      return;
+    }
+    if (activeCategory && datasetCategory === activeCategory.value) {
+      renderPlaces(
+        visibleLocations,
+        getV1ExploreUiCopy(currentLocale()).chooseOther(activeCategory.label),
+        datasetCriteria,
+        true,
+      );
+      return;
+    }
+    backToMenu();
+  }
 
   const startImmersiveTour = (tourId: string): void => {
     placeCamera.invalidate("external");
@@ -3325,8 +3946,12 @@ export function installExploreLocationsControl({
     );
   };
 
-  const openMarkerMembers = (members: readonly ExploreMapLocation[]): void => {
+  const openMarkerMembers = (
+    members: readonly ExploreMapLocation[],
+    forceDatasetExit = false,
+  ): void => {
     const generation = datasetGeneration;
+    clusterSheetEpoch += 1;
     const previousStage = activeStage;
     const previousFlow = restoreCurrentFlow;
     const previousFocus = document.activeElement;
@@ -3337,17 +3962,25 @@ export function installExploreLocationsControl({
       previousStage === "detail" && activePlace
         ? document.getElementById(ASSISTANT_FLOW_MESSAGE_ID)
         : null;
-    const detailScrollTop = detailMessage
-      ? assistantMessagesArea(document)?.scrollTop
-      : undefined;
+    const exitToDataset =
+      forceDatasetExit ||
+      (previousStage === "places" && activeMarkerMembers !== undefined) ||
+      (previousStage === "detail" && (!detailMessage || !previousPlace));
+    const viewportTicket = detailMessage ? viewportRestorer.capture() : null;
     const restoreDetailActions = refreshSavedPlaceActions;
     // Keep the real nodes, including gallery position and event handlers.
     detailMessage?.remove();
     activeStage = "places";
     activeMarkerMembers = members;
     const restore = (): void => {
-      if (generation !== datasetGeneration || destroyed) return;
       if (
+        generation !== datasetGeneration ||
+        destroyed ||
+        closeMarkerList !== restore
+      )
+        return;
+      if (
+        !exitToDataset &&
         detailMessage &&
         (previousPlace !== activePlaceLocation ||
           previousInteraction !== interactionGeneration)
@@ -3356,6 +3989,10 @@ export function installExploreLocationsControl({
       closeMarkerList = undefined;
       refreshMarkerList = undefined;
       activeMarkerMembers = undefined;
+      if (exitToDataset) {
+        returnFromInvalidatedCluster();
+        return;
+      }
       restoreCurrentFlow = previousFlow;
       activeStage = previousStage;
       if (detailMessage) {
@@ -3365,8 +4002,15 @@ export function installExploreLocationsControl({
         );
         if (clusterMessage) clusterMessage.replaceWith(detailMessage);
         else assistantMessagesArea(document)?.appendChild(detailMessage);
+        // Only restore the saved viewport when the original presentation is
+        // still current. A close/reopen or locale change discards its ticket.
+        viewportRestorer.arm(viewportTicket);
         restoreDetailActions();
         const resolvedDetail = activePlaceDetail;
+        if (previousPlace && !ownsVisiblePresentation()) {
+          void selectLocation(previousPlace, "restore");
+          return;
+        }
         if (
           resolvedDetail &&
           resolvedDetail.location === previousPlace &&
@@ -3402,9 +4046,9 @@ export function installExploreLocationsControl({
           void selectLocation(previousPlace, "restore");
         else if (previousPlace && previousLocale !== currentLocale())
           void selectLocation(previousPlace, "locale");
-        const area = assistantMessagesArea(document);
-        if (area && detailScrollTop !== undefined)
-          area.scrollTop = detailScrollTop;
+        // The bound dock consumes its own ticket. A stale or absent binding
+        // must not restore scroll on another place or another panel.
+        viewportRestorer.apply();
       } else if (previousFlow) previousFlow();
       else {
         removeAssistantFlowResults(document);
@@ -3418,7 +4062,12 @@ export function installExploreLocationsControl({
     closeMarkerList = restore;
     let initialRender = true;
     const render = (): void => {
-      if (generation !== datasetGeneration || destroyed) return;
+      if (
+        generation !== datasetGeneration ||
+        destroyed ||
+        closeMarkerList !== restore
+      )
+        return;
       const focused = document.activeElement;
       const focusedValue =
         focused instanceof HTMLElement &&
@@ -3447,7 +4096,12 @@ export function installExploreLocationsControl({
         discoveryClusterLabel(members.length, currentLocale()),
         options,
         (option) => {
-          if (generation !== datasetGeneration || destroyed) return;
+          if (
+            generation !== datasetGeneration ||
+            destroyed ||
+            closeMarkerList !== restore
+          )
+            return;
           if (!option.location) {
             restore();
             return;
@@ -3457,22 +4111,37 @@ export function installExploreLocationsControl({
           const returnAction = (): void => {
             activePlace = undefined;
             activePlaceLocation = undefined;
-            activeStage = previousStage;
-            restoreCurrentFlow = previousFlow;
+            activePlaceDetail = undefined;
+            activePlaceActionValues = Object.freeze([]);
+            const returnToDataset = exitToDataset || previousStage === "detail";
+            activeStage = returnToDataset ? "places" : previousStage;
+            restoreCurrentFlow = returnToDataset ? undefined : previousFlow;
             datasetGeneration += 1;
             void renderLocationsOnMap(returnLocations, category, false, true);
-            openMarkerMembers(members);
+            openMarkerMembers(members, returnToDataset);
           };
-          const selection = selectLocation(option.location);
-          const selectionGeneration = interactionGeneration;
-          void selection.then(() => {
-            if (
-              !destroyed &&
-              selectionGeneration === interactionGeneration &&
-              activePlaceLocation === option.location
-            )
-              returnToMarkerList = returnAction;
-          });
+          const selectedLocation = option.location;
+          void selectLocation(selectedLocation);
+          const selectedEpoch = detailSheetEpoch;
+          if (
+            !destroyed &&
+            activeStage === "detail" &&
+            activePlaceLocation === selectedLocation &&
+            generation === datasetGeneration
+          ) {
+            returnToMarkerList = () => {
+              if (
+                destroyed ||
+                activeStage !== "detail" ||
+                activePlaceLocation !== selectedLocation ||
+                detailSheetEpoch !== selectedEpoch ||
+                datasetGeneration !== generation
+              )
+                return false;
+              returnAction();
+              return true;
+            };
+          }
         },
       );
       if (initialRender) first?.focus();
@@ -4147,6 +4816,9 @@ export function installExploreLocationsControl({
       };
     },
     destroy() {
+      viewportRestorer.cancel();
+      detailLifecycle?.dispose();
+      detailLifecycle = undefined;
       placeCamera.destroy();
       placeDetailStyles.cancel();
       detailMinimizeButton?.removeEventListener(
