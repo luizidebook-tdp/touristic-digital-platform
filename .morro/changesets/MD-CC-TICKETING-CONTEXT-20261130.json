@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-TICKETING-CONTEXT-20261130",
   "objective": "enforce-contextual-ticketing-inventory-and-reservations",
-  "baseSha": "af4d0f9ce11ecb7550d8170beeeecfac33dfe430",
+  "baseSha": "3628ba612a09688c2c540bb1c6d39d7fc544c509",
   "branch": "feat/cc-ticketing-context-20261130",
   "state": "IMPLEMENTING",
   "risk": "critical",

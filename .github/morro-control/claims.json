@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-ticketing-context-20261130",
-      "baseSha": "af4d0f9ce11ecb7550d8170beeeecfac33dfe430",
+      "baseSha": "3628ba612a09688c2c540bb1c6d39d7fc544c509",
       "paths": [
         ".morro/changesets/MD-CC-TICKETING-CONTEXT-20261130.json",
         "services/ticketing/src/ticketing-admin-service.ts",
