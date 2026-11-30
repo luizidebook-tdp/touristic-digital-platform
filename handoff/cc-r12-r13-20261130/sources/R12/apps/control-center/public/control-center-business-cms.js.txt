@@ -1,0 +1,1391 @@
+import { appendServerPortalActions, businessPortalContext } from "./control-center-portal-actions.js";
+import { readCmsDetailBound, cmsMayFallback, prepareReadOnlyCmsSurface } from "./control-center-navigation-runtime.js";
+export const businessCmsContract = Object.freeze({
+  list: "/businesses/cms",
+  detail: (businessId) => `/businesses/${encodeURIComponent(businessId)}/cms`,
+  create: "/businesses/cms",
+  updateProfile: (businessId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/profile`,
+  updateLocation: (businessId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/location`,
+  publish: (businessId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/publication`,
+  media: (businessId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/media`,
+  mediaEntry: (businessId, mediaId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/media/${encodeURIComponent(mediaId)}`,
+  mediaOrder: (businessId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/media/order`,
+  catalogDraft: (businessId, kind) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/catalog/${encodeURIComponent(kind)}`,
+  catalogEntry: (businessId, kind, entryId) =>
+    `/businesses/${encodeURIComponent(businessId)}/cms/catalog/${encodeURIComponent(kind)}/${encodeURIComponent(entryId)}`,
+});
+
+let businessCmsRuntimeUnavailable = false;
+
+const lifecycleLabels = Object.freeze({
+  draft: "Draft",
+  review: "Ready",
+  ready: "Ready",
+  published: "Published",
+  suspended: "Suspended",
+  archived: "Archived",
+});
+
+function safeArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function mediaPreviewSource(value) {
+  const source = String(value ?? "").trim();
+  return source.startsWith("/media/") || source.startsWith("https://")
+    ? source
+    : "";
+}
+
+async function fileAsBase64(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener(
+      "load",
+      () => resolve(String(reader.result ?? "")),
+      { once: true },
+    );
+    reader.addEventListener(
+      "error",
+      () => reject(reader.error ?? new Error("MEDIA_FILE_READ_FAILED")),
+      { once: true },
+    );
+    reader.readAsDataURL(file);
+  });
+  const separator = dataUrl.indexOf(",");
+  if (separator < 0) throw new Error("MEDIA_FILE_READ_FAILED");
+  return dataUrl.slice(separator + 1);
+}
+
+async function imageDimensions(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    return { width: bitmap.width, height: bitmap.height };
+  } finally {
+    bitmap.close();
+  }
+}
+
+function statusLabel(value) {
+  return lifecycleLabels[String(value ?? "").toLowerCase()] ?? value ?? "Draft";
+}
+
+function isCmsContractUnavailable(error) {
+  return (
+    [404, 405, 501].includes(error?.status) ||
+    [
+      "BUSINESS_ADMIN_ROUTE_NOT_ALLOWED",
+      "BUSINESS_ADMIN_ROUTE_NOT_AVAILABLE",
+      "DOMAIN_ADMIN_CONTRACT_NOT_REGISTERED",
+      "BUSINESS_ADMIN_CONTRACT_REQUIRED",
+      "PLACE_PLATFORM_UNAVAILABLE",
+    ].includes(error?.body?.error)
+  );
+}
+
+function option(value, label, current) {
+  const selected = String(current ?? "") === value ? "selected" : "";
+  return `<option value="${value}" ${selected}>${label}</option>`;
+}
+
+function filterMarkup(model, escapeHtml, route) {
+  const destinations = safeArray(model.destinations);
+  const categories = safeArray(model.categories);
+
+  return `
+    <section class="card section-card business-cms-toolbar">
+      <form id="business-cms-filter-form" class="business-cms-filter-grid">
+        <label>
+          Busca
+          <input
+            name="query"
+            type="search"
+            autocomplete="off"
+            placeholder="Nome, Business ID ou Place ID"
+            value="${escapeHtml(model.filters?.query ?? "")}"
+          />
+        </label>
+        <label>
+          Destino
+          <select name="destinationId">
+            <option value="">Todos</option>
+            ${destinations
+              .map((entry) =>
+                option(
+                  String(entry.id),
+                  escapeHtml(entry.name ?? entry.id),
+                  model.filters?.destinationId,
+                ),
+              )
+              .join("")}
+          </select>
+        </label>
+        <label>
+          Categoria
+          <select name="categoryId">
+            <option value="">Todas</option>
+            ${categories
+              .map((entry) =>
+                option(
+                  String(entry.id),
+                  escapeHtml(entry.name ?? entry.key ?? entry.id),
+                  model.filters?.categoryId,
+                ),
+              )
+              .join("")}
+          </select>
+        </label>
+        <label>
+          Publicação
+          <select name="publicationState">
+            <option value="">Todos</option>
+            ${["draft", "review", "published", "suspended", "archived"]
+              .map((value) =>
+                option(
+                  value,
+                  statusLabel(value),
+                  model.filters?.publicationState,
+                ),
+              )
+              .join("")}
+          </select>
+        </label>
+        <label>
+          Localização
+          <select name="locationStatus">
+            <option value="">Todas</option>
+            ${option("confirmed", "Confirmada", model.filters?.locationStatus)}
+            ${option(
+              "missing",
+              "Sem localização",
+              model.filters?.locationStatus,
+            )}
+          </select>
+        </label>
+        <div class="business-cms-toolbar-actions">
+          <button class="secondary-button" type="submit">Aplicar filtros</button>
+          <a class="secondary-button" href="${escapeHtml(cmsRouteLink(route, null, cmsClearFilterQuery(route)))}">Limpar filtros</a>
+          <button class="primary-button" type="button" data-business-cms-new>
+            + Nova empresa
+          </button>
+        </div>
+      </form>
+    </section>`;
+}
+
+
+function cmsRouteLink(route,businessId=null,filterQuery=route.filterQuery) {
+  if (!route || route.view !== "businesses") throw Error("INVALID_CMS_ROUTE");
+  if (businessId !== null && !/^[a-z0-9][a-z0-9_-]{1,159}$/u.test(businessId)) throw Error("INVALID_BUSINESS_ID");
+  const parts = filterQuery ? [filterQuery] : [];
+  parts.push("ccScope="+encodeURIComponent(route.scope));
+  if (route.scope==="destination") {
+    if (!route.destinationId) throw Error("DESTINATION_UNAVAILABLE");
+    parts.push("ccDestination="+encodeURIComponent(route.destinationId));
+  }
+  return "#businesses"+(businessId===null?"":":"+encodeURIComponent(businessId))+"?"+parts.join("&");
+}
+function cmsFilterQuery(entries,route) {
+  const keys = new Set(["query","destinationId","categoryId","publicationState","locationStatus"]);
+  const pairs = new Map();
+  for (const [key,value] of entries) {
+    if (!keys.has(key)||typeof value!=="string"||pairs.has(key)) throw Error("INVALID_CMS_FILTER");
+    pairs.set(key,value);
+  }
+  if (route.scope==="destination") {
+    if (pairs.get("destinationId") && pairs.get("destinationId")!==route.destinationId) throw Error("DESTINATION_FILTER_CONFLICT");
+    pairs.set("destinationId",route.destinationId);
+  }
+  return [...pairs].filter(([,value])=>value!=="").map(([key,value])=>encodeURIComponent(key)+"="+encodeURIComponent(value)).join("&");
+}
+function cmsClearFilterQuery(route) {
+  return route.scope==="destination" ? "destinationId="+encodeURIComponent(route.destinationId) : "";
+}
+
+export function contextualCmsRouteLink(route, entry) {
+  if(route.scope !== "global") return null;
+  const id = entry?.businessId ?? entry?.id;
+  const place = entry?.placeId, destination = entry?.destinationId;
+  const valid = (value, max) => typeof value === "string" && value.length >= 2 &&
+    value.length <= max && /^[a-z0-9][a-z0-9_-]+$/u.test(value);
+  if(!valid(id,80)||!valid(place,160)||!valid(destination,160))return null;
+  const filters = new URLSearchParams(route.filterQuery ?? "");
+  if(filters.getAll("destinationId").length > 1 ||
+     (filters.has("destinationId") && filters.get("destinationId") !== destination))return null;
+  return cmsRouteLink(route,id)+"&"+new URLSearchParams({
+    ccPlace:place,ccPlaceDestination:destination,ccTab:"overview"
+  }).toString();
+}
+function businessRows(model, escapeHtml, route) {
+  const rows = safeArray(model.businesses);
+  if (!rows.length) {
+    return '<tr><td colspan="7" class="empty">Nenhuma empresa encontrada.</td></tr>';
+  }
+
+  return rows
+    .map((entry) => {
+      const businessId = entry.businessId ?? entry.id;
+      const contextual = contextualCmsRouteLink(route, entry);
+      return `
+        <tr>
+          <td>
+            <a href="${escapeHtml(cmsRouteLink(route, businessId))}">
+              <strong>${escapeHtml(entry.name ?? businessId)}</strong>
+            </a>
+            <br />
+            <small>${escapeHtml(businessId)}</small>
+          </td>
+          <td>${escapeHtml(entry.destinationName ?? entry.destinationId ?? "—")}</td>
+          <td>${escapeHtml(entry.categoryName ?? entry.categoryId ?? "—")}</td>
+          <td><span class="badge">${escapeHtml(statusLabel(entry.publicationState))}</span></td>
+          <td>${escapeHtml(entry.locationStatus ?? (entry.placeId ? "confirmed" : "missing"))}</td>
+          <td>${escapeHtml(entry.productCount ?? 0)} / ${escapeHtml(entry.offerCount ?? 0)}</td>
+          <td><a href="${escapeHtml(cmsRouteLink(route, businessId))}">Administrar</a>
+          ${contextual ? `<a href="${escapeHtml(contextual)}">Abrir ficha contextual</a>` : ""}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function wizardMarkup(model, escapeHtml) {
+  const destinations = safeArray(model.destinations);
+  const categories = safeArray(model.categories);
+
+  return `
+    <dialog id="business-cms-wizard" class="business-cms-dialog">
+      <form method="dialog" id="business-cms-create-form">
+        <div class="section-title">
+          <div>
+            <small>CREATE BUSINESS WIZARD</small>
+            <h2>Nova empresa</h2>
+          </div>
+          <button class="secondary-button" type="submit" value="cancel" formnovalidate>Fechar</button>
+        </div>
+        <ol class="business-cms-steps" aria-label="Etapas do cadastro">
+          <li>Identidade</li>
+          <li>Categoria</li>
+          <li>Destination</li>
+          <li>Localização</li>
+          <li>Perfil</li>
+          <li>Fotos</li>
+          <li>Recursos</li>
+          <li>Produtos</li>
+          <li>Ações</li>
+          <li>Preview</li>
+          <li>Publicação</li>
+        </ol>
+        <div class="form-grid">
+          <label>Nome<input required name="name" autocomplete="organization" /></label>
+          <label>Business ID<input name="businessId" /></label>
+          <label>
+            Categoria
+            <select required name="categoryId">
+              <option value="">Selecione</option>
+              ${categories
+                .map((entry) =>
+                  option(
+                    String(entry.id),
+                    escapeHtml(entry.name ?? entry.key ?? entry.id),
+                    "",
+                  ),
+                )
+                .join("")}
+            </select>
+          </label>
+          <label>
+            Destino
+            <select required name="destinationId">
+              <option value="">Selecione</option>
+              ${destinations
+                .map((entry) =>
+                  option(
+                    String(entry.id),
+                    escapeHtml(entry.name ?? entry.id),
+                    "",
+                  ),
+                )
+                .join("")}
+            </select>
+          </label>
+          <label>
+            Descrição curta
+            <textarea name="shortDescription" rows="3"></textarea>
+          </label>
+          <label>Contato principal<input name="contact" /></label>
+        </div>
+        <p class="business-cms-contract-note">
+          Localização, mídia, produtos, ofertas, menu, ações e publicação usam
+          os contratos das waves proprietárias.
+        </p>
+        <div class="business-cms-dialog-actions">
+          <button class="secondary-button" type="submit" value="cancel" formnovalidate>Cancelar</button>
+          <button class="primary-button" type="submit" value="default">
+            Criar draft
+          </button>
+        </div>
+        <p id="business-cms-create-result" role="status"></p>
+      </form>
+    </dialog>`;
+}
+
+function listMarkup(model, escapeHtml, canMutate, route) {
+  return `
+    <div class="callout">
+      <strong>Business / Place CMS:</strong>
+      identidades, localização, mídia, catálogo, ações e publicação são
+      consumidos por contratos owner. O browser não infere tenant, não calcula
+      autoridade financeira e não resolve CTA canônico.
+    </div>
+    ${filterMarkup(model, escapeHtml, route)}
+    <div class="table-wrap" tabindex="0">
+      <table>
+        <thead>
+          <tr>
+            <th>Empresa</th>
+            <th>Destino</th>
+            <th>Categoria</th>
+            <th>Publicação</th>
+            <th>Localização</th>
+            <th>Produtos / ofertas</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>${businessRows(model, escapeHtml, route)}</tbody>
+      </table>
+    </div>
+    ${canMutate ? wizardMarkup(model, escapeHtml) : ""}`;
+}
+
+function publicationSummary(detail, escapeHtml, canMutate) {
+  const publication = detail.publication ?? {};
+  const state = publication.state ?? detail.publicationState ?? "draft";
+  const editable = publication.editableRevision;
+  const published = publication.publishedRevision;
+  const pending = editable != null && editable !== published;
+  const visibilityMessage =
+    state === "suspended"
+      ? "A publicação está suspensa e não está visível no mapa."
+      : state === "archived"
+        ? "A empresa está arquivada e não está visível no mapa."
+        : pending
+          ? "Há alterações salvas que ainda não estão no mapa."
+          : published != null
+            ? "A revisão salva já foi publicada no mapa."
+            : "Esta empresa ainda não foi publicada no mapa.";
+  const catalog = detail.catalog ?? {};
+  const inactive = [
+    ...safeArray(catalog.products),
+    ...safeArray(catalog.offers),
+    ...safeArray(catalog.menus),
+  ].filter((entry) => entry.status !== "active").length;
+  return `<section class="card section-card" aria-label="Publicar alterações no mapa" data-business-publication-summary>
+    <h3>Publicação no mapa</h3>
+    <p>${visibilityMessage}</p>
+    <p>Revisão publicada: ${escapeHtml(published ?? "nenhuma")} · Revisão editável: ${escapeHtml(editable ?? "nenhuma")}</p>
+    <p>Salvar perfil, localização ou catálogo cria uma revisão editável. Solicite revisão e depois publique para atualizar o mapa.</p>
+    ${inactive ? `<p role="note">${escapeHtml(inactive)} item(ns) do catálogo não estão ativos. Publicar a empresa não ativa produtos, ofertas ou cardápios em rascunho. Ative os itens desejados no catálogo antes de publicar.</p>` : ""}
+    ${
+      canMutate && editable
+        ? `<div class="business-cms-inline-actions">
+      <button class="secondary-button" type="button" data-business-publication="review" ${state === "review" || !pending ? "disabled" : ""}>Solicitar revisão</button>
+      <button class="primary-button" type="button" data-business-publication="publish" ${state === "review" ? "" : "disabled"}>Publicar revisão</button>
+    </div>`
+        : ""
+    }
+    <p id="business-cms-publication-result" role="status"></p>
+  </section>`;
+}
+
+function detailTabs(detail, escapeHtml, canMutate, route) {
+  const profile = detail.profile ?? {};
+  const location = detail.location ?? {};
+  const media = detail.media ?? {};
+  const catalog = detail.catalog ?? {};
+  const products = safeArray(catalog.products);
+  const offers = safeArray(catalog.offers);
+  const menus = safeArray(catalog.menus);
+  const menuCategories = safeArray(catalog.categories);
+  const menuItems = safeArray(catalog.items);
+  const actions = detail.actions ?? {};
+  const publication = detail.publication ?? {};
+  const team = safeArray(detail.team);
+  const audit = safeArray(detail.audit);
+
+  const panels = [
+    [
+      "overview",
+      "Visão geral",
+      `<div class="grid stats">
+        <article class="card stat">
+          <span class="stat-label">Publicação</span>
+          <strong class="stat-value">${escapeHtml(statusLabel(publication.state ?? detail.publicationState))}</strong>
+          <small>revision ${escapeHtml(publication.editableRevision ?? "—")}</small>
+        </article>
+        <article class="card stat">
+          <span class="stat-label">Localização</span>
+          <strong class="stat-value">${escapeHtml(location.status ?? "missing")}</strong>
+          <small>${escapeHtml(detail.place?.placeId ?? detail.placeId ?? "sem Place")}</small>
+        </article>
+        <article class="card stat">
+          <span class="stat-label">Mídia</span>
+          <strong class="stat-value">${escapeHtml(media.count ?? safeArray(media.assets).length)}</strong>
+          <small>ativos canônicos</small>
+        </article>
+        <article class="card stat">
+          <span class="stat-label">Catálogo</span>
+          <strong class="stat-value">${escapeHtml((catalog.productCount ?? 0) + (catalog.offerCount ?? 0))}</strong>
+          <small>produtos + ofertas</small>
+        </article>
+      </div>`,
+    ],
+    [
+      "profile",
+      "Perfil",
+      `<section class="card section-card">
+        <h2>Perfil</h2>
+        <form id="business-cms-profile-form" class="form-grid">
+          <label>Nome<input name="name" value="${escapeHtml(profile.name ?? detail.name ?? "")}" ${canMutate ? "" : "disabled"} /></label>
+          <label>Categoria<input name="categoryId" value="${escapeHtml(profile.categoryId ?? detail.categoryId ?? "")}" ${canMutate ? "" : "disabled"} /></label>
+          <label>Descrição curta<textarea name="shortDescription" rows="3" ${canMutate ? "" : "disabled"}>${escapeHtml(profile.shortDescription ?? "")}</textarea></label>
+          <label>Descrição completa<textarea name="description" rows="6" ${canMutate ? "" : "disabled"}>${escapeHtml(profile.description ?? "")}</textarea></label>
+          <label>Tags<input name="tags" value="${escapeHtml(safeArray(profile.tags).join(", "))}" ${canMutate ? "" : "disabled"} /></label>
+          <label>Amenities<input name="amenities" value="${escapeHtml(safeArray(profile.amenities).join(", "))}" ${canMutate ? "" : "disabled"} /></label>
+          <fieldset>
+            <legend>Botões de catálogo no mapa</legend>
+            <p>Escolha quais botões habilitar. Eles só aparecem com conteúdo ativo após revisão e publicação da empresa.</p>
+            ${[
+              ["products", "Ver produtos"],
+              ["offers", "Ver ofertas"],
+              ["menu", "Ver cardápio"],
+            ]
+              .map(
+                ([value, label]) =>
+                  `<label><input type="checkbox" name="catalogCapabilities" value="${value}" ${safeArray(profile.catalogCapabilities).includes(value) ? "checked" : ""} ${canMutate ? "" : "disabled"} /> ${label}</label>`,
+              )
+              .join("")}
+          </fieldset>
+          ${canMutate ? '<div><button class="primary-button" type="submit">Salvar perfil</button></div>' : ""}
+        </form>
+        <p id="business-cms-profile-result" role="status"></p>
+      </section>`,
+    ],
+    [
+      "location",
+      "Localização",
+      `<section class="card section-card">
+        <h2>Localização</h2>
+        <div class="module-list">
+          <div class="module-row"><span>Endereço</span><strong>${escapeHtml(location.address ?? "—")}</strong></div>
+          <div class="module-row"><span>Coordenadas</span><strong>${escapeHtml(location.latitude ?? "—")}, ${escapeHtml(location.longitude ?? "—")}</strong></div>
+          <div class="module-row"><span>Fonte</span><strong>${escapeHtml(location.source ?? "—")}</strong></div>
+        </div>
+        ${
+          canMutate
+            ? `<form id="business-cms-location-form" class="form-grid">
+                <label>Endereço<input name="address" value="${escapeHtml(location.address ?? "")}" maxlength="500" /></label>
+                <label>Latitude<input required name="latitude" type="number" step="any" min="-90" max="90" value="${escapeHtml(location.latitude ?? "")}" /></label>
+                <label>Longitude<input required name="longitude" type="number" step="any" min="-180" max="180" value="${escapeHtml(location.longitude ?? "")}" /></label>
+                <div class="business-cms-inline-actions">
+                  <button type="button" class="secondary-button" data-business-cms-position>Usar posição atual</button>
+                  <button type="submit" class="primary-button">Confirmar localização</button>
+                </div>
+              </form>
+              <p id="business-cms-location-result" role="status"></p>`
+            : ""
+        }
+      </section>`,
+    ],
+    [
+      "media",
+      "Fotos e mídia",
+      `<section class="card section-card">
+        <h2>Fotos e mídia</h2>
+        <div class="callout">
+          <strong>Mídia governada:</strong> uploads e alterações entram na revisão editável.
+          A versão pública só muda depois de revisão + publicação do Place.
+        </div>
+        <strong>${escapeHtml(media.count ?? safeArray(media.assets).length)} ativo(s)</strong>
+        <div class="module-list">
+          ${
+            safeArray(media.assets)
+              .map((entry, index) => {
+                const asset = entry.asset ?? {};
+                const source = mediaPreviewSource(asset.providerReference);
+                return `<div class="module-row" data-media-row="${escapeHtml(entry.mediaId)}">
+                  <span>
+                    ${source ? `<img src="${escapeHtml(source)}" alt="" loading="lazy" width="72" height="54" style="object-fit:cover;border-radius:8px;margin-right:10px;vertical-align:middle" />` : ""}
+                    ${escapeHtml(asset.alt || entry.mediaId)}
+                    <small>${escapeHtml(entry.mediaId)} · ${escapeHtml(asset.mimeType ?? "")}</small>
+                  </span>
+                  <strong>${escapeHtml(entry.role)} · ${escapeHtml(asset.publicationState ?? "indisponível")}</strong>
+                  ${
+                    canMutate && media.storageAvailable
+                      ? `<div class="business-cms-inline-actions">
+                          <button type="button" class="secondary-button" data-media-alt data-media-current-alt="${escapeHtml(asset.alt ?? "")}" data-media-id="${escapeHtml(entry.mediaId)}">Alt</button>
+                          <button type="button" class="secondary-button" data-media-role="cover" data-media-id="${escapeHtml(entry.mediaId)}">Capa</button>
+                          <button type="button" class="secondary-button" data-media-role="logo" data-media-id="${escapeHtml(entry.mediaId)}">Logo</button>
+                          <button type="button" class="secondary-button" data-media-role="gallery" data-media-id="${escapeHtml(entry.mediaId)}">Galeria</button>
+                          <button type="button" class="secondary-button" data-media-publish="${asset.publicationState === "published" ? "false" : "true"}" data-media-id="${escapeHtml(entry.mediaId)}">${asset.publicationState === "published" ? "Retirar do próximo publish" : "Incluir no próximo publish"}</button>
+                          <button type="button" class="secondary-button" data-media-move="${index > 0 ? "up" : ""}" data-media-id="${escapeHtml(entry.mediaId)}" ${index > 0 ? "" : "disabled"}>↑</button>
+                          <button type="button" class="secondary-button" data-media-move="${index < safeArray(media.assets).length - 1 ? "down" : ""}" data-media-id="${escapeHtml(entry.mediaId)}" ${index < safeArray(media.assets).length - 1 ? "" : "disabled"}>↓</button>
+                          <button type="button" class="secondary-button" data-media-delete data-media-id="${escapeHtml(entry.mediaId)}">Excluir</button>
+                        </div>`
+                      : ""
+                  }
+                </div>`;
+              })
+              .join("") ||
+            '<div class="empty">Nenhuma mídia associada a este Place.</div>'
+          }
+        </div>
+        ${
+          canMutate
+            ? media.storageAvailable
+              ? `<form id="business-cms-media-form" class="form-grid">
+                  <label>Imagem<input required type="file" name="file" accept="image/jpeg,image/png,image/webp,image/avif" /></label>
+                  <label>Texto alternativo<input required name="alt" maxlength="300" /></label>
+                  <label>Função<select name="role"><option value="gallery">Galeria</option><option value="cover">Capa</option><option value="logo">Logo</option><option value="menu">Menu</option><option value="product">Produto</option><option value="other">Outro</option></select></label>
+                  <label><input type="checkbox" name="published" value="true" checked /> Incluir no próximo publish</label>
+                  <button class="primary-button" type="submit">Enviar imagem</button>
+                </form>
+                <p id="business-cms-media-result" role="status"></p>`
+              : '<div class="callout"><strong>Upload indisponível:</strong> configure MEDIA_STORAGE_BASE_PATH no runtime para habilitar armazenamento de arquivos.</div>'
+            : ""
+        }
+      </section>`,
+    ],
+    [
+      "catalog",
+      "Produtos",
+      `<section class="card section-card">
+        <h2>Produtos, ofertas e cardápio</h2>
+        <div class="callout">
+          <strong>Catálogo governado:</strong> criações e edições avançam a revisão editável do Place.
+          A projeção pública só muda depois de revisão + publicação.
+          Novos produtos, ofertas e cardápios são criados como rascunho; novos itens ficam indisponíveis.
+          Depois de criar, clique em Editar no item, selecione Ativo (ou Disponível) e salve.
+          Para mostrar uma oferta, ative também o produto associado.
+          Por fim, solicite revisão e publique a empresa no painel acima.
+        </div>
+        <div class="grid stats">
+          <article class="card stat"><span class="stat-label">Produtos</span><strong class="stat-value">${escapeHtml(catalog.productCount ?? products.length)}</strong></article>
+          <article class="card stat"><span class="stat-label">Ofertas</span><strong class="stat-value">${escapeHtml(catalog.offerCount ?? offers.length)}</strong></article>
+          <article class="card stat"><span class="stat-label">Menus</span><strong class="stat-value">${escapeHtml(catalog.menuCount ?? menus.length)}</strong></article>
+        </div>
+        <h3>Produtos</h3>
+        <div class="module-list">
+          ${products.map((entry) => `<div class="module-row"><span>${escapeHtml(entry.name)}<small>${escapeHtml(entry.id)}</small></span><strong>${escapeHtml(entry.status)}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="product" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("") || '<div class="empty">Nenhum produto cadastrado.</div>'}
+        </div>
+        <h3>Ofertas</h3>
+        <div class="module-list">
+          ${offers.map((entry) => `<div class="module-row"><span>${escapeHtml(entry.id)}<small>Product ${escapeHtml(entry.productId)}</small></span><strong>${escapeHtml(entry.status)} · ${escapeHtml(entry.price?.currency ?? "")} ${escapeHtml(((entry.price?.minorUnits ?? 0) / 100).toFixed(2))}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="offer" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("") || '<div class="empty">Nenhuma oferta cadastrada.</div>'}
+        </div>
+        <h3>Cardápios</h3>
+        <div class="module-list">
+          ${menus.map((entry) => `<div class="module-row"><span>${escapeHtml(entry.name)}<small>${escapeHtml(entry.id)}</small></span><strong>${escapeHtml(entry.status)}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="menu" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("") || '<div class="empty">Nenhum cardápio cadastrado.</div>'}
+          ${menuCategories.map((entry) => `<div class="module-row"><span>↳ ${escapeHtml(entry.name)}</span><strong>categoria</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="menu-category" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("")}
+          ${menuItems.map((entry) => `<div class="module-row"><span>↳ ${escapeHtml(entry.name)}</span><strong>${escapeHtml(entry.available ? "disponível" : "indisponível")}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="menu-item" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("")}
+        </div>
+        ${
+          canMutate
+            ? `
+          <div class="business-cms-catalog-forms">
+            <form class="form-grid" data-business-catalog-kind="product">
+              <h3>Novo produto</h3>
+              <label>Nome<input required name="name" maxlength="180" /></label>
+              <label>Descrição<textarea name="description" rows="3"></textarea></label>
+              <label>Tags<input name="tags" placeholder="sunset, experiência" /></label>
+              <label>Status<select name="status" disabled><option value="draft">Draft</option><option value="active">Ativo</option><option value="inactive">Inativo</option><option value="archived">Arquivado</option></select></label>
+              <button class="primary-button" type="submit">Salvar produto</button>
+              <button class="secondary-button" type="reset">Novo</button>
+            </form>
+            <form class="form-grid" data-business-catalog-kind="offer">
+              <h3>Nova oferta</h3>
+              <label>Produto<select required name="productId"><option value="">Selecione</option>${products.map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+              <label>Preço (R$)<input required name="price" inputmode="decimal" placeholder="150,00" /></label>
+              <label>Capacidade<input name="capacity" type="number" min="0" step="1" /></label>
+              <label>Status<select name="status" disabled><option value="draft">Draft</option><option value="active">Ativa</option><option value="paused">Pausada</option><option value="sold_out">Esgotada</option><option value="expired">Expirada</option><option value="archived">Arquivada</option></select></label>
+              <button class="primary-button" type="submit" ${products.length ? "" : "disabled"}>Salvar oferta</button>
+              <button class="secondary-button" type="reset">Nova</button>
+            </form>
+            <form class="form-grid" data-business-catalog-kind="menu">
+              <h3>Novo cardápio</h3>
+              <label>Nome<input required name="name" maxlength="180" /></label>
+              <label>Descrição<textarea name="description" rows="3"></textarea></label>
+              <label>Status<select name="status" disabled><option value="draft">Draft</option><option value="active">Ativo</option><option value="inactive">Inativo</option><option value="archived">Arquivado</option></select></label>
+              <label>Media ID<input name="fallbackMediaId" /></label>
+              <button class="primary-button" type="submit">Salvar menu</button>
+              <button class="secondary-button" type="reset">Novo</button>
+            </form>
+            <form class="form-grid" data-business-catalog-kind="menu-category">
+              <h3>Nova categoria</h3>
+              <label>Menu<select required name="menuId"><option value="">Selecione</option>${menus.map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+              <label>Nome<input required name="name" maxlength="180" /></label>
+              <label>Ordem<input name="sortOrder" type="number" min="0" step="1" value="0" /></label>
+              <button class="primary-button" type="submit" ${menus.length ? "" : "disabled"}>Salvar categoria</button>
+              <button class="secondary-button" type="reset">Nova</button>
+            </form>
+            <form class="form-grid" data-business-catalog-kind="menu-item">
+              <h3>Novo item</h3>
+              <label>Menu<select required name="menuId"><option value="">Selecione</option>${menus.map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+              <label>Categoria<select required name="categoryId"><option value="">Selecione</option>${menuCategories.map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.name)}</option>`).join("")}</select></label>
+              <label>Nome<input required name="name" maxlength="180" /></label>
+              <label>Descrição<textarea name="description" rows="2"></textarea></label>
+              <label>Preço (R$)<input required name="price" inputmode="decimal" placeholder="45,00" /></label>
+              <label>Tags<input name="tags" /></label>
+              <label>Alérgenos<input name="allergens" /></label>
+              <label>Ordem<input name="sortOrder" type="number" min="0" step="1" value="0" /></label>
+              <label>Media ID<input name="mediaId" /></label>
+              <label><input type="checkbox" name="available" value="true" disabled /> Disponível</label>
+              <button class="primary-button" type="submit" ${menus.length && menuCategories.length ? "" : "disabled"}>Salvar item</button>
+              <button class="secondary-button" type="reset">Novo</button>
+            </form>
+          </div>
+          <p id="business-cms-catalog-result" role="status"></p>
+        `
+            : ""
+        }
+        <p>Valores transacionais e disponibilidade autoritativa permanecem em Inventory / Ticketing / Financial.</p>
+      </section>`,
+    ],
+    [
+      "actions",
+      "Ações no mapa",
+      `<section class="card section-card">
+        <h2>Ações no mapa</h2>
+        <div class="module-list">
+          ${
+            safeArray(actions.available)
+              .map(
+                (action) =>
+                  `<div class="module-row"><span>${escapeHtml(action.label ?? action.id)}</span><strong>${escapeHtml(action.enabled === false ? "Indisponível" : "Disponível")}</strong></div>`,
+              )
+              .join("") ||
+            '<div class="empty">Nenhuma ação disponível para os dados atuais.</div>'
+          }
+        </div>
+        <p>As ações são projetadas pelo registry do servidor.</p>
+      </section>`,
+    ],
+    [
+      "preview",
+      "Preview",
+      `<section class="card section-card">
+        <h2>Prévia da revisão editável</h2>
+        <div class="business-cms-preview">
+          <div>
+            <small>${escapeHtml(detail.preview?.locale ?? "pt-BR")}</small>
+            <h3>${escapeHtml(detail.preview?.name ?? profile.name ?? detail.name ?? "Empresa")}</h3>
+            <p>${escapeHtml(detail.preview?.description ?? profile.shortDescription ?? "")}</p>
+            <p>${escapeHtml(detail.preview?.categoryId ?? "")} · ${escapeHtml(detail.preview?.location?.address ?? "")}</p>
+            <p>${escapeHtml(
+              safeArray(actions.available)
+                .map((action) => action.label ?? action.id)
+                .join(" · "),
+            )}</p>
+          </div>
+        </div>
+        <p>A visualização publicada usa a última revisão aprovada; alterações neste draft aguardam publicação.</p>
+      </section>`,
+    ],
+    [
+      "team",
+      "Equipe",
+      `<section class="card section-card">
+        <h2>Equipe</h2>
+        <div class="module-list">
+          ${
+            team
+              .map(
+                (member) =>
+                  `<div class="module-row"><span>${escapeHtml(member.email ?? member.id)}</span><strong>${escapeHtml(member.role ?? "")}</strong></div>`,
+              )
+              .join("") || '<div class="empty">Nenhum membro projetado.</div>'
+          }
+        </div>
+      </section>`,
+    ],
+    [
+      "audit",
+      "Auditoria",
+      `<section class="card section-card">
+        <h2>Auditoria</h2>
+        <div class="module-list">
+          ${
+            audit
+              .slice(0, 30)
+              .map(
+                (entry) =>
+                  `<div class="module-row"><span>${escapeHtml(entry.action)}</span><strong>${escapeHtml(entry.result ?? "")} · ${escapeHtml(entry.timestamp ?? "")}</strong></div>`,
+              )
+              .join("") ||
+            '<div class="empty">Nenhum evento no recorte atual.</div>'
+          }
+        </div>
+      </section>`,
+    ],
+    [
+      "publication",
+      "Publicação",
+      `<section class="card section-card">
+        <h2>Publicação</h2>
+        <div class="module-list">
+          <div class="module-row"><span>Estado</span><strong>${escapeHtml(statusLabel(publication.state ?? detail.publicationState))}</strong></div>
+          <div class="module-row"><span>Published revision</span><strong>${escapeHtml(publication.publishedRevision ?? "—")}</strong></div>
+          <div class="module-row"><span>Editable revision</span><strong>${escapeHtml(publication.editableRevision ?? "—")}</strong></div>
+        </div>
+
+      </section>`,
+    ],
+  ];
+
+  const buttons = panels
+    .map(
+      ([id, label], index) =>
+        `<button type="button" class="secondary-button" role="tab" id="business-cms-tab-${id}" data-business-cms-tab="${id}" aria-controls="business-cms-panel-${id}" aria-selected="${index === 0 ? "true" : "false"}" tabindex="${index === 0 ? 0 : -1}">${label}</button>`,
+    )
+    .join("");
+
+  const bodies = panels
+    .map(
+      ([id, , html], index) =>
+        `<div role="tabpanel" id="business-cms-panel-${id}" data-business-cms-panel="${id}" aria-labelledby="business-cms-tab-${id}" tabindex="0" ${index === 0 ? "" : "hidden"}>${html}</div>`,
+    )
+    .join("");
+
+  return `
+    <div class="business-cms-detail-heading">
+      <div>
+        <a href="${escapeHtml(cmsRouteLink(route))}">← Empresas</a>
+        <h2>${escapeHtml(profile.name ?? detail.name ?? detail.businessId)}</h2>
+        <small>${escapeHtml(detail.businessId)}</small>
+      </div>
+      <span class="badge">${escapeHtml(statusLabel(publication.state ?? detail.publicationState))}</span>
+    </div>
+    ${publicationSummary(detail, escapeHtml, canMutate)}
+    <div class="business-cms-tabs" role="tablist" aria-label="Administração da empresa">
+      ${buttons}
+    </div>
+    <div class="business-cms-panels">${bodies}</div>`;
+}
+
+function bindTabs(root, { initialTab = "overview", onSelect = () => true } = {}) {
+  const buttons = [...root.querySelectorAll("[data-business-cms-tab]")];
+  const key = (button) => button.dataset.businessCmsTab;
+  let active = null;
+  const available = button => buttons.includes(button) && root.contains(button) && !button.disabled;
+  const activate = (button, { notify = true, focus = false } = {}) => {
+    if (!available(button)) return false;
+    if (button !== active && notify && onSelect(key(button)) !== true) return false;
+    if (!available(button)) return false;
+    for (const candidate of buttons) {
+      if (!root.contains(candidate)) continue;
+      const selected = candidate === button;
+      candidate.setAttribute("aria-selected", String(selected));
+      candidate.tabIndex = selected ? 0 : -1;
+      const panel = root.querySelector(
+        `[data-business-cms-panel="${key(candidate)}"]`,
+      );
+      if (panel) panel.hidden = !selected;
+    }
+    active = button;
+    if (focus) button.focus();
+    return true;
+  };
+  for (const button of buttons) {
+    button.addEventListener("click", () => activate(button));
+    button.addEventListener("keydown", (event) => {
+      const enabled = buttons.filter(available);
+      const index = enabled.indexOf(button);
+      if (index < 0) return;
+      let next;
+      if (event.key === "ArrowRight") next = (index + 1) % enabled.length;
+      else if (event.key === "ArrowLeft") next = (index - 1 + enabled.length) % enabled.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = enabled.length - 1;
+      else return;
+      event.preventDefault();
+      activate(enabled[next], { focus: true });
+    });
+  }
+  const requested = buttons.find((button) => key(button) === initialTab && !button.disabled);
+  const fallback = buttons.find((button) => key(button) === "overview" && !button.disabled)
+    ?? buttons.find((button) => !button.disabled);
+  if (requested || fallback) activate(requested ?? fallback, { notify: false });
+  return {
+    selected: () => available(active) ? key(active) : null,
+    hasTab: tab => buttons.some(button => key(button) === tab && available(button)),
+    restore: (tab, { focus = false } = {}) => activate(
+      buttons.find((button) => key(button) === tab), { notify: false, focus },
+    ),
+  };
+}
+function bindList(root, ctx, model, mutations) {
+  root
+    .querySelector("#business-cms-filter-form")
+    ?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (ctx.isCurrent?.() === false) return;
+      try {
+        const route = ctx.navigation.readRoute();
+        const query = cmsFilterQuery(new FormData(event.currentTarget), route);
+        ctx.navigation.navigate(cmsRouteLink(route, null, query));
+      } catch (error) { ctx.navigation.report(error.message); }
+    });
+
+  const dialog = root.querySelector("#business-cms-wizard");
+  const createForm = root.querySelector("#business-cms-create-form");
+  const closeWizard = () => {
+    if (!createForm || !dialog) return;
+    mutations.replaceForm(createForm, () => {
+      createForm.reset();
+      dialog.close("cancel");
+    }, () => globalThis.confirm("Descartar alterações do cadastro?"));
+  };
+  dialog?.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeWizard();
+  });
+  root
+    .querySelector("[data-business-cms-new]")
+    ?.addEventListener("click", () => dialog?.showModal());
+
+  root
+    .querySelector("#business-cms-create-form")
+    ?.addEventListener("submit", async (event) => {
+      if (ctx.isCurrent?.() === false) return;
+      if (event.submitter?.value === "cancel") {
+        event.preventDefault();
+        closeWizard();
+        return;
+      }
+      event.preventDefault();
+      const result = root.querySelector("#business-cms-create-result");
+
+      await mutations.run(event.currentTarget, async ({ write, mayReplace }) => {
+        const body = Object.fromEntries(new FormData(event.currentTarget));
+        result.textContent = "Criando draft…";
+        const response = await write(() => ctx.api(businessCmsContract.create, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }));
+        if (ctx.isCurrent?.() === false) return;
+        const businessId =
+          response.businessId ?? response.data?.businessId ?? response.data?.id;
+        result.textContent = "Draft criado.";
+        if (businessId) {
+          await ctx.navigation.completeCreate({ businessId, mayReplace });
+        }
+      });
+    });
+
+  void model;
+}
+
+function setCatalogEditingMode(form, editing) {
+  for (const name of ["status", "available"]) {
+    if (form.elements[name]) form.elements[name].disabled = !editing;
+  }
+  const heading = form.querySelector("h3");
+  if (heading) {
+    heading.dataset.createLabel ??= heading.textContent;
+    heading.textContent = editing
+      ? "Editar item existente"
+      : heading.dataset.createLabel;
+  }
+}
+
+function bindDetail(root, ctx, detail, mutations) {
+  const controller = bindTabs(root, {
+    initialTab: ctx.navigation.readRoute().tab ?? "overview",
+    onSelect: tab => ctx.isCurrent?.() !== false && ctx.navigation.selectTab(tab) === true,
+  });
+  if (!ctx.navigation.attachTabs(controller, detail.businessId)) ctx.navigation.report("Aba solicitada indisponível. Selecione uma rota válida.");
+
+  const catalog = detail.catalog ?? {};
+  const products = safeArray(catalog.products);
+  const offers = safeArray(catalog.offers);
+  const menus = safeArray(catalog.menus);
+  const menuCategories = safeArray(catalog.categories);
+  const menuItems = safeArray(catalog.items);
+
+  const locationForm = root.querySelector("#business-cms-location-form");
+  const locationResult = root.querySelector("#business-cms-location-result");
+  let positionRequest = 0;
+  locationForm?.addEventListener("input", () => { positionRequest += 1; });
+  locationForm?.addEventListener("change", () => { positionRequest += 1; });
+  root
+    .querySelector("[data-business-cms-position]")
+    ?.addEventListener("click", () => {
+      if (!locationForm || !mutations.canApplyAsync()) return;
+      if (!globalThis.navigator?.geolocation) {
+        locationResult.textContent =
+          "Posição atual indisponível neste dispositivo.";
+        return;
+      }
+      const request = ++positionRequest;
+      const latitude = locationForm.elements.latitude.value;
+      const longitude = locationForm.elements.longitude.value;
+      const currentPositionRequest = () =>
+        mutations.canApplyAsync() && request === positionRequest &&
+        latitude === locationForm.elements.latitude.value &&
+        longitude === locationForm.elements.longitude.value;
+      locationResult.textContent = "Obtendo posição atual…";
+      globalThis.navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+          if (!currentPositionRequest()) return;
+          positionRequest += 1;
+          locationForm.elements.latitude.value = String(coords.latitude);
+          locationForm.elements.longitude.value = String(coords.longitude);
+          locationResult.textContent =
+            "Posição preenchida. Confirme antes de salvar.";
+        },
+        () => {
+          if (!currentPositionRequest()) return;
+          positionRequest += 1;
+          locationResult.textContent =
+            "Posição indisponível. Informe as coordenadas manualmente.";
+        },
+        { enableHighAccuracy: true, timeout: 10000 },
+      );
+    });
+  locationForm?.addEventListener("submit", async (event) => {
+    if (ctx.isCurrent?.() === false) return;
+    event.preventDefault();
+    await mutations.run(locationForm, async ({ write, refreshView }) => {
+      const body = Object.fromEntries(new FormData(locationForm));
+      locationResult.textContent = "Confirmando localização…";
+      await write(() => ctx.api(businessCmsContract.updateLocation(detail.businessId), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }));
+      if (ctx.isCurrent?.() === false) return;
+      if (!(await refreshView())) return;
+      if (ctx.isCurrent?.() === false) return;
+      ctx.content.querySelector("#business-cms-location-result").textContent =
+        "Localização salva. Solicite revisão e publique no painel acima para atualizar o mapa.";
+    });
+  });
+
+  root
+    .querySelector("#business-cms-profile-form")
+    ?.addEventListener("submit", async (event) => {
+      if (ctx.isCurrent?.() === false) return;
+      event.preventDefault();
+      const result = root.querySelector("#business-cms-profile-result");
+
+      await mutations.run(event.currentTarget, async ({ write, refreshView }) => {
+        const body = Object.fromEntries(new FormData(event.currentTarget));
+        body.catalogCapabilities = new FormData(event.currentTarget).getAll(
+          "catalogCapabilities",
+        );
+        result.textContent = "Salvando…";
+        await write(() => ctx.api(businessCmsContract.updateProfile(detail.businessId), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }));
+        if (ctx.isCurrent?.() === false) return;
+        if (!(await refreshView())) return;
+        if (ctx.isCurrent?.() === false) return;
+        ctx.content.querySelector("#business-cms-profile-result").textContent =
+          "Perfil salvo. Solicite revisão e publique no painel acima para atualizar o mapa.";
+      });
+    });
+
+  const mediaResult = root.querySelector("#business-cms-media-result");
+  const mediaForm = root.querySelector("#business-cms-media-form");
+  mediaForm?.addEventListener("submit", async (event) => {
+    if (ctx.isCurrent?.() === false) return;
+    event.preventDefault();
+    const file = mediaForm.elements.file?.files?.[0];
+    if (!file) return;
+    await mutations.run(mediaForm, async ({ write, refreshView }) => {
+      const submittedMedia = { alt: mediaForm.elements.alt.value, role: mediaForm.elements.role.value, published: mediaForm.elements.published.checked };
+      mediaResult.textContent = "Preparando imagem…";
+      const dimensions = await imageDimensions(file);
+      if (ctx.isCurrent?.() === false) return;
+      const dataBase64 = await fileAsBase64(file);
+      if (ctx.isCurrent?.() === false) return;
+      const body = {
+        fileName: file.name,
+        mimeType: file.type,
+        width: dimensions.width,
+        height: dimensions.height,
+        alt: submittedMedia.alt,
+        role: submittedMedia.role,
+        published: submittedMedia.published,
+        dataBase64,
+      };
+      mediaResult.textContent = "Enviando imagem…";
+      await write(() => ctx.api(businessCmsContract.media(detail.businessId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }));
+      if (ctx.isCurrent?.() === false) return;
+      if (!(await refreshView())) return;
+      if (ctx.isCurrent?.() === false) return;
+      ctx.content.querySelector("#business-cms-media-result").textContent =
+        "Imagem salva na revisão editável.";
+    });
+  });
+
+  async function updateMedia(mediaId, body, successMessage) {
+    if (ctx.isCurrent?.() === false) return;
+    const result = root.querySelector("#business-cms-media-result");
+    await mutations.run(null, async ({ write, refreshView }) => {
+      if (result) result.textContent = "Salvando mídia…";
+      await write(() => ctx.api(
+        businessCmsContract.mediaEntry(detail.businessId, mediaId),
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      ));
+      if (ctx.isCurrent?.() === false) return;
+      if (!(await refreshView())) return;
+      if (ctx.isCurrent?.() === false) return;
+      const next = ctx.content.querySelector("#business-cms-media-result");
+      if (next) next.textContent = successMessage;
+    });
+  }
+
+  for (const button of root.querySelectorAll("[data-media-alt]")) {
+    button.addEventListener("click", () => {
+      const current = button.dataset.mediaCurrentAlt ?? "";
+      const next = globalThis.prompt?.("Texto alternativo da imagem", current);
+      if (next == null || next === current) return;
+      void updateMedia(
+        button.dataset.mediaId,
+        { alt: next },
+        "Texto alternativo atualizado.",
+      );
+    });
+  }
+
+  for (const button of root.querySelectorAll("[data-media-role]")) {
+    button.addEventListener("click", () =>
+      updateMedia(
+        button.dataset.mediaId,
+        { role: button.dataset.mediaRole },
+        "Função da mídia atualizada.",
+      ),
+    );
+  }
+  for (const button of root.querySelectorAll("[data-media-publish]")) {
+    button.addEventListener("click", () =>
+      updateMedia(
+        button.dataset.mediaId,
+        { published: button.dataset.mediaPublish === "true" },
+        "Elegibilidade para a próxima publicação atualizada.",
+      ),
+    );
+  }
+  for (const button of root.querySelectorAll("[data-media-delete]")) {
+    button.addEventListener("click", async () => {
+      if (ctx.isCurrent?.() === false) return;
+      const result = root.querySelector("#business-cms-media-result");
+      await mutations.run(null, async ({ write, refreshView }) => {
+        if (result) result.textContent = "Excluindo mídia…";
+        await write(() => ctx.api(
+          businessCmsContract.mediaEntry(
+            detail.businessId,
+            button.dataset.mediaId,
+          ),
+          { method: "DELETE" },
+        ));
+        if (ctx.isCurrent?.() === false) return;
+        if (!(await refreshView())) return;
+        if (ctx.isCurrent?.() === false) return;
+      });
+    });
+  }
+  for (const button of root.querySelectorAll("[data-media-move]")) {
+    button.addEventListener("click", async () => {
+      if (ctx.isCurrent?.() === false) return;
+      const direction = button.dataset.mediaMove;
+      if (!direction) return;
+      const ids = safeArray(detail.media?.assets).map((entry) =>
+        String(entry.mediaId),
+      );
+      const index = ids.indexOf(String(button.dataset.mediaId));
+      const target = direction === "up" ? index - 1 : index + 1;
+      if (index < 0 || target < 0 || target >= ids.length) return;
+      [ids[index], ids[target]] = [ids[target], ids[index]];
+      const result = root.querySelector("#business-cms-media-result");
+      await mutations.run(null, async ({ write, refreshView }) => {
+        if (result) result.textContent = "Reordenando mídia…";
+        await write(() => ctx.api(businessCmsContract.mediaOrder(detail.businessId), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderedMediaIds: ids }),
+        }));
+        if (ctx.isCurrent?.() === false) return;
+        if (!(await refreshView())) return;
+        if (ctx.isCurrent?.() === false) return;
+      });
+    });
+  }
+
+  const catalogEntries = Object.freeze({
+    product: products,
+    offer: offers,
+    menu: menus,
+    "menu-category": menuCategories,
+    "menu-item": menuItems,
+  });
+
+  for (const form of root.querySelectorAll("[data-business-catalog-kind]")) {
+    let resetting = false;
+    form.addEventListener("reset", (event) => {
+      if (resetting) return;
+      event.preventDefault();
+      mutations.replaceForm(form, () => {
+        resetting = true;
+        try {
+          form.reset();
+          delete form.dataset.catalogEntryId;
+          setCatalogEditingMode(form, false);
+        } finally { resetting = false; }
+      }, () => globalThis.confirm("Descartar alterações deste item?"));
+    });
+    form.addEventListener("submit", async (event) => {
+      if (ctx.isCurrent?.() === false) return;
+      event.preventDefault();
+      const result = root.querySelector("#business-cms-catalog-result");
+      const kind = form.dataset.businessCatalogKind;
+      const body = Object.fromEntries(new FormData(form));
+      if ("price" in body) {
+        const normalized = String(body.price).replace(",", ".").trim();
+        const amount = Number(normalized);
+        if (!Number.isFinite(amount) || amount < 0) {
+          result.textContent = "Preço inválido.";
+          return;
+        }
+        body.minorUnits = Math.round(amount * 100);
+        body.currency = "BRL";
+        delete body.price;
+      }
+      if (kind === "menu-item") {
+        body.available = body.available === "true";
+      }
+      const entryId = form.dataset.catalogEntryId;
+      await mutations.run(form, async ({ write, refreshView }) => {
+        result.textContent = "Salvando catálogo…";
+        await write(() => ctx.api(
+          entryId
+            ? businessCmsContract.catalogEntry(detail.businessId, kind, entryId)
+            : businessCmsContract.catalogDraft(detail.businessId, kind),
+          {
+            method: entryId ? "PUT" : "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        ));
+        if (ctx.isCurrent?.() === false) return;
+        if (!(await refreshView())) return;
+        if (ctx.isCurrent?.() === false) return;
+        ctx.content.querySelector("#business-cms-catalog-result").textContent =
+          entryId
+            ? "Catálogo salvo como revisão editável; solicite revisão e publique para alterar o público."
+            : kind === "menu-category"
+              ? "Catálogo salvo como revisão editável. Categoria criada; revise os itens disponíveis e publique a empresa quando estiver pronta."
+              : "Catálogo salvo como revisão editável. Novo item criado em rascunho ou indisponível. Clique em Editar para ativá-lo; depois solicite revisão e publique a empresa.";
+      });
+    });
+  }
+
+  for (const button of root.querySelectorAll("[data-business-catalog-edit]")) {
+    button.addEventListener("click", () => {
+      const kind = button.dataset.businessCatalogEdit;
+      const entryId = button.dataset.catalogEntryId;
+      const entry = safeArray(catalogEntries[kind]).find(
+        (candidate) => String(candidate.id) === String(entryId),
+      );
+      const form = root.querySelector(`[data-business-catalog-kind="${kind}"]`);
+      if (!entry || !form) return;
+      mutations.replaceForm(form, () => {
+      form.dataset.catalogEntryId = entryId;
+      setCatalogEditingMode(form, true);
+      const set = (name, value) => {
+        if (form.elements[name]) form.elements[name].value = value ?? "";
+      };
+      set("name", entry.name);
+      set("description", entry.description);
+      set("status", entry.status);
+      set("tags", safeArray(entry.tags).join(", "));
+      set("productId", entry.productId);
+      set(
+        "price",
+        entry.price?.minorUnits == null
+          ? ""
+          : (entry.price.minorUnits / 100).toFixed(2),
+      );
+      set("capacity", entry.capacity);
+      set("menuId", entry.menuId);
+      set("categoryId", entry.categoryId);
+      set("sortOrder", entry.sortOrder);
+      set("allergens", safeArray(entry.allergens).join(", "));
+      set("mediaId", entry.mediaId);
+      set("fallbackMediaId", entry.fallbackMediaId);
+      if (form.elements.available) {
+        form.elements.available.checked = Boolean(entry.available);
+      }
+      form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }, () => globalThis.confirm("Descartar alterações deste item?"));
+    });
+  }
+
+  for (const button of root.querySelectorAll("[data-business-publication]")) {
+    button.addEventListener("click", async () => {
+      if (ctx.isCurrent?.() === false) return;
+      const result = root.querySelector("#business-cms-publication-result");
+
+      await mutations.run(null, async ({ write, refreshView }) => {
+        result.textContent = "Validando publicação…";
+        await write(() => ctx.api(businessCmsContract.publish(detail.businessId), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: button.dataset.businessPublication,
+            expectedRevision: detail.publication.editableRevision,
+          }),
+        }));
+        if (ctx.isCurrent?.() === false) return;
+        if (!(await refreshView())) return;
+        if (ctx.isCurrent?.() === false) return;
+        const publishedResult = ctx.content.querySelector(
+          "#business-cms-publication-result",
+        );
+        publishedResult.textContent =
+          button.dataset.businessPublication === "publish"
+            ? "Revisão publicada no mapa."
+            : "Revisão solicitada. Agora clique em Publicar revisão para atualizar o mapa.";
+      });
+    });
+  }
+}
+
+export async function renderBusinessCms(
+  ctx,
+  businessId,
+  { legacyRender, beforeReplace } = {},
+) {
+  if (ctx.isCurrent?.() === false) return;
+  const route = ctx.navigation.readRoute();
+  if (route.view !== "businesses" || (route.detail ?? null) !== (businessId ?? null)) throw Error("CMS_ROUTE_MISMATCH");
+  // Explicit Place selection never enters legacy or mutation rendering.
+  if(route.placeId!=null||route.placeDestinationId!=null){
+    try{
+      const result=await readCmsDetailBound({contract:businessCmsContract,api:ctx.api,route,businessId,readRoute:ctx.navigation.readRoute,isCurrent:ctx.isCurrent,canReadPlace:ctx.navigation.canReadPlace});
+      if(result.status!=="ready"||!ctx.isCurrent())return false;
+      const mounted=prepareReadOnlyCmsSurface({
+        root:ctx.content,markup:detailTabs(result.detail,ctx.escapeHtml,false,route),route,
+        canReadTab:ctx.navigation.canReadPlace,isCurrent:ctx.isCurrent,beforeReplace:beforeReplace??(()=>true),
+        bindTabs,navigation:ctx.navigation,revoke:ctx.navigation.revokeCompany,
+      });
+      if(!mounted||!ctx.isCurrent()){
+        if(ctx.isCurrent())ctx.navigation.revokeCompany();
+        return false;
+      }
+      if(ctx.navigation.confirmCompany(result.detail)!==true){
+        if(ctx.isCurrent())ctx.navigation.revokeCompany();
+        return false;
+      }
+      const portal=businessPortalContext(route,result.detail);
+      if(portal&&ctx.isCurrent())appendServerPortalActions({root:ctx.content,contexts:[portal],isCurrent:ctx.isCurrent,canOpen:ctx.canOpenAdministrativePortal});
+      return ctx.isCurrent()===true;
+    }catch(error){
+      if(ctx.isCurrent())ctx.navigation.revokeCompany();
+      return false;
+    }
+  }
+  const canMutate = ctx.actorHasCapability("business.update");
+
+  if (!businessId && businessCmsRuntimeUnavailable && beforeReplace) return false;
+  if (!businessId && businessCmsRuntimeUnavailable && legacyRender) {
+    await legacyRender(businessId);
+    if (ctx.isCurrent?.() === false) return;
+    return false;
+  }
+
+  if (!businessId) {
+    const hashQuery = route.filterQuery;
+    const query = hashQuery ? `?${hashQuery}` : "";
+
+    try {
+      const model = await ctx.api(`${businessCmsContract.list}${query}`);
+      if (ctx.isCurrent?.() === false) return;
+      businessCmsRuntimeUnavailable = false;
+      const markup = listMarkup(model, ctx.escapeHtml, canMutate, route);
+      if (beforeReplace && !beforeReplace()) return false;
+      ctx.content.innerHTML = markup;
+      const mutations = ctx.navigation.installCmsMutations(ctx.content, null);
+      bindList(ctx.content, ctx, model, mutations);
+      return true;
+    } catch (error) {
+      if (ctx.isCurrent?.() === false) return;
+      if (isCmsContractUnavailable(error) && legacyRender && !beforeReplace) {
+        if (error?.body?.error === "PLACE_PLATFORM_UNAVAILABLE") {
+          businessCmsRuntimeUnavailable = true;
+        }
+        await legacyRender();
+        if (ctx.isCurrent?.() === false) return;
+        const callout = document.createElement("div");
+        callout.className = "callout";
+        callout.innerHTML =
+          "<strong>Business CMS aguardando composição:</strong> o diretório legado permanece disponível até o adapter canônico de Business/Place ser integrado.";
+        ctx.content.prepend(callout);
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  try {
+    const detail = await ctx.api(businessCmsContract.detail(businessId));
+    if (ctx.isCurrent?.() === false) return false;
+    if (detail?.businessId !== businessId) throw Error("BUSINESS_CMS_ID_MISMATCH");
+    if (ctx.isCurrent?.() === false) return;
+    businessCmsRuntimeUnavailable = false;
+    const markup = (ctx.supportEntityContext?.() ?? "") + detailTabs(detail, ctx.escapeHtml, canMutate, route);
+    if (beforeReplace && !beforeReplace()) return false;
+    ctx.content.innerHTML = markup;
+    const mutations = ctx.navigation.installCmsMutations(ctx.content, detail.businessId);
+    bindDetail(ctx.content, ctx, detail, mutations);
+    if (ctx.isCurrent?.() !== false) ctx.navigation.confirmCompany(detail);
+    return true;
+  } catch (error) {
+    if (ctx.isCurrent?.() === false) return;
+    if (!cmsMayFallback(route,error) || error?.body?.error === "BUSINESS_ADMIN_ROUTE_NOT_ALLOWED") {
+      ctx.navigation.revokeCompany();
+      return false;
+    }
+    ctx.navigation.clearCompany();
+    if (isCmsContractUnavailable(error) && legacyRender && !beforeReplace) {
+      if (error?.body?.error === "PLACE_PLATFORM_UNAVAILABLE") {
+        businessCmsRuntimeUnavailable = true;
+      }
+      await legacyRender(businessId);
+      if (ctx.isCurrent?.() === false) return;
+      const callout = document.createElement("div");
+      callout.className = "callout";
+      callout.innerHTML =
+        "<strong>Modo compatibilidade:</strong> a visão 360º atual foi mantida porque o adapter canônico do Business CMS ainda não está composto.";
+      ctx.content.prepend(callout);
+      return false;
+    }
+    throw error;
+  }
+}

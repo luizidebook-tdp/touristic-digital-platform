@@ -1,0 +1,24 @@
+import test from "node:test"; import assert from "node:assert/strict";
+import {createAdministrativePortalReader} from "./portal-admin-entry.js";
+const c={kind:"business",id:"business-1",placeId:"place-1",destinationId:"morro"};
+const session={authenticated:true,csrfToken:"test",user:{id:"operator",role:"PLATFORM_ADMIN",capabilities:["business.read","ticketing.read"]}};
+const stamp="2026-11-29T10:00:00Z";
+const item={id:"i1",label:"Offer",enabled:true,capacity:10,committedQuantity:3,availableQuantity:7,reservationCount:1,unitAmount:{minorUnits:100,currency:"BRL"},startsAt:stamp,endsAt:stamp,privateRef:"hidden"};
+const booking={id:"r1",inventoryId:"i1",inventoryLabel:"Offer",quantity:3,status:"confirmed",createdAt:stamp,customer:"hidden"};
+function fixture({tabs=["overview","catalog"],patch={},status=200,revoke=false,cap=true,delay}={}) {
+ let count=0,ops=0; const user={...session.user,capabilities:cap?session.user.capabilities:["business.read"]};
+ const data={businessId:c.id,placeId:c.placeId,destinationId:c.destinationId,scope:"business-destination",inventory:{rows:[item],hasMore:false},reservations:cap?{rows:[booking],hasMore:false}:null,...patch};
+ const authClient={getSession:async()=>({...session,user:++count>1 && revoke?{...user,capabilities:["business.read"]}:user}),secureFetch:async(url,options)=>{assert.equal(options.cache,"no-store");if(url.includes("/operations?")){ops++;assert.ok(url.includes("destinationId=morro"));if(delay)await delay;return {ok:status===200,status,json:async()=>({data})};}return {ok:true,json:async()=>({businessId:c.id,placeId:c.placeId,destinationId:c.destinationId,name:"Toca"})};}};
+ const reader=createAdministrativePortalReader({authClient,requireServerGrant:true,authorizeDestination:async({onDecision})=>{onDecision({allowed:true,...c,operatorId:user.id,tabs});return true}}); return {reader,ops:()=>ops};}
+test("read and strip private fields",async()=>{const f=fixture();const r=await f.reader.read(c);assert.equal(r.operations.inventory.rows[0].availableQuantity,7);assert.equal(r.operations.reservations.rows[0].quantity,3);assert.equal(r.operations.inventory.rows[0].privateRef,undefined);assert.equal(r.operations.reservations.rows[0].customer,undefined);assert.equal(f.ops(),1)});
+test("no catalog grant",async()=>{const f=fixture({tabs:["overview"]});assert.equal((await f.reader.read(c)).operations,null);assert.equal(f.ops(),0)});
+test("unavailable distinct from empty",async()=>{const f=fixture({status:503});assert.equal((await f.reader.read(c)).operations,null)});
+test("no ticket capability",async()=>{const f=fixture({cap:false});assert.equal((await f.reader.read(c)).operations.reservations,null)});
+test("capability revoked",async()=>assert.rejects(fixture({revoke:true}).reader.read(c),/PORTAL_ACCESS_DENIED/));
+test("foreign destination",async()=>assert.rejects(fixture({patch:{destinationId:"other"}}).reader.read(c),/PORTAL_IDENTITY_MISMATCH/));
+test("stock mismatch",async()=>assert.rejects(fixture({patch:{inventory:{rows:[{...item,availableQuantity:8}],hasMore:false}}}).reader.read(c),/PORTAL_CONTEXT_CONFLICT/));
+test("duplicate stock",async()=>assert.rejects(fixture({patch:{inventory:{rows:[item,item],hasMore:false}}}).reader.read(c),/PORTAL_CONTEXT_CONFLICT/));
+test("unauthorized reservation payload",async()=>assert.rejects(fixture({cap:false,patch:{reservations:{rows:[booking],hasMore:false}}}).reader.read(c),/PORTAL_ACCESS_DENIED/));
+test("denied",async()=>assert.rejects(fixture({status:403}).reader.read(c),/PORTAL_ACCESS_DENIED/));
+test("conflict",async()=>assert.rejects(fixture({status:409}).reader.read(c),/PORTAL_CONTEXT_CONFLICT/));
+test("stale response",async()=>{let release;const delay=new Promise(r=>{release=r});const f=fixture({delay});const pending=f.reader.read(c);const check=assert.rejects(pending,/PORTAL_CONTEXT_STALE/);while(!f.ops())await new Promise(r=>setTimeout(r,1));f.reader.cancel();release();await check});

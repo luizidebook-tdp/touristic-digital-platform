@@ -1,0 +1,473 @@
+import {
+  administrativePortalLink,
+  createServerPortalDecision,
+} from "../../morro-digital-platform/public/portal-admin-entry.js";
+function returnHash(route, kind, id, placeId, destinationId) {
+  const scoped = route?.scope === "destination"; if (route?.scope !== "global" && !(kind === "business" && scoped && route.destinationId === destinationId && route.placeDestinationId === destinationId)) return undefined;
+  const keys =
+    kind === "business"
+      ? new Set([
+          "query",
+          "destinationId",
+          "categoryId",
+          "publicationState",
+          "locationStatus",
+        ])
+      : new Set(["query"]);
+  const q = new URLSearchParams(route.filterQuery ?? "");
+  if ([...q.keys()].some((k) => !keys.has(k) || q.getAll(k).length !== 1))
+    return undefined;
+  if (q.has("destinationId") && q.get("destinationId") !== destinationId)
+    return undefined;
+  q.set("ccScope", scoped ? "destination" : "global"); if (scoped) q.set("ccDestination", destinationId);
+  if (kind === "business") {
+    q.set("ccPlace", placeId);
+    q.set("ccPlaceDestination", destinationId);
+    if (route.tab) q.set("ccTab", route.tab);
+  }
+  return (
+    "#" +
+    (kind === "business" ? "businesses" : "affiliates") +
+    ":" +
+    id +
+    "?" +
+    q.toString()
+  );
+}
+function checked(c) {
+  try {
+    administrativePortalLink(c);
+    return Object.freeze(c);
+  } catch {
+    return null;
+  }
+}
+export function businessPortalContext(route, detail) {
+  if (
+    route?.view !== "businesses" ||
+    (route.scope !== "global" && !(route.scope === "destination" && route.destinationId === detail?.destinationId && route.destinationId === route.placeDestinationId)) ||
+    route.detail !== detail?.businessId ||
+    route.placeId !== detail?.placeId ||
+    route.placeDestinationId !== detail?.destinationId ||
+    !route.placeId ||
+    !route.placeDestinationId
+  )
+    return null;
+  const c = {
+    kind: "business",
+    id: detail.businessId,
+    placeId: detail.placeId,
+    destinationId: detail.destinationId,
+  };
+  const hash = returnHash(route, c.kind, c.id, c.placeId, c.destinationId);
+  return hash ? checked({ ...c, returnHash: hash }) : null;
+}
+export function affiliatePortalContexts(route, detail) {
+  if (
+    route?.view !== "affiliates" ||
+    route.scope !== "global" ||
+    route.detail !== detail?.affiliate?.affiliateId ||
+    !Array.isArray(detail.memberships)
+  )
+    return [];
+  return [...new Set(detail.memberships.map((m) => m?.destinationId))].flatMap(
+    (destinationId) => {
+      const c = {
+        kind: "affiliate",
+        id: detail.affiliate.affiliateId,
+        placeId: null,
+        destinationId,
+      };
+      const hash = returnHash(route, c.kind, c.id, null, destinationId);
+      const safe = hash ? checked({ ...c, returnHash: hash }) : null;
+      return safe ? [safe] : [];
+    },
+  );
+}
+export function appendPortalActions({
+  root,
+  contexts,
+  isCurrent,
+  canOpen = () => false,
+}) {
+  if (isCurrent() !== true || !contexts.length) return false;
+  const doc = root.ownerDocument,
+    section = doc.createElement("section");
+  section.className = "card section-card";
+  section.setAttribute("aria-label", "Acesso ao painel");
+  for (const c of contexts) {
+    const label =
+      c.kind === "business"
+        ? "Abrir painel de negócios"
+        : "Abrir painel deste afiliado — " + c.destinationId;
+    const allowed = () => {
+      try {
+        return isCurrent() === true && canOpen(c) === true;
+      } catch {
+        return false;
+      }
+    };
+    const action = doc.createElement(allowed() ? "a" : "button");
+    action.textContent = label;
+    action.className = "secondary-button";
+    if (action.tagName === "A") {
+      action.href = administrativePortalLink(c);
+      action.addEventListener("click", (e) => {
+        if (!allowed()) e.preventDefault();
+      });
+    } else {
+      action.type = "button";
+      action.disabled = true;
+      action.title = "Acesso administrativo ainda não autorizado";
+    }
+    section.append(action);
+  }
+  if (isCurrent() !== true) return false;
+  root.prepend(section);
+  return true;
+}
+// No cached decision grants access. Recheck before navigation and let the portal reauthorize.
+export function appendServerPortalActions({
+  root,
+  contexts,
+  isCurrent,
+  canOpen = async () => false,
+  navigate = (href) => globalThis.location.assign(href),
+}) {
+  if (isCurrent() !== true || !contexts.length) return false;
+  const doc = root.ownerDocument,
+    section = doc.createElement("section");
+  section.className = "card section-card";
+  section.setAttribute("aria-label", "Acesso ao painel");
+  const current = () => isCurrent() === true && section.parentNode === root;
+  const jobs = [];
+  for (const c of contexts) {
+    const action = doc.createElement("button");
+    action.type = "button";
+    action.className = "secondary-button";
+    action.disabled = true;
+    action.textContent =
+      c.kind === "business"
+        ? "Abrir painel de negócios"
+        : "Abrir painel deste afiliado — " + c.destinationId;
+    action.title = "Verificando autorização administrativa";
+    const status = doc.createElement("span");
+    status.setAttribute("role", "status");
+    status.textContent = "Verificando acesso…";
+    let pending = false;
+    async function verify() {
+      try {
+        return current() && (await canOpen(c)) === true && current();
+      } catch {
+        return false;
+      }
+    }
+    action.addEventListener("click", async () => {
+      if (pending || action.disabled || !current()) return;
+      pending = true;
+      action.disabled = true;
+      status.textContent = "Revalidando acesso…";
+      try {
+        if (await verify()) {
+          navigate(administrativePortalLink(c));
+          return;
+        }
+        if (current()) {
+          status.textContent = "Acesso não autorizado.";
+          action.title = "Acesso administrativo não autorizado";
+        }
+      } finally {
+        pending = false;
+      }
+    });
+    section.append(action, status);
+    jobs.push(async () => {
+      const allowed = await verify();
+      if (!current()) return;
+      action.disabled = !allowed;
+      status.textContent = allowed
+        ? "Acesso disponível."
+        : "Acesso não autorizado ou indisponível.";
+      action.title = allowed
+        ? "Abrir painel administrativo"
+        : "Acesso administrativo não autorizado";
+    });
+  }
+  if (!isCurrent()) return false;
+  root.prepend(section);
+  for (const job of jobs) void job();
+  return true;
+}
+
+// This cache gates presentation only. Every protected data request and portal opening
+// is still independently authorized by the existing server boundary.
+export function createControlCenterPlaceAccess({
+  authClient,
+  getSession,
+  getAdminSession,
+  setSession = () => {},
+  invalidateSession = () => {},
+  getReadableDestinationIds,
+  readRoute = () => null,
+  host = globalThis,
+  refreshInterval = 30000,
+}) {
+  const decisions = new Map(),
+    listeners = new Set();
+  let disposed = false,
+    sequence = 0,
+    controller = null,
+    interval = null,
+    watching = false;
+  const roles = new Set([
+    "PLATFORM_OWNER",
+    "PLATFORM_ADMIN",
+    "SUPPORT",
+    "AUDITOR",
+  ]);
+  const decide = createServerPortalDecision(authClient);
+  const role = (s) => s?.user?.canonicalRole ?? s?.user?.role;
+  function fingerprint(s = getSession()) {
+    const admin = getAdminSession();
+    if (
+      disposed ||
+      admin?.support ||
+      !admin?.actor?.id ||
+      s?.authenticated !== true ||
+      typeof s.csrfToken !== "string" ||
+      !s.csrfToken ||
+      s.user?.id !== admin.actor.id ||
+      !roles.has(role(s)) ||
+      !Array.isArray(s.user.capabilities)
+    )
+      return null;
+    return JSON.stringify([
+      s.user.id,
+      role(s),
+      s.csrfToken,
+      [...s.user.capabilities].sort(),
+    ]);
+  }
+  const key = (c) => JSON.stringify([c.id, c.placeId, c.destinationId]);
+  const explicit = (p) => p?.placeId != null || p?.placeDestinationId != null;
+  const context = (p) => ({
+    kind: "business",
+    id: p.detail,
+    placeId: p.placeId,
+    destinationId: p.placeDestinationId,
+  });
+  function notify() {
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch {}
+    }
+  }
+  function clear() {
+    const changed = decisions.size > 0;
+    decisions.clear();
+    if (changed) notify();
+  }
+  function cancelPreparation() {
+    sequence++;
+    controller?.abort();
+    controller = null;
+  }
+  function invalidate() {
+    cancelPreparation();
+    clear();
+  }
+  function canReadPlace(p) {
+    if (
+      !explicit(p) ||
+      p?.view !== "businesses" ||
+      !["global", "destination"].includes(p.scope) ||
+      (p.scope === "destination" && p.destinationId !== p.placeDestinationId) ||
+      !getReadableDestinationIds().has(p.placeDestinationId)
+    )
+      return false;
+    const fp = fingerprint(),
+      grant = decisions.get(key(context(p)));
+    return (
+      !!fp &&
+      grant?.fingerprint === fp &&
+      grant.tabs.includes(p.tab ?? "overview")
+    );
+  }
+  function canUseScopedRoute(p) {
+    const s = getSession();
+    if (
+      !fingerprint(s) ||
+      p?.scope !== "destination" ||
+      !getReadableDestinationIds().has(p.destinationId) ||
+      !s.user.capabilities.includes("platform.read")
+    )
+      return false;
+    if (p.view === "businesses")
+      return (
+        s.user.capabilities.includes("business.read") &&
+        (!explicit(p) || canReadPlace(p))
+      );
+    return p.view === "destinations" && p.detail === p.destinationId;
+  }
+  async function prepare(p) {
+    const ticket = ++sequence;
+    controller?.abort();
+    controller = null;
+    if (!explicit(p)) return true;
+    const first = fingerprint(),
+      c = context(p);
+    if (
+      !first ||
+      p.view !== "businesses" ||
+      !["global", "destination"].includes(p.scope) ||
+      (p.scope === "destination" && p.destinationId !== c.destinationId) ||
+      !getReadableDestinationIds().has(c.destinationId)
+    ) {
+      clear();
+      return false;
+    }
+    const abort = new AbortController();
+    controller = abort;
+    const live = () =>
+      !disposed &&
+      ticket === sequence &&
+      !abort.signal.aborted &&
+      fingerprint() === first;
+    let decision = null;
+    try {
+      const fresh = await authClient.getSession(true);
+      if (!live()) return false;
+      if (
+        !fresh?.authenticated ||
+        fresh.user?.id !== getAdminSession()?.actor?.id
+      ) {
+        invalidateSession();
+        clear();
+        return false;
+      }
+      setSession(fresh);
+      if (fingerprint() !== first) {
+        clear();
+        return false;
+      }
+      const ok = await decide({
+        session: fresh,
+        context: c,
+        signal: abort.signal,
+        onDecision: (value) => {
+          decision = value;
+        },
+      });
+      if (!live()) return false;
+      if (ok !== true || !decision) {
+        if (decisions.delete(key(c))) notify();
+        return false;
+      }
+      const previous = decisions.get(key(c));
+      decisions.set(
+        key(c),
+        Object.freeze({ fingerprint: first, tabs: decision.tabs }),
+      );
+      if (
+        previous &&
+        (previous.fingerprint !== first ||
+          previous.tabs.some((tab) => !decision.tabs.includes(tab)))
+      )
+        notify();
+      return canReadPlace(p);
+    } catch (error) {
+      if (ticket === sequence && !disposed) {
+        if (error?.message === "AUTH_REQUIRED") invalidateSession();
+        if (decisions.delete(key(c))) notify();
+      }
+      return false;
+    } finally {
+      if (controller === abort) controller = null;
+    }
+  }
+  async function revalidate() {
+    if (disposed || controller) return false;
+    const route = readRoute();
+    if (explicit(route)) return prepare(route);
+    const ticket = ++sequence;
+    try {
+      const before = fingerprint(),
+        fresh = await authClient.getSession(true);
+      if (disposed || ticket !== sequence) return false;
+      if (
+        !fresh?.authenticated ||
+        fresh.user?.id !== getAdminSession()?.actor?.id
+      ) {
+        invalidateSession();
+        invalidate();
+        return false;
+      }
+      if (fingerprint() !== before) return false;
+      setSession(fresh);
+      if (fingerprint() !== before) clear();
+      return fingerprint() !== null;
+    } catch (error) {
+      if (!disposed && ticket === sequence) {
+        if (error?.message === "AUTH_REQUIRED") invalidateSession();
+        invalidate();
+      }
+      return false;
+    }
+  }
+  const onFocus = () => {
+    void revalidate();
+  };
+  const onVisible = () => {
+    if (host.document?.visibilityState !== "hidden") void revalidate();
+  };
+  const onHide = () => invalidate();
+  function subscribe(listener) {
+    if (disposed || typeof listener !== "function")
+      throw Error("PLACE_ACCESS_UNAVAILABLE");
+    listeners.add(listener);
+    if (!watching) {
+      watching = true;
+      host.addEventListener("focus", onFocus);
+      host.addEventListener("pagehide", onHide);
+      host.document?.addEventListener("visibilitychange", onVisible);
+      if (Number.isFinite(refreshInterval) && refreshInterval > 0)
+        interval = host.setInterval(() => {
+          if (host.document?.visibilityState !== "hidden") void revalidate();
+        }, refreshInterval);
+    }
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size && watching) {
+        watching = false;
+        host.removeEventListener("focus", onFocus);
+        host.removeEventListener("pagehide", onHide);
+        host.document?.removeEventListener("visibilitychange", onVisible);
+        if (interval !== null) host.clearInterval(interval);
+        interval = null;
+      }
+    };
+  }
+  function dispose() {
+    if (disposed) return;
+    invalidate();
+    disposed = true;
+    listeners.clear();
+    host.removeEventListener("focus", onFocus);
+    host.removeEventListener("pagehide", onHide);
+    host.document?.removeEventListener("visibilitychange", onVisible);
+    if (interval !== null) host.clearInterval(interval);
+    interval = null;
+    watching = false;
+  }
+  return Object.freeze({
+    prepare,
+    canReadPlace,
+    canUseScopedRoute,
+    subscribe,
+    revalidate,
+    cancelPreparation,
+    invalidate,
+    dispose,
+  });
+}

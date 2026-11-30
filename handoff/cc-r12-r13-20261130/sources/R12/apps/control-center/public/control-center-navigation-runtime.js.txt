@@ -1,0 +1,783 @@
+const TABS = new Set(["overview","profile","location","media","catalog","actions","preview","team","audit","publication"]);
+const VIEWS = new Set(["overview","users","businesses","affiliates","destinations","crm","products","reservations","ticketing","orders","financial","content","audit","system","settings","support"]);
+const ALIASES = {global:"overview",overview:"overview",businesses:"businesses",users:"users",affiliates:"affiliates",crm:"crm",products:"products",offers:"products",reservations:"reservations",ticketing:"ticketing",checkin:"ticketing",orders:"orders",payments:"financial",refunds:"financial",commissions:"financial",support:"support",audit:"audit",system:"system",settings:"settings"};
+const RESERVED = new Set(["ccScope","ccDestination","ccTab","ccNav","ccPlace","ccPlaceDestination"]);
+const decode = s => decodeURIComponent(s.replace(/\+/g," "));
+function splitNavigationQuery(query="") {
+  const context=Object.create(null), filters=[];
+  for(const part of query.split("&").filter(Boolean)){
+    const i=part.indexOf("="), key=decode(i<0?part:part.slice(0,i));
+    if(!RESERVED.has(key)){filters.push(part);continue;}
+    if(Object.hasOwn(context,key)) throw Error("DUPLICATE_NAVIGATION_PARAMETER");
+    context[key]=decode(i<0?"":part.slice(i+1));
+  }
+  return {context,filterQuery:filters.join("&")};
+}
+function planRoute(hash, current, readableDestinations, defaultView="overview"){
+  const raw=String(hash||"").replace(/^#/,""), i=raw.indexOf("?");
+  const route=i<0?raw:raw.slice(0,i), query=i<0?"":raw.slice(i+1);
+  const j=route.indexOf(":"), view=(j<0?route:route.slice(0,j))||defaultView;
+  const detail=j<0?null:route.slice(j+1);
+  if(!VIEWS.has(view)) throw Error("UNKNOWN_VIEW");
+  const {context:c,filterQuery}=splitNavigationQuery(query);
+  const placeId=c.ccPlace??null, placeDestinationId=c.ccPlaceDestination??null;
+  const validId=id=>typeof id==="string"&&/^[a-z0-9][a-z0-9_-]{1,159}$/u.test(id);
+  if(placeId!==null||placeDestinationId!==null){
+    if(view!=="businesses"||!detail||!validId(placeId)||!validId(placeDestinationId))
+      throw Error("INVALID_CMS_PLACE_SELECTION");
+    if(!readableDestinations.has(placeDestinationId))throw Error("DESTINATION_UNAVAILABLE");
+  }
+  const scope=c.ccScope??current.scope;
+  if(scope!=="global"&&scope!=="destination")throw Error("INVALID_SCOPE");
+  if(c.ccDestination!==undefined&&scope!=="destination")throw Error("DESTINATION_WITHOUT_SCOPE");
+  const destinationId=scope==="destination"?(c.ccDestination??current.destinationId):null;
+  if(scope==="destination"&&(!destinationId||!readableDestinations.has(destinationId)))throw Error("DESTINATION_UNAVAILABLE");
+  if(placeId!==null&&scope==="destination"&&placeDestinationId!==destinationId)throw Error("PLACE_DESTINATION_CONFLICT");
+  if(view==="businesses"&&detail!==null&&!/^[a-z0-9][a-z0-9_-]{1,159}$/u.test(detail))throw Error("INVALID_BUSINESS_ID");
+  if(c.ccTab!==undefined&&(view!=="businesses"||!detail||!TABS.has(c.ccTab)))throw Error("INVALID_TAB");
+  if(c.ccNav!==undefined&&(!Object.hasOwn(ALIASES,c.ccNav)||ALIASES[c.ccNav]!==view))throw Error("INVALID_ALIAS");
+  if(view==="overview"&&c.ccNav&&c.ccNav!==(scope==="global"?"global":"overview"))throw Error("ALIAS_SCOPE_MISMATCH");
+  // Existing filters must not claim a different destination. They are never access authority.
+  if(view==="businesses"&&scope==="destination"){
+    const destFilters=filterQuery.split("&").filter(Boolean).map(p=>{const k=p.indexOf("=");return [decode(k<0?p:p.slice(0,k)),decode(k<0?"":p.slice(k+1))];}).filter(x=>x[0]==="destinationId");
+    if(destFilters.length>1||destFilters.some(x=>x[1]!==destinationId))throw Error("DESTINATION_FILTER_CONFLICT");
+  }
+  return Object.freeze({view,detail,scope,destinationId,placeId,placeDestinationId,tab: view==="businesses"&&detail?(c.ccTab??"overview"):null,alias:c.ccNav??null,filterQuery});
+}
+function routeHash(p){
+  const parts=[p.filterQuery||""];
+  parts.push("ccScope="+encodeURIComponent(p.scope));
+  if(p.scope==="destination")parts.push("ccDestination="+encodeURIComponent(p.destinationId));
+  if(p.placeId!=null||p.placeDestinationId!=null){
+    if(!p.placeId||!p.placeDestinationId||p.view!=="businesses"||!p.detail)throw Error("INVALID_CMS_PLACE_SELECTION");
+    parts.push("ccPlace="+encodeURIComponent(p.placeId),"ccPlaceDestination="+encodeURIComponent(p.placeDestinationId));
+  }
+  if(p.tab)parts.push("ccTab="+encodeURIComponent(p.tab));
+  if(p.alias)parts.push("ccNav="+encodeURIComponent(p.alias));
+  return "#"+p.view+(p.detail?":"+p.detail:"")+"?"+parts.filter(Boolean).join("&");
+}
+function createCcHistory({history,readHash,newChain,canLeave,apply,report=()=>{}}) {
+  const namespace="mdCcNavigation";
+  let chain=null, accepted=null, pending=null, frozen=false, serial=0;
+  const known=new Map();
+  const marker=(state)=>state && typeof state==="object" ? state[namespace] : null;
+  const valid=(m,hash)=>Boolean(m && m.chain===chain && Number.isSafeInteger(m.index)
+    && known.get(m.index)?.key===m.key && known.get(m.index)?.hash===hash);
+  const same=(a,b)=>a && b && a.chain===b.chain && a.index===b.index && a.key===b.key && a.hash===b.hash;
+  function freeze(reason){frozen=true;report(reason);return "blocked";}
+  function stateFor(entry){
+    const s=history.state;
+    if(s!==null && (typeof s!=="object" || Array.isArray(s) || Object.getPrototypeOf(s)!==Object.prototype))
+      throw Error("UNSUPPORTED_HISTORY_STATE");
+    return {...s,[namespace]:entry};
+  }
+  function entry(index,hash){return Object.freeze({chain,index,key:++serial,hash});}
+  function commit(e,reason){
+    accepted=e;
+    try {apply(e.hash,reason);}catch {return freeze("APPLY_FAILED");}
+    return "accepted";
+  }
+  function allowed(hash,reason){
+    try{return canLeave(hash,reason)===true;}catch{return false;}
+  }
+  function anchor(hash,reason){
+    chain=newChain();
+    known.clear();
+    const e=entry(0,hash);
+    try{history.replaceState(stateFor(e),"",hash);}catch{return freeze("HISTORY_REPLACE_FAILED");}
+    if(readHash()!==hash)return freeze("HISTORY_URL_MISMATCH");
+    known.set(0,e);
+    return commit(e,reason);
+  }
+  return {
+    start(hash){
+      if(accepted || frozen)throw Error("HISTORY_ALREADY_STARTED");
+      return anchor(hash,"initial");
+    },
+    navigate(hash){
+      if(!accepted || frozen || pending)return "blocked";
+      if(hash===accepted.hash)return "same";
+      if(!allowed(hash,"navigate"))return "cancelled";
+      const e=entry(accepted.index+1,hash);
+      try{history.pushState(stateFor(e),"",hash);}catch{return freeze("HISTORY_PUSH_FAILED");}
+      if(readHash()!==hash)return freeze("HISTORY_URL_MISMATCH");
+      for(const index of known.keys())if(index>=e.index)known.delete(index);
+      known.set(e.index,e);
+      return commit(e,"navigate");
+    },
+    replaceCurrent(hash){
+      if(!accepted||frozen||pending)return "blocked";
+      if(!same(marker(history.state),accepted)||readHash()!==accepted.hash)return "blocked";
+      if(hash===accepted.hash)return "same";
+      if(!allowed(hash,"replace"))return "cancelled";
+      const e=entry(accepted.index,hash);
+      try{history.replaceState(stateFor(e),"",hash);}catch{return freeze("HISTORY_REPLACE_FAILED");}
+      if(readHash()!==hash)return freeze("HISTORY_URL_MISMATCH");
+      known.set(e.index,e);
+      return commit(e,"replace");
+    },
+    observe(){
+      if(!accepted || frozen)return "blocked";
+      const hash=readHash(), m=marker(history.state);
+      const target=valid(m,hash)?known.get(m.index):null;
+      if(pending){
+        if(same(target,accepted)){pending=null;return "restored";}
+        if(same(target,pending.rejected))return "restoring";
+        return freeze("UNEXPECTED_TRAVERSAL_DURING_RESTORE");
+      }
+      if(same(target,accepted))return "same";
+      if(allowed(hash,"traverse")){
+        if(target)return commit(target,"traverse");
+        // A legacy/unindexed entry cannot be assigned a guessed index.
+        return anchor(hash,"unindexed");
+      }
+      if(!target)return freeze("UNINDEXED_TRAVERSAL_REFUSED");
+      const delta=accepted.index-target.index;
+      if(!delta)return freeze("INVALID_HISTORY_DELTA");
+      pending={rejected:target};
+      try{history.go(delta);}catch{return freeze("HISTORY_GO_FAILED");}
+      return "restoring";
+    },
+    restoreTimedOut(){
+      return pending && !frozen ? freeze("HISTORY_RESTORE_TIMEOUT") : "same";
+    },
+    current:()=>accepted?.hash??null,
+    status:()=>frozen?"blocked":pending?"restoring":accepted?"ready":"uninitialized",
+  };
+}
+function createCcDispatcher({history,readHash,newChain,readableDestinations,defaultView,initialContext,render,project,report,confirmDiscard,sessionCurrent=()=>true,canUsePlaceSelection=()=>false,canUseRoute=()=>false}) {
+  let accepted=null, guard=null, tabs=null, internal=null, epoch=0, pendingPlan=null;
+  function parse(hash) {
+    const plan=planRoute(hash,accepted??initialContext,readableDestinations(),defaultView);
+    if(plan.placeId!==null&&canUsePlaceSelection(plan)!==true)throw Error("CMS_PLACE_SELECTION_UNAVAILABLE");
+    if(canUseRoute(plan)!==true)throw Error("ROUTE_SCOPE_UNAVAILABLE");
+    if(plan.view==="businesses"&&plan.scope==="destination"&&!plan.detail){
+      const hasDestination=plan.filterQuery.split("&").some(part=>decodeURIComponent(part.split("=")[0].replace(/\+/g," "))==="destinationId");
+      if(!hasDestination)throw Error("DESTINATION_FILTER_REQUIRED");
+    }
+    return plan;
+  }
+  const sameSurface=(a,b)=>a&&b&&a.view===b.view&&a.detail===b.detail&&a.scope===b.scope&&a.destinationId===b.destinationId&&a.placeId===b.placeId&&a.placeDestinationId===b.placeDestinationId&&a.filterQuery===b.filterQuery;
+  function tabOnly(next){return sameSurface(accepted,next)&&accepted.view==="businesses"&&!!accepted.detail&&!!tabs&&tabs.businessId===accepted.detail&&tabs.epoch===epoch;}
+  function canLeave(hash,reason){
+    if(!sessionCurrent())return false;
+    let next;
+    try{next=parse(hash);}catch(e){report(e.message);return false;}
+    if(internal&&reason==="navigate"&&internal.hash===hash&&internal.proof()===true)return true;
+    if(guard?.isPending())return false;
+    if(tabOnly(next))return tabs.controller.hasTab(next.tab??"overview")===true;
+    return !guard||guard.canLeave(confirmDiscard);
+  }
+  function apply(hash,reason){
+    if(!sessionCurrent())throw Error("SESSION_OBSOLETE");
+    const next=pendingPlan?.hash===hash?pendingPlan.plan:parse(hash);
+    const reuse=tabOnly(next);
+    if(reuse){
+      if(!tabs.controller.restore(next.tab??"overview"))throw Error("TAB_UNAVAILABLE");
+      accepted=next;project(next);return;
+    }
+    accepted=next;guard=null;tabs=null;epoch++;
+    project(next);
+    render(next,epoch);
+  }
+  const nav=createCcHistory({history,readHash,newChain,canLeave,apply,report});
+  function dispatch(hash){
+    try{
+      if(!sessionCurrent())return "blocked";
+      const plan=parse(hash),canonical=routeHash(plan);
+      pendingPlan={hash:canonical,plan};
+      return nav.navigate(canonical);
+    }catch(e){report(e.message);return "blocked";}
+    finally{pendingPlan=null;}
+  }
+  return {
+    start(hash){
+      if(!sessionCurrent())return "blocked";
+      try{const plan=parse(hash),canonical=routeHash(plan);pendingPlan={hash:canonical,plan};return nav.start(canonical);}
+      catch(e){report(e.message);return "blocked";}finally{pendingPlan=null;}
+    },
+    navigate:dispatch,
+    readRoute:()=>accepted,
+    isCurrent:token=>sessionCurrent()&&token===epoch,
+    revokeCompany(token){if(!sessionCurrent()||token!==epoch||accepted?.view!=="businesses"||!accepted.detail)return false;guard=null;tabs=null;internal=null;epoch++;return true;},
+    attachGuard(token,value){if(token!==epoch||!sessionCurrent())return false;guard=value;return true;},
+    attachTabs(token,controller,businessId){
+      if(token!==epoch||!sessionCurrent()||accepted?.view!=="businesses"||accepted.detail!==businessId)return false;
+      const actual=controller.selected();
+      if(!actual||!controller.hasTab(actual)){report("TAB_UNAVAILABLE");return false;}
+      tabs={controller,businessId,epoch:token};
+      if(actual===accepted.tab)return true;
+      try{
+        const plan=parse(routeHash({...accepted,tab:actual}));
+        if(!sameSurface(accepted,plan))throw Error("TAB_RECOVERY_SCOPE_MISMATCH");
+        const result=nav.replaceCurrent(routeHash(plan));
+        if(result!=="accepted"&&result!=="same")throw Error("TAB_RECOVERY_BLOCKED");
+        report("Aba solicitada indisponível; exibindo aba disponível.");
+        return true;
+      }catch(e){tabs=null;report(e.message);return false;}
+    },
+    selectTab(tab){
+      if(!tabs||!accepted||!sessionCurrent())return false;
+      const next={...accepted,tab};
+      return ["accepted","same"].includes(dispatch(routeHash(next)));
+    },
+    selectDestination(id){
+      if(!readableDestinations().has(id)){report("DESTINATION_UNAVAILABLE");return "blocked";}
+      return dispatch("#overview?ccScope=destination&ccDestination="+encodeURIComponent(id)+"&ccNav=overview");
+    },
+    selectGlobal(){return dispatch("#overview?ccScope=global&ccNav=global");},
+    navigateCreated(id,origin,proof){
+      if(!sameSurface(origin,accepted)||!sessionCurrent()||typeof id!=="string"||!/^[a-z0-9][a-z0-9_-]{1,159}$/u.test(id)||!proof())return false;
+      if(accepted.view!=="businesses"||accepted.detail!==null)return false;
+      const hash=routeHash({...accepted,detail:id,tab:"overview",alias:"businesses"});
+      internal={hash,proof};
+      try{return dispatch(hash)==="accepted";}finally{internal=null;}
+    },
+    observe:()=>nav.observe(),
+    restoreTimedOut:()=>nav.restoreTimedOut(),
+    status:()=>nav.status(),
+    hasEdits:()=>!!guard?.hasEdits(),
+    isPending:()=>!!guard?.isPending(),
+  };
+}
+export function navigationTree({scope="global",destinationId="",company=null,query="",tab="overview"}={}) {
+ const link=(id,label,href,extra={})=>({id,label,href,...extra});
+ const gap=(id,label)=>link(id,label,null);
+ const group=(id,label,children)=>({id,label,children});
+ const dest=Boolean(destinationId);
+ const scoped=(id,label,href)=>dest?link(id,label,href,{scope:"destination"}):gap(id,label);
+ const legacy=(id,label,href)=>link(id,label,href,{legacy:true});
+ const companyValid=company && typeof company.id==="string" && /^[a-z0-9][a-z0-9_-]{1,159}$/u.test(company.id) && dest && company.destinationId===destinationId;
+ const tabs=[["overview","Resumo"],["profile","Perfil"],["location","Localização"],["media","Mídia"],["catalog","Catálogo"],["actions","Ações"],["preview","Prévia"],["team","Equipe"],["audit","Histórico"],["publication","Publicação"]];
+ const cms=(id)=>link("company-"+id,tabs.find(x=>x[0]===id)[1], "#businesses:"+encodeURIComponent(company.id)+(query?"?"+query:""),{tab:id,scope:"destination"});
+ const companyGroup=companyValid?[group("company",String(company.name||company.id),[
+ group("company-summary","Resumo",[cms("overview")]),
+ group("company-operations","Operações",["Reservas","Pedidos","Ingressos/disponibilidade","Check-in"].map((x,i)=>gap("co-"+i,x))),
+ group("company-finance","Financeiro",["Pagamentos","Reembolsos","Repasses","Comissões relacionadas","Regras financeiras"].map((x,i)=>gap("cf-"+i,x))),
+ group("company-crm","CRM da empresa",["Contatos","Oportunidades","Propostas","Histórico"].map((x,i)=>gap("cr-"+i,x))),
+ group("company-management","Cadastro e gestão",tabs.slice(1).map(x=>cms(x[0])))
+ ])]:[];
+ return [
+ group("general","Visão geral",[link("global","Resumo","#overview",{scope:"global"}),gap("indicators","Indicadores"),gap("pending","Pendências"),gap("activity","Atividade recente")]),
+ group("destination","Destino",[scoped("overview","Resumo","#overview"),scoped("destination-info","Informações","#destinations:"+encodeURIComponent(destinationId)),scoped("destination-content","Locais e conteúdo","#content"),scoped("businesses","Empresas","#businesses"),gap("destination-settings","Configurações"),...companyGroup]),
+ group("crm","CRM",[link("crm-pipeline","Funil de vendas","#crm"),gap("crm-contacts","Empresas e contatos"),gap("crm-proposals","Planos e propostas"),gap("crm-contracts","Contratos e renovações")]),
+ group("affiliates","Afiliados",[link("affiliates-participants","Participantes","#affiliates"),gap("affiliate-conversions","Indicações e conversões"),gap("affiliate-commissions","Comissões"),gap("affiliate-settings","Configurações"),gap("affiliate-self","Minha participação")]),
+ group("platform","Plataforma",[link("users","Usuários e acessos","#users"),link("settings","Configurações gerais","#settings"),gap("integrations","Integrações"),link("audit","Auditoria","#audit"),link("system","Sistema","#system"),link("support","Atendimento e diagnóstico","#support"),group("legacy","Acessos administrativos existentes (sem recorte empresarial)",[legacy("products","Produtos","#products"),legacy("offers","Ofertas","#products"),legacy("reservations","Reservas","#reservations"),legacy("ticketing","Ticketing","#ticketing"),legacy("checkin","Check-in","#ticketing"),legacy("orders","Pedidos","#orders"),legacy("payments","Pagamentos","#financial"),legacy("refunds","Reembolsos","#financial"),legacy("commissions","Comissões","#financial")])])
+ ];
+}
+function renderNavigation(nav,tree,{activeId,expanded=new Set(),onNavigate}={}) {
+ const doc=nav.ownerDocument;
+ const oldFocus=nav.contains(doc.activeElement)?doc.activeElement.dataset.navId:null;
+ const parents=new Map(), controls=new Map(), panels=new Map();
+ const collect=(nodes,path=[])=>nodes.forEach(n=>{parents.set(n.id,path);if(n.children)collect(n.children,[...path,n.id]);});
+ collect(tree);
+ const open=new Set([...expanded,...(parents.get(activeId)||[])]);
+ const el=(tag,cls)=>{const e=doc.createElement(tag);if(cls)e.className=cls;return e;};
+ const make=(nodes)=>{const list=el("ul","cc-nav-list");for(const n of nodes){
+ const li=el("li");const control=el(n.children||!n.href?"button":"a","nav-item");
+ control.dataset.navId=n.id;control.textContent=n.label;controls.set(n.id,control);
+ if(n.children){control.type="button";const panel=make(n.children);panel.id="cc-nav-panel-"+n.id;panels.set(n.id,panel);control.setAttribute("aria-controls",panel.id);
+ const sync=()=>{panel.hidden=!open.has(n.id);control.setAttribute("aria-expanded",String(!panel.hidden));};sync();
+ control.addEventListener("click",()=>{if(open.has(n.id)){open.delete(n.id);expanded.delete(n.id);}else{open.add(n.id);expanded.add(n.id);}sync();});
+ li.append(control,panel);
+ }else{if(n.href){control.href=n.href;if(n.id===activeId)control.setAttribute("aria-current","page");control.addEventListener("click",e=>{if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;if(onNavigate){e.preventDefault();onNavigate(n,control);}});}else{control.type="button";control.disabled=true;control.textContent+=" · Indisponível";}li.append(control);}
+ list.append(li);}return list;};
+ const root=el("div","nav-group cc-navigation");root.append(make(tree));nav.replaceChildren(root);nav.setAttribute("aria-label","Navegação administrativa");
+ if(oldFocus){let target=controls.get(oldFocus);const path=parents.get(oldFocus)||[];const closed=path.find(id=>!open.has(id));if(closed)target=controls.get(closed);if(!target||target.disabled)target=controls.get("destination");target?.focus();}
+ return {controls,panels};
+}
+function createCmsEditGuard(snapshot) {
+  const baseline = new Map();
+  let pending = null;
+  const dirty = (form) => baseline.has(form) && !snapshotEqual(baseline.get(form), snapshot(form));
+  function snapshotEqual(a,b) {
+    return a.length === b.length && a.every((entry,i) =>
+      entry.length === b[i].length && entry.every((value,j) => Object.is(value,b[i][j])));
+  }
+  return {
+    register(form) {
+      if (baseline.has(form)) throw Error("FORM_ALREADY_REGISTERED");
+      baseline.set(form,snapshot(form));
+    },
+    forget(form) {
+      if (pending?.form === form) throw Error("MUTATION_IN_FLIGHT");
+      if (dirty(form)) throw Error("UNSAVED_FORM");
+      baseline.delete(form);
+    },
+    dirtyForms: () => [...baseline.keys()].filter(dirty),
+    replaceForm(form, action, confirmDiscard = () => false) {
+      if (pending || !baseline.has(form)) return false;
+      if (dirty(form) && confirmDiscard() !== true) return false;
+      action();
+      baseline.set(form, snapshot(form));
+      return true;
+    },
+    canNavigate(confirmDiscard = () => false) {
+      if (pending) return false;
+      const changed = [...baseline.keys()].filter(dirty);
+      return changed.length === 0 || confirmDiscard(changed) === true;
+    },
+    begin(form, { rerenders = true } = {}) {
+      if (pending) throw Error("MUTATION_IN_FLIGHT");
+      if (form !== null && !baseline.has(form)) throw Error("UNTRACKED_FORM");
+      if (rerenders && [...baseline.keys()].some(other => other !== form && dirty(other)))
+        throw Error("UNSAVED_OTHER_FORM");
+      const token = Object.freeze({form, submitted: form === null ? null : snapshot(form)});
+      pending = token;
+      return token;
+    },
+    complete(token, succeeded) {
+      if (pending !== token) throw Error("STALE_MUTATION");
+      if (succeeded && token.form !== null) baseline.set(token.form, token.submitted);
+      pending = null;
+      return { mayRerender: succeeded === true && ![...baseline.keys()].some(dirty) };
+    },
+    isPending: () => pending !== null,
+  };
+}
+function captureCmsForm(form) {
+  return Array.from(form.elements).filter(el =>
+    ["INPUT","SELECT","TEXTAREA"].includes(el.tagName) &&
+    !["submit","button","reset","image"].includes(el.type)
+  ).map(el => {
+    const head = [el.name,el.type,el.disabled];
+    if(el.type==="file") return [...head,...Array.from(el.files??[])];
+    if(el.type==="checkbox"||el.type==="radio") return [...head,el.checked,el.value];
+    if(el.type==="select-multiple") return [...head,...Array.from(el.options).map(o=>o.selected)];
+    return [...head,el.value];
+  });
+}
+function createCmsMutationRunner({guard,isCurrent=()=>true,notify=()=>{},refresh}) {
+  let busy=false;
+  return {
+    canNavigate(confirmDiscard) {
+      return !busy && guard.canNavigate(confirmDiscard);
+    },
+    isPending:()=>busy,
+    async run(form,task) {
+      if(!isCurrent() || busy) return {status:"blocked"};
+      let token;
+      try {token=guard.begin(form);} catch(error) {
+        notify(error.message);return {status:"blocked"};
+      }
+      busy=true;
+      let confirmed=false, attempted=false, refreshed=false;
+      const mayReplace=()=>isCurrent() && guard.dirtyForms().length===0;
+      try {
+        await task({
+          async write(request) {
+            if(attempted || !isCurrent()) throw Error("MUTATION_NOT_ALLOWED");
+            attempted=true;
+            const response=await request();
+            guard.complete(token,true);
+            confirmed=true;
+            return response;
+          },
+          async refreshView() {
+            if(!confirmed) throw Error("UNCONFIRMED_MUTATION");
+            if(!mayReplace()) return false;
+            refreshed=(await refresh(mayReplace))===true;
+            return refreshed;
+          },
+          mayReplace,
+        });
+        if(!confirmed) return {status:"not-written"};
+        if(refreshed) return {status:"refreshed"};
+        if(!isCurrent()) return {status:"stale-confirmed"};
+        if(!refreshed) notify("Gravação confirmada. Atualize com segurança após concluir as edições restantes.");
+        return {status:refreshed?"refreshed":"saved"};
+      } catch(error) {
+        if(isCurrent()) notify(confirmed
+          ?"Gravação confirmada; atualização da tela não concluída."
+          :(error?.body?.error??error?.message??"Operação não confirmada."));
+        return {status:confirmed?"saved-refresh-failed":"unconfirmed"};
+      } finally {
+        if(!confirmed) guard.complete(token,false);
+        busy=false;
+      }
+    }
+  };
+}
+function createCmsNavigation({isCurrent,readRoute,refresh,navigateCreated,notify,attachGuard,snapshot=captureCmsForm}) {
+  const selector="#business-cms-create-form,#business-cms-profile-form,#business-cms-location-form,#business-cms-media-form,[data-business-catalog-kind]";
+  let active=null, running=null, intent=null, recovering=false;
+  const live=()=>isCurrent()===true;
+  const validId=id=>typeof id==="string" && /^[a-z0-9][a-z0-9_-]{1,159}$/u.test(id);
+  const sameRoute=sameCmsSurface;
+  function canLeave(confirmDiscard){
+    return !running&&!recovering&&(!active||active.guard.canNavigate(confirmDiscard));
+  }
+  function installCmsMutations(root,businessId){
+    if(!live())throw Error("STALE_CMS");
+    if(businessId!==null&&!validId(businessId))throw Error("INVALID_CMS_ID");
+    if((running||recovering)&&(!intent||intent.kind!=="refresh"||intent.businessId!==businessId))throw Error("UNAUTHORIZED_CMS_REPLACEMENT");
+    const guard=createCmsEditGuard(form=>[["catalogEntryId",form.dataset?.catalogEntryId??null],...snapshot(form)]);
+    for(const form of root.querySelectorAll(selector))guard.register(form);
+    const slot={guard,businessId,stale:false};
+    const current=()=>live()&&active===slot;
+    const runner=createCmsMutationRunner({guard,isCurrent:current,notify,
+      refresh:async mayReplace=>{
+        if(!current()||!mayReplace())return false;
+        intent={kind:"refresh",businessId};
+        try{return (await refresh(businessId,()=>current()&&mayReplace()))===true;}
+        finally{intent=null;}
+      }
+    });
+    active=slot;
+    attachGuard({canLeave,isPending:()=>!!running||recovering,hasEdits:()=>!!active?.guard.dirtyForms().length});
+    return {
+      canApplyAsync:()=>current()&&!running&&!recovering&&!slot.stale,
+      replaceForm(form,action,confirmDiscard){
+        if(!current()||running||recovering||slot.stale)return false;
+        return guard.replaceForm(form,action,confirmDiscard);
+      },
+      async run(form,task){
+      if(!current()||running||recovering||slot.stale){if(current()&&slot.stale)notify("Atualize a ficha antes de gravar novamente.");return {status:"blocked"};}
+      const op={slot,route:readRoute(),created:null,response:null,attempted:false,mayReplace:null};
+      running=op;
+      try{
+        const result=await runner.run(form,async controls=>{
+          op.mayReplace=controls.mayReplace;
+          await task({...controls,write:request=>controls.write(async()=>{
+            op.attempted=true;
+            const response=await request();
+            op.response=response;
+            return response;
+          })});
+        });
+        if(current()&&result.status==="saved"&&op.created&&op.mayReplace?.()&&sameRoute(op.route,readRoute())){
+          intent={kind:"create",businessId:op.created};
+          try{
+            if(navigateCreated(op.created,op.route,()=>running===op&&intent?.kind==="create"&&current()&&op.mayReplace())===true)
+              return {status:"created"};
+          }catch{notify("Cadastro confirmado; não foi possível abrir a ficha.");}
+          finally{intent=null;}
+        }
+        if(current()&&op.attempted&&result.status!=="refreshed"){
+          slot.stale=true;
+          if(op.created)notify("Cadastro confirmado: "+op.created+". Atualize antes de tentar novamente.");
+          else notify("Confirme a revisão atual antes de uma nova gravação.");
+        }
+        return result;
+      }finally{running=null;}
+    }};
+  }
+  async function completeCreate({businessId,mayReplace}){
+    const op=running;
+    const response=op?.response;
+    const actual=response?.businessId??response?.data?.businessId??response?.data?.id;
+    if(!op||active!==op.slot||op.slot.businessId!==null||op.created||!live()||
+      !validId(businessId)||actual!==businessId||mayReplace!==op.mayReplace)throw Error("INVALID_CREATE_COMPLETION");
+    op.created=businessId;
+    return true;
+  }
+  async function recover(confirmDiscard){
+    if(!live()||running||recovering||!active?.stale)return false;
+    const slot=active;
+    if(!slot.guard.canNavigate(confirmDiscard))return false;
+    if(slot.guard.dirtyForms().length)return false;
+    recovering=true;intent={kind:"refresh",businessId:slot.businessId};
+    try{return (await refresh(slot.businessId,()=>live()&&active===slot&&!slot.guard.dirtyForms().length))===true;}
+    catch{notify("Não foi possível atualizar a ficha.");return false;}
+    finally{intent=null;recovering=false;}
+  }
+  return {installCmsMutations,completeCreate,canLeave,recover,isPending:()=>!!running||recovering,needsRefresh:()=>!!active?.stale};
+}
+function createNavigationRuntime({host,history=host.history,readHash=()=>host.location.hash,newChain=()=>host.crypto.randomUUID(),getReadableDestinationIds,projectShellRoute,openHash,defaultView="overview",sessionCurrent,report,confirmDiscard,canUseScopedRoute=()=>false,restoreDelay=2000,authorizePlaceRead=()=>false,subscribePlaceAccess=null,scrubPlace=null,preparePlaceAccess=null,cancelPlacePreparation=()=>{}}) {
+  let disposed=false,started=false,watchdog=null,epoch=null;
+  const current=()=>!disposed&&sessionCurrent()===true;
+  let accessConnected=false,unsubscribe=null,activePlace=null;
+  let intent=0;
+  function supersede(){
+    intent++;
+    try{cancelPlacePreparation();}catch{}
+    return intent;
+  }
+  function planFor(hash){
+    return planRoute(hash,d.readRoute()??{scope:"global",destinationId:null},getReadableDestinationIds(),defaultView);
+  }
+  async function admit(plan,ticket){
+    if(!current()||ticket!==intent||typeof preparePlaceAccess!=="function")return false;
+    try{
+      const ok=await preparePlaceAccess(plan);
+      return ok===true&&current()&&ticket===intent;
+    }catch{return false;}
+  }
+  const explicit=p=>p?.placeId!=null||p?.placeDestinationId!=null;
+  function canReadPlace(p){
+    if(!explicit(p)||!current()||!accessConnected||typeof scrubPlace!=="function")return false;
+    try{return authorizePlaceRead(p)===true;}catch{return false;}
+  }
+  function revokeActive(slot){
+    if(!slot||activePlace!==slot)return false;
+    activePlace=null;
+    const sessionLive=current();
+    if(sessionLive&&!d.revokeCompany(slot.token)){dispose();scrubPlace(slot.token);return true;}
+    companyProjection.clear();syncUnload();
+    try{scrubPlace(slot.token);}finally{
+      if(sessionLive)projectShellRoute(d.readRoute());else dispose();
+    }
+    return true;
+  }
+  function checkPlaceAccess(){
+    const slot=activePlace;if(!slot)return true;
+    const route=d.readRoute();
+    // apply() advances the dispatcher epoch before projecting the new surface.
+    if(current()&&(!d.isCurrent(slot.token)||!sameCmsSurface(slot.route,route))){
+      activePlace=null;companyProjection.clear();scrubPlace(slot.token);syncUnload();return true;
+    }
+    if(!current()||!canReadPlace(route)||slot.tabs.some(tab=>!canReadPlace({...route,tab}))){
+      revokeActive(slot);return false;
+    }
+    return true;
+  }
+  function registerPlaceTabs(token,tabs){
+    const slot=activePlace;
+    if(!slot||slot.token!==token||!checkPlaceAccess()||!Array.isArray(tabs)||!tabs.length||tabs.some(t=>!TABS.has(t)))return false;
+    slot.tabs=[...new Set(tabs)];
+    return checkPlaceAccess();
+  }
+  const permits=p=>p.scope==="global"||p.view==="overview"||canUseScopedRoute(p)===true;
+  const d=createCcDispatcher({history,readHash,newChain,readableDestinations:getReadableDestinationIds,defaultView,initialContext:{scope:"global",destinationId:null},
+    render:(p,e)=>{checkPlaceAccess();companyProjection.clear();epoch=e;activePlace=explicit(p)?{token:e,route:p,tabs:[p.tab]}:null;if(checkPlaceAccess())openHash(p,e);},project:projectShellRoute,report,confirmDiscard,sessionCurrent:current,canUseRoute:permits,canUsePlaceSelection:canReadPlace});
+  const companyProjection=createPlaceCompanyProjection({readRoute:d.readRoute,isCurrent:t=>current()&&d.isCurrent(t),project:projectShellRoute,canReadPlace});
+  const clearWatchdog=()=>{if(watchdog!==null){host.clearTimeout(watchdog);watchdog=null;}};
+  function observe(){
+    if(!started)return;
+    supersede();
+    checkPlaceAccess();
+    if(!current())return;
+    d.observe();
+    if(d.status()==="restoring"){
+      if(watchdog===null)watchdog=host.setTimeout(()=>{watchdog=null;if(current())d.restoreTimedOut();},restoreDelay);
+    }else clearWatchdog();
+  }
+  function beforeUnload(e){if(current()&&(d.hasEdits()||d.isPending())){e.preventDefault();e.returnValue="";}}
+  let unloadInstalled=false;
+  function syncUnload(){
+    const needed=current()&&(d.hasEdits()||d.isPending());
+    if(needed&&!unloadInstalled){host.addEventListener("beforeunload",beforeUnload);unloadInstalled=true;}
+    if(!needed&&unloadInstalled){host.removeEventListener("beforeunload",beforeUnload);unloadInstalled=false;}
+  }
+  function navigate(hash){
+    const ticket=supersede();
+    checkPlaceAccess();
+    if(!started||!current()||d.status()!=="ready")return "blocked";
+    let plan;
+    try{plan=planFor(hash);}catch(error){report(error.message);return "blocked";}
+    if(!explicit(plan)||canReadPlace(plan)||typeof preparePlaceAccess!=="function")return d.navigate(hash);
+    const origin=d.readRoute(),originHash=readHash();
+    void (async()=>{
+      const ok=await admit(plan,ticket);
+      if(!current()||ticket!==intent||d.readRoute()!==origin||readHash()!==originHash||d.status()!=="ready")return;
+      if(!ok||!canReadPlace(plan)){report("CMS_PLACE_SELECTION_UNAVAILABLE");return;}
+      // The dispatcher still owns dirty-form consent, route validation and history writes.
+      d.navigate(routeHash(plan));
+    })();
+    return "pending";
+  }
+  function navigateLegacy(hash){
+    if (!started || !current() || typeof hash !== "string" || !hash.startsWith("#")) return "blocked";
+    try {
+      const raw = hash.slice(1);
+      const index = raw.indexOf("?");
+      const view = (index < 0 ? raw : raw.slice(0,index)).split(":")[0];
+      const query = index < 0 ? "" : raw.slice(index+1);
+      const {context} = splitNavigationQuery(query);
+      if (!VIEWS.has(view)) return "blocked";
+      if (Object.keys(context).length || view === "overview") return navigate(hash);
+      return navigate(hash.split("?")[0]+"?"+(query?query+"&":"")+"ccScope=global");
+    } catch (error) { report(error.message); return "blocked"; }
+  }
+  function navigateItem(key,view){
+    checkPlaceAccess();
+    if(!current()||!started||!Object.hasOwn(ALIASES,key)||ALIASES[key]!==view)return "blocked";
+    if(key==="global"){supersede();return d.selectGlobal();}
+    const active=d.readRoute();
+    if(key==="overview"){supersede();return active?.destinationId?d.selectDestination(active.destinationId):"blocked";}
+    // Existing admin shortcuts are explicit global surfaces, not company filters.
+    return navigate("#"+view+"?ccScope=global&ccNav="+encodeURIComponent(key));
+  }
+  function start(hash){
+    if(started||!current())return "blocked";
+    if(typeof subscribePlaceAccess==="function"&&typeof scrubPlace==="function"){
+      try{const stop=subscribePlaceAccess(checkPlaceAccess);if(typeof stop==="function"){unsubscribe=stop;accessConnected=true;}}
+      catch{accessConnected=false;}
+    }
+    const result=d.start(hash);
+    if(result!=="accepted"){accessConnected=false;const stop=unsubscribe;unsubscribe=null;try{stop?.();}catch{}}
+    if(result==="accepted"){
+      started=true;
+      host.addEventListener("popstate",observe);host.addEventListener("hashchange",observe);
+    }
+    return result;
+  }
+  async function startAuthorized(hash){
+    const ticket=supersede();
+    if(started||!current())return "blocked";
+    let plan;
+    try{plan=planFor(hash);}catch(error){report(error.message);return "blocked";}
+    const before=readHash();
+    if(explicit(plan)&&!await admit(plan,ticket)){report("CMS_PLACE_SELECTION_UNAVAILABLE");return "blocked";}
+    if(!current()||ticket!==intent||readHash()!==before)return "blocked";
+    return start(hash);
+  }
+  function dispose(){
+    disposed=true;supersede();accessConnected=false;activePlace=null;const stop=unsubscribe;unsubscribe=null;try{stop?.();}catch{}companyProjection.clear();clearWatchdog();
+    host.removeEventListener("popstate",observe);host.removeEventListener("hashchange",observe);
+    if(unloadInstalled)host.removeEventListener("beforeunload",beforeUnload);
+    unloadInstalled=false;
+  }
+  return {
+    start,startAuthorized,dispose,navigate,navigateLegacy,navigateItem,syncUnload,
+    selectDestination:id=>{supersede();checkPlaceAccess();return started&&current()?d.selectDestination(id):"blocked";},
+    selectGlobal:()=>{supersede();checkPlaceAccess();return started&&current()?d.selectGlobal():"blocked";},
+    readRoute:d.readRoute,isCurrent:token=>checkPlaceAccess()&&current()&&d.isCurrent(token),epoch:()=>epoch,
+    attachGuard:(token,g)=>d.attachGuard(token,g),
+    attachTabs(token,ctrl,id){if(!checkPlaceAccess())return false;const ok=d.attachTabs(token,ctrl,id);if(ok)companyProjection.attach(token,ctrl,id);return ok;},
+    getCompanyProjection:()=>checkPlaceAccess()?companyProjection.read():null,
+    confirmCompany:(token,detail)=>checkPlaceAccess()&&companyProjection.confirm(token,detail),
+    clearCompany(token){if(current()&&d.isCurrent(token)){companyProjection.clear();projectShellRoute(d.readRoute());}},
+    revokeCompany(token){if(activePlace?.token===token)return revokeActive(activePlace);if(!current()||!d.revokeCompany(token))return false;companyProjection.clear();syncUnload();projectShellRoute(d.readRoute());return true;},
+    selectTab:tab=>{supersede();return checkPlaceAccess()&&current()&&started&&d.selectTab(tab);},
+    navigateCreated:(id,origin,proof)=>{supersede();return current()&&started&&d.navigateCreated(id,origin,proof);},
+    status:d.status,hasEdits:d.hasEdits,isPending:d.isPending,
+    canUseRoute:permits,canReadPlace,registerPlaceTabs,checkPlaceAccess
+  };
+}
+function projectNavigationTree(route,{destinationId=route.destinationId,company=null,canUseRoute,hasTab=()=>false,canReadPlace=()=>false}={}){
+  // company is a confirmed server projection, not a URL-derived object.
+  const explicit=route.placeId!=null||route.placeDestinationId!=null;
+  const safeCompany=!explicit&&route.scope==="destination"&&company?.id===route.detail&&company?.destinationId===route.destinationId?company:null;
+  const tree=navigationTree({scope:route.scope,destinationId:destinationId||"",company:safeCompany,query:route.filterQuery,tab:route.tab});
+  const globalCompany=route.scope==="global"&&route.view==="businesses"&&company?.id===route.detail&&(!explicit||(company.placeId===route.placeId&&company.destinationId===route.placeDestinationId&&canReadPlace(route)===true))?company:null;
+  if(globalCompany){
+    const tabs=[["overview","Resumo"],["profile","Perfil"],["location","Localização"],["media","Mídia"],["catalog","Catálogo"],["actions","Ações"],["preview","Prévia"],["team","Equipe"],["audit","Histórico"],["publication","Publicação"]];
+    tree.splice(2,0,{id:"global-company",label:String(globalCompany.name)+" (global)",children:tabs.map(([tab,label])=>({id:"company-"+tab,label,tab,href:"#businesses:"+encodeURIComponent(globalCompany.id)}))});
+  }
+  const admin=tree.find(n=>n.id==="platform").children.find(n=>n.id==="legacy").children;
+  admin.unshift({id:"global-businesses",label:"Empresas (global)",href:"#businesses",legacy:true},{id:"global-content",label:"Conteúdo (global)",href:"#content",legacy:true},{id:"global-destinations",label:"Destinos (global)",href:"#destinations",legacy:true});
+  const aliasMap={"crm-pipeline":"crm","affiliates-participants":"affiliates","global-businesses":"businesses"};
+  function map(nodes){return nodes.map(n=>{
+    if(n.children)return {...n,children:map(n.children)};
+    if(!n.href)return n;
+    const scope=n.scope==="destination"?"destination":"global";
+    const view=n.href.slice(1).split(/[?:]/)[0];
+    const detail=n.tab?(safeCompany??globalCompany)?.id:n.id==="destination-info"?destinationId:null;
+    if(n.tab&&!hasTab(n.tab))return {...n,href:null};
+    const filterQuery=n.tab?route.filterQuery:scope==="destination"&&view==="businesses"?"destinationId="+encodeURIComponent(destinationId):"";
+    const alias=aliasMap[n.id]??(Object.hasOwn(ALIASES,n.id)?n.id:null);
+    const plan={view,detail:detail??null,scope,destinationId:scope==="destination"?destinationId:null,filterQuery,tab:n.tab??null,alias};
+    if(n.tab&&explicit){
+      if(!globalCompany)return {...n,href:null};
+      plan.placeId=route.placeId;plan.placeDestinationId=route.placeDestinationId;
+      if(canReadPlace(plan)!==true)return {...n,href:null};
+    }
+    if(!canUseRoute(plan))return {...n,href:null};
+    return {...n,href:routeHash(plan)};
+  });}
+  const nodes=map(tree),leaves=nodes.flatMap(function walk(n){return n.children?n.children.flatMap(walk):[n]});
+  const preferred=globalCompany?"company-"+route.tab:route.view==="businesses"&&route.scope==="global"?"global-businesses":route.view==="businesses"&&route.detail&&safeCompany?"company-"+route.tab:route.view==="crm"?"crm-pipeline":route.view==="affiliates"?"affiliates-participants":route.view==="content"&&route.scope==="global"?"global-content":route.view==="destinations"&&route.scope==="global"?"global-destinations":route.alias??(route.view==="overview"?(route.scope==="global"?"global":"overview"):route.view==="financial"?"payments":route.view);
+  const activeId=leaves.find(n=>n.id===preferred&&n.href)?.id??null;
+  return {tree:nodes,activeId};
+}
+function createPlaceCompanyProjection({readRoute,isCurrent,project,canReadPlace=()=>false}){
+ let slot=null;
+ const identity=(route,id)=>{
+   if(route?.scope!=="global")return undefined;
+   try{return cmsPlaceIdentity(route,id);}catch{return undefined;}
+ };
+ const allowed=route=>route.placeId==null&&route.placeDestinationId==null||canReadPlace(route)===true;
+ const current=s=>!!s&&slot===s&&isCurrent(s.token)&&sameCmsSurface(s.route,readRoute())&&allowed(readRoute())&&s.controller.hasTab(s.controller.selected());
+ function attach(token,controller,id){
+   const route=readRoute(),selection=identity(route,id);
+   if(!isCurrent(token)||selection===undefined||!allowed(route))return false;
+   slot={token,controller,id,selection,route:Object.freeze({...route}),company:null};return true;
+ }
+ function confirm(token,detail){
+   const s=slot;if(!current(s)||s.token!==token)return false;
+   s.company=null;
+   if(detail?.businessId!==s.id||(s.selection&&(detail.placeId!==s.selection.placeId||detail.destinationId!==s.selection.destinationId))){project(readRoute());return false;}
+   const name=detail.profile?.name??detail.name??detail.businessId;
+   s.company=Object.freeze({id:s.id,name:typeof name==="string"&&name.trim()?name:s.id,...(s.selection?{placeId:s.selection.placeId,destinationId:s.selection.destinationId}:{})});
+   project(readRoute());return true;
+ }
+ function read(){
+   const s=slot;if(!s?.company||!current(s))return null;
+   const company=s.company;
+   return {company,hasTab:tab=>current(s)&&s.company===company&&s.controller.hasTab(tab)&&(!s.selection||canReadPlace({...readRoute(),tab})===true)};
+ }
+ return {attach,confirm,read,clear:()=>{slot=null;}};
+}
+function cmsPlaceIdentity(route,businessId){
+ const valid=id=>typeof id==="string"&&/^[a-z0-9][a-z0-9_-]{1,159}$/u.test(id);
+ if(route?.view!=="businesses"||!valid(businessId)||route.detail!==businessId)throw Error("CMS_ROUTE_MISMATCH");
+ const placeId=route.placeId??null,destinationId=route.placeDestinationId??null;
+ if(placeId===null&&destinationId===null)return null;
+ if(!valid(placeId)||!valid(destinationId)||!["global","destination"].includes(route.scope)||(route.scope==="destination"&&route.destinationId!==destinationId))throw Error("INVALID_CMS_PLACE_SELECTION");
+ return Object.freeze({placeId,destinationId});
+}
+function sameCmsSurface(a,b){
+ return !!a&&!!b&&a.view===b.view&&a.detail===b.detail&&a.scope===b.scope&&a.destinationId===b.destinationId&&a.filterQuery===b.filterQuery&&(a.placeId??null)===(b.placeId??null)&&(a.placeDestinationId??null)===(b.placeDestinationId??null);
+}
+function cmsRowPlaceLink(route,entry,serialize,canReadPlace=()=>false){
+ if(route?.view!=="businesses"||route.detail!=null)return null;
+ const businessId=entry?.businessId;
+ const next={...route,detail:businessId,placeId:entry?.placeId,placeDestinationId:entry?.destinationId,tab:"overview",alias:null};
+ try{
+  if(!cmsPlaceIdentity(next,businessId)||canReadPlace(next)!==true)return null;
+  return serialize(next);
+ }catch{return null;}
+}
+async function readCmsDetailBound({contract,api,route,businessId,readRoute,isCurrent,canReadPlace=()=>false,actorCanMutate=false}){
+ const selection=cmsPlaceIdentity(route,businessId);
+ const current=()=>isCurrent()===true&&sameCmsSurface(route,readRoute());
+ const allowed=()=>!selection||canReadPlace(route)===true;
+ if(!current())return {status:"stale"};
+ if(!allowed())throw Error("CMS_PLACE_SELECTION_UNAVAILABLE");
+ const path=contract.detail(businessId)+(selection?"?placeId="+encodeURIComponent(selection.placeId)+"&destinationId="+encodeURIComponent(selection.destinationId):"");
+ let detail;
+ try{detail=await api(path);}catch(error){if(!current())return {status:"stale"};throw error;}
+ if(!current())return {status:"stale"};
+ if(!allowed())throw Error("CMS_PLACE_SELECTION_UNAVAILABLE");
+ if(detail?.businessId!==businessId||(selection&&(detail.placeId!==selection.placeId||detail.destinationId!==selection.destinationId)))throw Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
+ return {status:"ready",detail,selection,canMutate:!selection&&actorCanMutate===true};
+}
+function cmsMayFallback(route,error){
+ if(route?.placeId!=null||route?.placeDestinationId!=null)return false;
+ if([401,403,404,409].includes(error?.status)||["BUSINESS_CMS_PLACE_IDENTITY_MISMATCH","BUSINESS_CMS_ID_MISMATCH","CMS_PLACE_SELECTION_UNAVAILABLE","INVALID_CMS_PLACE_SELECTION"].includes(error?.message))return false;
+ return true;
+}
+function prepareReadOnlyCmsSurface({root,markup,route,canReadTab=()=>false,isCurrent,beforeReplace=()=>true,bindTabs,navigation,revoke}){
+ const ids=["overview","profile","location","media","catalog","actions","preview","team","audit","publication"];
+ const live=()=>isCurrent()===true;
+ const allowed=tab=>ids.includes(tab)&&canReadTab({...route,tab})===true;
+ if(!live()||!route?.placeId||!route?.placeDestinationId)return false;
+ const tabs=ids.filter(allowed);if(!tabs.length)return false;
+ const doc=root.ownerDocument,template=doc.createElement("template");template.innerHTML=markup;
+ const fragment=template.content;
+ for(const panel of fragment.querySelectorAll("[data-business-cms-panel]"))if(!tabs.includes(panel.dataset.businessCmsPanel))panel.remove();
+ for(const btn of fragment.querySelectorAll("button")){
+   if(btn.getAttribute("role")==="tab"&&tabs.includes(btn.dataset.businessCmsTab)){btn.type="button";continue;}
+   btn.remove();
+ }
+ for(const form of fragment.querySelectorAll("form")){
+   const replacement=doc.createElement("div");replacement.className=form.className;
+   replacement.append(...Array.from(form.childNodes));form.replaceWith(replacement);
+ }
+ for(const control of fragment.querySelectorAll("input,select,textarea,fieldset")){
+   if(control.tagName==="INPUT"&&["file","submit","image","button","reset"].includes(control.type)){control.remove();continue;}
+   control.disabled=true;control.removeAttribute("form");control.removeAttribute("name");
+ }
+ // No native submission path or write bindings are installed on this detached fragment.
+ if(fragment.querySelector("form,button:not([role='tab']),input:not([disabled]),select:not([disabled]),textarea:not([disabled])"))throw Error("READ_ONLY_CMS_CONTROL_LEAK");
+ if(!live()||beforeReplace()!==true||tabs.some(tab=>!allowed(tab)))return false;
+ if(navigation.registerPlaceTabs(tabs)!==true||!live())return false;
+ root.replaceChildren(fragment);
+ try{
+   const controller=bindTabs(root,{initialTab:route.tab,onSelect:tab=>live()&&allowed(tab)&&navigation.selectTab(tab)===true});
+   if(!live()||!allowed(controller.selected())||navigation.attachTabs(controller,route.detail)!==true)throw Error("READ_ONLY_CMS_TAB_ATTACH_FAILED");
+   return true;
+ }catch(error){if(live())revoke();throw error;}
+}
+export {createNavigationRuntime,projectNavigationTree,renderNavigation,createCmsNavigation,readCmsDetailBound,cmsMayFallback,prepareReadOnlyCmsSurface};

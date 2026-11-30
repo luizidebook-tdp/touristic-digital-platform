@@ -1,0 +1,12 @@
+import test from "node:test"; import assert from "node:assert/strict";
+import {businessPortalContext,affiliatePortalContexts} from "./apps/control-center/public/control-center-portal-actions.js";
+import {administrativePortalLink,parseAdministrativePortal,controlCenterReturn} from "./apps/morro-digital-platform/public/portal-admin-entry.js";
+const d={businessId:"toca-do-morcego",placeId:"place-toca",destinationId:"morro"};
+const r={view:"businesses",detail:d.businessId,placeId:d.placeId,placeDestinationId:d.destinationId,scope:"destination",destinationId:"morro",tab:"profile",filterQuery:"query=Toca&categoryId=nightlife"};
+test("scoped round trip",()=>{const c=businessPortalContext(r,d);assert.ok(c);const url=new URL(administrativePortalLink(c),"https://test.invalid");const parsed=parseAdministrativePortal("business",url.search);assert.deepEqual(parsed,c);assert.equal(controlCenterReturn(parsed).split("#")[1],c.returnHash.slice(1));});
+test("scope and filters",()=>{const c=businessPortalContext(r,d);const p=new URLSearchParams(c.returnHash.split("?")[1]);for(const [k,v] of Object.entries({ccScope:"destination",ccDestination:"morro",ccPlace:d.placeId,ccPlaceDestination:"morro",ccTab:"profile",query:"Toca",categoryId:"nightlife"}))assert.equal(p.get(k),v);});
+test("global remains global",()=>{const c=businessPortalContext({...r,scope:"global",destinationId:null},d);assert.ok(c);const p=new URLSearchParams(c.returnHash.split("?")[1]);assert.equal(p.get("ccScope"),"global");assert.equal(p.has("ccDestination"),false);});
+for(const [k,v] of Object.entries({destinationId:"other",placeDestinationId:"other",placeId:"other",detail:"other",filterQuery:"query=x&query=y"}))test("deny "+k,()=>assert.equal(businessPortalContext({...r,[k]:v},d),null));
+const c=businessPortalContext(r,d);const h=c.returnHash;
+for(const [k,v] of Object.entries({missing:h.replace("&ccDestination=morro",""),wrong:h.replace("ccDestination=morro","ccDestination=other"),duplicate:h+"&ccDestination=morro",global:h.replace("ccScope=destination","ccScope=global")}))test("reject "+k,()=>assert.throws(()=>administrativePortalLink({...c,returnHash:v}),/PORTAL_RETURN_INVALID/));
+test("affiliate scope unchanged",()=>assert.deepEqual(affiliatePortalContexts({view:"affiliates",scope:"destination",detail:"aff_test_12345"},{affiliate:{affiliateId:"aff_test_12345"},memberships:[{destinationId:"morro"}]}),[]));

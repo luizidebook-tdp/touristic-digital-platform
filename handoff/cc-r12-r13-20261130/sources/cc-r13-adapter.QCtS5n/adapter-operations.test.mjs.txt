@@ -1,0 +1,19 @@
+import test from "node:test"; import assert from "node:assert/strict";
+import {createBusinessAdminAdapter} from "./admin-domain-adapters.mjs";
+import {createBusinessPortalOperations} from "./portal-business-operations.mjs";
+const actor={subject:"operator",sessionId:"session",role:"admin"};
+const path="/api/admin/v1/businesses/business-1/portal/operations"; const search="?placeId=place-1&destinationId=morro";
+function fixture({allow=true,conflict=false}={}) { let calls=0; const authApi={resolveSession:async()=>actor,withDelegatedSession:async()=>{throw Error("unexpected delegation")}};
+const auth={isPlatformWideAuthRole:()=>true,authorizeCapability:()=>({allowed:true})};
+const ticketingApi={adminListContextualInventory:async q=>{calls++;assert.deepEqual(q,{businessId:"business-1",destinationId:"morro",limit:51});return conflict?{status:"conflict",error:"TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT"}:{status:"found",data:[]}},adminListContextualReservations:async()=>({status:"found",data:[]})};
+const operations=createBusinessPortalOperations({authApi,auth,ticketingApi,authorizeCmsPlaceRead:async c=>allow && c.placeId==="place-1" && c.destinationId==="morro"});
+const adapter=createBusinessAdminAdapter({handle:()=>{throw Error("unexpected fallback")}},authApi,{}, {businessPortalOperations:operations});
+return {adapter,calls:()=>calls};}
+async function run(f,query=search,method="GET",effectiveUser=null){const request={method};const response={headers:{},setHeader(k,v){this.headers[k]=v},end(body){this.body=JSON.parse(body)}};await f.adapter.handle({request,response,requestUrl:new URL("https://example.invalid"+path+query),actor,effectiveUser});return response;}
+test("read contextual operations with no-store",async()=>{const f=fixture();const r=await run(f);assert.equal(r.statusCode,200);assert.equal(r.headers["Cache-Control"],"no-store");assert.deepEqual(r.body.data.inventory.rows,[]);assert.equal(r.body.data.destinationId,"morro");assert.equal(f.calls(),1)});
+for(const query of ["","?placeId=place-1","?placeId=place-1&destinationId=morro&destinationId=other",search+"&extra=1"])test("invalid "+query,async()=>{const f=fixture();assert.equal((await run(f,query)).statusCode,400);assert.equal(f.calls(),0)});
+test("reject mutation",async()=>{const f=fixture();assert.equal((await run(f,search,"POST")).statusCode,405);assert.equal(f.calls(),0)});
+test("reject delegation",async()=>{const f=fixture();assert.equal((await run(f,search,"GET",{id:"other"})).statusCode,403);assert.equal(f.calls(),0)});
+test("reject missing authority",async()=>{const f=fixture({allow:false});assert.equal((await run(f)).statusCode,403);assert.equal(f.calls(),0)});
+test("reject other destination",async()=>{const f=fixture();assert.equal((await run(f,search.replace("morro","other"))).statusCode,403);assert.equal(f.calls(),0)});
+test("owner integrity conflict is not empty success",async()=>{const f=fixture({conflict:true});const r=await run(f);assert.equal(r.statusCode,409);assert.equal(r.body.error,"TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT")});

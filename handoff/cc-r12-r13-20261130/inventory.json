@@ -1,0 +1,242 @@
+{
+  "status": "ARCHIVE_ONLY_NOT_ADMITTED_NOT_FOR_MERGE",
+  "base": "af4d0f9ce11ecb7550d8170beeeecfac33dfe430",
+  "sources": [
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-business-cms.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-business-cms.js",
+      "sha256": "2ebfdeafb85f0f6074c50336521bed35c4e662cdb302036bdf579b2543d05d22",
+      "bytes": 64931
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-home-overview-v1.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-home-overview-v1.js",
+      "sha256": "e6b3d57657953b9ba34cc7bf4a172d4bbb5d557e6f5a19d1ab674c5379833065",
+      "bytes": 32282
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-navigation-runtime.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-navigation-runtime.js",
+      "sha256": "27f763c5903de0f90b1805ec5224b61c0ae2693cc3452c4dba6d7660c7353923",
+      "bytes": 48247
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-portal-actions.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-portal-actions.js",
+      "sha256": "92001b7c4a273acb093fbcd1f9b6aa3eff1c27cb47f3950dbe1eda085776ed59",
+      "bytes": 13911
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-responsive-accessibility-v1.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-responsive-accessibility-v1.js",
+      "sha256": "f6a9b76abb2ac44a77ce17f202df8d078dba58dbcc04e6de497bf72799d526ca",
+      "bytes": 3115
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-route.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-route.js",
+      "sha256": "7ca83961ee126fc8a7ef81fadc88589a08fc48ae564ce57814f33cafca8f3f65",
+      "bytes": 389
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-shell-v1.css.b64.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-shell-v1.css",
+      "sha256": "ac5bca873eb18e7754135c1112fd4271b05941bba44b048c1f16029b1706f15e",
+      "bytes": 14391,
+      "encoding": "base64"
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center-shell-v1.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center-shell-v1.js",
+      "sha256": "fa3c0bf398076367fca5536fb8257197c51769b3aa9cf0042506b3c847fb6706",
+      "bytes": 17587
+    },
+    {
+      "snapshot": "sources/R12/apps/control-center/public/control-center.js.txt",
+      "original": "sources/R12/apps/control-center/public/control-center.js",
+      "sha256": "d6f94c322671618b5955699e5d63bb5544c146db2c4b20fd40434d066ed60288",
+      "bytes": 194988
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/public/portal-admin-entry.js.txt",
+      "original": "sources/R12/apps/morro-digital-platform/public/portal-admin-entry.js",
+      "sha256": "409b924f8ef6fc3326ceb9242210a8fbe14f459097ec56ddac9ae04127658ab8",
+      "bytes": 20615
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/public/portal-admin-surface.d.ts.txt",
+      "original": "sources/R12/apps/morro-digital-platform/public/portal-admin-surface.d.ts",
+      "sha256": "9c13f7a6f6976fa86d1c27e8a33f48af15e340a70ba6fb8d6d082b9a1d0ce1fb",
+      "bytes": 299
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/public/portal-admin-surface.js.txt",
+      "original": "sources/R12/apps/morro-digital-platform/public/portal-admin-surface.js",
+      "sha256": "60b8b28c1676100239c9ae86a1588d9cf7e5ce045a90f986b69b515547866758",
+      "bytes": 8363
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/src/affiliate-portal-entry.ts.txt",
+      "original": "sources/R12/apps/morro-digital-platform/src/affiliate-portal-entry.ts",
+      "sha256": "a3854734060923d1fbe5893a2bc6826af4b998cb725ce2a9b3337f6372d929cd",
+      "bytes": 8932
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/src/business-dashboard-entry.ts.txt",
+      "original": "sources/R12/apps/morro-digital-platform/src/business-dashboard-entry.ts",
+      "sha256": "2d4f36aab1fdef207549ac4c49f9ea71de34c1211fb6c79182f49395b12597f2",
+      "bytes": 1041
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/tooling/admin-domain-adapters.mjs.txt",
+      "original": "sources/R12/apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "sha256": "2d367b965a13e7f3d6b7e49760440c5b8317e492a094750cc790b37c7134d361",
+      "bytes": 60721
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs.txt",
+      "original": "sources/R12/apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs",
+      "sha256": "01b71fdab680acb2da02252c0efb165501adf45667b7d74b6638a382cdec079f",
+      "bytes": 8423
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/tooling/dev-server.mjs.txt",
+      "original": "sources/R12/apps/morro-digital-platform/tooling/dev-server.mjs",
+      "sha256": "d34806dc8e4d8fb9f15f5ce2df333cb77d9f5334d1118590f86579ba36226e51",
+      "bytes": 36025
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/tooling/place-platform-runtime.mjs.txt",
+      "original": "sources/R12/apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+      "sha256": "5ca3dff8e5597b37a44850c0c13dc2d34e7dfb2ab79a00e6fe74562b0d9ec2af",
+      "bytes": 75043
+    },
+    {
+      "snapshot": "sources/R12/apps/morro-digital-platform/tooling/portal-read-authority.mjs.txt",
+      "original": "sources/R12/apps/morro-digital-platform/tooling/portal-read-authority.mjs",
+      "sha256": "b0a9f0800b8a5cf216a8bf20c336ce5bfce1e810b5f49c848af09fbf26486b74",
+      "bytes": 5842
+    },
+    {
+      "snapshot": "sources/R12/services/affiliates/src/affiliate-admin-query-service.ts.txt",
+      "original": "sources/R12/services/affiliates/src/affiliate-admin-query-service.ts",
+      "sha256": "eb428895836dbaf61354e69bf073b378ccd01ba688390f354bc6b8551c6be0c1",
+      "bytes": 24721
+    },
+    {
+      "snapshot": "sources/ticketing-context.qBKx8g/ticketing-admin-service.ts.txt",
+      "original": "sources/ticketing-context.qBKx8g/ticketing-admin-service.ts",
+      "sha256": "ee4c7457f98a210ddaca05fa943575a8ca5a52966519f643e435d0e714655bfa",
+      "bytes": 15543
+    },
+    {
+      "snapshot": "sources/ticketing-context.qBKx8g/ticketing-admin-service.test.ts.txt",
+      "original": "sources/ticketing-context.qBKx8g/ticketing-admin-service.test.ts",
+      "sha256": "a2482db53432a29df694c285d00a197aefda193d7892eee16e190b0536ce4063",
+      "bytes": 8004
+    },
+    {
+      "snapshot": "sources/ticketing-context.qBKx8g/ticketing-api.mjs.txt",
+      "original": "sources/ticketing-context.qBKx8g/ticketing-api.mjs",
+      "sha256": "39614db572bdccf107010822f52e8688a79350acf92eaab5d75ff00208f1b184",
+      "bytes": 49482
+    },
+    {
+      "snapshot": "sources/ticketing-context.qBKx8g/portal-business-operations.mjs.txt",
+      "original": "sources/ticketing-context.qBKx8g/portal-business-operations.mjs",
+      "sha256": "10f6d8a9dafd93432040bc2eb190780fc652c31a02a22cb464afcadee6ad69fc",
+      "bytes": 5325
+    },
+    {
+      "snapshot": "sources/ticketing-context.qBKx8g/portal-business-operations.test.mjs.txt",
+      "original": "sources/ticketing-context.qBKx8g/portal-business-operations.test.mjs",
+      "sha256": "497b49045e08d51ef82db89009412294cb5dc01d94e64dcd00120104ab877593",
+      "bytes": 7310
+    },
+    {
+      "snapshot": "sources/affiliate-ci-context.ZV8WCr/commercial-mysql-integration.test.ts.txt",
+      "original": "sources/affiliate-ci-context.ZV8WCr/commercial-mysql-integration.test.ts",
+      "sha256": "24ead644ede7f6dd37ef5a8320000a33d5829365e54a6d89025c98ca4ad73076",
+      "bytes": 25107
+    },
+    {
+      "snapshot": "sources/cc-r13-adapter.QCtS5n/admin-domain-adapters.mjs.txt",
+      "original": "sources/cc-r13-adapter.QCtS5n/admin-domain-adapters.mjs",
+      "sha256": "ab5e1f3afcb0bea211cd672355b661f2e46c312b67adf91b2641dd2dd72f6084",
+      "bytes": 62388
+    },
+    {
+      "snapshot": "sources/cc-r13-adapter.QCtS5n/dev-server.mjs.txt",
+      "original": "sources/cc-r13-adapter.QCtS5n/dev-server.mjs",
+      "sha256": "aeebe3e8bafcc474ada48dbc182f7e215d5975bcd6362459b0f9f1f1bbfb230a",
+      "bytes": 36281
+    },
+    {
+      "snapshot": "sources/cc-r13-adapter.QCtS5n/portal-business-operations.mjs.txt",
+      "original": "sources/cc-r13-adapter.QCtS5n/portal-business-operations.mjs",
+      "sha256": "ac7399bdb74f28de0e6959069c11e6fbd7ffbb815da51f5ce2c19997e8607b60",
+      "bytes": 5447
+    },
+    {
+      "snapshot": "sources/cc-r13-adapter.QCtS5n/adapter-operations.test.mjs.txt",
+      "original": "sources/cc-r13-adapter.QCtS5n/adapter-operations.test.mjs",
+      "sha256": "6691ce58c392e8233bd0624a5ad7c074cf06fe1abffd1298f927b05875bc679e",
+      "bytes": 3059
+    },
+    {
+      "snapshot": "sources/cc-stock-full.CT2McN/portal-business-operations.mjs.txt",
+      "original": "sources/cc-stock-full.CT2McN/portal-business-operations.mjs",
+      "sha256": "2d1d9628c1da822305304cb1fcfc7c0c82aeb8513069e1fc7aa4cc1a9486fc50",
+      "bytes": 5305
+    },
+    {
+      "snapshot": "sources/cc-stock-full.CT2McN/portal-business-operations.test.mjs.txt",
+      "original": "sources/cc-stock-full.CT2McN/portal-business-operations.test.mjs",
+      "sha256": "2804f7cdfd3ce1c34425934f51ae6d2a3629d623bbfb7b67ea1ce13ffae6c89f",
+      "bytes": 7290
+    },
+    {
+      "snapshot": "sources/cc-return-full.7614dz/apps/control-center/public/control-center-portal-actions.js.txt",
+      "original": "sources/cc-return-full.7614dz/apps/control-center/public/control-center-portal-actions.js",
+      "sha256": "2772bf1a03ca47bf0d5b002fe6a1699f9d0b3a2056f2a6bbd9643c268b173dc2",
+      "bytes": 14296
+    },
+    {
+      "snapshot": "sources/cc-return-full.7614dz/apps/morro-digital-platform/public/portal-admin-entry.js.txt",
+      "original": "sources/cc-return-full.7614dz/apps/morro-digital-platform/public/portal-admin-entry.js",
+      "sha256": "931f062bf0ba59f2792f22ecfde6093fa608cbdda64c37706cbc5e789e2893d9",
+      "bytes": 20785
+    },
+    {
+      "snapshot": "sources/cc-return-full.7614dz/return-full.test.mjs.txt",
+      "original": "sources/cc-return-full.7614dz/return-full.test.mjs",
+      "sha256": "2c569892effda8a09f7cf5b7821c7bf54ec32d148d64d98ad2e031aed7853e10",
+      "bytes": 2400
+    },
+    {
+      "snapshot": "sources/cc-r13-frontend.yN49Vn/portal-admin-entry.js.txt",
+      "original": "sources/cc-r13-frontend.yN49Vn/portal-admin-entry.js",
+      "sha256": "bf9ac680554c9c7d70906cf190737ea7ac8a27c7532967cee1617e87ea55f385",
+      "bytes": 23990
+    },
+    {
+      "snapshot": "sources/cc-r13-frontend.yN49Vn/portal-admin-surface.js.txt",
+      "original": "sources/cc-r13-frontend.yN49Vn/portal-admin-surface.js",
+      "sha256": "0d46a59e7be4fc30f8b73f7bc286134911ca5a43a06039f0c207e01b5f2c6036",
+      "bytes": 10323
+    },
+    {
+      "snapshot": "sources/cc-r13-frontend.yN49Vn/frontend-operations.test.mjs.txt",
+      "original": "sources/cc-r13-frontend.yN49Vn/frontend-operations.test.mjs",
+      "sha256": "7b1c1b167261d2a03f53217039329d3a88fd2b5fe86ef2518f380c31ccde0ec2",
+      "bytes": 3935
+    },
+    {
+      "snapshot": "sources/cc-r13-frontend.yN49Vn/surface-operations.test.mjs.txt",
+      "original": "sources/cc-r13-frontend.yN49Vn/surface-operations.test.mjs",
+      "sha256": "b4363a5f1283243a0ccff9f5fd2829ff52d59e9048d2ff2aaef3e2ba054f48a4",
+      "bytes": 3771
+    }
+  ],
+  "historical_evidence_retained_locally": 26
+}
