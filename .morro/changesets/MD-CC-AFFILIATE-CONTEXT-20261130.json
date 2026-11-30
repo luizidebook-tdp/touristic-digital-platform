@@ -4,7 +4,7 @@
   "objective": "enforce-contextual-affiliate-participant-and-destination-projections",
   "baseSha": "0f5ed8cb53fbe1da7bd16323d106d6c54e366376",
   "branch": "feat/cc-affiliate-context-20261130",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
@@ -14,7 +14,9 @@
       "services/affiliates/src/affiliate-admin-query-service.test.ts",
       "services/affiliates/src/commercial-mysql-integration.test.ts"
     ],
-    "contracts": ["platform-authz"]
+    "contracts": [
+      "platform-authz"
+    ]
   },
   "reads": {
     "contracts": []
