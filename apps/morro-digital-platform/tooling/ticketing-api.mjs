@@ -1322,6 +1322,14 @@ export function createTicketingApi({
     start,
     stop,
     actionFactsForOffers,
+    adminListContextualInventory(input) {
+      return adminResult((service) => service.listContextualInventory(input));
+    },
+    adminListContextualReservations(input) {
+      return adminResult((service) =>
+        service.listContextualReservations(input),
+      );
+    },
     adminListInventory(input) {
       return adminResult((service) => service.listInventory(input));
     },
