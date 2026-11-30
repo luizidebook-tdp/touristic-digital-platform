@@ -1545,3 +1545,42 @@ body:has(#map[data-tour-flow-stage="stop"])
     transform: none;
   }
 }
+
+/* Reserve the map-control row before expanding the contextual dock on phones.
+   The message region can shrink and scroll; the action rail stays reachable. */
+@media (max-width: 47.99rem) and (orientation: portrait) {
+  body[data-md-mode="place"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack,
+  body[data-md-mode="discover"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack {
+    top: calc(var(--md-shell-top) + 4rem);
+    right: var(--md-shell-gutter-end);
+    bottom: auto;
+    flex-direction: row;
+    align-items: center;
+  }
+  #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
+    max-height: calc(
+      100dvh - var(--md-shell-top) - var(--md-shell-bottom) - 7.5rem
+    );
+  }
+}
+
+/* The desktop dock is a left reading column; its height must not push the
+   independent right control stack off-screen. */
+@media (min-width: 48rem) and (min-height: 38.01rem) {
+  body[data-md-mode="place"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack,
+  body[data-md-mode="discover"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack {
+    bottom: var(--md-shell-bottom);
+  }
+}
