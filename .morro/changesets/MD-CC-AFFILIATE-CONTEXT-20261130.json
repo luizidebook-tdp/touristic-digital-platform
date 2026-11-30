@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CC-AFFILIATE-CONTEXT-20261130",
+  "objective": "enforce-contextual-affiliate-participant-and-destination-projections",
+  "baseSha": "6690a21bc6d51102836f13537e28a6c0a08699ab",
+  "branch": "feat/cc-affiliate-context-20261130",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-CC-AFFILIATE-CONTEXT-20261130.json",
+      "services/affiliates/src/affiliate-admin-query-service.ts",
+      "services/affiliates/src/affiliate-admin-query-service.test.ts",
+      "services/affiliates/src/commercial-mysql-integration.test.ts"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": [
+      "affiliate_accounts",
+      "affiliate_memberships",
+      "affiliate_programs",
+      "affiliate_referral_evidence",
+      "affiliate_attributions",
+      "affiliate_conversions",
+      "affiliate_entitlements",
+      "affiliate_materialization_requests"
+    ]
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [
+    "MD-CC-CONTEXTUAL-GOVERNANCE-20261130",
+    "MD-CC-TICKETING-CONTEXT-20261130"
+  ],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "affiliate-context-governance",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/claim-guard.test.mjs",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}

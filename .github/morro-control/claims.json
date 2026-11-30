@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-AFFILIATE-CONTEXT-20261130": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/cc-affiliate-context-20261130",
+      "baseSha": "6690a21bc6d51102836f13537e28a6c0a08699ab",
+      "paths": [
+        ".morro/changesets/MD-CC-AFFILIATE-CONTEXT-20261130.json",
+        "services/affiliates/src/affiliate-admin-query-service.ts",
+        "services/affiliates/src/affiliate-admin-query-service.test.ts",
+        "services/affiliates/src/commercial-mysql-integration.test.ts"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-01T22:15:00.000Z"
+    }
+  }
 }
