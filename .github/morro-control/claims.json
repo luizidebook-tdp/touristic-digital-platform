@@ -1,24 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-TICKETING-CONTEXT-20261130": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/cc-ticketing-context-20261130",
-      "baseSha": "3628ba612a09688c2c540bb1c6d39d7fc544c509",
-      "paths": [
-        ".morro/changesets/MD-CC-TICKETING-CONTEXT-20261130.json",
-        "services/ticketing/src/ticketing-admin-service.ts",
-        "services/ticketing/src/ticketing-admin-service.test.ts",
-        "apps/morro-digital-platform/tooling/ticketing-api.mjs",
-        "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
-        "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs"
-      ],
-      "domains": ["ticketing", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-01T21:15:00.000Z"
-    }
-  }
+  "claims": {}
 }
