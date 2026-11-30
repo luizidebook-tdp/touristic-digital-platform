@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { createBusinessPortalOperations } from "./portal-business-operations.mjs";
 const actor = { subject: "op", sessionId: "session", role: "PLATFORM_ADMIN" };
