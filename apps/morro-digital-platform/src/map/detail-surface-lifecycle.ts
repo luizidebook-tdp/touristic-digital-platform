@@ -46,13 +46,14 @@ export function createDetailSurfaceLifecycle(
       if (!hidden() && after) closed = true;
     }
     const now = visible();
-    if (closed || (wasVisible && !now)) {
+    const shouldClose = closed || (wasVisible && !now);
+    wasVisible = now;
+    if (shouldClose) {
       epoch++;
       pendingReopen = true;
       onClose();
     }
-    wasVisible = visible();
-    if (wasVisible) scheduleReopen();
+    if (visible()) scheduleReopen();
   };
   const Observer = surface.ownerDocument.defaultView?.MutationObserver;
   if (!Observer) throw new Error("DETAIL_SURFACE_OBSERVER_UNAVAILABLE");

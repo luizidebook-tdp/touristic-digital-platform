@@ -67,6 +67,22 @@ describe("detail surface lifecycle", () => {
     expect(f.reopen).toHaveBeenCalledTimes(1);
     f.life.dispose();
   });
+  it("invalidates a hidden surface before a reentrant close callback", async () => {
+    const f = fixture();
+    const ticket = f.life.begin();
+    f.close.mockImplementation(() => {
+      expect(f.life.isCurrent(ticket)).toBe(false);
+    });
+    f.set("hidden", "");
+    expect(f.life.isCurrent(ticket)).toBe(false);
+    expect(f.close).toHaveBeenCalledTimes(1);
+    f.set("hidden", null);
+    await Promise.resolve();
+    f.life.isCurrent(ticket);
+    await Promise.resolve();
+    expect(f.reopen).toHaveBeenCalledTimes(1);
+    f.life.dispose();
+  });
   it("preserves unrelated attributes", async () => {
     const f = fixture(),
       t = f.life.begin();
