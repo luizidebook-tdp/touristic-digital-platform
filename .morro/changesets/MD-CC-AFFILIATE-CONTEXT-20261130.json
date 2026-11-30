@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-AFFILIATE-CONTEXT-20261130",
   "objective": "enforce-contextual-affiliate-participant-and-destination-projections",
-  "baseSha": "6690a21bc6d51102836f13537e28a6c0a08699ab",
+  "baseSha": "0f5ed8cb53fbe1da7bd16323d106d6c54e366376",
   "branch": "feat/cc-affiliate-context-20261130",
   "state": "IMPLEMENTING",
   "risk": "critical",
