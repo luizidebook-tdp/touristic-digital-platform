@@ -49,7 +49,7 @@ export function composeConversationResponse(
   ) {
     return Object.freeze({
       ...draft,
-      message: `Essa é ${input.place}. Como você chegou até aqui pela nossa busca, posso te levar até lá ou mostrar mais informações primeiro.`,
+      message: `Essa é ${input.place}. Posso te levar até lá ou mostrar mais informações primeiro.`,
       voiceCopy: `Essa é ${input.place}. Posso te levar até lá ou mostrar mais detalhes.`,
     });
   }

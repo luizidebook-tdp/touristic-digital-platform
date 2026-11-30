@@ -1479,3 +1479,108 @@ body:has(#map[data-tour-flow-stage="stop"])
   z-index: var(--md-layer-explore-controls);
   background: var(--md-color-surface-card);
 }
+
+/* Contextual Map dock: the active surface owns the height, not a second sheet. */
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
+  --md-unified-dock-message-max-height: min(38dvh, 24rem);
+  --md-unified-dock-rich-max-height: var(--md-unified-dock-message-max-height);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state="peek"] {
+  --md-unified-dock-message-max-height: min(18dvh, 8rem);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state="full"] {
+  --md-unified-dock-message-max-height: min(64dvh, 42rem);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > .md-unified-dock-grabber {
+  display: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > [data-explore-sheet-toolbar="true"] {
+  flex: 0 0 auto;
+  grid-template-columns: 1fr;
+  min-height: var(--md-touch-target-min);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-state-controls {
+  grid-column: 1;
+  justify-self: center;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-drag-handle {
+  touch-action: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-state-button {
+  min-width: var(--md-touch-target-min);
+  min-height: var(--md-touch-target-min);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > #assistant-messages.md-assistant-message-region {
+  flex: 0 1 auto;
+  min-height: 0 !important;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > #assistant-messages
+  .messages-area.md-assistant-message-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+  > #assistant-input-area.md-assistant-composer {
+  flex: 0 0 auto;
+}
+
+/* MR-08: the real contextual dock is the desktop reading column.
+   Keep the existing mobile/short-landscape shell and right-side map controls. */
+@media (min-width: 48rem) and (min-height: 38.01rem) {
+  #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
+    right: auto;
+    left: max(var(--md-space-6), var(--md-safe-left));
+    width: clamp(22.5rem, 30vw, 26.25rem);
+    max-width: calc(100vw - var(--md-space-12));
+    transform: none;
+  }
+}
+
+/* Reserve the map-control row before expanding the contextual dock on phones.
+   The message region can shrink and scroll; the action rail stays reachable. */
+@media (max-width: 47.99rem) and (orientation: portrait) {
+  body[data-md-mode="place"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack,
+  body[data-md-mode="discover"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack {
+    top: calc(var(--md-shell-top) + 4rem);
+    right: var(--md-shell-gutter-end);
+    bottom: auto;
+    flex-direction: row;
+    align-items: center;
+  }
+  #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
+    max-height: calc(
+      100dvh - var(--md-shell-top) - var(--md-shell-bottom) - 7.5rem
+    );
+  }
+}
+
+/* The desktop dock is a left reading column; its height must not push the
+   independent right control stack off-screen. */
+@media (min-width: 48rem) and (min-height: 38.01rem) {
+  body[data-md-mode="place"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack,
+  body[data-md-mode="discover"]:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack {
+    bottom: var(--md-shell-bottom);
+  }
+}

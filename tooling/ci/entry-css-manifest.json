@@ -41,8 +41,8 @@
     },
     {
       "file": "apps/morro-digital-platform/public/explore-locations.css",
-      "sha256": "d1007be7670b883b22cb9bcfd52d9a0732e094945e48c0a6e35a6e3f24e84d30",
-      "ruleCount": 193,
+      "sha256": "ab6ae518931026398c4d349d2ad48ee507de94c374b46170dd67d54c7cf07579",
+      "ruleCount": 208,
       "keep": "17,132-133,186-189,191",
       "hide": "190"
     },

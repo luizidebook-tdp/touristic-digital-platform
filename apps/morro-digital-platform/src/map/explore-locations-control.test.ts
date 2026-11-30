@@ -1,4 +1,5 @@
 import type { PublicPlaceMediaProjection } from "@touristic/business";
+import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import { publicPlaceCatalogText } from "./public-place-catalog-presentation.js";
 import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
@@ -61,6 +62,12 @@ import {
   getExploreLocationsForCategory,
   resolveExploreLocationByName,
 } from "./explore-locations-control.js";
+import { createDetailViewportRestorer } from "./detail-viewport-restorer.js";
+import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
+import {
+  capturePlaceSectionOrigin,
+  createPlaceSectionReturn,
+} from "./place-section-return.js";
 import { groupProjectedMarkers } from "./explore-marker-grouping.js";
 import { getV1ExplorePlaceActionOptions } from "./explore-location-actions-v1.js";
 import { getV1ExploreLabel, getV1ExploreUiCopy } from "./explore-v1-i18n.js";
@@ -438,6 +445,10 @@ interface PlaceDetailConsumer {
   detailOrder(): string[];
   setPresenterData(values: Record<string, string>): void;
   setAssistantHidden(hidden: boolean): void;
+  setReadingScroll(value: number): void;
+  readingScroll(): number;
+  simulateHeadingAnchor(): void;
+  returnFromSection(): void;
   select(location: ExploreMapLocation): Promise<void>;
   changeLocale(locale: string): void;
   execute(command: ExploreLocationsCommand): Promise<boolean>;
@@ -536,20 +547,29 @@ function actualPlaceDetailConsumer(
     if (
       ts.isFunctionDeclaration(node) &&
       node.name &&
-      ["getCurrentPosition", "renderFilters", "describeExploreError"].includes(
-        node.name.text,
-      )
+      [
+        "getCurrentPosition",
+        "renderFilters",
+        "describeExploreError",
+        "projectLegacyMapActions",
+        "returnFromInvalidatedCluster",
+      ].includes(node.name.text)
     ) {
       functions.push(node.getText(ast));
     }
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  if (declarations.length !== names.size || functions.length !== 3)
+  if (declarations.length !== names.size || functions.length !== 5)
     throw new Error(
       "Expected the actual place detail consumers and locale observer",
     );
 
+  const source = ast.getFullText();
+  const start = source.indexOf("let contextualRailEpoch = 0;");
+  const end = source.indexOf("  const restoreCategoryRail =", start);
+  if (start < 0 || end <= start) throw Error("Actual lifecycle wiring missing");
+  const lifecycle = source.slice(start, end);
   let contextualConsumer = "";
   if (contextualEvents) {
     const runtime = ts.createSourceFile(
@@ -577,7 +597,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,isExploreLocationVisible,styleReady,publicPlaceCatalogText,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -587,12 +607,17 @@ function actualPlaceDetailConsumer(
       const listeners=new Map();
       let positionRequests=0,holdPosition=false,resolvePosition;
       const elements=new Map();
+      let anchorOnVisualInsert=false;
       class HTMLElement {
-        constructor(){this.dataset={};this.textContent="";this.children=[];this.classList={remove(){},add(){}};}
+        constructor(){this.dataset={};this.textContent="";this.children=[];this.classList={remove(){},add(){},contains(){return false;}};this.isConnected=true;this.hidden=false;this.scrollTop=0;this.listeners=new Map();}
         getAttribute(name){return this[name]??null;}
         setAttribute(name,value){this[name]=value;if(name.startsWith("data-"))this.dataset[name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=value;}
         removeAttribute(name){delete this[name];if(name.startsWith("data-"))delete this.dataset[name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())];}
         get childNodes(){return this.children;}
+        contains(node){return node===this||this.children.some(child=>child===node||child.contains?.(node));}
+        closest(){return null;}
+        focus(){}
+        get parentElement(){return this.parentNode??null;}
         appendChild(node){this.children.push(node);node.parentNode=this;node.isConnected=true;if(node.id)elements.set(node.id,node);}
         prepend(node){this.children.unshift(node);}
         replaceChildren(...nodes){
@@ -600,11 +625,12 @@ function actualPlaceDetailConsumer(
           if(this.id==="runtime-status")this.textContent=nodes.map(node=>node.textContent??"").join("");
           if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.textContent).join("");
           if(this.id===ASSISTANT_FLOW_MESSAGE_ID){
+            if(anchorOnVisualInsert && this.dataset.placeDetailVisual==="true") queueMicrotask(()=>{area.scrollTop=23;});
             messages.push({name:nodes[0]?.textContent??"",description:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.textContent??"",lineBreaks:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.tagName==="br").length??0});
           }
         }
         querySelector(selector){return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
-        addEventListener(){}
+        addEventListener(type,listener){this.listeners.set(type,listener);}
         remove(){if(elements.get(this.id)===this)elements.delete(this.id);if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(node=>node!==this);this.isConnected=false;}
         replaceWith(node){const parent=this.parentNode;if(parent){parent.children=parent.children.map(child=>child===this?node:child);node.parentNode=parent;node.isConnected=true;}this.isConnected=false;if(node.id)elements.set(node.id,node);}
       }
@@ -614,6 +640,10 @@ function actualPlaceDetailConsumer(
       const ASSISTANT_FLOW_MESSAGE_ID="assistant-category-results-message";
       const ASSISTANT_FLOW_RESULTS_ID="assistant-category-results";
       const area=new HTMLElement();
+      const surface=new HTMLElement();surface.id="assistant-messages";surface.setAttribute("aria-hidden","false");surface.appendChild(area);elements.set(surface.id,surface);
+      const dock=new HTMLElement();dock.id="unified-assistant-dock";dock.appendChild(surface);elements.set(dock.id,dock);
+      dock.getBoundingClientRect=()=>({left:8,top:600,width:374,height:236,right:382,bottom:836});
+      const contextualRail=new HTMLElement();contextualRail.id="assistant-category-rail";dock.appendChild(contextualRail);
       const statusElement=new HTMLElement();statusElement.id="runtime-status";elements.set(statusElement.id,statusElement);
       const map=new HTMLElement();map.dataset.exploreState="ready";elements.set("map",map);
       map.getBoundingClientRect=()=>({left:0,top:0,width:390,height:844,right:390,bottom:844});
@@ -635,10 +665,16 @@ function actualPlaceDetailConsumer(
       const assistantMessagesArea=()=>area,hideMainMenu=()=>{};
       const currentLocale=()=>normalizeAssistantVoiceLanguage(document.documentElement.lang);
       const currentCategories=()=>getExploreLocationsCategories(currentLocale());
-      const contextualRailScroll=null,exploreFlowBottomSheet={hide(){},setStatus(){},getState(){return null;}};
+      let sheetBinding=null, bindingRequest=null;
+      const contextualRailScroll=null,exploreFlowBottomSheet={hide(){},setStatus(){},getState(){return null;},
+        getContextualState(){return sheetBinding;},setState(state){if(sheetBinding)sheetBinding={...sheetBinding,state};},
+        hideContextualControls(){const prior=bindingRequest;bindingRequest=null;sheetBinding=null;prior?.onCancel?.();},
+        showContextualControls(request){if(!request.isCurrent())return;bindingRequest=request;sheetBinding={dock:request.dock,contextKey:request.contextKey,state:request.initialState};request.onBound?.();}};
+      let detailSheetEpoch=0;
+      const sectionOrigins=new WeakMap();
       const UNREGISTERED_COMMERCIAL_ACTION_IDS=new Set();
-      const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{};
-      const renderContextualRail=(_stage,_label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);return null;};
+      const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{surface.setAttribute("aria-hidden","false");};
+      const renderContextualRail=(stage,label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);bindContextualSheet(stage,label,++contextualRailEpoch);return null;};
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
       let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[];
@@ -660,6 +696,7 @@ function actualPlaceDetailConsumer(
       const refreshCategoryPresentation=()=>{},restoreCategoryRail=()=>{};
       let exploreRuntimeStatusDescriptor;const immersiveTourController=null;
       ${functions.join("\n")}
+      ${lifecycle}
       ${declarations.join("\n")}
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
@@ -681,6 +718,10 @@ function actualPlaceDetailConsumer(
         conversation:getAssistantConversationOrchestrator(document),
         presenter:()=>({...elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.dataset}),
         setAssistantHidden:(hidden)=>{let el=elements.get("assistant-messages");if(!el){el=new HTMLElement();elements.set("assistant-messages",el);}el.setAttribute("aria-hidden",String(hidden));},
+        setReadingScroll:value=>{area.scrollTop=value;},
+        readingScroll:()=>area.scrollTop,
+        simulateHeadingAnchor:()=>{anchorOnVisualInsert=true;},
+        returnFromSection:()=>{const button=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className?.includes("md-place-section-return"));if(!button)throw Error("Missing section return");button.listeners.get("click")?.();},
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
         media:()=>{const figure=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(node=>node.className==="md-place-detail-media");return figure?{state:figure.dataset.mediaState,src:figure.children.find(node=>node.tagName==="img")?.src}:undefined;},
         setPresenterData:values=>Object.assign(elements.get(ASSISTANT_FLOW_MESSAGE_ID).dataset,values),
@@ -689,6 +730,10 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    createDetailViewportRestorer,
+    createDetailSurfaceLifecycle,
+    capturePlaceSectionOrigin,
+    createPlaceSectionReturn,
     registeredWhatsAppUrl,
     projectMapContactAction,
     createExploreCameraReturn,
@@ -704,6 +749,8 @@ function actualPlaceDetailConsumer(
     composeConversationVoice,
     evaluateConversationPolicy,
     createPlaceDetailMedia,
+    resolvePlaceDetailGallery,
+    photosCopy,
     publicPlaceCatalogText,
     locale,
     getDetail,
@@ -739,6 +786,7 @@ const canonicalLocation = (placeId: string): ExploreSearchResult => ({
 
 function canonicalDetail(placeId: string, description = "Full place details") {
   return {
+    revision: { id: "fixture-revision-" + placeId, number: 1 },
     profile: {
       id: placeId,
       name: "Same place name",
@@ -2533,6 +2581,74 @@ describe("published catalog actions on the selected place", () => {
     ).toBe(false);
   });
 
+  it.each(["pt", "en", "es", "he"] as const)(
+    "keeps canonical photos in the current place presenter (%s)",
+    async (locale) => {
+      const detail = {
+        ...canonicalDetail("place-a"),
+        actions: {
+          placeId: "place-a",
+          primaryAction: null,
+          secondaryActions: [
+            {
+              id: "photos",
+              label: "Photos",
+              value: "place-action:photos:place-a",
+              disabled: false,
+            },
+          ],
+        },
+      };
+      const consumer = actualPlaceDetailConsumer(locale, () => detail);
+      await consumer.select(canonicalLocation("place-a"));
+      const count = consumer.messages.length;
+      consumer.click("place-action:photos:place-b");
+      expect(consumer.messages).toHaveLength(count);
+      consumer.click("place-action:photos:place-a");
+      expect(consumer.messages.at(-1)?.description).toContain(
+        photosCopy(locale, "unavailable", "Same place name"),
+      );
+      expect(consumer.detailOrder()).toContain(
+        "md-button md-button--secondary md-place-section-return",
+      );
+      expect(
+        consumer.events.some(
+          (e) => e.type === "morro:assistant-option-selected",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it.each([false, true])(
+    "restores nonzero reading position after shell anchoring unless closed (%s)",
+    async (close) => {
+      const detail = {
+        ...canonicalDetail("place-a"),
+        actions: {
+          placeId: "place-a",
+          primaryAction: null,
+          secondaryActions: [
+            {
+              id: "products",
+              label: "Products",
+              value: "place-action:products:place-a",
+              disabled: false,
+            },
+          ],
+        },
+      };
+      const consumer = actualPlaceDetailConsumer("pt", () => detail);
+      await consumer.select(canonicalLocation("place-a"));
+      consumer.setReadingScroll(180);
+      consumer.click("place-action:products:place-a");
+      consumer.simulateHeadingAnchor();
+      consumer.returnFromSection();
+      if (close) consumer.setAssistantHidden(true);
+      await Promise.resolve();
+      expect(consumer.readingScroll()).toBe(close ? 23 : 180);
+    },
+  );
+
   it("does not execute unadvertised catalog actions or reuse a previous place catalog", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),
@@ -2720,6 +2836,39 @@ describe("manual visual pilot in the active detail flow", () => {
       expect(consumer.media()?.src).toBe("/images/place-a.jpg");
     },
   );
+
+  it("does not reopen a hidden panel for another place or for a stale rail", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", photoDetail);
+    await consumer.select(canonicalLocation("place-a"));
+    const beforeMedia = consumer.media();
+    consumer.setAssistantHidden(true);
+    const before = consumer.messages.length;
+    consumer.click("place-action:info:place-b");
+    consumer.clickRail("place-action:info:place-a");
+    expect(consumer.messages).toHaveLength(before);
+    expect(consumer.media()).toEqual(beforeMedia);
+    expect(
+      consumer.document
+        .getElementById("assistant-messages")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+  });
+
+  it("cancels an explicit hidden-panel request if the panel closes again before CSS", async () => {
+    let ready!: () => void;
+    const styles = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const consumer = actualPlaceDetailConsumer("pt", photoDetail, styles);
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.setAssistantHidden(true);
+    consumer.click("place-action:info:place-a");
+    consumer.setAssistantHidden(true);
+    ready();
+    await styles;
+    await settleDetailRefresh();
+    expect(consumer.media()).toBeUndefined();
+  });
 
   it("does not present rich detail when the stylesheet fails", async () => {
     let fail!: () => void;

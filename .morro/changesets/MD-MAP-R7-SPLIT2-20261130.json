@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-R7-SPLIT2-20261130",
   "objective": "complete-map-r7-detail-wiring-and-css-manifest",
-  "baseSha": "c8c2a93a29dc2f87c84c976b1afa95b84c40c84e",
+  "baseSha": "d29ea3e41e6733b0a4b045de4d8650c335145e3c",
   "branch": "infra/map-r7-split2-20261130",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

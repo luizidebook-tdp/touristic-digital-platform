@@ -83,3 +83,42 @@ describe("assistant conversation response composer", () => {
     ).toEqual(draft);
   });
 });
+
+describe("place selection from map cluster results", () => {
+  it("does not invent a search origin when the cluster has results", () => {
+    const conversation = createAssistantConversationOrchestrator({
+      sessionId: "cluster-provenance-session",
+      now: () => 1,
+    });
+    conversation.transition({
+      cause: "results_found",
+      messageKey: "results_found",
+      renderedText: "11 locais",
+      resultCount: 11,
+      source: "explore",
+      journey: "explore",
+      journeyStep: "places",
+    });
+    const previousState = conversation.snapshot();
+    expect(previousState.resultCount).toBe(11);
+    expect(previousState.currentSearch).toBeNull();
+
+    const result = composeConversationResponse({
+      messageKey: "place_selected",
+      language: "pt",
+      place: "Mercadinho Beira Mar",
+      previousState,
+      draft: {
+        message:
+          "Essa é Mercadinho Beira Mar. Posso mostrar detalhes ou preparar uma rota.",
+        voiceCopy: "Posso mostrar detalhes ou preparar uma rota.",
+        cta: "Ver ações",
+        errorFallback: "Tente novamente.",
+      },
+    });
+
+    expect(result.message).toContain("Mercadinho Beira Mar");
+    expect(result.message).toMatch(/informaç(?:ão|ões)|detalhes/u);
+    expect(result.message).not.toMatch(/\bbusca\b/u);
+  });
+});
