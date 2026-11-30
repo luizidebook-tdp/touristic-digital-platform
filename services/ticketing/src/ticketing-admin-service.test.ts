@@ -140,6 +140,52 @@ describeMySql.sequential("Ticketing admin owner contract", () => {
         remainingQuantity: 8,
       },
     });
+    const scope = {
+      businessId: "business-admin-0001",
+      destinationId: inventory.destinationId,
+      limit: 10,
+    };
+    expect(await service.listContextualInventory(scope)).toEqual(listed);
+    expect(await service.listContextualReservations(scope)).toHaveLength(1);
+    expect(
+      await service.listContextualInventory({
+        ...scope,
+        destinationId: "other-destination",
+      }),
+    ).toEqual([]);
+    expect(
+      await service.listContextualReservations({
+        ...scope,
+        businessId: "other-business",
+      }),
+    ).toEqual([]);
+    await expect(
+      service.listContextualInventory({ ...scope, destinationId: "" }),
+    ).rejects.toThrow("TICKETING_ADMIN_CONTEXT_INVALID");
+    await pool.execute(
+      "UPDATE ticketing_reservations SET destination_id = ? WHERE inventory_id = ?",
+      ["other-destination", inventory.id],
+    );
+    await expect(service.listContextualInventory(scope)).rejects.toThrow(
+      "TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT",
+    );
+    await expect(service.listContextualReservations(scope)).rejects.toThrow(
+      "TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT",
+    );
+    expect(
+      await service.listContextualReservations({
+        ...scope,
+        destinationId: "other-destination",
+      }),
+    ).toEqual([]);
+    expect(
+      await service.listInventory({ businessId: scope.businessId }),
+    ).toEqual(listed);
+    await pool.execute(
+      "UPDATE ticketing_reservations SET destination_id = ? WHERE inventory_id = ?",
+      [inventory.destinationId, inventory.id],
+    );
+    expect(await service.listContextualInventory(scope)).toEqual(listed);
   });
 
   it("searches reservation relations, returns history and only cancels held state", async () => {

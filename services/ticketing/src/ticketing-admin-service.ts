@@ -1,4 +1,4 @@
-import type { Pool, RowDataPacket } from "mysql2/promise";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 
 import {
   createTicketInventoryOffer,
@@ -235,6 +235,78 @@ export class TicketingAdminService {
 
   public constructor(private readonly pool: Pool) {
     this.reservations = new MySqlTicketReservationRepository(pool);
+  }
+
+  private async contextualRead<T>(
+    input: TicketingAdminListInput,
+    read: (
+      connection: PoolConnection,
+      businessId: string,
+      destinationId: string,
+      limit: number,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const { businessId, destinationId } = input;
+    if (
+      typeof businessId !== "string" ||
+      !/^[a-z0-9][a-z0-9_-]{1,79}$/u.test(businessId) ||
+      typeof destinationId !== "string" ||
+      destinationId.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId)
+    )
+      throw new Error("TICKETING_ADMIN_CONTEXT_INVALID");
+    const limit = boundedLimit(input.limit);
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      await connection.query(
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+      );
+      const [bad] = await connection.execute<RowDataPacket[]>(
+        `SELECT 1 FROM ticketing_inventory i INNER JOIN ticketing_inventory_ownership own ON own.inventory_id = i.inventory_id INNER JOIN ticketing_reservations r ON r.inventory_id = i.inventory_id
+        WHERE CAST(own.business_id AS BINARY) = CAST(? AS BINARY) AND CAST(i.destination_id AS BINARY) = CAST(? AS BINARY)
+          AND CAST(r.destination_id AS BINARY) <> CAST(i.destination_id AS BINARY) LIMIT 1`,
+        [businessId, destinationId],
+      );
+      if (bad.length)
+        throw new Error("TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT");
+      const result = await read(connection, businessId, destinationId, limit);
+      await connection.commit();
+      connection.release();
+      return result;
+    } catch (error) {
+      // Do not return a connection with an unknown transaction state to the pool.
+      connection.destroy();
+      throw error;
+    }
+  }
+  public async listContextualInventory(
+    input: TicketingAdminListInput,
+  ): Promise<readonly TicketingAdminInventoryProjection[]> {
+    return this.contextualRead(
+      input,
+      async (connection, businessId, destinationId, limit) => {
+        const [rows] = await connection.execute<InventoryAdminRow[]>(
+          `${inventorySelect} WHERE CAST(own.business_id AS BINARY) = CAST(? AS BINARY) AND CAST(i.destination_id AS BINARY) = CAST(? AS BINARY) ORDER BY i.starts_at DESC, i.inventory_id ASC LIMIT ${limit}`,
+          [businessId, destinationId],
+        );
+        return Object.freeze(rows.map(inventoryProjection));
+      },
+    );
+  }
+  public async listContextualReservations(
+    input: TicketingAdminListInput,
+  ): Promise<readonly TicketingAdminReservationProjection[]> {
+    return this.contextualRead(
+      input,
+      async (connection, businessId, destinationId, limit) => {
+        const [rows] = await connection.execute<ReservationAdminRow[]>(
+          `${reservationSelect} WHERE CAST(own.business_id AS BINARY) = CAST(? AS BINARY) AND CAST(i.destination_id AS BINARY) = CAST(? AS BINARY) AND CAST(r.destination_id AS BINARY) = CAST(i.destination_id AS BINARY) ORDER BY r.updated_at DESC, r.reservation_id DESC LIMIT ${limit}`,
+          [businessId, destinationId],
+        );
+        return Object.freeze(rows.map(reservationProjection));
+      },
+    );
   }
 
   public async listInventory(
