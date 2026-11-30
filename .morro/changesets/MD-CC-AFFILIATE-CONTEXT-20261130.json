@@ -14,9 +14,7 @@
       "services/affiliates/src/affiliate-admin-query-service.test.ts",
       "services/affiliates/src/commercial-mysql-integration.test.ts"
     ],
-    "contracts": [
-      "platform-authz"
-    ]
+    "contracts": ["platform-authz"]
   },
   "reads": {
     "contracts": []
