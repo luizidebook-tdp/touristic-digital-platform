@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTEXTUAL-GOVERNANCE-20261130",
   "objective": "admit-exact-control-center-contextual-portal-ownership-and-impact",
-  "baseSha": "8ba7859fa73933e0580776eb6fbb210b87df88a8",
-  "branch": "infra/cc-contextual-governance-20261130",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "f6592ac3a4b9f9ebd0aac2a8654b8bd61555491d",
+  "branch": "infra/retire-cc-contextual-governance-20261130",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
