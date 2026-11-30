@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-R7-SPLIT2-20261130",
+  "objective": "complete-map-r7-detail-wiring-and-css-manifest",
+  "baseSha": "c8c2a93a29dc2f87c84c976b1afa95b84c40c84e",
+  "branch": "infra/map-r7-split2-20261130",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MAP-R7-SPLIT2-20261130.json",
+      "apps/morro-digital-platform/public/explore-locations.css",
+      "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.ts",
+      "apps/morro-digital-platform/src/map/explore-flow-bottom-sheet.ts",
+      "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
+      "apps/morro-digital-platform/src/map/explore-locations-control.ts",
+      "tooling/ci/entry-css-manifest.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "entry-css-build-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/build-entry-css.test.mjs",
+          "tooling/fabric/css-ownership.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
