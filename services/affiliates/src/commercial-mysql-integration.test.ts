@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import type { Pool } from "mysql2/promise";
+import { AffiliateAdminQueryService } from "./affiliate-admin-query-service.js";
 import { createHash } from "node:crypto";
 import mysql, { type RowDataPacket } from "mysql2/promise";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -477,3 +481,289 @@ describe.skipIf(!databaseUrl)("Affiliates commercial MySQL acceptance", () => {
     expect(payload).not.toHaveProperty("payout");
   });
 });
+
+// Dedicated MySQL 8.4 services of the canonical CI matrix and Affiliates contracts.
+// Other suites retain their existing behavior; no production URL is accepted.
+it.skipIf(!databaseUrl)(
+  "isolates contextual affiliate portal projections on MySQL 8.4",
+  async () => {
+    assert.equal(
+      process.env.GITHUB_ACTIONS,
+      "true",
+      "DEDICATED_CI_MYSQL_REQUIRED",
+    );
+    const endpoint = new URL(databaseUrl);
+    assert.equal(endpoint.protocol, "mysql:");
+    assert.equal(endpoint.hostname, "127.0.0.1");
+    assert.equal(endpoint.port, "3306");
+    assert.equal(endpoint.username, "root");
+    assert.equal(endpoint.search, "");
+    assert.equal(endpoint.hash, "");
+    assert.ok(
+      [
+        "/control_center_affiliates_contract",
+        "/affiliates_m154_test",
+        "/control_center_affiliates_browser",
+      ].includes(endpoint.pathname),
+      "DEDICATED_CI_MYSQL_SCHEMA_REQUIRED",
+    );
+    const connectionOptions = {
+      host: "127.0.0.1",
+      port: 3306,
+      user: "root",
+      password: decodeURIComponent(endpoint.password),
+      timezone: "Z",
+      connectTimeout: 3000,
+    };
+    const control = await mysql.createConnection(connectionOptions);
+    let pool: Pool | null = null,
+      created = false;
+    const db = "cc_r12_fixture_" + randomBytes(8).toString("hex");
+    const id = "aff_test_r12_alpha",
+      other = "aff_test_r12_beta";
+    const date = new Date("2026-11-01T12:00:00.000Z");
+    let passed = 0;
+    function pass(label: string) {
+      passed++;
+      console.log("PASS", label);
+    }
+    async function exec(
+      sql: string,
+      params: (string | number | Date | Buffer | null)[] = [],
+    ) {
+      assert.ok(pool);
+      await pool.execute(sql, params);
+    }
+    try {
+      const [server] = await control.query<
+        (RowDataPacket & { version: string })[]
+      >("SELECT @@version AS version");
+      const info = server[0];
+      assert.ok(info);
+      assert.match(String(info.version), /^8\.4\./);
+      assert.doesNotMatch(String(info.version), /MariaDB/i);
+      // Only a freshly created randomized schema on this dedicated socket is writable.
+      await control.query(
+        "CREATE DATABASE `" +
+          db +
+          "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+      );
+      created = true;
+      pool = mysql.createPool({
+        ...connectionOptions,
+        database: db,
+        connectionLimit: 2,
+      });
+      await applyAffiliatesM154Schema(pool);
+      await applyAffiliatesIdentityEligibilityM155(pool);
+      pass("canonical M154/M155 schema on isolated MySQL 8");
+      for (const a of [id, other])
+        await exec(
+          "INSERT INTO affiliate_accounts (affiliate_id,identity_reference,pseudonymous_reference,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)",
+          [a, "identity:" + a, "pseudo:" + a, date, date],
+        );
+      for (const [program, destination] of [
+        ["p1", "morro"],
+        ["p2", "other"],
+        ["p3", "morro"],
+        ["p4", "morro "],
+      ] as const)
+        await exec(
+          "INSERT INTO affiliate_programs (program_id,destination_id,status,terms_version,created_at,updated_at) VALUES (?,?,'active','terms-v1',?,?)",
+          [program, destination, date, date],
+        );
+      for (const [a, p] of [
+        [id, "p1"],
+        [id, "p2"],
+        [other, "p1"],
+        [id, "p4"],
+      ] as const)
+        await exec(
+          "INSERT INTO affiliate_memberships (membership_id,affiliate_id,program_id,status,financial_onboarding_status,joined_at,updated_at) VALUES (?,?,?,'approved','eligible',?,?)",
+          [a + ":" + p, a, p, date, date],
+        );
+      async function seed(
+        n: number,
+        {
+          a = id,
+          p = "p1",
+          attrA = a,
+          attrP = p,
+          locked = true,
+          orderMatch = true,
+          entA = a,
+          entP = p,
+          entCurrency = "BRL",
+          matA = a,
+          matC = "c" + n,
+          materialize = true,
+        }: {
+          a?: string;
+          p?: string;
+          attrA?: string;
+          attrP?: string;
+          locked?: boolean;
+          orderMatch?: boolean;
+          entA?: string;
+          entP?: string;
+          entCurrency?: string;
+          matA?: string;
+          matC?: string;
+          materialize?: boolean;
+        } = {},
+      ) {
+        const c = "c" + n,
+          at = "at" + n,
+          ev = "ev" + n,
+          e = "ent" + n,
+          subject = "subject" + n,
+          order = "order" + n;
+        const digest = randomBytes(32);
+        await exec(
+          "INSERT INTO affiliate_referral_evidence (evidence_id,affiliate_id,program_id,subject_id,source,evidence_fingerprint,server_observed_at,received_at,policy_version,created_at) VALUES (?,?,?,?,'checkout_code',?,?,?,'policy',?)",
+          [ev, attrA, attrP, subject, digest, date, date, date],
+        );
+        await exec(
+          "INSERT INTO affiliate_attributions (attribution_id,affiliate_id,program_id,subject_id,evidence_id,evidence_fingerprint,source,established_at,expires_at,policy_version,order_id,order_locked_at,created_at) VALUES (?,?,?,?,?,?,'checkout_code',?,?,'policy',?,?,?)",
+          [
+            at,
+            attrA,
+            attrP,
+            subject,
+            ev,
+            digest,
+            date,
+            date,
+            orderMatch ? order : "wrong:" + order,
+            locked ? date : null,
+            date,
+          ],
+        );
+        await exec(
+          "INSERT INTO affiliate_conversions (conversion_id,attribution_id,affiliate_id,program_id,order_id,payment_reference,financial_evidence_digest,eligible_revenue_minor,currency,payment_confirmed_at,conversion_kind,policy_version,created_at) VALUES (?,?,?,?,?,?,?,5000,'BRL',?,'initial_purchase','policy',?)",
+          [c, at, a, p, order, "PRIVATE_PAYMENT:" + n, digest, date, date],
+        );
+        await exec(
+          "INSERT INTO affiliate_entitlements (entitlement_id,conversion_id,affiliate_id,program_id,attribution_id,revision,status,eligible_revenue_minor,commission_minor,currency,rate_basis_points,policy_version,maturity_at,created_at,updated_at) VALUES (?,?,?,?,?,1,'earned',5000,500,?,1000,'policy',?,?,?)",
+          [e, c, entA, entP, at, entCurrency, date, date, date],
+        );
+        if (materialize)
+          await exec(
+            "INSERT INTO affiliate_materialization_requests (request_id,entitlement_id,entitlement_revision,affiliate_id,conversion_id,policy_version,entitlement_digest,correlation_id,state,financial_reference,created_at,updated_at) VALUES (?,?,1,?,?,'policy',?,?,'accepted',?,?,?)",
+            [
+              "req" + n,
+              e,
+              matA,
+              matC,
+              digest,
+              "corr" + n,
+              "PRIVATE_FINANCIAL:" + n,
+              date,
+              date,
+            ],
+          );
+      }
+      await seed(1);
+      await seed(2, { p: "p2" });
+      await seed(3, { a: other });
+      await seed(4, { p: "p3" });
+      await seed(5, { attrA: other });
+      await seed(6, { attrP: "p2" });
+      await seed(7, { locked: false });
+      await seed(8, { orderMatch: false });
+      await seed(9, { entA: other });
+      await seed(10, { entP: "p2" });
+      await seed(11, { entCurrency: "USD" });
+      await seed(12, { matA: other });
+      await seed(13, { matC: "c2" });
+      await seed(14, { p: "p4" });
+      const service = new AffiliateAdminQueryService(pool);
+      assert.equal(await service.hasDestinationMembership(id, "morro"), true);
+      assert.equal(
+        await service.hasDestinationMembership(other, "other"),
+        false,
+      );
+      assert.equal(
+        await service.hasDestinationMembership(id, "missing"),
+        false,
+      );
+      await assert.rejects(
+        service.hasDestinationMembership(id + " ", "morro"),
+        /AFFILIATE_ADMIN_INVALID_AFFILIATE_ID/,
+      );
+      await assert.rejects(
+        service.readDestinationPortal(id, "morro "),
+        /AFFILIATE_ADMIN_INVALID_DESTINATION_ID/,
+      );
+
+      const result = await service.readDestinationPortal(id, "morro");
+      assert.ok(result?.commercial);
+      assert.deepEqual(
+        result.memberships.map((m) => m.programId),
+        ["p1"],
+      );
+      assert.deepEqual(
+        result.commercial.conversions.map((c) => c.conversionId).sort(),
+        ["c1", "c12", "c13"],
+      );
+      assert.equal(
+        result.commercial.conversions.find((c) => c.conversionId === "c1")
+          ?.materializationState,
+        "accepted",
+      );
+      for (const c of result.commercial.conversions.filter(
+        (c) => c.conversionId !== "c1",
+      ))
+        assert.equal(c.materializationState, "not_requested");
+      assert.doesNotMatch(
+        JSON.stringify(result),
+        /PRIVATE_|summaryByCurrency|payout/,
+      );
+      assert.ok(
+        result.commercial.conversions.every((c) => c.commissionMinor === "500"),
+      );
+      pass(
+        "affiliate, program, membership, attribution/order, entitlement and materialization isolation",
+      );
+      assert.equal(await service.readDestinationPortal(other, "other"), null);
+      const otherDestination = await service.readDestinationPortal(id, "other");
+      assert.ok(otherDestination?.commercial);
+      assert.deepEqual(
+        otherDestination.commercial.conversions.map((c) => c.conversionId),
+        ["c2"],
+      );
+      const otherAffiliate = await service.readDestinationPortal(
+        other,
+        "morro",
+      );
+      assert.ok(otherAffiliate?.commercial);
+      assert.deepEqual(
+        otherAffiliate.commercial.conversions.map((c) => c.conversionId),
+        ["c3"],
+      );
+      pass(
+        "cross-destination and cross-participant isolation; missing membership",
+      );
+      for (let n = 100; n < 152; n++) await seed(n, { materialize: false });
+      const limited = await service.readDestinationPortal(id, "morro");
+      assert.ok(limited?.commercial);
+      assert.equal(limited.commercial.conversions.length, 50);
+      assert.equal(limited.commercial.hasMore, true);
+      pass("bounded result, no aggregate inferred from page");
+      console.log(
+        JSON.stringify({ status: "PASS", passed, version: info.version }),
+      );
+    } finally {
+      try {
+        if (pool) await pool.end();
+      } finally {
+        try {
+          if (created) await control.query("DROP DATABASE `" + db + "`");
+        } finally {
+          await control.end();
+        }
+      }
+    }
+  },
+  60000,
+);
