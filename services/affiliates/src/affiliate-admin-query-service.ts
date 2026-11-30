@@ -1,4 +1,4 @@
-import type { Pool, RowDataPacket } from "mysql2/promise";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 
 export interface AffiliateAdminListItem {
   readonly affiliateId: string;
@@ -79,6 +79,66 @@ export interface AffiliateAdminDetail {
     owner: "Financial";
     affiliateCanInitiatePayout: false;
   }>;
+}
+
+export interface AffiliatePortalConversion {
+  readonly conversionId: string;
+  readonly programId: string;
+  readonly destinationId: string;
+  readonly currency: string;
+  readonly eligibleRevenueMinor: string;
+  readonly commissionMinor: string;
+  readonly entitlementStatus: AffiliateAdminConversionProjection["entitlementStatus"];
+  readonly materializationState: AffiliateAdminConversionProjection["materializationState"];
+  readonly paymentConfirmedAt: string;
+}
+
+export interface AffiliatePortalDetail {
+  readonly affiliate: Readonly<
+    Pick<AffiliateAdminListItem, "affiliateId" | "status">
+  >;
+  readonly memberships: readonly Readonly<
+    Pick<
+      AffiliateAdminMembershipProjection,
+      | "membershipId"
+      | "programId"
+      | "destinationId"
+      | "programStatus"
+      | "status"
+      | "financialOnboardingStatus"
+    >
+  >[];
+  readonly commercial?: Readonly<{
+    conversions: readonly AffiliatePortalConversion[];
+    hasMore: boolean;
+  }>;
+}
+
+interface AffiliatePortalConversionRow extends RowDataPacket {
+  affiliate_id: string;
+  program_id: string;
+  destination_id: string;
+  conversion_id: string;
+  currency: string;
+  eligible_revenue_minor: string;
+  commission_minor: string;
+  entitlement_status: AffiliatePortalConversion["entitlementStatus"];
+  materialization_state: Exclude<
+    AffiliatePortalConversion["materializationState"],
+    "not_requested"
+  > | null;
+  payment_confirmed_at: Date | string;
+}
+
+interface AffiliatePortalRow extends RowDataPacket {
+  affiliate_id: string;
+  account_status: AffiliateAdminListItem["status"];
+  membership_id: string;
+  program_id: string;
+  destination_id: string;
+  program_status: AffiliateAdminMembershipProjection["programStatus"];
+  status: AffiliateAdminMembershipProjection["status"];
+  financial_onboarding_status: AffiliateAdminMembershipProjection["financialOnboardingStatus"];
 }
 
 interface AffiliateListRow extends RowDataPacket {
@@ -266,6 +326,215 @@ export class AffiliateAdminQueryService {
       [query, pattern, pattern, pattern],
     );
     return Object.freeze(rows.map(listItem));
+  }
+
+  private async withPortalSnapshot<T>(
+    read: (connection: PoolConnection) => Promise<T>,
+  ): Promise<T> {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      await connection.query(
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+      );
+      const result = await read(connection);
+      await connection.commit();
+      connection.release();
+      return result;
+    } catch (error) {
+      connection.destroy();
+      throw error;
+    }
+  }
+
+  /** Identity relationship only; not a portal access or eligibility grant. */
+  public async hasDestinationMembership(
+    affiliateIdInput: unknown,
+    destinationId: unknown,
+  ): Promise<boolean> {
+    const id = affiliateId(affiliateIdInput);
+    if (id !== affiliateIdInput) {
+      throw new Error("AFFILIATE_ADMIN_INVALID_AFFILIATE_ID");
+    }
+    if (
+      typeof destinationId !== "string" ||
+      destinationId.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId)
+    ) {
+      throw new Error("AFFILIATE_ADMIN_INVALID_DESTINATION_ID");
+    }
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT 1 AS present
+         FROM affiliate_memberships m
+         JOIN affiliate_programs p ON CAST(p.program_id AS BINARY) = CAST(m.program_id AS BINARY)
+         JOIN affiliate_accounts a ON CAST(a.affiliate_id AS BINARY) = CAST(m.affiliate_id AS BINARY)
+        WHERE CAST(m.affiliate_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)
+        LIMIT 1`,
+      [id, destinationId],
+    );
+    return rows.length === 1 && rows[0]?.present === 1;
+  }
+
+  /** Minimal contextual projection; authorization remains with the caller. */
+  public async readDestinationPortal(
+    affiliateIdInput: unknown,
+    destinationId: unknown,
+  ): Promise<AffiliatePortalDetail | null> {
+    const id = affiliateId(affiliateIdInput);
+    if (id !== affiliateIdInput) {
+      throw new Error("AFFILIATE_ADMIN_INVALID_AFFILIATE_ID");
+    }
+    if (
+      typeof destinationId !== "string" ||
+      destinationId.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId)
+    ) {
+      throw new Error("AFFILIATE_ADMIN_INVALID_DESTINATION_ID");
+    }
+    return this.withPortalSnapshot(async (connection) => {
+      const [rows] = await connection.execute<AffiliatePortalRow[]>(
+        `SELECT a.affiliate_id, a.status AS account_status,
+              m.membership_id, m.program_id, p.destination_id,
+              p.status AS program_status,
+              CASE m.status WHEN 'active' THEN 'approved' WHEN 'inactive' THEN 'closed' ELSE m.status END AS status,
+              m.financial_onboarding_status
+         FROM affiliate_memberships m
+         JOIN affiliate_programs p ON CAST(p.program_id AS BINARY) = CAST(m.program_id AS BINARY)
+         JOIN affiliate_accounts a ON CAST(a.affiliate_id AS BINARY) = CAST(m.affiliate_id AS BINARY)
+        WHERE CAST(m.affiliate_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)
+        ORDER BY m.joined_at ASC, m.membership_id ASC`,
+        [id, destinationId],
+      );
+      const first = rows[0];
+      if (!first) return null;
+      const status = first.account_status;
+      if (
+        !["active", "suspended", "inactive"].includes(status) ||
+        rows.some(
+          (row) =>
+            row.affiliate_id !== id ||
+            row.destination_id !== destinationId ||
+            row.account_status !== status ||
+            typeof row.membership_id !== "string" ||
+            !row.membership_id ||
+            typeof row.program_id !== "string" ||
+            !row.program_id ||
+            !["active", "inactive"].includes(row.program_status) ||
+            !["pending", "approved", "suspended", "closed"].includes(
+              row.status,
+            ) ||
+            !["not_started", "pending", "eligible", "blocked"].includes(
+              row.financial_onboarding_status,
+            ),
+        )
+      ) {
+        throw new Error("AFFILIATE_PORTAL_IDENTITY_MISMATCH");
+      }
+      // The conversion/entitlement join binds every identity, not just conversion_id.
+      // The program relationship is the destination authority; current membership
+      // must also exist. The bounded result is never a financial balance.
+      const [commercialRows] = await connection.execute<
+        AffiliatePortalConversionRow[]
+      >(
+        `SELECT c.affiliate_id, c.program_id, p.destination_id, c.conversion_id,
+              c.currency, CAST(c.eligible_revenue_minor AS CHAR) AS eligible_revenue_minor,
+              CAST(e.commission_minor AS CHAR) AS commission_minor,
+              e.status AS entitlement_status, mr.state AS materialization_state,
+              c.payment_confirmed_at
+         FROM affiliate_conversions c
+         JOIN affiliate_programs p ON CAST(p.program_id AS BINARY) = CAST(c.program_id AS BINARY)
+         JOIN affiliate_attributions a ON CAST(a.attribution_id AS BINARY) = CAST(c.attribution_id AS BINARY)
+           AND CAST(a.affiliate_id AS BINARY) = CAST(c.affiliate_id AS BINARY) AND CAST(a.program_id AS BINARY) = CAST(c.program_id AS BINARY)
+           AND CAST(a.order_id AS BINARY) = CAST(c.order_id AS BINARY) AND a.order_locked_at IS NOT NULL
+         JOIN affiliate_entitlements e ON CAST(e.conversion_id AS BINARY) = CAST(c.conversion_id AS BINARY)
+           AND CAST(e.affiliate_id AS BINARY) = CAST(c.affiliate_id AS BINARY) AND CAST(e.program_id AS BINARY) = CAST(c.program_id AS BINARY)
+           AND CAST(e.attribution_id AS BINARY) = CAST(c.attribution_id AS BINARY) AND CAST(e.currency AS BINARY) = CAST(c.currency AS BINARY)
+         LEFT JOIN affiliate_materialization_requests mr
+           ON CAST(mr.entitlement_id AS BINARY) = CAST(e.entitlement_id AS BINARY) AND mr.entitlement_revision = e.revision
+           AND CAST(mr.affiliate_id AS BINARY) = CAST(c.affiliate_id AS BINARY) AND CAST(mr.conversion_id AS BINARY) = CAST(c.conversion_id AS BINARY)
+        WHERE CAST(c.affiliate_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)
+          AND EXISTS (SELECT 1 FROM affiliate_memberships m
+                       WHERE CAST(m.affiliate_id AS BINARY) = CAST(c.affiliate_id AS BINARY) AND CAST(m.program_id AS BINARY) = CAST(c.program_id AS BINARY))
+        ORDER BY c.created_at DESC, c.conversion_id DESC
+        LIMIT 51`,
+        [id, destinationId],
+      );
+      const programs = new Set(rows.map((row) => row.program_id));
+      const seen = new Set<string>();
+      const minor = (value: unknown): value is string =>
+        typeof value === "string" &&
+        /^(0|[1-9][0-9]{0,15})$/u.test(value) &&
+        BigInt(value) <= BigInt(Number.MAX_SAFE_INTEGER);
+      if (
+        commercialRows.length > 51 ||
+        commercialRows.some((row) => {
+          if (
+            row.affiliate_id !== id ||
+            row.destination_id !== destinationId ||
+            !programs.has(row.program_id) ||
+            typeof row.conversion_id !== "string" ||
+            !row.conversion_id ||
+            seen.has(row.conversion_id) ||
+            typeof row.currency !== "string" ||
+            !/^[A-Z]{3}$/u.test(row.currency) ||
+            !minor(row.eligible_revenue_minor) ||
+            !minor(row.commission_minor) ||
+            ![
+              "pending",
+              "earned",
+              "cancelled",
+              "reversed",
+              "disputed",
+            ].includes(row.entitlement_status) ||
+            !(
+              row.materialization_state === null ||
+              ["pending", "accepted", "rejected"].includes(
+                row.materialization_state,
+              )
+            )
+          )
+            return true;
+          seen.add(row.conversion_id);
+          return false;
+        })
+      )
+        throw new Error("AFFILIATE_PORTAL_IDENTITY_MISMATCH");
+      const commercial = Object.freeze({
+        hasMore: commercialRows.length > 50,
+        conversions: Object.freeze(
+          commercialRows.slice(0, 50).map((row) =>
+            Object.freeze({
+              conversionId: row.conversion_id,
+              programId: row.program_id,
+              destinationId: row.destination_id,
+              currency: row.currency,
+              eligibleRevenueMinor: row.eligible_revenue_minor,
+              commissionMinor: row.commission_minor,
+              entitlementStatus: row.entitlement_status,
+              materializationState:
+                row.materialization_state ?? "not_requested",
+              paymentConfirmedAt: timestamp(row.payment_confirmed_at),
+            }),
+          ),
+        ),
+      });
+      return Object.freeze({
+        commercial,
+        affiliate: Object.freeze({ affiliateId: id, status }),
+        memberships: Object.freeze(
+          rows.map((row) =>
+            Object.freeze({
+              membershipId: row.membership_id,
+              programId: row.program_id,
+              destinationId: row.destination_id,
+              programStatus: row.program_status,
+              status: row.status,
+              financialOnboardingStatus: row.financial_onboarding_status,
+            }),
+          ),
+        ),
+      });
+    });
   }
 
   public async read(
