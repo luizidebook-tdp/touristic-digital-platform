@@ -1,23 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-CONTEXTUAL-GOVERNANCE-20261130": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "infra/cc-contextual-governance-20261130",
-      "baseSha": "8ba7859fa73933e0580776eb6fbb210b87df88a8",
-      "paths": [
-        ".morro/changesets/MD-CC-CONTEXTUAL-GOVERNANCE-20261130.json",
-        ".morro/ownership.json",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        "tooling/fabric/ownership-path.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-01T18:10:18.000Z"
-    }
-  }
+  "claims": {}
 }
