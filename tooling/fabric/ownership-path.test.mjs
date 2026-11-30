@@ -943,3 +943,44 @@ test("catalog runtime ownership is exact without broadening business or weakenin
     "critical",
   );
 });
+
+test("contextual portal ownership is exact and preserves authorization contracts", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const owners = (file) =>
+    registry.domains
+      .filter((d) =>
+        d.pathPrefixes.some((x) =>
+          x.endsWith("/") ? file.startsWith(x) : file === x,
+        ),
+      )
+      .map((d) => d.id);
+  for (const [owner, paths] of Object.entries({
+    auth: [
+      "apps/control-center/public/control-center-navigation-runtime.js",
+      "apps/control-center/public/control-center-portal-actions.js",
+      "apps/control-center/public/control-center-responsive-accessibility-v1.js",
+      "apps/control-center/public/control-center-shell-v1.css",
+      "apps/morro-digital-platform/src/business-dashboard-entry.ts",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
+      "apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs",
+      "apps/morro-digital-platform/tooling/portal-read-authority.mjs",
+      "apps/morro-digital-platform/tooling/portal-read-authority.test.mjs",
+      "services/affiliates/src/affiliate-admin-query-service.ts",
+      "services/affiliates/src/affiliate-admin-query-service.test.ts",
+      "services/affiliates/src/commercial-mysql-integration.test.ts",
+    ],
+    ticketing: [
+      "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
+      "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs",
+    ],
+  }))
+    for (const path of paths) {
+      assert.deepEqual(owners(path), [owner], path);
+      assert.deepEqual(owners(path + ".backup"), [], path);
+      assert.deepEqual(owners(path + "/child"), [], path);
+    }
+  assert.deepEqual(registry.domains.find((d) => d.id === "auth").contracts, [
+    "platform-authz",
+  ]);
+});

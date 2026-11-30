@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "infra/cc-contextual-governance-20261130",
-      "baseSha": "edf2688233cd01cc6769c1cce6bb66bafe6582d0",
+      "baseSha": "8ba7859fa73933e0580776eb6fbb210b87df88a8",
       "paths": [
         ".morro/changesets/MD-CC-CONTEXTUAL-GOVERNANCE-20261130.json",
         ".morro/ownership.json",

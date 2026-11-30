@@ -975,6 +975,36 @@
       "needsDatabase": false,
       "needsDependencyAudit": false,
       "needsFullSecurity": false
+    },
+    "control-center-contextual-portals": {
+      "paths": [
+        "apps/morro-digital-platform/public/portal-admin-entry.js",
+        "apps/morro-digital-platform/public/portal-admin-surface.js",
+        "apps/morro-digital-platform/public/portal-admin-surface.d.ts",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
+        "apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/portal-read-authority.mjs",
+        "apps/morro-digital-platform/tooling/portal-read-authority.test.mjs",
+        "services/affiliates/src/affiliate-admin-query-service.ts",
+        "services/affiliates/src/affiliate-admin-query-service.test.ts",
+        "services/affiliates/src/commercial-mysql-integration.test.ts",
+        "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
+        "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs"
+      ],
+      "risk": "CRITICAL",
+      "dependsOn": ["auth", "business", "security"],
+      "suites": [
+        "control-center-browser-contract.yml",
+        "control-center-affiliates-contract.yml",
+        "commerce-browser-regression.yml"
+      ],
+      "needsBrowser": true,
+      "needsVisual": true,
+      "needsDatabase": true,
+      "needsDependencyAudit": false,
+      "needsFullSecurity": true,
+      "requiresScheduledSuite": true
     }
   }
 }

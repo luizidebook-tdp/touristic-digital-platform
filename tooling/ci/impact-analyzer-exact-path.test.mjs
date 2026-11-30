@@ -448,6 +448,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       (path) => !paths.includes(path),
     );
   }
+  delete restored.domains["control-center-contextual-portals"];
   assert.deepEqual(restored, before);
 });
 
@@ -590,4 +591,52 @@ test("manual exact paths compose with existing files without changing gates", ()
     "qualityProfile",
   ])
     assert.equal(composedI18n[key], existingI18n[key], `i18n:${key}`);
+});
+
+test("contextual portal impact preserves critical proof floors and exact boundaries", () => {
+  const paths = [
+    "apps/morro-digital-platform/public/portal-admin-entry.js",
+    "apps/morro-digital-platform/public/portal-admin-surface.js",
+    "apps/morro-digital-platform/public/portal-admin-surface.d.ts",
+    "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+    "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
+    "apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs",
+    "apps/morro-digital-platform/tooling/portal-read-authority.mjs",
+    "apps/morro-digital-platform/tooling/portal-read-authority.test.mjs",
+    "services/affiliates/src/affiliate-admin-query-service.ts",
+    "services/affiliates/src/affiliate-admin-query-service.test.ts",
+    "services/affiliates/src/commercial-mysql-integration.test.ts",
+    "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
+    "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs",
+  ];
+  for (const path of paths) {
+    const report = analyzeFiles([path]);
+    assert.ok(
+      report.domains.includes("control-center-contextual-portals"),
+      path,
+    );
+    assert.equal(report.classificationBlocked, false, path);
+    assert.equal(report.risk, "CRITICAL", path);
+    assert.equal(report.qualityProfile, "DEEP_PROOF", path);
+    for (const key of [
+      "needsBrowser",
+      "needsVisual",
+      "needsDatabase",
+      "needsFullSecurity",
+    ])
+      assert.equal(report[key], true, path);
+    for (const suite of [
+      "control-center-browser-contract.yml",
+      "control-center-affiliates-contract.yml",
+      "commerce-browser-regression.yml",
+    ])
+      assert.ok(report.suites.includes(suite), path);
+    for (const alias of nearCollisions(path))
+      assert.ok(
+        !analyzeFiles([alias]).domains.includes(
+          "control-center-contextual-portals",
+        ),
+        alias,
+      );
+  }
 });
