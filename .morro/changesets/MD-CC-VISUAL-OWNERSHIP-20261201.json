@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-VISUAL-OWNERSHIP-20261201",
   "objective": "register-exact-control-center-visual-reference-ownership-without-changing-goldens-or-proof-thresholds",
-  "baseSha": "9a405d66ed9953a16f6e75c3663c82f292f423c9",
+  "baseSha": "759a413303e0eef7019e83f917cf14d704c5a9ca",
   "branch": "chore/cc-visual-ownership-20261201",
   "state": "IMPLEMENTING",
   "risk": "high",
