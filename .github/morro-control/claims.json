@@ -1,28 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-CONTEXTUAL-HTTP-20261130": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/cc-contextual-http-20261130",
-      "baseSha": "96bea665a08f531806bbdf5383b664136409b8b8",
-      "paths": [
-        ".morro/changesets/MD-CC-CONTEXTUAL-HTTP-20261130.json",
-        "apps/morro-digital-platform/tooling/affiliate-admin-runtime.mjs",
-        "apps/morro-digital-platform/tooling/portal-read-authority.mjs",
-        "apps/morro-digital-platform/tooling/portal-read-authority.test.mjs",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
-        "apps/morro-digital-platform/tooling/dev-server.mjs",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
-        "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs"
-      ],
-      "domains": ["auth", "business", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-02T00:30:00.000Z"
-    }
-  }
+  "claims": {}
 }

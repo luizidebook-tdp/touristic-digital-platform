@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTEXTUAL-HTTP-20261130",
   "objective": "wire-canonical-contextual-business-affiliate-http-read-authority",
-  "baseSha": "96bea665a08f531806bbdf5383b664136409b8b8",
-  "branch": "feat/cc-contextual-http-20261130",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "abd4ebea6ecc84395b0fd8142d8e2505623e49ff",
+  "branch": "chore/retire-cc-contextual-http-20261201",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
