@@ -52,7 +52,11 @@ try {
     .locator('[name="description"]')
     .fill("Descrição publicada no teste browser");
   await profile.getByRole("button", { name: "Salvar perfil" }).click();
-  await page.getByText("Perfil salvo como revisão editável.").waitFor();
+  await page
+    .getByText(
+      "Perfil salvo. Solicite revisão e publique no painel acima para atualizar o mapa.",
+    )
+    .waitFor();
 
   await page.getByRole("tab", { name: "Localização" }).click();
   const location = page.locator("#business-cms-location-form");
@@ -60,7 +64,11 @@ try {
   await location.locator('[name="latitude"]').fill("-13.3833");
   await location.locator('[name="longitude"]').fill("-38.9167");
   await location.getByRole("button", { name: "Confirmar localização" }).click();
-  await page.getByText("Localização salva como revisão editável.").waitFor();
+  await page
+    .getByText(
+      "Localização salva. Solicite revisão e publique no painel acima para atualizar o mapa.",
+    )
+    .waitFor();
 
   await page.getByRole("tab", { name: "Fotos e mídia" }).click();
   const mediaForm = page.locator("#business-cms-media-form");
