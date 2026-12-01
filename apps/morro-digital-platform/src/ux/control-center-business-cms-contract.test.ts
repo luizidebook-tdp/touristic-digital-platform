@@ -469,3 +469,141 @@ describe("Business creation cancellation", () => {
     expect(markup).toContain('required name="name"');
   });
 });
+
+describe("contextual portal launch and return", () => {
+  const reader = readFileSync(
+    new URL("../../public/portal-admin-entry.js", import.meta.url),
+    "utf8",
+  );
+  const actions = readFileSync(
+    new URL(
+      "../../../control-center/public/control-center-portal-actions.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const contract =
+    reader.replace(/^export /gm, "") +
+    "\n" +
+    actions.replace(/^import [\s\S]*?;\n/u, "").replace(/^export /gm, "");
+  const context = {
+    businessId: "toca-do-morcego",
+    placeId: "place-toca",
+    destinationId: "morro-de-sao-paulo",
+  };
+  it("round trips the exact business, place, destination, tab and filters", () => {
+    const result = runInNewContext(
+      contract +
+        `\n
+      const hash = contextualBusinessLink(entry,"query=Toca&destinationId=&categoryId=nightlife");
+      const route = contextualBusinessRoute(hash,entry.businessId);
+      const c = businessPortalContext({...route,tab:"profile"},entry);
+      const link = administrativePortalLink(c);
+      const parsed = parseAdministrativePortal("business",new URL(link,"https://fixture.invalid").search);
+      ({hash,route,c,parsed,back:controlCenterReturn(parsed)})`,
+      { entry: context, URL, URLSearchParams },
+    ) as {
+      route: { placeId: string; filterQuery: string };
+      parsed: unknown;
+      c: unknown;
+      back: string;
+    };
+    expect(result.route.placeId).toBe(context.placeId);
+    expect(result.route.filterQuery).toBe("query=Toca&categoryId=nightlife");
+    expect(result.parsed).toEqual(result.c);
+    expect(result.back).toContain("ccTab=profile");
+  });
+  it.each(["&ccPlace=foreign", "&ccDestination=foreign", "&unknown=1"])(
+    "rejects ambiguous context %s",
+    (extra) => {
+      expect(() => {
+        runInNewContext(
+          contract +
+            `\n contextualBusinessRoute(contextualBusinessLink(entry)+extra,entry.businessId)`,
+          { entry: context, extra, URL, URLSearchParams },
+        );
+      }).toThrow();
+    },
+  );
+  it("preserves affiliate membership contexts and query, not the operator as participant", () => {
+    const result = runInNewContext(
+      contract +
+        `\n
+      const route=affiliateReturnRoute("#affiliates:aff_fixture_123?query=Toca&ccScope=global","aff_fixture_123");
+      affiliatePortalContexts(route,{affiliate:{affiliateId:"aff_fixture_123"},memberships:[{destinationId:"morro"},{destinationId:"morro"},{destinationId:"itacare"}]})`,
+      { URL, URLSearchParams },
+    ) as Array<{ id: string; destinationId: string; returnHash: string }>;
+    expect(result.map((c: { id: string }) => c.id)).toEqual([
+      "aff_fixture_123",
+      "aff_fixture_123",
+    ]);
+    expect(
+      result.map((c: { destinationId: string }) => c.destinationId),
+    ).toEqual(["morro", "itacare"]);
+    expect(result[0]?.returnHash).toContain("query=Toca");
+  });
+  it("denies explicit contextual CMS without a grant without invoking a global fallback", async () => {
+    let calls = 0;
+    const ctx = {
+      actorHasCapability: () => true,
+      isCurrent: () => true,
+      contextualRoute: () => ({
+        placeId: context.placeId,
+        placeDestinationId: context.destinationId,
+        tab: "overview",
+      }),
+      portalGrant: async () => null,
+      api: async () => {
+        calls++;
+      },
+    };
+    await expect(
+      runInNewContext(
+        source.replace(/^export /gm, "") +
+          "\n renderBusinessCms(ctx,id,{legacyRender:legacy})",
+        {
+          ctx,
+          id: context.businessId,
+          legacy: () => {
+            calls++;
+          },
+          URLSearchParams,
+        },
+      ),
+    ).rejects.toThrow("PORTAL_ACCESS_DENIED");
+    expect(calls).toBe(0);
+  });
+  it("denies a mismatched contextual CMS detail instead of rendering or falling back", async () => {
+    let calls = 0;
+    const ctx = {
+      actorHasCapability: () => true,
+      isCurrent: () => true,
+      contextualRoute: () => ({
+        placeId: context.placeId,
+        placeDestinationId: context.destinationId,
+        tab: "overview",
+      }),
+      portalGrant: async () => ({ tabs: ["overview"], operatorId: "operator" }),
+      api: async (path: string) => {
+        expect(path).toContain("placeId=place-toca");
+        calls++;
+        return { ...context, destinationId: "foreign" };
+      },
+    };
+    await expect(
+      runInNewContext(
+        source.replace(/^export /gm, "") +
+          "\n renderBusinessCms(ctx,id,{legacyRender:legacy})",
+        {
+          ctx,
+          id: context.businessId,
+          legacy: () => {
+            calls++;
+          },
+          URLSearchParams,
+        },
+      ),
+    ).rejects.toThrow("PORTAL_IDENTITY_MISMATCH");
+    expect(calls).toBe(1);
+  });
+});

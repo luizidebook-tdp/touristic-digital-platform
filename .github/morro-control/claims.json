@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-contextual-portal-launch-20261201",
-      "baseSha": "468a44be168f02df119f09b03e453908848097ae",
+      "baseSha": "94e6863ef60d2698d04e97d1bdae14af811166de",
       "paths": [
         ".morro/changesets/MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201.json",
         "apps/control-center/public/control-center-portal-actions.js",

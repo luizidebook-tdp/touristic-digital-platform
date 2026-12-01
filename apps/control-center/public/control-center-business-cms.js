@@ -178,7 +178,7 @@ function filterMarkup(model, escapeHtml) {
     </section>`;
 }
 
-function businessRows(model, escapeHtml) {
+function businessRows(model, escapeHtml, contextualLink = () => null) {
   const rows = safeArray(model.businesses);
   if (!rows.length) {
     return '<tr><td colspan="7" class="empty">Nenhuma empresa encontrada.</td></tr>';
@@ -187,6 +187,7 @@ function businessRows(model, escapeHtml) {
   return rows
     .map((entry) => {
       const businessId = entry.businessId ?? entry.id;
+      const contextual = contextualLink(entry);
       return `
         <tr>
           <td>
@@ -201,7 +202,8 @@ function businessRows(model, escapeHtml) {
           <td><span class="badge">${escapeHtml(statusLabel(entry.publicationState))}</span></td>
           <td>${escapeHtml(entry.locationStatus ?? (entry.placeId ? "confirmed" : "missing"))}</td>
           <td>${escapeHtml(entry.productCount ?? 0)} / ${escapeHtml(entry.offerCount ?? 0)}</td>
-          <td><a href="#businesses:${encodeURIComponent(businessId)}">Administrar</a></td>
+          <td><a href="#businesses:${encodeURIComponent(businessId)}">Administrar</a>
+          ${contextual ? `<a href="${escapeHtml(contextual)}">Abrir ficha contextual</a>` : ""}</td>
         </tr>`;
     })
     .join("");
@@ -288,7 +290,7 @@ function wizardMarkup(model, escapeHtml) {
     </dialog>`;
 }
 
-function listMarkup(model, escapeHtml, canMutate) {
+function listMarkup(model, escapeHtml, canMutate, contextualLink) {
   return `
     <div class="callout">
       <strong>Business / Place CMS:</strong>
@@ -310,7 +312,7 @@ function listMarkup(model, escapeHtml, canMutate) {
             <th></th>
           </tr>
         </thead>
-        <tbody>${businessRows(model, escapeHtml)}</tbody>
+        <tbody>${businessRows(model, escapeHtml, contextualLink)}</tbody>
       </table>
     </div>
     ${canMutate ? wizardMarkup(model, escapeHtml) : ""}`;
@@ -356,7 +358,7 @@ function publicationSummary(detail, escapeHtml, canMutate) {
   </section>`;
 }
 
-function detailTabs(detail, escapeHtml, canMutate) {
+function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
   const profile = detail.profile ?? {};
   const location = detail.location ?? {};
   const media = detail.media ?? {};
@@ -699,14 +701,17 @@ function detailTabs(detail, escapeHtml, canMutate) {
     ],
   ];
 
-  const buttons = panels
+  const visiblePanels = allowedTabs
+    ? panels.filter(([id]) => allowedTabs.includes(id))
+    : panels;
+  const buttons = visiblePanels
     .map(
       ([id, label], index) =>
         `<button type="button" class="secondary-button" role="tab" id="business-cms-tab-${id}" data-business-cms-tab="${id}" aria-controls="business-cms-panel-${id}" aria-selected="${index === 0 ? "true" : "false"}" tabindex="${index === 0 ? 0 : -1}">${label}</button>`,
     )
     .join("");
 
-  const bodies = panels
+  const bodies = visiblePanels
     .map(
       ([id, , html], index) =>
         `<div role="tabpanel" id="business-cms-panel-${id}" data-business-cms-panel="${id}" aria-labelledby="business-cms-tab-${id}" tabindex="0" ${index === 0 ? "" : "hidden"}>${html}</div>`,
@@ -729,7 +734,7 @@ function detailTabs(detail, escapeHtml, canMutate) {
     <div class="business-cms-panels">${bodies}</div>`;
 }
 
-function bindTabs(root) {
+function bindTabs(root, onActivate = () => {}) {
   const buttons = [...root.querySelectorAll("[data-business-cms-tab]")];
 
   const activate = (button) => {
@@ -742,6 +747,7 @@ function bindTabs(root) {
       );
       if (panel) panel.hidden = !selected;
     }
+    onActivate(button.dataset.businessCmsTab);
   };
 
   for (const button of buttons) {
@@ -1214,6 +1220,72 @@ export async function renderBusinessCms(
   if (ctx.isCurrent?.() === false) return;
   const canMutate = ctx.actorHasCapability("business.update");
 
+  // Explicit place selection never uses global CMS or legacy fallback.
+  const contextual = businessId ? ctx.contextualRoute?.(businessId) : null;
+  if (contextual) {
+    const c = {
+      kind: "business",
+      id: businessId,
+      placeId: contextual.placeId,
+      destinationId: contextual.placeDestinationId,
+    };
+    const before = await ctx.portalGrant?.(c);
+    if (ctx.isCurrent?.() === false) return;
+    if (!before?.tabs?.includes(contextual.tab))
+      throw Error("PORTAL_ACCESS_DENIED");
+    const query = new URLSearchParams({
+      placeId: c.placeId,
+      destinationId: c.destinationId,
+    });
+    const detail = await ctx.api(
+      businessCmsContract.detail(businessId) + "?" + query.toString(),
+      { cache: "no-store" },
+    );
+    if (ctx.isCurrent?.() === false) return;
+    if (
+      detail?.businessId !== c.id ||
+      detail.placeId !== c.placeId ||
+      detail.destinationId !== c.destinationId
+    )
+      throw Error("PORTAL_IDENTITY_MISMATCH");
+    const after = await ctx.portalGrant?.(c);
+    if (ctx.isCurrent?.() === false) return;
+    if (
+      !after ||
+      before.operatorId !== after.operatorId ||
+      JSON.stringify(before.tabs) !== JSON.stringify(after.tabs)
+    )
+      throw Error("PORTAL_ACCESS_DENIED");
+    ctx.content.innerHTML = detailTabs(
+      detail,
+      ctx.escapeHtml,
+      false,
+      after.tabs,
+    );
+    // Do not attach the legacy mutation handlers to a scoped read-only projection.
+    for (const control of ctx.content.querySelectorAll(
+      "input,textarea,select,button:not([data-business-cms-tab])",
+    ))
+      control.disabled = true;
+    for (const form of ctx.content.querySelectorAll("form"))
+      form.addEventListener("submit", (e) => e.preventDefault());
+    const back = ctx.content.querySelector(".business-cms-detail-heading a");
+    if (back)
+      back.href =
+        "#businesses" +
+        (contextual.filterQuery ? "?" + contextual.filterQuery : "");
+    const showAction = (tab) => {
+      if (ctx.isCurrent?.() === false) return;
+      ctx.content.querySelector('[aria-label="Acesso ao painel"]')?.remove();
+      ctx.appendBusinessPortal?.({ ...contextual, tab }, detail);
+    };
+    bindTabs(ctx.content, showAction);
+    ctx.content
+      .querySelector('[data-business-cms-tab="' + contextual.tab + '"]')
+      ?.click();
+    return true;
+  }
+
   if (businessCmsRuntimeUnavailable && legacyRender) {
     await legacyRender(businessId);
     if (ctx.isCurrent?.() === false) return;
@@ -1228,7 +1300,12 @@ export async function renderBusinessCms(
       const model = await ctx.api(`${businessCmsContract.list}${query}`);
       if (ctx.isCurrent?.() === false) return;
       businessCmsRuntimeUnavailable = false;
-      ctx.content.innerHTML = listMarkup(model, ctx.escapeHtml, canMutate);
+      ctx.content.innerHTML = listMarkup(
+        model,
+        ctx.escapeHtml,
+        canMutate,
+        (entry) => ctx.contextualLink?.(entry, hashQuery),
+      );
       bindList(ctx.content, ctx, model);
       return true;
     } catch (error) {
