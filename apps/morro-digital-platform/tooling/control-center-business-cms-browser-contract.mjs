@@ -284,7 +284,7 @@ try {
       });
     },
   );
-  await page.goto(ccUrl + scopedHash);
+  await page.reload();
   const launch = page.getByRole("button", { name: "Abrir painel de negócios" });
   await launch.waitFor();
   await page.waitForFunction(() =>

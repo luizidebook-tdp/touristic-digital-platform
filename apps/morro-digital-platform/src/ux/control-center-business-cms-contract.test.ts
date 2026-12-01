@@ -502,7 +502,12 @@ describe("contextual portal launch and return", () => {
       const parsed = parseAdministrativePortal("business",new URL(link,"https://fixture.invalid").search);
       ({hash,route,c,parsed,back:controlCenterReturn(parsed)})`,
       { entry: context, URL, URLSearchParams },
-    );
+    ) as {
+      route: { placeId: string; filterQuery: string };
+      parsed: unknown;
+      c: unknown;
+      back: string;
+    };
     expect(result.route.placeId).toBe(context.placeId);
     expect(result.route.filterQuery).toBe("query=Toca&categoryId=nightlife");
     expect(result.parsed).toEqual(result.c);
@@ -511,13 +516,13 @@ describe("contextual portal launch and return", () => {
   it.each(["&ccPlace=foreign", "&ccDestination=foreign", "&unknown=1"])(
     "rejects ambiguous context %s",
     (extra) => {
-      expect(() =>
+      expect(() => {
         runInNewContext(
           contract +
             `\n contextualBusinessRoute(contextualBusinessLink(entry)+extra,entry.businessId)`,
           { entry: context, extra, URL, URLSearchParams },
-        ),
-      ).toThrow();
+        );
+      }).toThrow();
     },
   );
   it("preserves affiliate membership contexts and query, not the operator as participant", () => {
@@ -527,7 +532,7 @@ describe("contextual portal launch and return", () => {
       const route=affiliateReturnRoute("#affiliates:aff_fixture_123?query=Toca&ccScope=global","aff_fixture_123");
       affiliatePortalContexts(route,{affiliate:{affiliateId:"aff_fixture_123"},memberships:[{destinationId:"morro"},{destinationId:"morro"},{destinationId:"itacare"}]})`,
       { URL, URLSearchParams },
-    );
+    ) as Array<{ id: string; destinationId: string; returnHash: string }>;
     expect(result.map((c: { id: string }) => c.id)).toEqual([
       "aff_fixture_123",
       "aff_fixture_123",
