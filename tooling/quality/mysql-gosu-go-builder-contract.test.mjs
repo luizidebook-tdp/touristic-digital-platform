@@ -44,14 +44,14 @@ for (const path of dockerfiles) {
     }
   });
 
-  test(`${path}: runtime update includes the fixable Oracle pcre2 and libbrotli packages`, () => {
+  test(`${path}: runtime update includes the fixable Oracle pcre2, libbrotli and sqlite-libs packages`, () => {
     const active = readFileSync(path, "utf8")
       .split(/\r?\n/u)
       .filter((line) => !line.trimStart().startsWith("#"))
       .join("\n")
       .replace(/\\\r?\n/gu, " ");
     const updates = [...active.matchAll(/microdnf update -y ([^;\n]+)/gu)];
-    for (const pkg of ["pcre2", "libbrotli"])
+    for (const pkg of ["pcre2", "libbrotli", "sqlite-libs"])
       assert.ok(
         updates.some((match) => match[1].trim().split(/\s+/u).includes(pkg)),
         `${pkg} must be updated by an active command`,

@@ -26,7 +26,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/sec07-container-remediation-20261201",
-      "baseSha": "88fd7d8beaae41a1d193b0ab7f797659f45f4d10",
+      "baseSha": "d77d70ab7c4a3b102fb1bdaad17478bedc7c1a0a",
       "paths": [
         ".morro/changesets/MD-SEC07-CONTAINER-REMEDIATION-20261201.json",
         "Dockerfile",

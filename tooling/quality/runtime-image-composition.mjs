@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { deflateSync, gunzipSync, gzipSync, inflateSync } from "node:zlib";
 
 // Captured signed Alpine v3.22 main/x86_64 APKINDEX, SHA256
-// 03359e1a4ab25c6e9f588cf1c6250ee9878a8f4e6cb96ba8325b2b90722aa4ac.
+// f3a3658205ca5a44978131d3ef795b92c40218a65cd42ab2367afd4d9dfe0bc2.
 // Values are [version, signed-index control checksum]. apk remains responsible
 // for signature verification. Copy real installer records without rewriting them.
 export const runtimePackages = Object.freeze({
@@ -32,9 +32,9 @@ export const runtimePackages = Object.freeze({
   "ca-certificates-bundle": ["20261020-r0", "Q1S0j4S2Jt6I+Ch50QIEvbuYBnpXs="],
   "icu-data-full": ["76.1-r1", "Q1SLq9KZUiyAqjYrd3+rpvzuA3iok="],
   "icu-libs": ["76.1-r1", "Q1ZqvKCUl2G2eHYg0U1RgeKu7Tdoc="],
-  libcrypto3: ["3.5.9-r2", "Q1GAkGX1sO/LpWkvXNhr7Cs7hwqfw="],
+  libcrypto3: ["3.5.10-r0", "Q15Rj03/l2I/pmgwzBgX3LRK/u7gc="],
   libgcc: ["14.2.0-r6", "Q1aUWRHcKxNIXpdGDZ3ycWrRoKoy0="],
-  libssl3: ["3.5.9-r2", "Q13Eb3+gMcVi5n1/2E4U7e80V5JGQ="],
+  libssl3: ["3.5.10-r0", "Q1gquAWJz8/BdbVd7wnlOa5//YyqQ="],
   "libstdc++": ["14.2.0-r6", "Q17fXKwemP/k+zYJ9I3tg7Nb7BTJ0="],
   musl: ["1.2.5-r13", "Q1Kd1D3m57UuRVKkGgKHd5yKqNj0s="],
   "nghttp2-libs": ["1.69.0-r0", "Q1fwuEkacafZMCRajgY76tWWnN+tk="],
