@@ -1030,3 +1030,55 @@ test("portal admin public files explicitly retain auth and existing map ownershi
     "critical",
   );
 });
+
+const controlCenterGoldenPaths = [
+  "tests/visual-regression/control-center-v1/control-center-v1-1024x768.png",
+  "tests/visual-regression/control-center-v1/control-center-v1-1280x800.png",
+  "tests/visual-regression/control-center-v1/control-center-v1-1440x900.png",
+  "tests/visual-regression/control-center-v1/control-center-v1-390x844.png",
+  "tests/visual-regression/control-center-v1/control-center-v1-768x1024.png",
+  "tests/visual-regression/control-center-v1/manual-contract.json",
+];
+
+test("Control Center golden references have exact ownership without broadening auth authority", () => {
+  const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const risk = JSON.parse(readFileSync(".morro/risk-policy.json", "utf8"));
+  const owners = (file, registry) =>
+    registry.domains
+      .filter((domain) =>
+        domain.pathPrefixes.some((prefix) =>
+          prefix.endsWith("/") ? file.startsWith(prefix) : file === prefix,
+        ),
+      )
+      .map((domain) => domain.id);
+  assert.deepEqual(
+    assertOwnershipCoverage(controlCenterGoldenPaths, canonical),
+    {
+      covered: controlCenterGoldenPaths.length,
+    },
+  );
+  for (const file of controlCenterGoldenPaths) {
+    assert.deepEqual(owners(file, canonical), ["auth"], file);
+    for (const alias of [file + ".backup", file + "/nested"]) {
+      assert.deepEqual(owners(alias, canonical), [], alias);
+      assert.throws(
+        () => assertOwnershipCoverage([alias], canonical),
+        /FAST_GATE_OWNERSHIP_UNCOVERED/u,
+      );
+    }
+  }
+  const before = structuredClone(canonical);
+  const auth = before.domains.find((domain) => domain.id === "auth");
+  auth.pathPrefixes = auth.pathPrefixes.filter(
+    (path) => !controlCenterGoldenPaths.includes(path),
+  );
+  const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+  for (const file of tracked.filter(
+    (path) => !controlCenterGoldenPaths.includes(path),
+  ))
+    assert.deepEqual(owners(file, canonical), owners(file, before), file);
+  assert.deepEqual(auth.contracts, ["platform-authz"]);
+  assert.equal(risk.semanticRiskFloor["platform-authz"], "critical");
+});
