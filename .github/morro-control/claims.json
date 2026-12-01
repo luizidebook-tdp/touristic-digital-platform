@@ -1,5 +1,23 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-PORTAL-OWNERSHIP-20261201": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "infra/cc-portal-ownership-20261201",
+      "baseSha": "98cd8a5a509047fe44737947019bcd946b933101",
+      "paths": [
+        ".morro/changesets/MD-CC-PORTAL-OWNERSHIP-20261201.json",
+        ".morro/ownership.json",
+        "tooling/ci/test-impact-manifest.json",
+        "tooling/ci/impact-analyzer-exact-path.test.mjs",
+        "tooling/fabric/ownership-path.test.mjs"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-02T01:30:00.000Z"
+    }
+  }
 }
