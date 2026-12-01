@@ -6,6 +6,15 @@ import {
 } from "@touristic/crm/lead-detail-contract";
 import { renderHomeOverviewV1 } from "./control-center-home-overview-v1.js";
 import { renderBusinessCms } from "./control-center-business-cms.js";
+import { createServerPortalDecision } from "../../morro-digital-platform/public/portal-admin-entry.js";
+import {
+  appendServerPortalActions,
+  affiliatePortalContexts,
+  affiliateReturnRoute,
+  businessPortalContext,
+  contextualBusinessRoute,
+  contextualBusinessLink,
+} from "./control-center-portal-actions.js";
 
 const navItems = [
   ["overview", "Visão Geral", "◫"],
@@ -1547,8 +1556,35 @@ async function renderBusinessesLegacy(businessId) {
     </div>`;
 }
 
+function portalGrantForRender(isCurrent) {
+  const operator = state.adminSession?.actor?.id;
+  const hash = globalThis.location.hash;
+  const current = () =>
+    isCurrent() &&
+    globalThis.location.hash === hash &&
+    operator &&
+    state.adminSession?.actor?.id === operator &&
+    !state.adminSession?.support;
+  return async (context) => {
+    if (!current()) return null;
+    const session = await auth.getSession(true);
+    if (!current() || session?.user?.id !== operator) return null;
+    let grant = null;
+    const allowed = await createServerPortalDecision(auth)({
+      session,
+      context,
+      onDecision: (value) => {
+        grant = value;
+      },
+    });
+    return allowed && current() ? grant : null;
+  };
+}
 async function renderBusinesses(businessId) {
-  const isCurrent = captureRenderGuard();
+  const currentRender = captureRenderGuard();
+  const hash = globalThis.location.hash;
+  const isCurrent = () => currentRender() && globalThis.location.hash === hash;
+  const portalGrant = portalGrantForRender(isCurrent);
   return renderBusinessCms(
     {
       api,
@@ -1557,6 +1593,21 @@ async function renderBusinesses(businessId) {
       actorHasCapability,
       supportEntityContext,
       isCurrent,
+      contextualRoute: (id) =>
+        contextualBusinessRoute(globalThis.location.hash, id),
+      contextualLink: contextualBusinessLink,
+      portalGrant,
+      appendBusinessPortal: (route, detail) => {
+        const context = businessPortalContext(route, detail);
+        if (context)
+          appendServerPortalActions({
+            root: content,
+            contexts: [context],
+            isCurrent,
+            canOpen: async (c) =>
+              Boolean((await portalGrant(c))?.tabs?.includes(route.tab)),
+          });
+      },
     },
     businessId,
     {
@@ -1567,12 +1618,20 @@ async function renderBusinesses(businessId) {
 }
 
 async function renderAffiliates(affiliateId) {
-  const isCurrent = captureRenderGuard();
+  const currentRender = captureRenderGuard();
+  const hash = globalThis.location.hash;
+  const isCurrent = () => currentRender() && globalThis.location.hash === hash;
+  const route = affiliateReturnRoute(hash, affiliateId);
+  const initialQuery =
+    new URLSearchParams(route.filterQuery).get("query") ?? "";
+  const suffix = route.filterQuery ? "?" + route.filterQuery : "";
   if (!affiliateId) {
-    const response = await api("/affiliates?limit=100");
+    const response = await api(
+      "/affiliates?limit=100" + (initialQuery ? "&" + route.filterQuery : ""),
+    );
     if (!isCurrent()) return;
     const affiliates = response.data ?? [];
-    if (affiliates.length === 0) {
+    if (affiliates.length === 0 && !initialQuery) {
       content.innerHTML = `
         <section class="card empty-surface" data-empty-state="empty">
           <h2>Nenhum afiliado encontrado</h2>
@@ -1594,7 +1653,7 @@ async function renderAffiliates(affiliateId) {
         <form id="affiliate-search-form" class="form-grid">
           <label>
             Buscar afiliado
-            <input id="affiliate-search-query" autocomplete="off" placeholder="Affiliate ID, identidade ou categoria" />
+            <input id="affiliate-search-query" autocomplete="off" value="${escapeHtml(initialQuery)}" placeholder="Affiliate ID, identidade ou categoria" />
           </label>
           <div><button class="secondary-button" type="submit">Buscar</button></div>
         </form>
@@ -1609,7 +1668,7 @@ async function renderAffiliates(affiliateId) {
                   .map(
                     (affiliate) => `<tr>
                     <td>
-                      <a href="#affiliates:${encodeURIComponent(affiliate.affiliateId)}">
+                      <a href="#affiliates:${encodeURIComponent(affiliate.affiliateId)}${escapeHtml(suffix)}">
                         <strong>${escapeHtml(affiliate.identityReference || affiliate.affiliateId)}</strong>
                       </a>
                       <br /><small>${escapeHtml(affiliate.affiliateId)}</small>
@@ -1634,58 +1693,15 @@ async function renderAffiliates(affiliateId) {
 
     document
       .querySelector("#affiliate-search-form")
-      ?.addEventListener("submit", async (event) => {
-        if (!isCurrent()) return;
+      ?.addEventListener("submit", (event) => {
         event.preventDefault();
-        const query = document
-          .querySelector("#affiliate-search-query")
-          ?.value?.trim();
-        const body = document.querySelector("#affiliate-list-body");
-        const tableWrap = document.querySelector("#affiliate-list-table");
-        const emptyState = document.querySelector("#affiliate-search-empty");
-        if (!body || !tableWrap || !emptyState) return;
-        tableWrap.hidden = false;
-        emptyState.hidden = true;
-        body.innerHTML =
-          '<tr><td colspan="5" class="empty">Buscando…</td></tr>';
-        try {
-          const result = await api(
-            `/affiliates?limit=100&query=${encodeURIComponent(query || "")}`,
-          );
-          if (!isCurrent()) return;
-          const rows = result.data ?? [];
-          if (rows.length === 0) {
-            body.innerHTML = "";
-            tableWrap.hidden = true;
-            emptyState.hidden = false;
-            return;
-          }
-          body.innerHTML =
-            rows
-              .map(
-                (affiliate) => `<tr>
-                  <td>
-                    <a href="#affiliates:${encodeURIComponent(affiliate.affiliateId)}">
-                      <strong>${escapeHtml(affiliate.identityReference || affiliate.affiliateId)}</strong>
-                    </a>
-                    <br /><small>${escapeHtml(affiliate.affiliateId)}</small>
-                  </td>
-                  <td>${escapeHtml(affiliate.status)}</td>
-                  <td>${escapeHtml(affiliate.roleCategory)}</td>
-                  <td>${escapeHtml(affiliate.approvedMembershipCount)} aprovado(s) · ${escapeHtml(affiliate.suspendedMembershipCount)} suspenso(s)</td>
-                  <td>${escapeHtml(affiliate.conversionCount)}</td>
-                </tr>`,
-              )
-              .join("") ||
-            '<tr><td colspan="5" class="empty">Nenhum afiliado encontrado.</td></tr>';
-        } catch (error) {
-          if (!isCurrent()) return;
-          tableWrap.hidden = false;
-          emptyState.hidden = true;
-          body.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(
-            error.body?.error || error.message,
-          )}</td></tr>`;
-        }
+        if (!isCurrent()) return;
+        const query =
+          document.querySelector("#affiliate-search-query")?.value?.trim() ??
+          "";
+        globalThis.location.hash =
+          "affiliates" +
+          (query ? "?" + new URLSearchParams({ query }).toString() : "");
       });
     return;
   }
@@ -1869,7 +1885,7 @@ async function renderAffiliates(affiliateId) {
         </div>
       </form>
     </section>
-    <div style="margin-top:16px"><a href="#affiliates">← Voltar para afiliados</a></div>`;
+    <div style="margin-top:16px"><a href="#affiliates${escapeHtml(suffix)}">← Voltar para afiliados</a></div>`;
 
   const affiliateRenderedSections = [...content.children];
   const membershipOverview = memberships.length
@@ -1961,6 +1977,13 @@ async function renderAffiliates(affiliateId) {
     ]) +
     backLinkContent;
   bindEntityTabs();
+  const grant = portalGrantForRender(isCurrent);
+  appendServerPortalActions({
+    root: content,
+    contexts: affiliatePortalContexts(route, detail),
+    isCurrent,
+    canOpen: async (c) => Boolean(await grant(c)),
+  });
 
   document
     .querySelector("#affiliate-membership-action-form")

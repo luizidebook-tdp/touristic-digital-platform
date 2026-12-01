@@ -206,6 +206,125 @@ try {
   await page.getByRole("tab", { name: "Perfil" }).waitFor();
   assert.equal((await page.getByText("Empresa browser").count()) > 0, true);
 
+  // The existing isolated CMS workflow has no Destination database. Prove the
+  // actual boundary denies/unavailable, then exercise browser wiring using
+  // explicitly labelled contextual response fixtures, never a production grant.
+  const cmsResponse = await context.request.get(
+    `${origin}/api/admin/v1/businesses/${businessId}/cms`,
+  );
+  assert.equal(cmsResponse.status(), 200);
+  const cms = await cmsResponse.json();
+  assert.ok(cms.placeId);
+  const destinationId = "morro-de-sao-paulo";
+  const selection = new URLSearchParams({
+    placeId: cms.placeId,
+    destinationId,
+  });
+  const cmsPath = `/api/admin/v1/businesses/${businessId}/cms`;
+  const boundary = await context.request.get(
+    origin + cmsPath + "/access?" + selection,
+  );
+  assert.ok(
+    [403, 503].includes(boundary.status()),
+    "isolated CMS fixture must fail closed without destination authority",
+  );
+  const scopedHash =
+    "#businesses:" +
+    businessId +
+    "?" +
+    new URLSearchParams({
+      ccScope: "global",
+      ccPlace: cms.placeId,
+      ccPlaceDestination: destinationId,
+      ccTab: "profile",
+      query: "Empresa browser",
+    });
+  const ccUrl = origin + "/apps/control-center/public/index.html";
+  await page.goto(ccUrl + scopedHash);
+  await page.getByText("Não foi possível carregar este módulo").waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Abrir painel de negócios" })
+      .count(),
+    0,
+  );
+  const grant = {
+    allowed: true,
+    kind: "business",
+    id: businessId,
+    placeId: cms.placeId,
+    destinationId,
+    operatorId: "cms-admin",
+    tabs: ["overview", "profile"],
+  };
+  let grantCalls = 0;
+  const scoped = (url) =>
+    url.searchParams.get("placeId") === cms.placeId &&
+    url.searchParams.get("destinationId") === destinationId;
+  await page.route(
+    (url) => url.pathname === cmsPath + "/access",
+    async (route) => {
+      assert.ok(scoped(new URL(route.request().url())));
+      grantCalls++;
+      await route.fulfill({ json: grant });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === cmsPath && url.searchParams.has("placeId"),
+    async (route) => {
+      assert.ok(scoped(new URL(route.request().url())));
+      await route.fulfill({
+        json: {
+          businessId,
+          placeId: cms.placeId,
+          destinationId,
+          name: "Empresa browser",
+          profile: { name: "Empresa browser" },
+        },
+      });
+    },
+  );
+  await page.goto(ccUrl + scopedHash);
+  const launch = page.getByRole("button", { name: "Abrir painel de negócios" });
+  await launch.waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some(
+      (b) => b.textContent === "Abrir painel de negócios" && !b.disabled,
+    ),
+  );
+  assert.equal(
+    await page
+      .getByRole("tab", { name: "Perfil" })
+      .getAttribute("aria-selected"),
+    "true",
+  );
+  assert.equal(await page.getByRole("tab", { name: "Equipe" }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Salvar perfil" }).count(),
+    0,
+  );
+  const prior = grantCalls;
+  await launch.click();
+  await page
+    .getByRole("heading", { name: "Morro Pro — administração" })
+    .waitFor();
+  await page.getByText("Consulta administrativa — somente leitura.").waitFor();
+  assert.ok(grantCalls > prior);
+  assert.equal(new URL(page.url()).searchParams.get("businessId"), businessId);
+  await page.getByRole("link", { name: "Voltar ao Control Center" }).click();
+  await page.getByRole("tab", { name: "Perfil" }).waitFor();
+  assert.equal(
+    await page
+      .getByRole("tab", { name: "Perfil" })
+      .getAttribute("aria-selected"),
+    "true",
+  );
+  assert.ok(page.url().includes("ccPlace="));
+  assert.ok(page.url().includes("query=Empresa+browser"));
+  console.log(
+    "CONTEXTUAL_BROWSER_FIXTURE_PASS; actual missing destination authority denied",
+  );
+
   const denied = await browser.newContext();
   await login(denied, "cms-business-owner@example.invalid");
   const forbidden = await denied.request.get(
