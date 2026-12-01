@@ -984,3 +984,49 @@ test("contextual portal ownership is exact and preserves authorization contracts
     "platform-authz",
   ]);
 });
+
+test("portal admin public files explicitly retain auth and existing map ownership", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const paths = [
+    "apps/morro-digital-platform/public/portal-admin-entry.js",
+    "apps/morro-digital-platform/public/portal-admin-surface.js",
+    "apps/morro-digital-platform/public/portal-admin-surface.d.ts",
+  ];
+  const owners = (file, value) =>
+    value.domains
+      .filter((domain) =>
+        domain.pathPrefixes.some((prefix) =>
+          prefix.endsWith("/") ? file.startsWith(prefix) : file === prefix,
+        ),
+      )
+      .map((domain) => domain.id);
+  const before = structuredClone(registry);
+  const auth = before.domains.find((domain) => domain.id === "auth");
+  auth.pathPrefixes = auth.pathPrefixes.filter((path) => !paths.includes(path));
+  for (const path of paths) {
+    assert.deepEqual(owners(path, before), ["map"], path);
+    assert.deepEqual(owners(path, registry), ["map", "auth"], path);
+    assert.deepEqual(assertOwnershipCoverage([path], registry), { covered: 1 });
+    for (const alias of [
+      path + ".backup",
+      path + "/nested",
+      path.replace(/\.(js|ts)$/u, "-other.$1"),
+    ]) {
+      assert.deepEqual(owners(alias, registry), ["map"], alias);
+    }
+  }
+  for (const file of execFileSync("git", ["ls-files", "-z"], {
+    encoding: "utf8",
+  })
+    .split("\0")
+    .filter(Boolean)) {
+    if (!paths.includes(file))
+      assert.deepEqual(owners(file, registry), owners(file, before), file);
+  }
+  assert.deepEqual(auth.contracts, ["platform-authz"]);
+  assert.equal(
+    JSON.parse(readFileSync(".morro/risk-policy.json", "utf8"))
+      .semanticRiskFloor["platform-authz"],
+    "critical",
+  );
+});
