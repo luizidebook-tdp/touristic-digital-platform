@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-NAVIGATION-SHELL-20261201",
   "objective": "compose-five-root-administrative-navigation-and-preserve-existing-shortcuts-with-explicit-scope",
-  "baseSha": "3952f594da65fe17089bc5354a85057f52bcdcea",
+  "baseSha": "759a413303e0eef7019e83f917cf14d704c5a9ca",
   "branch": "feat/cc-navigation-shell-20261201",
   "state": "IMPLEMENTING",
   "risk": "critical",
