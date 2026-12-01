@@ -1,3 +1,4 @@
+import { mountAdministrativePortal } from "../public/portal-admin-surface.js";
 import { createDashboardAuthClient } from "@touristic/auth-browser";
 import { createBusinessDashboardClient } from "./business-dashboard-client.js";
 import { mountBusinessDashboardSurface } from "./business-dashboard-surface.js";
@@ -15,12 +16,22 @@ const authClient = createDashboardAuthClient({
   location: locationPort,
 });
 
-const dashboardClient = createBusinessDashboardClient(authClient);
+if (
+  !mountAdministrativePortal({
+    kind: "business",
+    search: window.location.search,
+    document: window.document,
+    authClient: authClient,
+    serverDecision: true,
+  })
+) {
+  const dashboardClient = createBusinessDashboardClient(authClient);
 
-void mountBusinessDashboardSurface({
-  document: window.document,
-  storage: window.localStorage,
-  search: window.location.search,
-  dashboardClient,
-  authClient,
-});
+  void mountBusinessDashboardSurface({
+    document: window.document,
+    storage: window.localStorage,
+    search: window.location.search,
+    dashboardClient,
+    authClient,
+  });
+}

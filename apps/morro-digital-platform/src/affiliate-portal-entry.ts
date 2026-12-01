@@ -1,3 +1,4 @@
+import { mountAdministrativePortal } from "../public/portal-admin-surface.js";
 import {
   createDashboardAuthClient,
   safeLoginUrl,
@@ -191,78 +192,90 @@ const auth = createDashboardAuthClient({
     replace: (url) => window.location.replace(url),
   },
 });
-const portal = createAffiliatePortalClient(auth);
+if (
+  !mountAdministrativePortal({
+    kind: "affiliate",
+    search: window.location.search,
+    document: window.document,
+    authClient: auth,
+    serverDecision: true,
+  })
+) {
+  const portal = createAffiliatePortalClient(auth);
 
-byId("affiliate-logout").addEventListener("click", () => {
-  void portal.logout();
-});
+  byId("affiliate-logout").addEventListener("click", () => {
+    void portal.logout();
+  });
 
-byId("generate-referral").addEventListener("click", () => {
-  void (async () => {
-    const button = byId<HTMLButtonElement>("generate-referral");
-    const programId = byId<HTMLSelectElement>("affiliate-program").value;
-    const path =
-      byId<HTMLInputElement>("affiliate-link-path").value.trim() || "/";
-    button.disabled = true;
-    try {
-      const referral = await portal.issueReferralLink(programId, path);
+  byId("generate-referral").addEventListener("click", () => {
+    void (async () => {
+      const button = byId<HTMLButtonElement>("generate-referral");
+      const programId = byId<HTMLSelectElement>("affiliate-program").value;
+      const path =
+        byId<HTMLInputElement>("affiliate-link-path").value.trim() || "/";
+      button.disabled = true;
+      try {
+        const referral = await portal.issueReferralLink(programId, path);
+        const output = byId<HTMLInputElement>("affiliate-referral-url");
+        output.value = referral.url;
+        byId("affiliate-referral-expiry").textContent =
+          `Válido até ${dateTime(referral.expiresAt)}.`;
+        byId<HTMLButtonElement>("copy-referral").disabled = false;
+      } catch (error) {
+        showError(error instanceof Error ? error.message : "UNKNOWN_ERROR");
+      } finally {
+        button.disabled = false;
+      }
+    })();
+  });
+
+  byId("copy-referral").addEventListener("click", () => {
+    void (async () => {
       const output = byId<HTMLInputElement>("affiliate-referral-url");
-      output.value = referral.url;
-      byId("affiliate-referral-expiry").textContent =
-        `Válido até ${dateTime(referral.expiresAt)}.`;
-      byId<HTMLButtonElement>("copy-referral").disabled = false;
+      if (!output.value) return;
+      await navigator.clipboard.writeText(output.value);
+      const button = byId("copy-referral");
+      button.textContent = "Copiado";
+      window.setTimeout(() => {
+        button.textContent = "Copiar";
+      }, 1600);
+    })();
+  });
+
+  async function startPortal(): Promise<void> {
+    const alert = byId("affiliate-alert");
+    alert.hidden = true;
+    const loading = byId("affiliate-loading");
+    loading.hidden = false;
+    try {
+      const { session, projection } = await portal.bootstrap();
+      byId("affiliate-user").textContent = session.user.email;
+      renderProjection(projection);
+      byId("affiliate-content").hidden = false;
     } catch (error) {
-      showError(error instanceof Error ? error.message : "UNKNOWN_ERROR");
+      const code = error instanceof Error ? error.message : "UNKNOWN_ERROR";
+      showError(code);
+      if (code === "AUTH_REQUIRED") {
+        alert.textContent = "Entre para acessar seu portal de afiliados. ";
+        const link = document.createElement("a");
+        link.href = safeLoginUrl(window.location);
+        link.textContent = "Entrar";
+        alert.append(link);
+      } else if (
+        code !== "AFFILIATES_RUNTIME_DISABLED" &&
+        code !== "AFFILIATE_NOT_FOUND"
+      ) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Tentar novamente";
+        retry.addEventListener("click", () => void startPortal(), {
+          once: true,
+        });
+        alert.append(" ", retry);
+      }
     } finally {
-      button.disabled = false;
+      loading.hidden = true;
     }
-  })();
-});
-
-byId("copy-referral").addEventListener("click", () => {
-  void (async () => {
-    const output = byId<HTMLInputElement>("affiliate-referral-url");
-    if (!output.value) return;
-    await navigator.clipboard.writeText(output.value);
-    const button = byId("copy-referral");
-    button.textContent = "Copiado";
-    window.setTimeout(() => {
-      button.textContent = "Copiar";
-    }, 1600);
-  })();
-});
-
-async function startPortal(): Promise<void> {
-  const alert = byId("affiliate-alert");
-  alert.hidden = true;
-  const loading = byId("affiliate-loading");
-  loading.hidden = false;
-  try {
-    const { session, projection } = await portal.bootstrap();
-    byId("affiliate-user").textContent = session.user.email;
-    renderProjection(projection);
-    byId("affiliate-content").hidden = false;
-  } catch (error) {
-    const code = error instanceof Error ? error.message : "UNKNOWN_ERROR";
-    showError(code);
-    if (code === "AUTH_REQUIRED") {
-      alert.textContent = "Entre para acessar seu portal de afiliados. ";
-      const link = document.createElement("a");
-      link.href = safeLoginUrl(window.location);
-      link.textContent = "Entrar";
-      alert.append(link);
-    } else if (
-      code !== "AFFILIATES_RUNTIME_DISABLED" &&
-      code !== "AFFILIATE_NOT_FOUND"
-    ) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.textContent = "Tentar novamente";
-      retry.addEventListener("click", () => void startPortal(), { once: true });
-      alert.append(" ", retry);
-    }
-  } finally {
-    loading.hidden = true;
   }
+  void startPortal();
 }
-void startPortal();
