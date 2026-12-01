@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTEXTUAL-PORTAL-SURFACE-20261201",
   "objective": "implement-server-authorized-contextual-administrative-portal-surface",
-  "baseSha": "d7ef2a03de9b6dc97987d1fd4155b7873aad8dc3",
-  "branch": "feat/cc-contextual-portal-surface-20261201",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "755fb969e2227e11990ba276eaa630ff87694d26",
+  "branch": "infra/retire-cc-contextual-portal-surface-20261201",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
