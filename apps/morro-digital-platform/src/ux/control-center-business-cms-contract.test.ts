@@ -540,7 +540,7 @@ describe("contextual portal launch and return", () => {
     expect(
       result.map((c: { destinationId: string }) => c.destinationId),
     ).toEqual(["morro", "itacare"]);
-    expect(result[0].returnHash).toContain("query=Toca");
+    expect(result[0]?.returnHash).toContain("query=Toca");
   });
   it("denies explicit contextual CMS without a grant without invoking a global fallback", async () => {
     let calls = 0;
