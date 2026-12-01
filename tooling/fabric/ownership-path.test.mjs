@@ -1031,7 +1031,8 @@ test("portal admin public files explicitly retain auth and existing map ownershi
   );
 });
 
-const controlCenterGoldenPaths = [
+const controlCenterVisualProofPaths = [
+  "apps/morro-digital-platform/tooling/control-center-commerce-browser-contract.mjs",
   "tests/visual-regression/control-center-v1/control-center-v1-1024x768.png",
   "tests/visual-regression/control-center-v1/control-center-v1-1280x800.png",
   "tests/visual-regression/control-center-v1/control-center-v1-1440x900.png",
@@ -1040,7 +1041,7 @@ const controlCenterGoldenPaths = [
   "tests/visual-regression/control-center-v1/manual-contract.json",
 ];
 
-test("Control Center golden references have exact ownership without broadening auth authority", () => {
+test("Control Center golden references and commerce browser consumer have exact ownership without broadening auth authority", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const risk = JSON.parse(readFileSync(".morro/risk-policy.json", "utf8"));
   const owners = (file, registry) =>
@@ -1052,12 +1053,12 @@ test("Control Center golden references have exact ownership without broadening a
       )
       .map((domain) => domain.id);
   assert.deepEqual(
-    assertOwnershipCoverage(controlCenterGoldenPaths, canonical),
+    assertOwnershipCoverage(controlCenterVisualProofPaths, canonical),
     {
-      covered: controlCenterGoldenPaths.length,
+      covered: controlCenterVisualProofPaths.length,
     },
   );
-  for (const file of controlCenterGoldenPaths) {
+  for (const file of controlCenterVisualProofPaths) {
     assert.deepEqual(owners(file, canonical), ["auth"], file);
     for (const alias of [file + ".backup", file + "/nested"]) {
       assert.deepEqual(owners(alias, canonical), [], alias);
@@ -1070,13 +1071,13 @@ test("Control Center golden references have exact ownership without broadening a
   const before = structuredClone(canonical);
   const auth = before.domains.find((domain) => domain.id === "auth");
   auth.pathPrefixes = auth.pathPrefixes.filter(
-    (path) => !controlCenterGoldenPaths.includes(path),
+    (path) => !controlCenterVisualProofPaths.includes(path),
   );
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
     .split("\0")
     .filter(Boolean);
   for (const file of tracked.filter(
-    (path) => !controlCenterGoldenPaths.includes(path),
+    (path) => !controlCenterVisualProofPaths.includes(path),
   ))
     assert.deepEqual(owners(file, canonical), owners(file, before), file);
   assert.deepEqual(auth.contracts, ["platform-authz"]);
