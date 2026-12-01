@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-contextual-portal-surface-20261201",
-      "baseSha": "072e3261abe7b13b68cce5396f347a70cf123195",
+      "baseSha": "d7ef2a03de9b6dc97987d1fd4155b7873aad8dc3",
       "paths": [
         ".morro/changesets/MD-CC-CONTEXTUAL-PORTAL-SURFACE-20261201.json",
         "apps/morro-digital-platform/public/portal-admin-entry.js",
