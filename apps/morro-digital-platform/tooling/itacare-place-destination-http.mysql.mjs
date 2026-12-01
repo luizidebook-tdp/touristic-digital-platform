@@ -515,6 +515,65 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
     ])
       await seed(state, "itacare", state);
     await seed("foreign", "morro-de-sao-paulo");
+    const binding = records.published;
+    const selection = { placeId: binding.placeId, destinationId: "itacare" };
+    assert.equal(
+      await runtime.hasBusinessPlaceBinding(
+        binding.businessId,
+        binding.placeId,
+        "itacare",
+      ),
+      true,
+    );
+    const contextual = await runtime.getCmsDetail(
+      binding.businessId,
+      selection,
+    );
+    assert.equal(contextual.placeId, binding.placeId);
+    assert.equal(contextual.destinationId, "itacare");
+    assert.deepEqual(contextual.team, []);
+    assert.deepEqual(contextual.audit, []);
+    assert.equal(
+      await runtime.hasBusinessPlaceBinding(
+        binding.businessId,
+        records.foreign.placeId,
+        "morro-de-sao-paulo",
+      ),
+      false,
+    );
+    assert.equal(
+      await runtime.getCmsDetail(binding.businessId, {
+        placeId: records.foreign.placeId,
+        destinationId: "morro-de-sao-paulo",
+      }),
+      null,
+    );
+    await pool.execute(
+      "UPDATE business_destinations SET destination_id = ? WHERE business_id = ? AND destination_id = ?",
+      ["itacare ", binding.businessId, "itacare"],
+    );
+    try {
+      assert.equal(
+        await runtime.hasBusinessPlaceBinding(
+          binding.businessId,
+          binding.placeId,
+          "itacare",
+        ),
+        false,
+      );
+      assert.equal(
+        await runtime.getCmsDetail(binding.businessId, selection),
+        null,
+      );
+    } finally {
+      await pool.execute(
+        "UPDATE business_destinations SET destination_id = ? WHERE CAST(business_id AS BINARY) = CAST(? AS BINARY) AND CAST(destination_id AS BINARY) = CAST(? AS BINARY)",
+        ["itacare", binding.businessId, "itacare "],
+      );
+    }
+    console.log(
+      "PASS contextual CMS exact place/destination binding including padded destination rejection",
+    );
     if (mode === "dev-server") {
       assert.equal(existsSync(join(productRoot, ".env")), false);
       const destinations = await import("@touristic/destinations-server");

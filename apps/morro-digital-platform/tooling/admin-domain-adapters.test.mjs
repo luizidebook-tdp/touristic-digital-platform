@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { createBusinessPortalOperations } from "./portal-business-operations.mjs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -1064,5 +1066,261 @@ describe("Control Center Products and Reservations owner adapters", () => {
         actorReference: "platform-owner",
       }),
     );
+  });
+});
+
+describe("Contextual business operations adapter", () => {
+  const actor = { subject: "operator", sessionId: "session", role: "admin" };
+  const path = "/api/admin/v1/businesses/business-1/portal/operations";
+  const search = "?placeId=place-1&destinationId=morro";
+  function fixture({ allow = true, conflict = false } = {}) {
+    let calls = 0;
+    const authApi = {
+      resolveSession: async () => actor,
+      withDelegatedSession: async () => {
+        throw Error("unexpected delegation");
+      },
+    };
+    const auth = {
+      isPlatformWideAuthRole: () => true,
+      authorizeCapability: () => ({ allowed: true }),
+    };
+    const ticketingApi = {
+      adminListContextualInventory: async (q) => {
+        calls++;
+        assert.deepEqual(q, {
+          businessId: "business-1",
+          destinationId: "morro",
+          limit: 51,
+        });
+        return conflict
+          ? {
+              status: "conflict",
+              error: "TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT",
+            }
+          : { status: "found", data: [] };
+      },
+      adminListContextualReservations: async () => ({
+        status: "found",
+        data: [],
+      }),
+    };
+    const operations = createBusinessPortalOperations({
+      authApi,
+      auth,
+      ticketingApi,
+      authorizeCmsPlaceRead: async (c) =>
+        allow && c.placeId === "place-1" && c.destinationId === "morro",
+    });
+    const adapter = createBusinessAdminAdapter(
+      {
+        handle: () => {
+          throw Error("unexpected fallback");
+        },
+      },
+      authApi,
+      {},
+      { businessPortalOperations: operations },
+    );
+    return { adapter, calls: () => calls };
+  }
+  async function run(f, query = search, method = "GET", effectiveUser = null) {
+    const request = { method };
+    const response = {
+      headers: {},
+      setHeader(k, v) {
+        this.headers[k] = v;
+      },
+      end(body) {
+        this.body = JSON.parse(body);
+      },
+    };
+    await f.adapter.handle({
+      request,
+      response,
+      requestUrl: new URL("https://example.invalid" + path + query),
+      actor,
+      effectiveUser,
+    });
+    return response;
+  }
+  it("read contextual operations with no-store", async () => {
+    const f = fixture();
+    const r = await run(f);
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.headers["Cache-Control"], "no-store");
+    assert.deepEqual(r.body.data.inventory.rows, []);
+    assert.equal(r.body.data.destinationId, "morro");
+    assert.equal(f.calls(), 1);
+  });
+  for (const query of [
+    "",
+    "?placeId=place-1",
+    "?placeId=place-1&destinationId=morro&destinationId=other",
+    search + "&extra=1",
+  ])
+    it("invalid " + query, async () => {
+      const f = fixture();
+      assert.equal((await run(f, query)).statusCode, 400);
+      assert.equal(f.calls(), 0);
+    });
+  it("reject mutation", async () => {
+    const f = fixture();
+    assert.equal((await run(f, search, "POST")).statusCode, 405);
+    assert.equal(f.calls(), 0);
+  });
+  it("reject delegation", async () => {
+    const f = fixture();
+    assert.equal(
+      (await run(f, search, "GET", { id: "other" })).statusCode,
+      403,
+    );
+    assert.equal(f.calls(), 0);
+  });
+  it("reject missing authority", async () => {
+    const f = fixture({ allow: false });
+    assert.equal((await run(f)).statusCode, 403);
+    assert.equal(f.calls(), 0);
+  });
+  it("reject other destination", async () => {
+    const f = fixture();
+    assert.equal(
+      (await run(f, search.replace("morro", "other"))).statusCode,
+      403,
+    );
+    assert.equal(f.calls(), 0);
+  });
+  it("owner integrity conflict is not empty success", async () => {
+    const f = fixture({ conflict: true });
+    const r = await run(f);
+    assert.equal(r.statusCode, 409);
+    assert.equal(r.body.error, "TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT");
+  });
+});
+
+describe("Contextual affiliate and CMS reads", () => {
+  const actor = {
+    subject: "operator",
+    sessionId: "session",
+    role: "PLATFORM_ADMIN",
+  };
+  const id = "aff_fixture_0001";
+  const membership = {
+    membershipId: "m1",
+    programId: "p1",
+    destinationId: "morro",
+    programStatus: "active",
+    status: "approved",
+    financialOnboardingStatus: "approved",
+  };
+  const data = {
+    affiliate: {
+      affiliateId: id,
+      status: "active",
+      identityReference: "PRIVATE_ID",
+    },
+    memberships: [membership],
+    commercial: { conversions: [], hasMore: false },
+    balance: "PRIVATE_BALANCE",
+  };
+  const affiliateUrl = `https://example.invalid/api/admin/v1/affiliates/${id}/portal?destinationId=morro`;
+  async function invoke(adapter, url, effectiveUser = null, method = "GET") {
+    const response = responseCapture();
+    await adapter.handle({
+      request: request(method),
+      response,
+      requestUrl: new URL(url),
+      actor,
+      effectiveUser,
+    });
+    return {
+      status: response.statusCode,
+      body: JSON.parse(response.payload),
+      cache: response.header("cache-control"),
+    };
+  }
+  it("whitelists affiliate output and rejects revocation, mismatch and missing owner", async () => {
+    const read = vi.fn(async () => ({ status: "found", data }));
+    const authorize = vi.fn(async () => true);
+    const adapter = createAffiliateAdminAdapter(
+      {
+        adminList: vi.fn(),
+        adminRead: vi.fn(),
+        adminChangeMembershipStatus: vi.fn(),
+        adminReadDestinationPortal: read,
+      },
+      { authorizeAffiliatePortalRead: authorize },
+    );
+    const good = await invoke(adapter, affiliateUrl);
+    expect(good.status).toBe(200);
+    expect(good.cache).toBe("no-store");
+    expect(JSON.stringify(good.body)).not.toContain("PRIVATE_");
+    expect(read).toHaveBeenCalledWith(actor, id, "morro");
+    authorize.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect((await invoke(adapter, affiliateUrl)).status).toBe(403);
+    read.mockResolvedValueOnce({
+      status: "found",
+      data: { ...data, affiliate: { affiliateId: "aff_other_0001" } },
+    });
+    expect((await invoke(adapter, affiliateUrl)).status).toBe(409);
+    read.mockResolvedValueOnce({ status: "unavailable" });
+    expect((await invoke(adapter, affiliateUrl)).status).toBe(503);
+    read.mockClear();
+    expect(
+      (await invoke(adapter, affiliateUrl + "&destinationId=other")).status,
+    ).toBe(400);
+    expect((await invoke(adapter, affiliateUrl, { id: "other" })).status).toBe(
+      403,
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+  it("requires contextual CMS selection and rechecks tabs before disclosing only allowed fields", async () => {
+    const detail = {
+      businessId: "business-a",
+      placeId: "place-a",
+      destinationId: "morro",
+      name: "A",
+      team: [{ email: "PRIVATE_EMAIL" }],
+      profile: { description: "PRIVATE_PROFILE" },
+      catalog: { productCount: 2, products: [{ name: "PRIVATE_PRODUCT" }] },
+    };
+    const getCmsDetail = vi.fn(async () => detail);
+    const allow = vi.fn(async () => true);
+    const tabs = vi.fn(async () => ["overview"]);
+    const adapter = createBusinessAdminAdapter(
+      {
+        handle: vi.fn(() => {
+          throw Error("unexpected fallback");
+        }),
+      },
+      { withDelegatedSession: vi.fn() },
+      { getCmsDetail },
+      { authorizeCmsPlaceRead: allow, authorizeCmsPlaceTabs: tabs },
+    );
+    const url =
+      "https://example.invalid/api/admin/v1/businesses/business-a/cms?placeId=place-a&destinationId=morro";
+    const good = await invoke(adapter, url);
+    expect(good.status).toBe(200);
+    expect(good.cache).toBe("no-store");
+    expect(JSON.stringify(good.body)).not.toContain("PRIVATE_");
+    expect(getCmsDetail).toHaveBeenCalledWith("business-a", {
+      placeId: "place-a",
+      destinationId: "morro",
+    });
+    tabs
+      .mockResolvedValueOnce(["overview"])
+      .mockResolvedValueOnce(["overview", "profile"]);
+    expect((await invoke(adapter, url)).status).toBe(403);
+    getCmsDetail.mockResolvedValueOnce({ ...detail, placeId: "place-b" });
+    expect((await invoke(adapter, url)).status).toBe(409);
+    getCmsDetail.mockRejectedValueOnce(new Error("PRIVATE_DB_INTERNAL"));
+    const failed = await invoke(adapter, url);
+    expect(failed.status).toBe(503);
+    expect(JSON.stringify(failed.body)).not.toContain("PRIVATE_");
+    getCmsDetail.mockClear();
+    expect((await invoke(adapter, url + "&extra=1")).status).toBe(400);
+    expect((await invoke(adapter, url, { id: "other" })).status).toBe(403);
+    expect((await invoke(adapter, url, null, "PUT")).status).toBe(403);
+    expect(getCmsDetail).not.toHaveBeenCalled();
   });
 });

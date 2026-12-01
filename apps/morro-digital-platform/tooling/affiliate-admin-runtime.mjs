@@ -1,5 +1,9 @@
 import { shouldApplyRuntimeSchema } from "./database-schema-mode.mjs";
-import { hasAuthCapability, isPlatformWideAuthRole } from "@touristic/auth";
+import {
+  authorizeCapability,
+  hasAuthCapability,
+  isPlatformWideAuthRole,
+} from "@touristic/auth";
 function actorAllowed(actor, capability) {
   return Boolean(
     actor &&
@@ -160,6 +164,70 @@ export function createAffiliateAdminRuntime({
     }
   }
 
+  // Relationship only: the portal policy must independently authorize access.
+  async function adminCheckDestinationMembership(
+    actor,
+    affiliateId,
+    destinationId,
+  ) {
+    if (
+      !actorAllowed(actor, "affiliate.read") ||
+      !authorizeCapability(actor, "affiliate.read").allowed
+    ) {
+      return Object.freeze({ status: "denied", data: null });
+    }
+    if (!queries) return unavailable();
+    try {
+      const exists = await queries.hasDestinationMembership(
+        affiliateId,
+        destinationId,
+      );
+      return Object.freeze({
+        status: exists === true ? "found" : "not_found",
+        data: null,
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        [
+          "AFFILIATE_ADMIN_INVALID_AFFILIATE_ID",
+          "AFFILIATE_ADMIN_INVALID_DESTINATION_ID",
+        ].includes(error.message)
+      ) {
+        return Object.freeze({ status: "invalid", data: null });
+      }
+      return unavailable();
+    }
+  }
+
+  async function adminReadDestinationPortal(actor, affiliateId, destinationId) {
+    if (
+      !actorAllowed(actor, "affiliate.read") ||
+      !authorizeCapability(actor, "affiliate.read").allowed
+    ) {
+      return Object.freeze({ status: "denied", data: null });
+    }
+    if (!queries) return unavailable();
+    try {
+      const data = await queries.readDestinationPortal(
+        affiliateId,
+        destinationId,
+      );
+      return Object.freeze({ status: data ? "found" : "not_found", data });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        [
+          "AFFILIATE_ADMIN_INVALID_AFFILIATE_ID",
+          "AFFILIATE_ADMIN_INVALID_DESTINATION_ID",
+        ].includes(error.message)
+      ) {
+        return Object.freeze({ status: "invalid", data: null });
+      }
+      return unavailable();
+    }
+  }
+
   async function adminChangeMembershipStatus(actor, input) {
     if (!actorAllowed(actor, "affiliate.suspend")) {
       return Object.freeze({ status: "denied", data: null });
@@ -218,6 +286,8 @@ export function createAffiliateAdminRuntime({
     readinessCheck,
     adminList,
     adminRead,
+    adminCheckDestinationMembership,
+    adminReadDestinationPortal,
     adminChangeMembershipStatus,
   });
 }

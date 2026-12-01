@@ -1102,3 +1102,44 @@ describe("Ticketing canonical ownership reads", () => {
     }
   });
 });
+
+describe("Contextual CMS owner bindings", () => {
+  it("uses exact binary joins and selected identifiers, without reading the legacy first-place view", async () => {
+    const h = fixture({
+      read: async (sql, params) => {
+        if (sql.includes("SELECT 1 AS present"))
+          return [
+            params.join("/") === "business-a/place-a/morro"
+              ? [{ present: 1 }]
+              : [],
+          ];
+        if (sql.includes("FROM business_entities b")) return [[]];
+      },
+    });
+    await h.runtime.start();
+    expect(
+      await h.runtime.hasBusinessPlaceBinding("business-a", "place-a", "morro"),
+    ).toBe(true);
+    expect(
+      await h.runtime.hasBusinessPlaceBinding("business-a", "place-b", "morro"),
+    ).toBe(false);
+    expect(
+      await h.runtime.getCmsDetail("business-a", {
+        placeId: "place-a",
+        destinationId: "morro",
+      }),
+    ).toBeNull();
+    const reads = h.executed.filter((x) => x.sql.includes("CAST(? AS BINARY)"));
+    expect(reads).toHaveLength(3);
+    expect(
+      reads.every((x) => x.sql.includes("CAST(d.destination_id AS BINARY)")),
+    ).toBe(true);
+    expect(reads[2].params).toEqual(["business-a", "place-a", "morro"]);
+    await expect(
+      h.runtime.getCmsDetail("business-a", {
+        placeId: "place-a",
+        destinationId: "morro ",
+      }),
+    ).rejects.toThrow("INVALID_BUSINESS_PLACE_BINDING");
+  });
+});

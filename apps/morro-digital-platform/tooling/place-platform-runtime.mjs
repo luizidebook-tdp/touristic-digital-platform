@@ -1738,21 +1738,62 @@ export function createPlacePlatformRuntime({
     return profile;
   }
 
-  async function getCmsDetail(businessId) {
+  function validateContextualPlace(businessId, placeId, destinationId) {
+    if (
+      typeof businessId !== "string" ||
+      !PLACE_ID.test(businessId) ||
+      typeof placeId !== "string" ||
+      !PLACE_ID.test(placeId) ||
+      typeof destinationId !== "string" ||
+      destinationId.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId)
+    ) {
+      throw new Error("INVALID_BUSINESS_PLACE_BINDING");
+    }
+  }
+
+  async function getCmsDetail(businessId, selection = null) {
     assertReady();
+    if (selection !== null)
+      validateContextualPlace(
+        businessId,
+        selection?.placeId,
+        selection?.destinationId,
+      );
     const [rows] = await pool.execute(
-      `SELECT b.id AS business_id, b.display_name,
-              p.*
-         FROM business_entities b
-         LEFT JOIN business_places p ON p.business_id = b.id
-        WHERE b.id = ?
-        ORDER BY p.created_at ASC
-        LIMIT 1`,
-      [businessId],
+      selection === null
+        ? `SELECT b.id AS business_id, b.display_name, p.*
+             FROM business_entities b LEFT JOIN business_places p ON p.business_id = b.id
+            WHERE b.id = ? ORDER BY p.created_at ASC LIMIT 1`
+        : `SELECT b.id AS business_id, b.display_name, p.*
+             FROM business_entities b INNER JOIN business_places p ON CAST(p.business_id AS BINARY) = CAST(b.id AS BINARY)
+            WHERE CAST(b.id AS BINARY) = CAST(? AS BINARY) AND CAST(p.place_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)
+              AND EXISTS (SELECT 1 FROM business_destinations d
+                          WHERE CAST(d.business_id AS BINARY) = CAST(b.id AS BINARY) AND CAST(d.destination_id AS BINARY) = CAST(p.destination_id AS BINARY))
+            LIMIT 1`,
+      selection === null
+        ? [businessId]
+        : [businessId, selection.placeId, selection.destinationId],
     );
     const row = rows[0];
     if (!row) return null;
+    if (
+      selection !== null &&
+      (row.business_id !== businessId ||
+        row.place_id !== selection.placeId ||
+        row.destination_id !== selection.destinationId)
+    )
+      throw Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
     const place = row.place_id ? placeFromRow(row, false) : null;
+    if (
+      selection !== null &&
+      (!place ||
+        place.id !== selection.placeId ||
+        place.businessId !== businessId ||
+        place.destinationId !== selection.destinationId)
+    ) {
+      throw new Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
+    }
     const governed = row.place_id ? governedRecordFromRow(row) : null;
     let media = {
       count: 0,
@@ -1775,14 +1816,15 @@ export function createPlacePlatformRuntime({
         ),
       };
     }
-    const [history] = place
-      ? await pool.execute(
-          `SELECT revision, actor_id, created_at
+    const [history] =
+      place && selection === null
+        ? await pool.execute(
+            `SELECT revision, actor_id, created_at
              FROM business_place_revision_history
             WHERE place_id = ? ORDER BY revision DESC LIMIT 30`,
-          [place.id],
-        )
-      : [[]];
+            [place.id],
+          )
+        : [[]];
     const projectedActions = place
       ? await createActionPort(
           catalogRuntime,
@@ -1801,7 +1843,8 @@ export function createPlacePlatformRuntime({
           locale: "pt-BR",
         })
       : null;
-    const users = (await authApi?.listAdminUsers?.()) ?? [];
+    const users =
+      selection === null ? ((await authApi?.listAdminUsers?.()) ?? []) : [];
     const team = users
       .filter((user) => user.businessIds?.includes(businessId))
       .map((user) => ({ id: user.id, email: user.email, role: user.role }));
@@ -2039,6 +2082,24 @@ export function createPlacePlatformRuntime({
       : null;
   }
 
+  // Relationship only: callers must enforce the administrative access policy.
+  async function hasBusinessPlaceBinding(businessId, placeId, destinationId) {
+    assertReady();
+    validateContextualPlace(businessId, placeId, destinationId);
+    const [rows] = await pool.execute(
+      `SELECT 1 AS present
+         FROM business_places p
+         JOIN business_entities b ON CAST(b.id AS BINARY) = CAST(p.business_id AS BINARY)
+         JOIN business_destinations d
+           ON CAST(d.business_id AS BINARY) = CAST(p.business_id AS BINARY)
+          AND CAST(d.destination_id AS BINARY) = CAST(p.destination_id AS BINARY)
+        WHERE CAST(p.business_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.place_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)
+        LIMIT 1`,
+      [businessId, placeId, destinationId],
+    );
+    return rows.length === 1 && rows[0].present === 1;
+  }
+
   async function getBusinessLocationPlace(businessId) {
     assertReady();
     const normalizedBusinessId = clean(businessId, 160);
@@ -2220,6 +2281,7 @@ export function createPlacePlatformRuntime({
     findTicketingPlaceOwner,
     findTicketingOfferOwner,
     findTicketingProductOwner,
+    hasBusinessPlaceBinding,
     getBusinessLocationPlace,
     listLocationDiscoveryPlaces,
     updateProfile,

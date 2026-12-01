@@ -73,7 +73,94 @@ function jsonCaptureResponse() {
   };
 }
 
-export function createAffiliateAdminAdapter(affiliateAdminRuntime) {
+function projectAffiliatePortal(detail, affiliateId, destinationId) {
+  if (
+    detail?.affiliate?.affiliateId !== affiliateId ||
+    !Array.isArray(detail.memberships)
+  )
+    throw Error("AFFILIATE_PORTAL_IDENTITY_MISMATCH");
+  if (detail.memberships.some((m) => m?.destinationId !== destinationId))
+    throw Error("AFFILIATE_PORTAL_IDENTITY_MISMATCH");
+  const memberships = detail.memberships.map((m) => ({
+    membershipId: m.membershipId,
+    programId: m.programId,
+    destinationId: m.destinationId,
+    programStatus: m.programStatus,
+    status: m.status,
+    financialOnboardingStatus: m.financialOnboardingStatus,
+  }));
+  if (!memberships.length) return null;
+  if (
+    memberships.some((m) =>
+      Object.values(m).some((v) => typeof v !== "string"),
+    ) ||
+    typeof detail.affiliate.status !== "string"
+  )
+    throw Error("AFFILIATE_PORTAL_PROJECTION_INVALID");
+  const commercial = detail.commercial;
+  let scopedCommercial;
+  if (commercial !== undefined) {
+    if (
+      !commercial ||
+      typeof commercial.hasMore !== "boolean" ||
+      !Array.isArray(commercial.conversions) ||
+      commercial.conversions.length > 50 ||
+      (commercial.hasMore && commercial.conversions.length !== 50)
+    )
+      throw Error("AFFILIATE_PORTAL_PROJECTION_INVALID");
+    const programs = new Set(memberships.map((m) => m.programId));
+    const seen = new Set();
+    const minor = (v) =>
+      typeof v === "string" &&
+      /^(0|[1-9][0-9]{0,15})$/u.test(v) &&
+      BigInt(v) <= BigInt(Number.MAX_SAFE_INTEGER);
+    const conversions = commercial.conversions.map((row) => {
+      if (
+        !row ||
+        row.destinationId !== destinationId ||
+        !programs.has(row.programId) ||
+        typeof row.conversionId !== "string" ||
+        !row.conversionId ||
+        seen.has(row.conversionId) ||
+        typeof row.currency !== "string" ||
+        !/^[A-Z]{3}$/u.test(row.currency) ||
+        !minor(row.eligibleRevenueMinor) ||
+        !minor(row.commissionMinor) ||
+        !["pending", "earned", "cancelled", "reversed", "disputed"].includes(
+          row.entitlementStatus,
+        ) ||
+        !["not_requested", "pending", "accepted", "rejected"].includes(
+          row.materializationState,
+        ) ||
+        typeof row.paymentConfirmedAt !== "string" ||
+        !Number.isFinite(Date.parse(row.paymentConfirmedAt))
+      )
+        throw Error("AFFILIATE_PORTAL_IDENTITY_MISMATCH");
+      seen.add(row.conversionId);
+      return {
+        conversionId: row.conversionId,
+        programId: row.programId,
+        destinationId,
+        currency: row.currency,
+        eligibleRevenueMinor: row.eligibleRevenueMinor,
+        commissionMinor: row.commissionMinor,
+        entitlementStatus: row.entitlementStatus,
+        materializationState: row.materializationState,
+        paymentConfirmedAt: row.paymentConfirmedAt,
+      };
+    });
+    scopedCommercial = { conversions, hasMore: commercial.hasMore };
+  }
+  return {
+    affiliate: { affiliateId, status: detail.affiliate.status },
+    memberships,
+    ...(scopedCommercial ? { commercial: scopedCommercial } : {}),
+  };
+}
+export function createAffiliateAdminAdapter(
+  affiliateAdminRuntime,
+  { authorizeAffiliatePortalRead = async () => false } = {},
+) {
   if (
     !affiliateAdminRuntime?.adminList ||
     !affiliateAdminRuntime?.adminRead ||
@@ -136,7 +223,117 @@ export function createAffiliateAdminAdapter(affiliateAdminRuntime) {
       );
     },
 
-    async handle({ request, response, requestUrl, actor }) {
+    async handle({ request, response, requestUrl, actor, effectiveUser }) {
+      const portalMatch =
+        /^\/api\/admin\/v1\/affiliates\/(aff_[A-Za-z0-9._:-]{8,116})\/portal(\/access)?$/u.exec(
+          requestUrl.pathname,
+        );
+      if (portalMatch) {
+        if (request.method !== "GET") {
+          sendJson(response, 405, {
+            error: "AFFILIATE_PORTAL_METHOD_NOT_ALLOWED",
+          });
+          return;
+        }
+        const destinations = requestUrl.searchParams.getAll("destinationId");
+        if (
+          destinations.length !== 1 ||
+          destinations[0].length > 120 ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinations[0]) ||
+          [...requestUrl.searchParams.keys()].some((k) => k !== "destinationId")
+        ) {
+          sendJson(response, 400, {
+            error: "AFFILIATE_PORTAL_CONTEXT_INVALID",
+          });
+          return;
+        }
+        const affiliateId = portalMatch[1],
+          destinationId = destinations[0];
+        const context = Object.freeze({
+          request,
+          actor,
+          effectiveUser,
+          affiliateId,
+          destinationId,
+        });
+        try {
+          if (
+            effectiveUser ||
+            (await authorizeAffiliatePortalRead(context)) !== true
+          ) {
+            sendJson(response, 403, {
+              error: "AFFILIATE_PORTAL_ACCESS_DENIED",
+            });
+            return;
+          }
+          if (portalMatch[2]) {
+            sendJson(response, 200, {
+              allowed: true,
+              kind: "affiliate",
+              id: affiliateId,
+              placeId: null,
+              destinationId,
+              operatorId: actor.subject,
+            });
+            return;
+          }
+          if (
+            typeof affiliateAdminRuntime.adminReadDestinationPortal !==
+            "function"
+          ) {
+            sendJson(response, 503, { error: "AFFILIATE_PORTAL_UNAVAILABLE" });
+            return;
+          }
+          const result = await affiliateAdminRuntime.adminReadDestinationPortal(
+            actor,
+            affiliateId,
+            destinationId,
+          );
+          const data =
+            result.status === "found"
+              ? projectAffiliatePortal(result.data, affiliateId, destinationId)
+              : null;
+          if ((await authorizeAffiliatePortalRead(context)) !== true) {
+            sendJson(response, 403, {
+              error: "AFFILIATE_PORTAL_ACCESS_DENIED",
+            });
+            return;
+          }
+          if (result.status !== "found") {
+            if (
+              !["denied", "invalid", "unavailable", "not_found"].includes(
+                result.status,
+              )
+            ) {
+              sendJson(response, 503, {
+                error: "AFFILIATE_PORTAL_UNAVAILABLE",
+              });
+              return;
+            }
+            await ownerResult(response, result);
+            return;
+          }
+          if (!data) {
+            notFound(response, "AFFILIATE_PORTAL_CONTEXT_NOT_FOUND");
+            return;
+          }
+          sendJson(response, 200, { data });
+          return;
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          sendJson(
+            response,
+            code === "AFFILIATE_PORTAL_IDENTITY_MISMATCH" ? 409 : 503,
+            {
+              error:
+                code === "AFFILIATE_PORTAL_IDENTITY_MISMATCH"
+                  ? code
+                  : "AFFILIATE_PORTAL_UNAVAILABLE",
+            },
+          );
+          return;
+        }
+      }
       const detailMatch =
         /^\/api\/admin\/v1\/affiliates\/(aff_[A-Za-z0-9._:-]{8,116})$/u.exec(
           requestUrl.pathname,
@@ -333,10 +530,132 @@ export function createCrmAdminAdapter(crmApi, authApi) {
   });
 }
 
+function readCmsPlaceQuery(requestUrl) {
+  const p = requestUrl.searchParams.getAll("placeId"),
+    d = requestUrl.searchParams.getAll("destinationId");
+  if (!p.length && !d.length) return null;
+  // Conservative proposal: keep destination grammar from 7246892751 pending canonical confirmation.
+  if (
+    [...requestUrl.searchParams.keys()].some(
+      (k) => !["placeId", "destinationId"].includes(k),
+    ) ||
+    p.length !== 1 ||
+    d.length !== 1 ||
+    !/^[a-z0-9][a-z0-9_-]{0,159}$/u.test(p[0]) ||
+    d[0].length > 120 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(d[0])
+  )
+    throw Error("INVALID_CMS_PLACE_SELECTION");
+  return Object.freeze({ placeId: p[0], destinationId: d[0] });
+}
+function projectPlaceCms(detail, allowedTabs) {
+  const supported = [
+    "overview",
+    "profile",
+    "location",
+    "media",
+    "catalog",
+    "actions",
+    "preview",
+    "publication",
+  ];
+  if (
+    !Array.isArray(allowedTabs) ||
+    !allowedTabs.length ||
+    allowedTabs.some((t) => !supported.includes(t)) ||
+    new Set(allowedTabs).size !== allowedTabs.length
+  )
+    throw Error("CMS_PROJECTION_TAB_DENIED");
+  const can = (t) => allowedTabs.includes(t);
+  const scalar = (v) =>
+    v === null ||
+    typeof v === "string" ||
+    typeof v === "boolean" ||
+    (typeof v === "number" && Number.isFinite(v));
+  const pick = (o, keys) =>
+    Object.fromEntries(
+      keys
+        .filter((k) => Object.hasOwn(o ?? {}, k) && scalar(o[k]))
+        .map((k) => [k, o[k]]),
+    );
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const strings = (v) => arr(v).filter((x) => typeof x === "string");
+  const list = (v, keys) => arr(v).map((x) => pick(x, keys));
+  const p = detail.profile ?? {},
+    loc = detail.location ?? {},
+    m = detail.media ?? {},
+    c = detail.catalog ?? {},
+    a = detail.actions ?? {},
+    pub = detail.publication ?? {},
+    prev = detail.preview ?? {};
+  const out = pick(detail, ["businessId", "placeId", "destinationId", "name"]);
+  if (
+    !["businessId", "placeId", "destinationId"].every(
+      (k) => typeof out[k] === "string" && out[k],
+    )
+  )
+    throw Error("CMS_PROJECTION_IDENTITY_INVALID");
+  if (can("overview") || can("publication")) {
+    out.publication = pick(pub, [
+      "state",
+      "publishedRevision",
+      "editableRevision",
+    ]);
+    Object.assign(out, pick(detail, ["publicationState"]));
+  }
+  if (can("overview") || can("location"))
+    out.location = pick(
+      loc,
+      can("location")
+        ? ["status", "address", "latitude", "longitude", "source"]
+        : ["status"],
+    );
+  if (can("overview") || can("media")) out.media = pick(m, ["count"]);
+  if (can("overview") || can("catalog"))
+    out.catalog = pick(c, ["productCount", "offerCount", "menuCount"]);
+  if (can("profile")) {
+    Object.assign(out, pick(detail, ["categoryId"]));
+    out.profile = {
+      ...pick(p, ["name", "categoryId", "shortDescription", "description"]),
+      tags: strings(p.tags),
+      amenities: strings(p.amenities),
+      catalogCapabilities: strings(p.catalogCapabilities),
+    };
+  }
+  if (can("media"))
+    out.media.assets = arr(m.assets).map((x) => ({
+      ...pick(x, ["mediaId", "role"]),
+      asset: pick(x.asset, ["alt", "mimeType", "publicationState"]),
+    }));
+  if (can("catalog"))
+    Object.assign(out.catalog, {
+      products: list(c.products, ["name", "id", "status"]),
+      offers: arr(c.offers).map((x) => ({
+        ...pick(x, ["id", "productId", "status"]),
+        price: pick(x.price, ["currency", "minorUnits"]),
+      })),
+      menus: list(c.menus, ["name", "id", "status"]),
+      categories: list(c.categories, ["name"]),
+      items: list(c.items, ["name", "available"]),
+    });
+  if (can("actions") || can("preview"))
+    out.actions = { available: list(a.available, ["id", "label", "enabled"]) };
+  if (can("preview"))
+    out.preview = {
+      ...pick(prev, ["locale", "name", "description", "categoryId"]),
+      location: pick(prev.location, ["address"]),
+    };
+  return out;
+}
 export function createBusinessAdminAdapter(
   businessApi,
   authApi,
   placePlatformRuntime,
+  {
+    authorizeCmsPlaceRead = async () => false,
+    authorizeCmsPlaceTabs = async () => [],
+    businessPortalOperations,
+  } = {},
 ) {
   if (!businessApi?.handle) {
     throw new Error("BUSINESS_ADMIN_OWNER_BOUNDARY_REQUIRED");
@@ -370,7 +689,8 @@ export function createBusinessAdminAdapter(
       : code.includes("STALE_REVISION") ||
           code.includes("ALREADY_EXISTS") ||
           code.includes("DUPLICATE") ||
-          code.includes("CURRENTLY_PUBLISHED")
+          code.includes("CURRENTLY_PUBLISHED") ||
+          code === "BUSINESS_CMS_PLACE_IDENTITY_MISMATCH"
         ? 409
         : code.includes("AUTH") ||
             code.includes("DENIED") ||
@@ -407,6 +727,21 @@ export function createBusinessAdminAdapter(
         : []),
     ]),
     async handle({ request, response, requestUrl, actor, effectiveUser }) {
+      // Contextual writes require a separate owner-authorized mutation contract.
+      // Never silently ignore explicit selection and fall back to the first Place.
+      if (
+        !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+        /^\/api\/admin\/v1\/businesses\/[a-z0-9][a-z0-9_-]{1,159}\/cms(?:\/|$)/u.test(
+          requestUrl.pathname,
+        ) &&
+        (requestUrl.searchParams.has("placeId") ||
+          requestUrl.searchParams.has("destinationId"))
+      ) {
+        sendJson(response, 403, {
+          error: "BUSINESS_CMS_CONTEXTUAL_MUTATION_DENIED",
+        });
+        return;
+      }
       if (
         placePlatformRuntime &&
         requestUrl.pathname === `${adminPrefix}/businesses/cms`
@@ -434,10 +769,213 @@ export function createBusinessAdminAdapter(
         }
       }
 
+      const operations =
+        /^\/api\/admin\/v1\/businesses\/([a-z0-9][a-z0-9_-]{1,79})\/portal\/operations$/u.exec(
+          requestUrl.pathname,
+        );
+      if (operations) {
+        if (request.method !== "GET") {
+          sendJson(response, 405, { error: "METHOD_NOT_ALLOWED" });
+          return;
+        }
+        try {
+          const selection = readCmsPlaceQuery(requestUrl);
+          if (
+            !selection ||
+            [...requestUrl.searchParams.keys()].some(
+              (k) => !["placeId", "destinationId"].includes(k),
+            )
+          ) {
+            sendJson(response, 400, { error: "INVALID_CMS_PLACE_SELECTION" });
+            return;
+          }
+          if (effectiveUser || !actor?.subject) {
+            sendJson(response, 403, {
+              error: "BUSINESS_OPERATIONS_ACCESS_DENIED",
+            });
+            return;
+          }
+          if (typeof businessPortalOperations?.read !== "function") {
+            sendJson(response, 503, {
+              error: "BUSINESS_OPERATIONS_UNAVAILABLE",
+            });
+            return;
+          }
+          const context = Object.freeze({
+            request,
+            actor,
+            effectiveUser,
+            businessId: operations[1],
+            ...selection,
+          });
+          const data = await businessPortalOperations.read(context);
+          sendJson(response, 200, { data });
+          return { entityType: "business", entityId: operations[1] };
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          const status =
+            code === "BUSINESS_OPERATIONS_ACCESS_DENIED"
+              ? 403
+              : code === "INVALID_CMS_PLACE_SELECTION"
+                ? 400
+                : [
+                      "BUSINESS_OPERATIONS_IDENTITY_MISMATCH",
+                      "BUSINESS_OPERATIONS_PROJECTION_INVALID",
+                      "TICKETING_ADMIN_CONTEXT_INTEGRITY_CONFLICT",
+                    ].includes(code)
+                  ? 409
+                  : 503;
+          sendJson(response, status, {
+            error: status === 503 ? "BUSINESS_OPERATIONS_UNAVAILABLE" : code,
+          });
+          return;
+        }
+      }
+      const cmsAccess =
+        /^\/api\/admin\/v1\/businesses\/([a-z0-9][a-z0-9_-]{1,79})\/cms\/access$/u.exec(
+          requestUrl.pathname,
+        );
+      if (cmsAccess) {
+        if (request.method !== "GET") {
+          sendJson(response, 405, { error: "METHOD_NOT_ALLOWED" });
+          return;
+        }
+        try {
+          const selection = readCmsPlaceQuery(requestUrl);
+          if (
+            !selection ||
+            [...requestUrl.searchParams.keys()].some(
+              (k) => !["placeId", "destinationId"].includes(k),
+            )
+          )
+            throw Error("INVALID_CMS_PLACE_SELECTION");
+          if (effectiveUser || !actor?.subject)
+            throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+          const context = Object.freeze({
+            request,
+            actor,
+            effectiveUser,
+            businessId: cmsAccess[1],
+            ...selection,
+          });
+          if ((await authorizeCmsPlaceRead(context)) !== true)
+            throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+          const tabs = await authorizeCmsPlaceTabs(context);
+          const supported = [
+            "overview",
+            "profile",
+            "location",
+            "media",
+            "catalog",
+            "actions",
+            "preview",
+            "publication",
+          ];
+          if (
+            !Array.isArray(tabs) ||
+            !tabs.includes("overview") ||
+            tabs.some((t) => !supported.includes(t)) ||
+            new Set(tabs).size !== tabs.length
+          )
+            throw Error("BUSINESS_CMS_PLACE_TAB_DENIED");
+          if ((await authorizeCmsPlaceRead(context)) !== true)
+            throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+          sendJson(response, 200, {
+            allowed: true,
+            kind: "business",
+            id: cmsAccess[1],
+            ...selection,
+            operatorId: actor.subject,
+            tabs: [...tabs].sort(),
+          });
+          return;
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          const status =
+            code === "INVALID_CMS_PLACE_SELECTION"
+              ? 400
+              : [
+                    "BUSINESS_CMS_PLACE_ACCESS_DENIED",
+                    "BUSINESS_CMS_PLACE_TAB_DENIED",
+                  ].includes(code)
+                ? 403
+                : 503;
+          sendJson(response, status, {
+            error: status === 503 ? "BUSINESS_CMS_PLACE_UNAVAILABLE" : code,
+          });
+          return;
+        }
+      }
       const cmsDetail = cmsDetailPattern.exec(requestUrl.pathname);
+      if (
+        cmsDetail?.[1] &&
+        request.method === "GET" &&
+        (requestUrl.searchParams.has("placeId") ||
+          requestUrl.searchParams.has("destinationId")) &&
+        !placePlatformRuntime
+      ) {
+        sendJson(response, 503, { error: "BUSINESS_CMS_PLACE_UNAVAILABLE" });
+        return;
+      }
       if (placePlatformRuntime && cmsDetail?.[1] && request.method === "GET") {
         try {
-          const detail = await placePlatformRuntime.getCmsDetail(cmsDetail[1]);
+          const selection = readCmsPlaceQuery(requestUrl);
+          let detail;
+          if (selection === null) {
+            detail = await placePlatformRuntime.getCmsDetail(cmsDetail[1]);
+          } else {
+            const businessId = cmsDetail[1];
+            if (effectiveUser || !actor?.subject)
+              throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+            if (!/^[a-z0-9][a-z0-9_-]{1,79}$/u.test(businessId))
+              throw Error("INVALID_BUSINESS_ID");
+            const context = Object.freeze({
+              request,
+              actor,
+              effectiveUser,
+              businessId,
+              ...selection,
+            });
+            const allowed = async () => {
+              if ((await authorizeCmsPlaceRead(context)) !== true)
+                throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+              const tabs = await authorizeCmsPlaceTabs(context);
+              const supported = [
+                "overview",
+                "profile",
+                "location",
+                "media",
+                "catalog",
+                "actions",
+                "preview",
+                "publication",
+              ];
+              if (
+                !Array.isArray(tabs) ||
+                !tabs.length ||
+                tabs.some((t) => !supported.includes(t)) ||
+                new Set(tabs).size !== tabs.length
+              )
+                throw Error("BUSINESS_CMS_PLACE_TAB_DENIED");
+              return [...tabs].sort();
+            };
+            const tabs = await allowed();
+            const raw = await placePlatformRuntime.getCmsDetail(
+              businessId,
+              selection,
+            );
+            if (
+              raw &&
+              (raw.businessId !== businessId ||
+                raw.placeId !== selection.placeId ||
+                raw.destinationId !== selection.destinationId)
+            )
+              throw Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
+            detail = raw ? projectPlaceCms(raw, tabs) : null;
+            const finalTabs = await allowed();
+            if (JSON.stringify(finalTabs) !== JSON.stringify(tabs))
+              throw Error("BUSINESS_CMS_PLACE_TAB_DENIED");
+          }
           if (!detail) {
             notFound(response, "BUSINESS_CMS_NOT_FOUND");
             return;
@@ -445,7 +983,31 @@ export function createBusinessAdminAdapter(
           sendJson(response, 200, detail);
           return { entityType: "business", entityId: cmsDetail[1] };
         } catch (error) {
-          await cmsError(response, error);
+          if (
+            requestUrl.searchParams.has("placeId") ||
+            requestUrl.searchParams.has("destinationId")
+          ) {
+            const code = error instanceof Error ? error.message : "";
+            const status =
+              code === "BUSINESS_CMS_PLACE_IDENTITY_MISMATCH"
+                ? 409
+                : [
+                      "BUSINESS_CMS_PLACE_ACCESS_DENIED",
+                      "BUSINESS_CMS_PLACE_TAB_DENIED",
+                      "CMS_PROJECTION_TAB_DENIED",
+                    ].includes(code)
+                  ? 403
+                  : [
+                        "INVALID_BUSINESS_ID",
+                        "INVALID_CMS_PLACE_SELECTION",
+                        "INVALID_BUSINESS_PLACE_BINDING",
+                      ].includes(code)
+                    ? 400
+                    : 503;
+            sendJson(response, status, {
+              error: status === 503 ? "BUSINESS_CMS_PLACE_UNAVAILABLE" : code,
+            });
+          } else await cmsError(response, error);
           return;
         }
       }
@@ -1376,10 +1938,17 @@ export function createAdminDomainAdapters({
   contentRuntime,
   destinationRuntime,
   placePlatformRuntime,
+  portalReadAuthority,
+  businessPortalOperations,
 } = {}) {
   return Object.freeze({
     ...(affiliateAdminRuntime
-      ? { affiliates: createAffiliateAdminAdapter(affiliateAdminRuntime) }
+      ? {
+          affiliates: createAffiliateAdminAdapter(
+            affiliateAdminRuntime,
+            portalReadAuthority,
+          ),
+        }
       : {}),
     ...(destinationRuntime
       ? { destinations: createDestinationAdminAdapter(destinationRuntime) }
@@ -1390,6 +1959,7 @@ export function createAdminDomainAdapters({
             businessApi,
             authApi,
             placePlatformRuntime,
+            { ...portalReadAuthority, businessPortalOperations },
           ),
         }
       : {}),
