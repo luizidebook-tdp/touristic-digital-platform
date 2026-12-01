@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-navigation-shell-20261201",
-      "baseSha": "3952f594da65fe17089bc5354a85057f52bcdcea",
+      "baseSha": "88fd7d8beaae41a1d193b0ab7f797659f45f4d10",
       "paths": [
         ".morro/changesets/MD-CC-NAVIGATION-SHELL-20261201.json",
         "apps/control-center/public/control-center-navigation-runtime.js",
