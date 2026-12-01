@@ -8,6 +8,12 @@ import { createAssistantApi } from "./assistant-api.mjs";
 import { createAdminApi } from "./admin-api.mjs";
 import { createAdminAuditRuntime } from "./admin-audit-runtime.mjs";
 import { createAdminDomainAdapters } from "./admin-domain-adapters.mjs";
+import { createBusinessPortalOperations } from "./portal-business-operations.mjs";
+import * as portalAuth from "@touristic/auth";
+import {
+  createPortalReadAuthority,
+  createPlatformAdministrativeReadPolicy,
+} from "./portal-read-authority.mjs";
 import { createAffiliateAdminRuntime } from "./affiliate-admin-runtime.mjs";
 import { createAffiliatesApi } from "./affiliates-api.mjs";
 import { createAuthApi } from "./auth-api.mjs";
@@ -394,6 +400,16 @@ placePlatformRuntime = createPlacePlatformRuntime({
 });
 await placePlatformRuntime.start();
 
+// Reuse the Admin API global read policy; entity bindings stay owner-checked.
+const portalReadAuthority = createPortalReadAuthority({
+  ...createPlatformAdministrativeReadPolicy(portalAuth),
+  authApi,
+  auth: portalAuth,
+  destinationRuntime,
+  placePlatformRuntime,
+  affiliateAdminRuntime,
+});
+
 const adminApi = createAdminApi({
   authApi,
   platformOperations,
@@ -409,6 +425,13 @@ const adminApi = createAdminApi({
     contentRuntime: contentAdminRuntime,
     destinationRuntime,
     placePlatformRuntime,
+    portalReadAuthority,
+    businessPortalOperations: createBusinessPortalOperations({
+      authApi,
+      auth: portalAuth,
+      ticketingApi,
+      authorizeCmsPlaceRead: portalReadAuthority.authorizeCmsPlaceRead,
+    }),
   }),
 });
 
