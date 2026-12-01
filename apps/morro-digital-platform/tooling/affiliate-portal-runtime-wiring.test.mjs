@@ -368,3 +368,190 @@ describe("host shutdown behavior with SQL doubles", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("administrative portal context", () => {
+  const business = {
+    kind: "business",
+    id: "business-1",
+    placeId: "place-1",
+    destinationId: "morro",
+  };
+  const affiliate = {
+    kind: "affiliate",
+    id: "aff_test_12345",
+    placeId: null,
+    destinationId: "morro",
+  };
+  async function fixture(
+    context,
+    {
+      revoke = false,
+      foreign = false,
+      denied = false,
+      missingPlatform = false,
+    } = {},
+  ) {
+    const { createAdministrativePortalReader, createServerPortalDecision } =
+      await import("../public/portal-admin-entry.js");
+    const session = {
+      authenticated: true,
+      csrfToken: "fixture",
+      user: {
+        id: "operator",
+        role: "PLATFORM_ADMIN",
+        capabilities: [
+          "business.read",
+          "affiliate.read",
+          ...(missingPlatform ? [] : ["platform.read"]),
+        ],
+      },
+    };
+    const grant = {
+      allowed: true,
+      ...context,
+      operatorId: session.user.id,
+      ...(context.kind === "business" ? { tabs: ["overview"] } : {}),
+    };
+    const data =
+      context.kind === "business"
+        ? {
+            businessId: context.id,
+            placeId: context.placeId,
+            destinationId: foreign ? "other" : context.destinationId,
+            name: "Toca",
+            privateNote: "hidden",
+          }
+        : {
+            data: {
+              affiliate: {
+                affiliateId: context.id,
+                status: "active",
+                email: "hidden",
+              },
+              memberships: [
+                {
+                  membershipId: "membership",
+                  programId: "program",
+                  destinationId: foreign ? "other" : context.destinationId,
+                  status: "active",
+                  programStatus: "active",
+                  financialOnboardingStatus: "pending",
+                },
+              ],
+              commercial: { conversions: [], hasMore: false },
+            },
+          };
+    let reads = 0;
+    const authClient = {
+      getSession: vi.fn(async () =>
+        revoke && ++reads > 1
+          ? { ...session, user: { ...session.user, capabilities: [] } }
+          : session,
+      ),
+      secureFetch: vi.fn(async (url, options) => {
+        const target = new URL(url, "https://test.invalid");
+        expect(target.pathname.startsWith("/api/admin/v1/")).toBe(true);
+        expect(target.searchParams.get("destinationId")).toBe(
+          context.destinationId,
+        );
+        expect(options.method).toBe("GET");
+        expect(options.cache).toBe("no-store");
+        if (context.kind === "business")
+          expect(target.searchParams.get("placeId")).toBe(context.placeId);
+        if (target.pathname.endsWith("/access"))
+          return {
+            ok: !denied,
+            status: denied ? 403 : 200,
+            json: async () => grant,
+          };
+        return { ok: true, status: 200, json: async () => data };
+      }),
+    };
+    return {
+      authClient,
+      reader: createAdministrativePortalReader({
+        authClient,
+        authorizeDestination: createServerPortalDecision(authClient),
+        requireServerGrant: true,
+      }),
+    };
+  }
+  it.each([business, affiliate])(
+    "keeps operator and entity distinct: $kind",
+    async (context) => {
+      const { reader, authClient } = await fixture(context);
+      const result = await reader.read(context);
+      expect(result.operatorId).toBe("operator");
+      expect(result.context).toEqual(context);
+      expect(JSON.stringify(result)).not.toContain("hidden");
+      expect(authClient.secureFetch).toHaveBeenCalledTimes(3);
+    },
+  );
+  it.each([business, affiliate])(
+    "rejects foreign destination: $kind",
+    async (context) => {
+      const { reader } = await fixture(context, { foreign: true });
+      await expect(reader.read(context)).rejects.toThrow(
+        "PORTAL_IDENTITY_MISMATCH",
+      );
+    },
+  );
+  it.each([business, affiliate])(
+    "fails closed after capability revocation: $kind",
+    async (context) => {
+      const { reader } = await fixture(context, { revoke: true });
+      await expect(reader.read(context)).rejects.toThrow(
+        "PORTAL_ACCESS_DENIED",
+      );
+    },
+  );
+  it.each([{ denied: true }, { missingPlatform: true }])(
+    "does not fetch private data without authorization: %j",
+    async (options) => {
+      const { reader, authClient } = await fixture(affiliate, options);
+      await expect(reader.read(affiliate)).rejects.toThrow(
+        "PORTAL_ACCESS_DENIED",
+      );
+      expect(
+        authClient.secureFetch.mock.calls.every(([url]) =>
+          url.includes("/access?"),
+        ),
+      ).toBe(true);
+    },
+  );
+  it("rejects malformed administrative requests without falling back to personal mode", async () => {
+    const {
+      parseAdministrativePortal,
+      administrativePortalLink,
+      controlCenterReturn,
+    } = await import("../public/portal-admin-entry.js");
+    expect(
+      parseAdministrativePortal("business", "?businessId=business-1"),
+    ).toBeNull();
+    expect(() =>
+      parseAdministrativePortal("affiliate", "?ccMode=administrative"),
+    ).toThrow("PORTAL_CONTEXT_INVALID");
+    const returnHash =
+      "#businesses:business-1?ccScope=destination&ccDestination=morro&ccPlace=place-1&ccPlaceDestination=morro&ccTab=profile";
+    const c = { ...business, returnHash };
+    const url = new URL(administrativePortalLink(c), "https://test.invalid");
+    const parsed = parseAdministrativePortal("business", url.search);
+    expect(parsed).toEqual(c);
+    expect(controlCenterReturn(parsed)).toContain(returnHash);
+    expect(() =>
+      administrativePortalLink({
+        ...c,
+        returnHash: returnHash.replace(
+          "ccDestination=morro",
+          "ccDestination=other",
+        ),
+      }),
+    ).toThrow("PORTAL_RETURN_INVALID");
+    expect(() =>
+      parseAdministrativePortal(
+        "business",
+        url.search + "&ccDestination=other",
+      ),
+    ).toThrow("PORTAL_CONTEXT_INVALID");
+  });
+});
