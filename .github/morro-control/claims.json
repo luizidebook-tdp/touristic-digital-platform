@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "infra/cc-portal-ownership-20261201",
-      "baseSha": "98cd8a5a509047fe44737947019bcd946b933101",
+      "baseSha": "253410bf10b92e740438f9d0b942bba38dc5a23d",
       "paths": [
         ".morro/changesets/MD-CC-PORTAL-OWNERSHIP-20261201.json",
         ".morro/ownership.json",

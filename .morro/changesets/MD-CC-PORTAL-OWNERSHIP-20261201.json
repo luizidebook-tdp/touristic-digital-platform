@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-PORTAL-OWNERSHIP-20261201",
   "objective": "declare-exact-contextual-portal-auth-ownership-and-entry-proof",
-  "baseSha": "98cd8a5a509047fe44737947019bcd946b933101",
+  "baseSha": "253410bf10b92e740438f9d0b942bba38dc5a23d",
   "branch": "infra/cc-portal-ownership-20261201",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
