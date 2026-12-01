@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201",
   "objective": "wire-server-authorized-control-center-portal-launch-and-contextual-return",
-  "baseSha": "94e6863ef60d2698d04e97d1bdae14af811166de",
-  "branch": "feat/cc-contextual-portal-launch-20261201",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "feca267b36d8b6e83d0df355e423069123514a7c",
+  "branch": "infra/retire-cc-contextual-portal-launch-20261201",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
