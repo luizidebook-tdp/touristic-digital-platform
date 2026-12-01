@@ -1,25 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/cc-contextual-portal-launch-20261201",
-      "baseSha": "94e6863ef60d2698d04e97d1bdae14af811166de",
-      "paths": [
-        ".morro/changesets/MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201.json",
-        "apps/control-center/public/control-center-portal-actions.js",
-        "apps/control-center/public/control-center-route.js",
-        "apps/control-center/public/control-center-business-cms.js",
-        "apps/control-center/public/control-center.js",
-        "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
-        "apps/morro-digital-platform/tooling/control-center-business-cms-browser-contract.mjs"
-      ],
-      "domains": ["auth"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-02T13:55:00.000Z"
-    }
-  }
+  "claims": {}
 }
