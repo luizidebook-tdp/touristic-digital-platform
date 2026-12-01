@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201",
+  "objective": "wire-server-authorized-control-center-portal-launch-and-contextual-return",
+  "baseSha": "468a44be168f02df119f09b03e453908848097ae",
+  "branch": "feat/cc-contextual-portal-launch-20261201",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201.json",
+      "apps/control-center/public/control-center-portal-actions.js",
+      "apps/control-center/public/control-center-route.js",
+      "apps/control-center/public/control-center-business-cms.js",
+      "apps/control-center/public/control-center.js",
+      "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
+      "apps/morro-digital-platform/tooling/control-center-business-cms-browser-contract.mjs"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": [
+      "platform.read",
+      "business.read",
+      "affiliate.read",
+      "ticketing.read"
+    ]
+  },
+  "dependencies": [
+    "MD-CC-CONTEXTUAL-PORTAL-SURFACE-20261201",
+    "MD-CC-CONTEXTUAL-HTTP-20261130"
+  ],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "contextual-portal-launch-governance",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/claim-guard.test.mjs",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
