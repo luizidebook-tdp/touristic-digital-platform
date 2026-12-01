@@ -21,6 +21,21 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-02T16:20:00.000Z"
+    },
+    "MD-CC-VISUAL-OWNERSHIP-20261201": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/cc-visual-ownership-20261201",
+      "baseSha": "9a405d66ed9953a16f6e75c3663c82f292f423c9",
+      "paths": [
+        ".morro/ownership.json",
+        "tooling/fabric/ownership-path.test.mjs",
+        ".morro/changesets/MD-CC-VISUAL-OWNERSHIP-20261201.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-03T08:30:00.000Z"
     }
   }
 }
