@@ -9,7 +9,6 @@ import { createAdminApi } from "./admin-api.mjs";
 import { createAdminAuditRuntime } from "./admin-audit-runtime.mjs";
 import { createAdminDomainAdapters } from "./admin-domain-adapters.mjs";
 import { createBusinessPortalOperations } from "./portal-business-operations.mjs";
-import * as portalAuth from "@touristic/auth";
 import {
   createPortalReadAuthority,
   createPlatformAdministrativeReadPolicy,
@@ -194,6 +193,7 @@ async function loadLocalEnvironment() {
 }
 
 const localEnvironment = await loadLocalEnvironment();
+const portalAuth = await import("@touristic/auth");
 const getEnvironmentValue = createDatabaseEnvironmentResolver({
   processEnvironment: process.env,
   localEnvironment,
