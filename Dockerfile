@@ -11,9 +11,9 @@ RUN apk add --no-cache \
     ca-certificates-bundle=20261020-r0 \
     icu-data-full=76.1-r1 \
     icu-libs=76.1-r1 \
-    libcrypto3=3.5.9-r2 \
+    libcrypto3=3.5.10-r0 \
     libgcc=14.2.0-r6 \
-    libssl3=3.5.9-r2 \
+    libssl3=3.5.10-r0 \
     libstdc++=14.2.0-r6 \
     musl=1.2.5-r13 \
     nghttp2-libs=1.69.0-r0 \

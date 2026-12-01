@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateReleaseContainerEntrypoint } from "./release-container-entrypoint.mjs";
+import { runtimePackages } from "./runtime-image-composition.mjs";
 
 const canonical = readFileSync(
   new URL("../../Dockerfile", import.meta.url),
@@ -34,6 +35,25 @@ test("checked-in Dockerfile must match the exact trusted runtime contract", () =
   assert.equal(state.runtime, "scratch");
   assert.equal(state.nonrootUser, "65532:65532");
   assert.equal(state.composition, "alpine-3.22-pinned-node22");
+});
+
+test("all installed package pins agree with the verified composition identities", () => {
+  const pins = Object.fromEntries(
+    [
+      ...canonical.matchAll(
+        /^    ([a-z][a-z0-9+_.-]*)=([^ \r\n]+)(?: \\)?$/gmu,
+      ),
+    ].map((match) => [match[1], match[2]]),
+  );
+  assert.deepEqual(
+    pins,
+    Object.fromEntries(
+      Object.entries(runtimePackages).map(([name, [version]]) => [
+        name,
+        version,
+      ]),
+    ),
+  );
 });
 
 test("scratch alone is not an accepted runtime composition", () => {

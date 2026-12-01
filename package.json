@@ -83,7 +83,8 @@
       "source-map-js": "1.2.2",
       "vite": "7.3.7",
       "vitest": "4.1.12",
-      "picomatch": "file:tooling/quality/vendor/picomatch/tdp-picomatch-secure-4.0.7-tdp.1.tgz"
+      "picomatch": "file:tooling/quality/vendor/picomatch/tdp-picomatch-secure-4.0.7-tdp.1.tgz",
+      "cross-spawn": "7.1.0"
     }
   },
   "devDependencies": {
