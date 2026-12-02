@@ -21,6 +21,23 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-02T16:20:00.000Z"
+    },
+    "MD-CC-BROWSER-VISUAL-PROOF-20261202": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/cc-browser-visual-proof-20261202",
+      "baseSha": "932d6888c1c1f065370b98aa08af3f05a0ad5cdb",
+      "paths": [
+        ".morro/changesets/MD-CC-BROWSER-VISUAL-PROOF-20261202.json",
+        ".github/workflows/control-center-browser-contract.yml",
+        ".github/workflows/control-center-financial-browser-contract.yml",
+        ".github/workflows/control-center-affiliates-browser-contract.yml",
+        "apps/morro-digital-platform/tooling/control-center-visual-golden-v1-browser-contract.cjs"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-03T13:30:00.000Z"
     }
   }
 }
