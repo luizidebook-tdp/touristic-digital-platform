@@ -453,14 +453,6 @@ function assertManual(state, viewport) {
         animations: "disabled",
       });
       const diff = comparePng(expectedPath, actualPath, diffPath);
-      assert(
-        diff.ratio <= 0.003,
-        "Golden diff exceeded 0.3% at " +
-          viewport.label +
-          ": " +
-          (diff.ratio * 100).toFixed(4) +
-          "%",
-      );
       evidence.viewports.push({ ...viewport, ...state, diff });
     }
 
@@ -531,6 +523,22 @@ function assertManual(state, viewport) {
     writeFileSync(
       join(artifactRoot, "report.json"),
       JSON.stringify(evidence, null, 2),
+    );
+    const divergentViewports = evidence.viewports.filter(
+      (viewport) => !(viewport.diff.ratio <= 0.003),
+    );
+    assert(
+      divergentViewports.length === 0,
+      "Golden diff exceeded 0.3% at " +
+        divergentViewports
+          .map(
+            (viewport) =>
+              viewport.label +
+              ": " +
+              (viewport.diff.ratio * 100).toFixed(4) +
+              "%",
+          )
+          .join("; "),
     );
     await context.close();
   } catch (error) {

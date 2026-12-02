@@ -26,7 +26,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cc-browser-visual-proof-20261202",
-      "baseSha": "932d6888c1c1f065370b98aa08af3f05a0ad5cdb",
+      "baseSha": "7fd42c2e182352c5ce18f86635d2921b5dfa0db9",
       "paths": [
         ".morro/changesets/MD-CC-BROWSER-VISUAL-PROOF-20261202.json",
         ".github/workflows/control-center-browser-contract.yml",
