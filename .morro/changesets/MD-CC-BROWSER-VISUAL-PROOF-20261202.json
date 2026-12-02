@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-BROWSER-VISUAL-PROOF-20261202",
   "objective": "adapt-browser-disclosure-interactions-and-collect-all-strict-visual-comparisons",
-  "baseSha": "7fd42c2e182352c5ce18f86635d2921b5dfa0db9",
-  "branch": "fix/cc-browser-visual-proof-20261202",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "a5027e2598ebe846a2654e58489a3dc6d66812a0",
+  "branch": "chore/retire-cc-browser-visual-proof-20261202",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
