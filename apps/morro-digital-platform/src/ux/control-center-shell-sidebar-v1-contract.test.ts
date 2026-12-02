@@ -310,6 +310,103 @@ describe("Control Center UX V1 shell contract", () => {
   });
 });
 
+describe("Destination context hydration", () => {
+  const source = shell.slice(
+    shell.indexOf("function changeScope("),
+    shell.indexOf("\nfunction closeSidebar("),
+  );
+
+  it.each([
+    ["revoked", "destination", "a", ["b"], 200, "a", "unavailable"],
+    ["forbidden", "destination", "a", [], 403, "a", "unavailable"],
+    ["service failure", "destination", "a", [], 503, "a", "unavailable"],
+    ["empty", "destination", "a", [], 200, "a", "unavailable"],
+    ["missing ID", "destination", "", ["b"], 200, "", "unavailable"],
+    ["valid", "destination", "a", ["a", "b"], 200, "a", "ready"],
+    ["initial global", "global", "", ["b"], 200, "b", "ready"],
+    ["stale global", "global", "a", ["b"], 200, "a", "unavailable"],
+    ["valid global", "global", "a", ["a", "b"], 200, "a", "ready"],
+  ] as const)(
+    "preserves explicit scope and context: %s",
+    async (_case, scope, storedId, ids, status, expectedId, expectedState) => {
+      const storage = new Map<string, string>([["scope", scope]]);
+      if (storedId) storage.set("destination", storedId);
+      const option = { value: "", textContent: "", disabled: false };
+      const select = {
+        dataset: { scope: "", state: "" },
+        disabled: false,
+        title: "",
+        value: "",
+        options: [] as (typeof option)[],
+        replaceChildren(...options: (typeof option)[]) {
+          this.options = options;
+        },
+        querySelector() {
+          return this.options.find((entry) => entry.value === "") ?? null;
+        },
+      };
+      const pressed: string[] = [];
+      const announcements: unknown[] = [];
+      let linkRefreshes = 0;
+      const hydrate = runInNewContext(
+        'const destinationScopeKey = "scope"; const destinationContextKey = "destination"; const selectedNavKey = "nav"; let readableDestinations = new Set(); let destinationLoadState = "loading"; let pendingOverviewSection = null;\n' +
+          source +
+          "\n({ hydrateDestinationSelector, selectDestinationContext });",
+        {
+          sessionStorage: {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => storage.set(key, value),
+          },
+          destinationSelector: select,
+          globalScope: {
+            setAttribute(_name: string, value: string) {
+              pressed.push(value);
+            },
+          },
+          document: { createElement: () => ({ ...option }) },
+          shellAuth: {
+            secureFetch: async () => ({
+              ok: status === 200,
+              json: async () => ({ destinations: ids.map((id) => ({ id })) }),
+            }),
+          },
+          routeFromHash: () => "overview",
+          refreshDestinationLinks: () => linkRefreshes++,
+          dispatchEvent: (event: unknown) => announcements.push(event),
+          CustomEvent: class {
+            constructor(
+              public type: string,
+              public init: object,
+            ) {}
+          },
+        },
+      ) as {
+        hydrateDestinationSelector: () => Promise<void>;
+        selectDestinationContext: (id: string) => void;
+      };
+      const pending = hydrate.hydrateDestinationSelector();
+      expect(select.dataset.state).toBe("loading");
+      expect(select.disabled).toBe(true);
+      await pending;
+      expect(storage.get("scope")).toBe(scope);
+      expect(storage.get("destination") ?? "").toBe(expectedId);
+      expect(select.dataset.state).toBe(expectedState);
+      expect(select.value).toBe(expectedState === "ready" ? expectedId : "");
+      expect(select.disabled).toBe(ids.length === 0);
+      expect(pressed.at(-1)).toBe(String(scope === "global"));
+      expect(linkRefreshes).toBe(2);
+      expect(announcements).toHaveLength(scope === "destination" ? 1 : 0);
+      if (expectedState === "unavailable" && ids.length) {
+        hydrate.selectDestinationContext(ids[0]!);
+        expect(storage.get("destination")).toBe(ids[0]);
+        expect(storage.get("scope")).toBe("destination");
+        expect(select.dataset.state).toBe("ready");
+        expect(select.value).toBe(ids[0]);
+      }
+    },
+  );
+});
+
 const routeSource = readFileSync(
   new URL(
     "../../../control-center/public/control-center-route.js",

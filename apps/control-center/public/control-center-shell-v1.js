@@ -296,6 +296,7 @@ const groups = [
 
 const allItems = groups.flatMap((group) => group.items);
 let readableDestinations = new Set();
+let destinationLoadState = "loading";
 let pendingOverviewSection = null;
 
 const iconPaths = {
@@ -543,23 +544,63 @@ function syncScopeControls() {
   globalScope.setAttribute("aria-pressed", String(scope === "global"));
   destinationSelector.dataset.scope = scope;
   const current = readDestinationContext();
-  if (
-    current &&
-    [...destinationSelector.options].some((option) => option.value === current)
-  ) {
-    destinationSelector.value = current;
+  const available = readableDestinations.has(current);
+  const state =
+    destinationLoadState === "loading"
+      ? "loading"
+      : available
+        ? "ready"
+        : "unavailable";
+  destinationSelector.dataset.state = state;
+  destinationSelector.disabled = readableDestinations.size === 0;
+  const placeholder = destinationSelector.querySelector('option[value=""]');
+  if (placeholder) {
+    placeholder.textContent =
+      state === "loading"
+        ? "Carregando destinos"
+        : scope === "destination" || current || !readableDestinations.size
+          ? "Destino indisponível"
+          : "Selecione um destino";
   }
+  destinationSelector.value = available ? current : "";
+  destinationSelector.title =
+    state === "unavailable"
+      ? "Destino indisponível. Selecione outro destino ou retorne à Visão Global."
+      : state === "loading"
+        ? "Carregando destinos"
+        : "";
+}
+
+function renderDestinationOptions(readable) {
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  const options = readable.map((destination) => {
+    const option = document.createElement("option");
+    option.value = destination.id;
+    option.textContent =
+      destination.branding?.name ||
+      destination.branding?.shortName ||
+      destination.id;
+    return option;
+  });
+  destinationSelector.replaceChildren(placeholder, ...options);
 }
 
 async function hydrateDestinationSelector() {
   if (!destinationSelector) return;
+  readableDestinations = new Set();
+  destinationLoadState = "loading";
+  renderDestinationOptions([]);
+  refreshDestinationLinks();
+  syncScopeControls();
   try {
     const response = await shellAuth.secureFetch("/api/admin/v1/destinations", {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) throw new Error("DESTINATION_CONTEXT_UNAVAILABLE");
     const body = await response.json();
-    const destinations = Array.isArray(body.destinations)
+    const destinations = Array.isArray(body?.destinations)
       ? body.destinations
       : [];
     const readable = destinations.filter(
@@ -568,51 +609,32 @@ async function hydrateDestinationSelector() {
     readableDestinations = new Set(
       readable.map((destination) => destination.id),
     );
-    if (!readable.length) {
-      refreshDestinationLinks();
-      syncScopeControls();
-      return;
-    }
-
-    destinationSelector.innerHTML = readable
-      .map((destination) => {
-        const name =
-          destination.branding?.name ||
-          destination.branding?.shortName ||
-          destination.id;
-        return (
-          '<option value="' +
-          String(destination.id)
-            .replaceAll("&", "&amp;")
-            .replaceAll('"', "&quot;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;") +
-          '">' +
-          String(name)
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;") +
-          "</option>"
-        );
-      })
-      .join("");
+    destinationLoadState = readable.length ? "ready" : "unavailable";
+    renderDestinationOptions(readable);
 
     const stored = readDestinationContext();
-    const fallback =
-      readable.find((destination) => destination.status === "active")?.id ||
-      readable[0].id;
-    const selected = readable.some((destination) => destination.id === stored)
-      ? stored
-      : fallback;
-    globalThis.sessionStorage.setItem(destinationContextKey, selected);
-    destinationSelector.value = selected;
-    refreshDestinationLinks();
-    syncScopeControls();
+    const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
+    // A default is allowed only for a pristine Global context. An existing
+    // destination (including a missing ID in destination scope) is never
+    // replaced by another authorized destination implicitly.
+    if (!stored && scope !== "destination" && readable.length) {
+      const fallback =
+        readable.find((destination) => destination.status === "active")?.id ||
+        readable[0].id;
+      globalThis.sessionStorage.setItem(destinationContextKey, fallback);
+    }
   } catch {
     readableDestinations = new Set();
-    destinationSelector.dataset.state = "unavailable";
-    refreshDestinationLinks();
-    syncScopeControls();
+    destinationLoadState = "unavailable";
+    renderDestinationOptions([]);
+  }
+  refreshDestinationLinks();
+  syncScopeControls();
+  if (
+    routeFromHash() === "overview" &&
+    globalThis.sessionStorage.getItem(destinationScopeKey) === "destination"
+  ) {
+    announceScope("destination");
   }
 }
 
