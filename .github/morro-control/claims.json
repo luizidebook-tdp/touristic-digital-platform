@@ -21,28 +21,6 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-02T16:20:00.000Z"
-    },
-    "MD-SEC07-CONTAINER-REMEDIATION-20261201": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/sec07-container-remediation-20261201",
-      "baseSha": "d77d70ab7c4a3b102fb1bdaad17478bedc7c1a0a",
-      "paths": [
-        ".morro/changesets/MD-SEC07-CONTAINER-REMEDIATION-20261201.json",
-        "Dockerfile",
-        "tooling/quality/runtime-image-composition.mjs",
-        "tooling/quality/release-container-entrypoint.test.mjs",
-        "package.json",
-        "pnpm-lock.yaml",
-        "tooling/render/mysql-staging/Dockerfile",
-        "tooling/render/mysql-production/Dockerfile",
-        "tooling/render/mysql-production-dr/Dockerfile",
-        "tooling/quality/mysql-gosu-go-builder-contract.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-03T10:00:00.000Z"
     }
   }
 }

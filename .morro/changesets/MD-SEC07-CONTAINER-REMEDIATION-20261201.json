@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-SEC07-CONTAINER-REMEDIATION-20261201",
   "objective": "remediate-confirmed-sec07-container-vulnerabilities-and-restore-build-without-security-exceptions",
-  "baseSha": "d77d70ab7c4a3b102fb1bdaad17478bedc7c1a0a",
-  "branch": "fix/sec07-container-remediation-20261201",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "e426c0b427b057bb8a5727a152f7fb5cbfb75448",
+  "branch": "chore/retire-sec07-container-remediation-20261201",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
