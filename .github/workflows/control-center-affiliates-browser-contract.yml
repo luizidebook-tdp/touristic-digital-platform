@@ -221,6 +221,20 @@ jobs:
           const { writeFileSync } = require("node:fs");
           const { chromium } = require("/tmp/pw/node_modules/playwright");
 
+          // Exercise the actual disclosure control before navigating a collapsed root.
+          // Legacy flat navigation has no disclosure and uses the same target click.
+          async function clickNavigationItem(page, view) {
+            const target = page.locator('#main-nav [data-view="' + view + '"]');
+            const rootId = await target.evaluate((node) => {
+              const root = node.closest(".nav-group")?.querySelector("[data-shell-root]");
+              return root?.getAttribute("aria-expanded") === "false"
+                ? root.getAttribute("aria-controls")
+                : null;
+            });
+            if (rootId) await page.locator('#main-nav [data-shell-root][aria-controls="' + rootId + '"]').click();
+            await target.click();
+          }
+
           const origin = "http://127.0.0.1:4197";
           const password = "control center affiliates browser fixture";
 
@@ -256,7 +270,7 @@ jobs:
                 .locator("#app:not([hidden])")
                 .waitFor({ state: "visible", timeout: 15000 });
 
-              await page.locator('[data-view="affiliates"]').click();
+              await clickNavigationItem(page, "affiliates");
               await page
                 .getByText("affiliate-browser@example.com", { exact: true })
                 .waitFor({ timeout: 15000 });
