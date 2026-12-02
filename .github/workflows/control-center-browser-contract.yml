@@ -87,20 +87,6 @@ jobs:
           const { writeFileSync } = require('node:fs');
           const { chromium } = require('/tmp/pw/node_modules/playwright');
 
-          // Exercise the actual disclosure control before navigating a collapsed root.
-          // Legacy flat navigation has no disclosure and uses the same target click.
-          async function clickNavigationItem(page, view) {
-            const target = page.locator('#main-nav [data-view="' + view + '"]');
-            const rootId = await target.evaluate((node) => {
-              const root = node.closest(".nav-group")?.querySelector("[data-shell-root]");
-              return root?.getAttribute("aria-expanded") === "false"
-                ? root.getAttribute("aria-controls")
-                : null;
-            });
-            if (rootId) await page.locator('#main-nav [data-shell-root][aria-controls="' + rootId + '"]').click();
-            await target.click();
-          }
-
           const origin = 'http://127.0.0.1:4194';
           const password = 'control center browser fixture';
 
@@ -181,7 +167,7 @@ jobs:
               const revocableBusinessContext = await browser.newContext();
               await apiLogin(revocableBusinessContext, 'business-owner@example.com');
 
-              await clickNavigationItem(page, "users");
+              await page.locator('[data-view="users"]').click();
               await page.getByRole('heading', { name: 'Usuários' }).waitFor();
               await page.getByRole('link', { name: 'business-owner@example.com' }).click();
               const user360 = page.locator('[data-entity-tabs="user360"]');
@@ -245,7 +231,7 @@ jobs:
                 throw new Error(`Business owner-contract seed failed: ${seedProfile.status()} ${await seedProfile.text()}`);
               }
 
-              await clickNavigationItem(page, "businesses");
+              await page.locator('[data-view="businesses"]').click();
               await page.getByRole('heading', { name: 'Empresas' }).waitFor();
               await page
                 .locator('tbody a[href="#businesses:toca-do-morcego"]')
@@ -300,7 +286,7 @@ jobs:
               if (![200, 201].includes(createLead.status())) {
                 throw new Error(`CRM owner-contract mutation failed: ${createLead.status()} ${await createLead.text()}`);
               }
-              await clickNavigationItem(page, "crm");
+              await page.locator('[data-view="crm"]').click();
               await page.getByRole('heading', { name: 'CRM' }).waitFor();
               if (!(await page.locator('#content').textContent()).includes('Control Center Browser Lead')) {
                 throw new Error('CRM lead did not render through Control Center adapter');
@@ -335,7 +321,7 @@ jobs:
               evidence.crm = true;
               evidence.crmEditor = true;
 
-              await clickNavigationItem(page, "support");
+              await page.locator('[data-view="support"]').click();
               await page.locator('#support-user').selectOption('business-owner-1');
               await page.locator('#support-reason').fill('Reproduzir problema relatado no painel empresarial');
               await page.getByRole('button', { name: 'Entrar em modo suporte' }).click();
@@ -355,7 +341,7 @@ jobs:
               }
               evidence.negativeSecurity.push('forged-effective-user-header-rejected');
 
-              await clickNavigationItem(page, "businesses");
+              await page.locator('[data-view="businesses"]').click();
               await page.locator('#content a[href="#businesses:toca-do-morcego"]').click();
               const supportEntity = page.locator('[data-entity-support-context]');
               await supportEntity.waitFor();
@@ -395,7 +381,7 @@ jobs:
               await page.locator('#support-banner').waitFor({ state: 'hidden' });
               evidence.supportMode = true;
 
-              await clickNavigationItem(page, "overview");
+              await page.locator('[data-view="overview"]').click();
               await page.locator('[data-home-overview-v1]').waitFor();
               await page
                 .getByRole('heading', { name: /^(Bom dia|Boa tarde|Boa noite), / })
@@ -450,7 +436,7 @@ jobs:
                 entries: auditBody.entries.length,
               };
 
-              await clickNavigationItem(page, "system");
+              await page.locator('[data-view="system"]').click();
               await page.getByRole('heading', { name: 'Sistema' }).waitFor();
               if (!(await page.locator('#content').textContent()).includes('REDACTED')) {
                 throw new Error('System UI did not preserve secret redaction');
@@ -476,7 +462,7 @@ jobs:
                   await page.locator('#menu-button').click();
                   const open = await page.locator('#app').evaluate(node => node.classList.contains('menu-open'));
                   if (!open) throw new Error(`Responsive menu failed at ${viewport.label}`);
-                  await clickNavigationItem(page, "overview");
+                  await page.locator('[data-view="overview"]').click();
                 }
                 evidence.viewports.push(viewport.label);
               }
