@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cc-navigation-acceptance-successor-20261202",
-      "baseSha": "aea1c81ff1cac6012335b62d8bf158377ecf6f12",
+      "baseSha": "66d9e77d9c1a826f08f439b9ff660c3214efde25",
       "paths": [
         ".morro/changesets/MD-CC-NAVIGATION-ACCEPTANCE-SUCCESSOR-20261202.json",
         "apps/control-center/public/control-center-shell-v1.css",

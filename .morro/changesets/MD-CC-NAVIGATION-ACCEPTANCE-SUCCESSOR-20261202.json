@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-NAVIGATION-ACCEPTANCE-SUCCESSOR-20261202",
   "objective": "preserve-certified-navigation-and-complete-admin-browser-visual-and-destination-context-acceptance",
-  "baseSha": "aea1c81ff1cac6012335b62d8bf158377ecf6f12",
+  "baseSha": "66d9e77d9c1a826f08f439b9ff660c3214efde25",
   "branch": "fix/cc-navigation-acceptance-successor-20261202",
   "state": "IMPLEMENTING",
   "risk": "critical",

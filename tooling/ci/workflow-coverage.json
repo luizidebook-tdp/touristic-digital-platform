@@ -4,7 +4,7 @@
   "workflows": {
     "control-center-browser-contract.yml": {
       "jobId": "control-center-browser",
-      "preservedExecutionDigest": "sha256:585001e6a69ff144aca754741aafd083913a1725e727202fbdbc19078d681493",
+      "preservedExecutionDigest": "sha256:c5ab141c66fb4039adf03e3ec434117b12f3a230ae16002ccbf5fe7d14d20a21",
       "commands": [
         {
           "id": "ci_command_01",
