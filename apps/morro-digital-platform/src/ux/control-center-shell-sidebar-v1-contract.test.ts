@@ -21,16 +21,7 @@ const shell = readFileSync(
   "utf8",
 );
 
-const groups = [
-  "Principal",
-  "Operação",
-  "Relacionamentos",
-  "Comercial",
-  "Reservas",
-  "Financeiro",
-  "Controle",
-  "Plataforma",
-];
+const groups = ["Visão geral", "Destino", "CRM", "Afiliados", "Plataforma"];
 
 describe("Home business KPI semantics", () => {
   const source = readFileSync(
@@ -83,39 +74,102 @@ describe("Home business KPI semantics", () => {
   });
 });
 
-const items = [
-  "Visão Global",
-  "Visão Geral",
-  "Empresas",
-  "Usuários",
-  "Afiliados",
-  "CRM",
-  "Produtos",
-  "Ofertas",
-  "Reservas",
-  "Ticketing",
-  "Check-in",
-  "Pedidos",
-  "Pagamentos",
-  "Reembolsos",
-  "Comissões",
-  "Suporte",
-  "Auditoria",
-  "Sistema",
-  "Integrações",
-  "Configurações",
-];
+const legacyViews: Record<string, string> = {
+  global: "overview",
+  overview: "overview",
+  businesses: "businesses",
+  users: "users",
+  affiliates: "affiliates",
+  crm: "crm",
+  products: "products",
+  offers: "products",
+  reservations: "reservations",
+  ticketing: "ticketing",
+  checkin: "ticketing",
+  orders: "orders",
+  payments: "financial",
+  refunds: "financial",
+  commissions: "financial",
+  support: "support",
+  audit: "audit",
+  system: "system",
+  settings: "settings",
+};
+
+const navigation = runInNewContext(
+  shell.slice(
+    shell.indexOf("const groups = ["),
+    shell.indexOf("const iconPaths"),
+  ) + "\n({groups, allItems});",
+  {},
+) as {
+  groups: Array<{ key: string; label: string }>;
+  allItems: Array<{
+    key: string;
+    label: string;
+    view?: string;
+    scope?: string;
+    disabled?: boolean;
+    legacy?: boolean;
+  }>;
+};
 
 describe("Control Center UX V1 shell contract", () => {
-  it("keeps available navigation items without misleading aliases", () => {
-    for (const group of groups) expect(shell).toContain(`label: "${group}"`);
-    for (const item of items) expect(shell).toContain(`label: "${item}"`);
+  it("composes exactly five ordered roots and preserves every legacy shortcut", () => {
+    expect(navigation.groups.map((group) => group.label)).toEqual(groups);
+    for (const [key, view] of Object.entries(legacyViews)) {
+      const matches = navigation.allItems.filter((item) => item.key === key);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.view).toBe(view);
+    }
+    expect(new Set(navigation.allItems.map((item) => item.key)).size).toBe(
+      navigation.allItems.length,
+    );
+    expect(
+      navigation.allItems.find((item) => item.key === "overview")?.scope,
+    ).toBe("destination");
+    expect(
+      navigation.allItems.find((item) => item.key === "global")?.scope,
+    ).toBeUndefined();
+    expect(
+      navigation.allItems.find((item) => item.key === "businesses")?.label,
+    ).toContain("global");
+    expect(
+      navigation.allItems.filter((item) => item.legacy).map((item) => item.key),
+    ).toEqual([
+      "products",
+      "offers",
+      "reservations",
+      "ticketing",
+      "checkin",
+      "orders",
+      "payments",
+      "refunds",
+      "commissions",
+    ]);
+  });
 
-    expect(shell).not.toContain('label: "Produtos e Ofertas"');
-    const integration = shell.match(/\{\s*key: "integrations",[\s\S]*?\}/)?.[0];
-    expect(integration).toContain("disabled: true");
-    expect(integration).not.toContain("view:");
+  it("does not map unimplemented scoped modules to global endpoints", () => {
+    for (const key of [
+      "destination-content",
+      "destination-settings",
+      "crm-contacts",
+      "crm-proposals",
+      "crm-contracts",
+      "affiliate-conversions",
+      "affiliate-commissions",
+      "affiliate-settings",
+      "affiliate-self",
+      "integrations",
+    ]) {
+      const item = navigation.allItems.find((entry) => entry.key === key);
+      expect(item?.disabled).toBe(true);
+      expect(item?.view).toBeUndefined();
+    }
     expect(shell).toContain("Indisponível");
+    expect(shell).toContain("readableDestinations.has(id)");
+    expect(shell).toContain("Acessos globais existentes");
+    expect(css).toContain(".nav-group-items[hidden]");
   });
 
   it("renders the complete primary topbar and removes operational SHA from prominence", () => {
