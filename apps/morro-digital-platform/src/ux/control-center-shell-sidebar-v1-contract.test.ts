@@ -21,16 +21,7 @@ const shell = readFileSync(
   "utf8",
 );
 
-const groups = [
-  "Principal",
-  "Operação",
-  "Relacionamentos",
-  "Comercial",
-  "Reservas",
-  "Financeiro",
-  "Controle",
-  "Plataforma",
-];
+const groups = ["Visão geral", "Destino", "CRM", "Afiliados", "Plataforma"];
 
 describe("Home business KPI semantics", () => {
   const source = readFileSync(
@@ -83,39 +74,102 @@ describe("Home business KPI semantics", () => {
   });
 });
 
-const items = [
-  "Visão Global",
-  "Visão Geral",
-  "Empresas",
-  "Usuários",
-  "Afiliados",
-  "CRM",
-  "Produtos",
-  "Ofertas",
-  "Reservas",
-  "Ticketing",
-  "Check-in",
-  "Pedidos",
-  "Pagamentos",
-  "Reembolsos",
-  "Comissões",
-  "Suporte",
-  "Auditoria",
-  "Sistema",
-  "Integrações",
-  "Configurações",
-];
+const legacyViews: Record<string, string> = {
+  global: "overview",
+  overview: "overview",
+  businesses: "businesses",
+  users: "users",
+  affiliates: "affiliates",
+  crm: "crm",
+  products: "products",
+  offers: "products",
+  reservations: "reservations",
+  ticketing: "ticketing",
+  checkin: "ticketing",
+  orders: "orders",
+  payments: "financial",
+  refunds: "financial",
+  commissions: "financial",
+  support: "support",
+  audit: "audit",
+  system: "system",
+  settings: "settings",
+};
+
+const navigation = runInNewContext(
+  shell.slice(
+    shell.indexOf("const groups = ["),
+    shell.indexOf("const iconPaths"),
+  ) + "\n({groups, allItems});",
+  {},
+) as {
+  groups: Array<{ key: string; label: string }>;
+  allItems: Array<{
+    key: string;
+    label: string;
+    view?: string;
+    scope?: string;
+    disabled?: boolean;
+    legacy?: boolean;
+  }>;
+};
 
 describe("Control Center UX V1 shell contract", () => {
-  it("keeps available navigation items without misleading aliases", () => {
-    for (const group of groups) expect(shell).toContain(`label: "${group}"`);
-    for (const item of items) expect(shell).toContain(`label: "${item}"`);
+  it("composes exactly five ordered roots and preserves every legacy shortcut", () => {
+    expect(navigation.groups.map((group) => group.label)).toEqual(groups);
+    for (const [key, view] of Object.entries(legacyViews)) {
+      const matches = navigation.allItems.filter((item) => item.key === key);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.view).toBe(view);
+    }
+    expect(new Set(navigation.allItems.map((item) => item.key)).size).toBe(
+      navigation.allItems.length,
+    );
+    expect(
+      navigation.allItems.find((item) => item.key === "overview")?.scope,
+    ).toBe("destination");
+    expect(
+      navigation.allItems.find((item) => item.key === "global")?.scope,
+    ).toBeUndefined();
+    expect(
+      navigation.allItems.find((item) => item.key === "businesses")?.label,
+    ).toContain("global");
+    expect(
+      navigation.allItems.filter((item) => item.legacy).map((item) => item.key),
+    ).toEqual([
+      "products",
+      "offers",
+      "reservations",
+      "ticketing",
+      "checkin",
+      "orders",
+      "payments",
+      "refunds",
+      "commissions",
+    ]);
+  });
 
-    expect(shell).not.toContain('label: "Produtos e Ofertas"');
-    const integration = shell.match(/\{\s*key: "integrations",[\s\S]*?\}/)?.[0];
-    expect(integration).toContain("disabled: true");
-    expect(integration).not.toContain("view:");
+  it("does not map unimplemented scoped modules to global endpoints", () => {
+    for (const key of [
+      "destination-content",
+      "destination-settings",
+      "crm-contacts",
+      "crm-proposals",
+      "crm-contracts",
+      "affiliate-conversions",
+      "affiliate-commissions",
+      "affiliate-settings",
+      "affiliate-self",
+      "integrations",
+    ]) {
+      const item = navigation.allItems.find((entry) => entry.key === key);
+      expect(item?.disabled).toBe(true);
+      expect(item?.view).toBeUndefined();
+    }
     expect(shell).toContain("Indisponível");
+    expect(shell).toContain("readableDestinations.has(id)");
+    expect(shell).toContain("Acessos globais existentes");
+    expect(css).toContain(".nav-group-items[hidden]");
   });
 
   it("renders the complete primary topbar and removes operational SHA from prominence", () => {
@@ -191,6 +245,49 @@ describe("Control Center UX V1 shell contract", () => {
     expect(shell).toContain("destinationContextKey");
   });
 
+  it("expands only a newly active navigation group and preserves manual collapse", () => {
+    const syncSource = shell.slice(
+      shell.indexOf("function syncActive()"),
+      shell.indexOf("\nfunction changeScope("),
+    );
+    const expanded: string[] = [];
+    let selected = "global";
+    const nodes = ["global", "crm"].map((key) => ({
+      dataset: { shellKey: key },
+      disabled: false,
+      classList: { toggle() {} },
+      setAttribute() {},
+      removeAttribute() {},
+      closest() {
+        return key;
+      },
+    }));
+    const sync = runInNewContext(
+      "let lastActiveNavKey = null;\n" + syncSource + "\nsyncActive;",
+      {
+        nav: {
+          querySelectorAll() {
+            return nodes;
+          },
+        },
+        selectedItem() {
+          return { key: selected };
+        },
+        setGroupExpanded(group: string, value: boolean) {
+          if (value) expanded.push(group);
+        },
+      },
+    ) as () => void;
+    sync();
+    sync();
+    selected = "crm";
+    sync();
+    sync();
+    expect(expanded).toEqual(["global", "crm"]);
+    expect(shell).toContain('aria-expanded="false"><span class="nav-icon">');
+    expect(shell).toContain(`'" hidden>' +`);
+  });
+
   it("preserves unique legacy routes used by the current runtime", () => {
     for (const route of [
       "overview",
@@ -211,6 +308,103 @@ describe("Control Center UX V1 shell contract", () => {
       expect(shell).toContain(`view: "${route}"`);
     }
   });
+});
+
+describe("Destination context hydration", () => {
+  const source = shell.slice(
+    shell.indexOf("function changeScope("),
+    shell.indexOf("\nfunction closeSidebar("),
+  );
+
+  it.each([
+    ["revoked", "destination", "a", ["b"], 200, "a", "unavailable"],
+    ["forbidden", "destination", "a", [], 403, "a", "unavailable"],
+    ["service failure", "destination", "a", [], 503, "a", "unavailable"],
+    ["empty", "destination", "a", [], 200, "a", "unavailable"],
+    ["missing ID", "destination", "", ["b"], 200, "", "unavailable"],
+    ["valid", "destination", "a", ["a", "b"], 200, "a", "ready"],
+    ["initial global", "global", "", ["b"], 200, "b", "ready"],
+    ["stale global", "global", "a", ["b"], 200, "a", "unavailable"],
+    ["valid global", "global", "a", ["a", "b"], 200, "a", "ready"],
+  ] as const)(
+    "preserves explicit scope and context: %s",
+    async (_case, scope, storedId, ids, status, expectedId, expectedState) => {
+      const storage = new Map<string, string>([["scope", scope]]);
+      if (storedId) storage.set("destination", storedId);
+      const option = { value: "", textContent: "", disabled: false };
+      const select = {
+        dataset: { scope: "", state: "" },
+        disabled: false,
+        title: "",
+        value: "",
+        options: [] as (typeof option)[],
+        replaceChildren(...options: (typeof option)[]) {
+          this.options = options;
+        },
+        querySelector() {
+          return this.options.find((entry) => entry.value === "") ?? null;
+        },
+      };
+      const pressed: string[] = [];
+      const announcements: unknown[] = [];
+      let linkRefreshes = 0;
+      const hydrate = runInNewContext(
+        'const destinationScopeKey = "scope"; const destinationContextKey = "destination"; const selectedNavKey = "nav"; let readableDestinations = new Set(); let destinationLoadState = "loading"; let pendingOverviewSection = null;\n' +
+          source +
+          "\n({ hydrateDestinationSelector, selectDestinationContext });",
+        {
+          sessionStorage: {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => storage.set(key, value),
+          },
+          destinationSelector: select,
+          globalScope: {
+            setAttribute(_name: string, value: string) {
+              pressed.push(value);
+            },
+          },
+          document: { createElement: () => ({ ...option }) },
+          shellAuth: {
+            secureFetch: async () => ({
+              ok: status === 200,
+              json: async () => ({ destinations: ids.map((id) => ({ id })) }),
+            }),
+          },
+          routeFromHash: () => "overview",
+          refreshDestinationLinks: () => linkRefreshes++,
+          dispatchEvent: (event: unknown) => announcements.push(event),
+          CustomEvent: class {
+            constructor(
+              public type: string,
+              public init: object,
+            ) {}
+          },
+        },
+      ) as {
+        hydrateDestinationSelector: () => Promise<void>;
+        selectDestinationContext: (id: string) => void;
+      };
+      const pending = hydrate.hydrateDestinationSelector();
+      expect(select.dataset.state).toBe("loading");
+      expect(select.disabled).toBe(true);
+      await pending;
+      expect(storage.get("scope")).toBe(scope);
+      expect(storage.get("destination") ?? "").toBe(expectedId);
+      expect(select.dataset.state).toBe(expectedState);
+      expect(select.value).toBe(expectedState === "ready" ? expectedId : "");
+      expect(select.disabled).toBe(ids.length === 0);
+      expect(pressed.at(-1)).toBe(String(scope === "global"));
+      expect(linkRefreshes).toBe(2);
+      expect(announcements).toHaveLength(scope === "destination" ? 1 : 0);
+      if (expectedState === "unavailable" && ids.length) {
+        hydrate.selectDestinationContext(ids[0]);
+        expect(storage.get("destination")).toBe(ids[0]);
+        expect(storage.get("scope")).toBe("destination");
+        expect(select.dataset.state).toBe("ready");
+        expect(select.value).toBe(ids[0]);
+      }
+    },
+  );
 });
 
 const routeSource = readFileSync(

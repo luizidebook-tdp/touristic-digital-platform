@@ -4,7 +4,7 @@
   "objective": "compose-five-root-administrative-navigation-and-preserve-existing-shortcuts-with-explicit-scope",
   "baseSha": "047d5ea8c408a35b153978e404c5d959f5fedf81",
   "branch": "feat/cc-navigation-shell-20261201",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
@@ -18,7 +18,9 @@
       "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
       "apps/morro-digital-platform/tooling/control-center-shell-v1-browser-contract.cjs"
     ],
-    "contracts": ["platform-authz"]
+    "contracts": [
+      "platform-authz"
+    ]
   },
   "reads": {
     "contracts": []
@@ -31,9 +33,13 @@
     "tables": []
   },
   "auth": {
-    "capabilities": ["platform.read"]
+    "capabilities": [
+      "platform.read"
+    ]
   },
-  "dependencies": ["MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201"],
+  "dependencies": [
+    "MD-CC-CONTEXTUAL-PORTAL-LAUNCH-20261201"
+  ],
   "requiredEvidence": [
     "format",
     "secrets",
