@@ -533,7 +533,10 @@ function assertManual(state, viewport) {
         divergentViewports
           .map(
             (viewport) =>
-              viewport.label + ": " + (viewport.diff.ratio * 100).toFixed(4) + "%",
+              viewport.label +
+              ": " +
+              (viewport.diff.ratio * 100).toFixed(4) +
+              "%",
           )
           .join("; "),
     );
