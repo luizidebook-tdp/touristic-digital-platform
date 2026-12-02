@@ -19,6 +19,28 @@ async function login(context) {
   }
 }
 
+// Open the real disclosure control when the requested item is in a collapsed root.
+// The legacy flat sidebar has no disclosure control and needs no extra click.
+async function revealNavigationItem(item) {
+  const rootId = await item.evaluate((node) => {
+    const root = node.closest(".nav-group")?.querySelector("[data-shell-root]");
+    return root?.getAttribute("aria-expanded") === "false"
+      ? root.getAttribute("aria-controls")
+      : null;
+  });
+  if (rootId) {
+    await item
+      .page()
+      .locator(`#main-nav [data-shell-root][aria-controls="${rootId}"]`)
+      .click();
+  }
+}
+
+async function clickNavigationItem(item) {
+  await revealNavigationItem(item);
+  await item.click();
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -257,7 +279,7 @@ async function main() {
       .click();
     await page.getByText("cancelled", { exact: true }).first().waitFor();
 
-    await page.locator('[data-view="settings"]').click();
+    await clickNavigationItem(page.locator('[data-view="settings"]'));
     const settings = page.locator("#control-center-settings-form");
     await settings.locator('select[name="density"]').selectOption("compact");
     await settings.locator('select[name="motion"]').selectOption("reduced");
