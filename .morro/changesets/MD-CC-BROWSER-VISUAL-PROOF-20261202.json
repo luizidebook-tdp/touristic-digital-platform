@@ -4,7 +4,7 @@
   "objective": "adapt-browser-disclosure-interactions-and-collect-all-strict-visual-comparisons",
   "baseSha": "7fd42c2e182352c5ce18f86635d2921b5dfa0db9",
   "branch": "fix/cc-browser-visual-proof-20261202",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
