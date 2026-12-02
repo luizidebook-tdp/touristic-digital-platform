@@ -397,7 +397,7 @@ describe("Destination context hydration", () => {
       expect(linkRefreshes).toBe(2);
       expect(announcements).toHaveLength(scope === "destination" ? 1 : 0);
       if (expectedState === "unavailable" && ids.length) {
-        hydrate.selectDestinationContext(ids[0]!);
+        hydrate.selectDestinationContext(ids[0]);
         expect(storage.get("destination")).toBe(ids[0]);
         expect(storage.get("scope")).toBe("destination");
         expect(select.dataset.state).toBe("ready");
