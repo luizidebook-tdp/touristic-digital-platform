@@ -152,6 +152,49 @@ async function inspectNavigation(page, evidence) {
     throw new Error("Overview route must have exactly one active nav item");
   }
 
+  if (initialOverview) {
+    const initialRoots = await rootControls.evaluateAll((nodes) => {
+      const scrollport = document
+        .querySelector("#main-nav")
+        .getBoundingClientRect();
+      return nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          label: node.getAttribute("aria-label"),
+          expanded: node.getAttribute("aria-expanded") === "true",
+          visible:
+            rect.top >= scrollport.top - 1 &&
+            rect.bottom <= scrollport.bottom + 1,
+        };
+      });
+    });
+    if (
+      !initialRoots.every((root) => root.visible) ||
+      initialRoots.filter((root) => root.expanded).length !== 1 ||
+      !initialRoots.find((root) => root.label === "Visão geral")?.expanded
+    ) {
+      throw new Error(
+        `Initial navigation roots not simultaneously visible: ${JSON.stringify(initialRoots)}`,
+      );
+    }
+    const overviewRoot = nav.getByRole("button", {
+      name: "Visão geral",
+      exact: true,
+    });
+    await overviewRoot.click();
+    await page.evaluate(() => dispatchEvent(new HashChangeEvent("hashchange")));
+    if ((await overviewRoot.getAttribute("aria-expanded")) !== "false") {
+      throw new Error(
+        "Same-route synchronization reopened manually collapsed group",
+      );
+    }
+    await overviewRoot.click();
+    evidence.initialRoots = initialRoots;
+    evidence.keyboard.push(
+      "initial-roots-visible-and-manual-collapse-preserved",
+    );
+  }
+
   for (const [rootName, submenu] of Object.entries(manualRootSubmenus)) {
     const root = nav.getByRole("button", { name: rootName, exact: true });
     if ((await root.count()) !== 1) {

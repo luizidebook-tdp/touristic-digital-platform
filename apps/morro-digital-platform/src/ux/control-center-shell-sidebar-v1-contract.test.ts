@@ -245,6 +245,49 @@ describe("Control Center UX V1 shell contract", () => {
     expect(shell).toContain("destinationContextKey");
   });
 
+  it("expands only a newly active navigation group and preserves manual collapse", () => {
+    const syncSource = shell.slice(
+      shell.indexOf("function syncActive()"),
+      shell.indexOf("\nfunction changeScope("),
+    );
+    const expanded: string[] = [];
+    let selected = "global";
+    const nodes = ["global", "crm"].map((key) => ({
+      dataset: { shellKey: key },
+      disabled: false,
+      classList: { toggle() {} },
+      setAttribute() {},
+      removeAttribute() {},
+      closest() {
+        return key;
+      },
+    }));
+    const sync = runInNewContext(
+      "let lastActiveNavKey = null;\n" + syncSource + "\nsyncActive;",
+      {
+        nav: {
+          querySelectorAll() {
+            return nodes;
+          },
+        },
+        selectedItem() {
+          return { key: selected };
+        },
+        setGroupExpanded(group: string, value: boolean) {
+          if (value) expanded.push(group);
+        },
+      },
+    ) as () => void;
+    sync();
+    sync();
+    selected = "crm";
+    sync();
+    sync();
+    expect(expanded).toEqual(["global", "crm"]);
+    expect(shell).toContain('aria-expanded="false"><span class="nav-icon">');
+    expect(shell).toContain(`'" hidden>' +`);
+  });
+
   it("preserves unique legacy routes used by the current runtime", () => {
     for (const route of [
       "overview",

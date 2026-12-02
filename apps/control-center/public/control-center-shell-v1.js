@@ -420,12 +420,15 @@ function setGroupExpanded(group, expanded) {
   panel.hidden = !expanded;
 }
 
+let lastActiveNavKey = null;
+
 function rebuildNav() {
   if (!nav) return;
   if (nav.querySelector("[data-shell-root]")) {
     syncActive();
     return;
   }
+  lastActiveNavKey = null;
   nav.innerHTML = groups
     .map((group) => {
       const panel = "cc-nav-panel-" + group.key;
@@ -440,14 +443,14 @@ function rebuildNav() {
         group.label +
         '" aria-controls="' +
         panel +
-        '" aria-expanded="true"><span class="nav-icon">' +
+        '" aria-expanded="false"><span class="nav-icon">' +
         icon(group.icon) +
         "</span><span>" +
         group.label +
         '</span><span class="nav-root-chevron" aria-hidden="true">⌄</span></button>' +
         '<div class="nav-group-items" id="' +
         panel +
-        '">' +
+        '" hidden>' +
         main.map(navButton).join("") +
         (legacy.length
           ? '<p class="nav-group-label">Acessos globais existentes</p>' +
@@ -483,15 +486,20 @@ function refreshDestinationLinks() {
 function syncActive() {
   if (!nav) return;
   const selected = selectedItem();
+  let activeKey = null;
   nav.querySelectorAll("[data-shell-key]").forEach((button) => {
     const active =
       !button.disabled && button.dataset.shellKey === selected?.key;
     button.classList.toggle("active", active);
     if (active) {
       button.setAttribute("aria-current", "page");
-      setGroupExpanded(button.closest(".nav-group"), true);
+      activeKey = button.dataset.shellKey;
+      if (activeKey !== lastActiveNavKey) {
+        setGroupExpanded(button.closest(".nav-group"), true);
+      }
     } else button.removeAttribute("aria-current");
   });
+  lastActiveNavKey = activeKey;
 }
 
 function changeScope(scope, destinationId = readDestinationContext()) {
