@@ -611,6 +611,9 @@ async function proveBusinessNavigation(page) {
     assert.equal(posts, 1, "valid creation still uses its POST contract");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    await revealNavigationItem(
+      page.locator('#main-nav [data-shell-key="integrations"]'),
+    );
     const integrations = page
       .locator("#main-nav")
       .getByRole("button", { name: "Integrações", exact: true });
@@ -620,7 +623,7 @@ async function proveBusinessNavigation(page) {
     const beforeUnavailableClick = page.url();
     await integrations.evaluate((node) => node.click());
     assert.equal(page.url(), beforeUnavailableClick);
-    await page.locator('#main-nav [data-view="settings"]').click();
+    await clickNavigationItem(page.locator('#main-nav [data-view="settings"]'));
     await page.locator("#control-center-settings-form").waitFor();
     assert.equal(
       await page
@@ -652,6 +655,28 @@ async function proveBusinessNavigation(page) {
   } finally {
     await page.unroute(listRoute);
   }
+}
+
+// Open the real disclosure control when the requested item is in a collapsed root.
+// The legacy flat sidebar has no disclosure control and needs no extra click.
+async function revealNavigationItem(item) {
+  const rootId = await item.evaluate((node) => {
+    const root = node.closest(".nav-group")?.querySelector("[data-shell-root]");
+    return root?.getAttribute("aria-expanded") === "false"
+      ? root.getAttribute("aria-controls")
+      : null;
+  });
+  if (rootId) {
+    await item
+      .page()
+      .locator(`#main-nav [data-shell-root][aria-controls="${rootId}"]`)
+      .click();
+  }
+}
+
+async function clickNavigationItem(item) {
+  await revealNavigationItem(item);
+  await item.click();
 }
 
 async function main() {
@@ -715,7 +740,9 @@ async function main() {
     for (const view of views) {
       currentView = view ?? "__unknown__";
       stage = "navigate";
-      await page.locator(`#main-nav [data-view="${view}"]`).click();
+      await clickNavigationItem(
+        page.locator(`#main-nav [data-view="${view}"]`),
+      );
       await page.waitForURL((url) => url.hash === `#${view}`, {
         timeout: 30_000,
       });
