@@ -26,7 +26,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cc-browser-compat-20261202",
-      "baseSha": "c551f646784009e039d0791b90a55fce58b4b56e",
+      "baseSha": "6027b1cc1f79e941368f3def8b44fda9eae2970e",
       "paths": [
         ".morro/changesets/MD-CC-BROWSER-COMPAT-20261202.json",
         "apps/morro-digital-platform/tooling/control-center-accessibility-browser-contract.mjs",
