@@ -31,141 +31,168 @@ const destinationScopeKey = "md_control_center_destination_scope_v1";
 
 const groups = [
   {
-    label: "Principal",
+    key: "general",
+    label: "Visão geral",
+    icon: "globe",
     items: [
       {
         key: "global",
-        label: "Visão Global",
+        label: "Resumo",
         view: "overview",
-        icon: "globe",
+        icon: "home",
         canonical: true,
+      },
+      {
+        key: "indicators",
+        label: "Indicadores",
+        view: "overview",
+        section: ".home-kpi-grid",
+        icon: "home",
+      },
+      {
+        key: "pending",
+        label: "Pendências",
+        view: "overview",
+        section: "[data-home-attention]",
+        icon: "audit",
+      },
+      {
+        key: "activity",
+        label: "Atividade recente",
+        view: "overview",
+        section: "[data-home-recent]",
+        icon: "audit",
       },
     ],
   },
   {
-    label: "Operação",
-    items: [
-      { key: "overview", label: "Visão Geral", view: "overview", icon: "home" },
-    ],
-  },
-  {
-    label: "Relacionamentos",
+    key: "destination",
+    label: "Destino",
+    icon: "globe",
     items: [
       {
+        key: "overview",
+        label: "Resumo do destino",
+        view: "overview",
+        scope: "destination",
+        icon: "home",
+      },
+      {
+        key: "destination-info",
+        label: "Informações",
+        view: "destinations",
+        scope: "destination",
+        detail: true,
+        icon: "globe",
+      },
+      {
+        key: "destination-content",
+        label: "Locais e conteúdo",
+        icon: "building",
+        disabled: true,
+      },
+      {
         key: "businesses",
-        label: "Empresas",
+        label: "Empresas · diretório global",
         view: "businesses",
         icon: "building",
         canonical: true,
       },
       {
+        key: "destination-settings",
+        label: "Configurações",
+        icon: "settings",
+        disabled: true,
+      },
+    ],
+  },
+  {
+    key: "crm",
+    label: "CRM",
+    icon: "chat",
+    items: [
+      {
+        key: "crm",
+        label: "Funil de vendas",
+        view: "crm",
+        icon: "chat",
+        canonical: true,
+      },
+      {
+        key: "crm-contacts",
+        label: "Empresas e contatos",
+        icon: "users",
+        disabled: true,
+      },
+      {
+        key: "crm-proposals",
+        label: "Planos e propostas",
+        icon: "audit",
+        disabled: true,
+      },
+      {
+        key: "crm-contracts",
+        label: "Contratos e renovações",
+        icon: "audit",
+        disabled: true,
+      },
+    ],
+  },
+  {
+    key: "affiliates",
+    label: "Afiliados",
+    icon: "network",
+    items: [
+      {
+        key: "affiliates",
+        label: "Participantes",
+        view: "affiliates",
+        icon: "network",
+        canonical: true,
+      },
+      {
+        key: "affiliate-conversions",
+        label: "Indicações e conversões",
+        icon: "network",
+        disabled: true,
+      },
+      {
+        key: "affiliate-commissions",
+        label: "Comissões do programa",
+        icon: "percent",
+        disabled: true,
+      },
+      {
+        key: "affiliate-settings",
+        label: "Configurações",
+        icon: "settings",
+        disabled: true,
+      },
+      {
+        key: "affiliate-self",
+        label: "Minha participação",
+        icon: "users",
+        disabled: true,
+      },
+    ],
+  },
+  {
+    key: "platform",
+    label: "Plataforma",
+    icon: "settings",
+    items: [
+      {
         key: "users",
-        label: "Usuários",
+        label: "Usuários e acessos",
         view: "users",
         icon: "users",
         canonical: true,
       },
       {
-        key: "affiliates",
-        label: "Afiliados",
-        view: "affiliates",
-        icon: "network",
-        canonical: true,
-      },
-    ],
-  },
-  {
-    label: "Comercial",
-    items: [
-      { key: "crm", label: "CRM", view: "crm", icon: "chat", canonical: true },
-      {
-        key: "products",
-        label: "Produtos",
-        view: "products",
-        icon: "box",
-        canonical: true,
-      },
-      { key: "offers", label: "Ofertas", view: "products", icon: "tag" },
-    ],
-  },
-  {
-    label: "Reservas",
-    items: [
-      {
-        key: "reservations",
-        label: "Reservas",
-        view: "reservations",
-        icon: "calendar",
-        canonical: true,
-      },
-      {
-        key: "ticketing",
-        label: "Ticketing",
-        view: "ticketing",
-        icon: "ticket",
-        canonical: true,
-      },
-      { key: "checkin", label: "Check-in", view: "ticketing", icon: "check" },
-    ],
-  },
-  {
-    label: "Financeiro",
-    items: [
-      {
-        key: "orders",
-        label: "Pedidos",
-        view: "orders",
-        icon: "cart",
-        canonical: true,
-      },
-      {
-        key: "payments",
-        label: "Pagamentos",
-        view: "financial",
-        icon: "card",
-        canonical: true,
-      },
-      {
-        key: "refunds",
-        label: "Reembolsos",
-        view: "financial",
-        icon: "return",
-      },
-      {
-        key: "commissions",
-        label: "Comissões",
-        view: "financial",
-        icon: "percent",
-      },
-    ],
-  },
-  {
-    label: "Controle",
-    items: [
-      {
-        key: "support",
-        label: "Suporte",
-        view: "support",
-        icon: "headset",
-        canonical: true,
-      },
-      {
-        key: "audit",
-        label: "Auditoria",
-        view: "audit",
-        icon: "audit",
-        canonical: true,
-      },
-    ],
-  },
-  {
-    label: "Plataforma",
-    items: [
-      {
-        key: "system",
-        label: "Sistema",
-        view: "system",
-        icon: "server",
+        key: "settings",
+        label: "Configurações gerais",
+        view: "settings",
+        icon: "settings",
         canonical: true,
       },
       {
@@ -175,17 +202,102 @@ const groups = [
         disabled: true,
       },
       {
-        key: "settings",
-        label: "Configurações",
-        view: "settings",
-        icon: "settings",
+        key: "audit",
+        label: "Auditoria",
+        view: "audit",
+        icon: "audit",
         canonical: true,
+      },
+      {
+        key: "system",
+        label: "Sistema",
+        view: "system",
+        icon: "server",
+        canonical: true,
+      },
+      {
+        key: "support",
+        label: "Atendimento e diagnóstico",
+        view: "support",
+        icon: "headset",
+        canonical: true,
+      },
+      {
+        key: "products",
+        label: "Produtos",
+        view: "products",
+        icon: "box",
+        canonical: true,
+        legacy: true,
+      },
+      {
+        key: "offers",
+        label: "Ofertas",
+        view: "products",
+        icon: "tag",
+        legacy: true,
+      },
+      {
+        key: "reservations",
+        label: "Reservas",
+        view: "reservations",
+        icon: "calendar",
+        canonical: true,
+        legacy: true,
+      },
+      {
+        key: "ticketing",
+        label: "Ticketing",
+        view: "ticketing",
+        icon: "ticket",
+        canonical: true,
+        legacy: true,
+      },
+      {
+        key: "checkin",
+        label: "Check-in",
+        view: "ticketing",
+        icon: "check",
+        legacy: true,
+      },
+      {
+        key: "orders",
+        label: "Pedidos",
+        view: "orders",
+        icon: "cart",
+        canonical: true,
+        legacy: true,
+      },
+      {
+        key: "payments",
+        label: "Pagamentos",
+        view: "financial",
+        icon: "card",
+        canonical: true,
+        legacy: true,
+      },
+      {
+        key: "refunds",
+        label: "Reembolsos",
+        view: "financial",
+        icon: "return",
+        legacy: true,
+      },
+      {
+        key: "commissions",
+        label: "Comissões",
+        view: "financial",
+        icon: "percent",
+        legacy: true,
       },
     ],
   },
 ];
 
 const allItems = groups.flatMap((group) => group.items);
+let readableDestinations = new Set();
+let destinationLoadState = "loading";
+let pendingOverviewSection = null;
 
 const iconPaths = {
   globe:
@@ -235,72 +347,190 @@ function routeFromHash() {
 function selectedItem() {
   const route = routeFromHash();
   const stored = globalThis.sessionStorage.getItem(selectedNavKey);
+  const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
+  if (route === "destinations") {
+    const { detail } = parseControlCenterHash(globalThis.location.hash);
+    return scope === "destination" &&
+      detail === encodeURIComponent(readDestinationContext())
+      ? allItems.find((item) => item.key === "destination-info")
+      : null;
+  }
+  if (route === "overview" && scope === "destination") {
+    return allItems.find((item) => item.key === "overview");
+  }
   const storedItem = allItems.find((item) => item.key === stored);
-  if (storedItem?.view === route) return storedItem;
+  if (storedItem?.view === route && storedItem.key !== "overview")
+    return storedItem;
   return (
     allItems.find((item) => item.view === route && item.canonical) ||
     allItems.find((item) => item.view === route) ||
-    allItems[0]
+    null
   );
 }
 
-function navButton(item) {
-  if (item.disabled) {
-    return `<button type="button" class="nav-item" data-shell-key="${item.key}" disabled aria-label="${item.label}" title="Visão de integrações indisponível"><span class="nav-icon">${icon(item.icon)}</span><span>${item.label} · Indisponível</span></button>`;
+function navHref(item) {
+  if (item.disabled) return null;
+  if (item.scope === "destination") {
+    const id = readDestinationContext();
+    if (!readableDestinations.has(id)) return null;
+    if (item.detail) return "#destinations:" + encodeURIComponent(id);
   }
-  const active = selectedItem().key === item.key;
+  return "#" + item.view;
+}
+
+function navButton(item) {
+  const href = navHref(item);
+  const contents =
+    '<span class="nav-icon">' +
+    icon(item.icon) +
+    "</span><span>" +
+    item.label +
+    (href ? "" : " · Indisponível") +
+    "</span>";
+  if (!href) {
+    return (
+      '<button type="button" class="nav-item" data-shell-key="' +
+      item.key +
+      '" disabled aria-label="' +
+      item.label +
+      '" title="Integração indisponível">' +
+      contents +
+      "</button>"
+    );
+  }
   const coreRoute = item.canonical ? ' data-view="' + item.view + '"' : "";
   return (
-    '<button type="button" class="nav-item' +
-    (active ? " active" : "") +
-    '" data-shell-key="' +
+    '<a class="nav-item" data-shell-key="' +
     item.key +
     '" data-shell-view="' +
     item.view +
     '"' +
     coreRoute +
-    (active ? ' aria-current="page"' : "") +
-    '><span class="nav-icon">' +
-    icon(item.icon) +
-    "</span><span>" +
-    item.label +
-    "</span></button>"
+    ' href="' +
+    href +
+    '">' +
+    contents +
+    "</a>"
   );
 }
 
+function setGroupExpanded(group, expanded) {
+  const toggle = group.querySelector("[data-shell-root]");
+  const panel = group.querySelector(".nav-group-items");
+  toggle.setAttribute("aria-expanded", String(expanded));
+  panel.hidden = !expanded;
+}
+
+let lastActiveNavKey = null;
+
 function rebuildNav() {
   if (!nav) return;
-  if (
-    nav.querySelector(".nav-group") &&
-    nav.querySelector("[data-shell-key]")
-  ) {
+  if (nav.querySelector("[data-shell-root]")) {
     syncActive();
     return;
   }
+  lastActiveNavKey = null;
   nav.innerHTML = groups
-    .map(
-      (group) =>
+    .map((group) => {
+      const panel = "cc-nav-panel-" + group.key;
+      const main = group.items.filter((item) => !item.legacy);
+      const legacy = group.items.filter((item) => item.legacy);
+      return (
         '<section class="nav-group" aria-label="' +
         group.label +
-        '"><p class="nav-group-label">' +
+        '"><button type="button" class="nav-item nav-root" data-shell-root="' +
+        group.key +
+        '" aria-label="' +
         group.label +
-        '</p><div class="nav-group-items">' +
-        group.items.map(navButton).join("") +
-        "</div></section>",
-    )
+        '" aria-controls="' +
+        panel +
+        '" aria-expanded="false"><span class="nav-icon">' +
+        icon(group.icon) +
+        "</span><span>" +
+        group.label +
+        '</span><span class="nav-root-chevron" aria-hidden="true">⌄</span></button>' +
+        '<div class="nav-group-items" id="' +
+        panel +
+        '" hidden>' +
+        main.map(navButton).join("") +
+        (legacy.length
+          ? '<p class="nav-group-label">Acessos globais existentes</p>' +
+            legacy.map(navButton).join("")
+          : "") +
+        "</div></section>"
+      );
+    })
     .join("");
+  syncActive();
+}
+
+function refreshDestinationLinks() {
+  for (const item of allItems.filter(
+    (entry) => entry.scope === "destination",
+  )) {
+    const old = nav?.querySelector('[data-shell-key="' + item.key + '"]');
+    if (!old) continue;
+    const focused = document.activeElement === old;
+    const template = document.createElement("template");
+    template.innerHTML = navButton(item);
+    const next = template.content.firstElementChild;
+    old.replaceWith(next);
+    if (focused) {
+      if (next.disabled)
+        next.closest(".nav-group")?.querySelector("[data-shell-root]")?.focus();
+      else next.focus();
+    }
+  }
   syncActive();
 }
 
 function syncActive() {
   if (!nav) return;
   const selected = selectedItem();
+  let activeKey = null;
   nav.querySelectorAll("[data-shell-key]").forEach((button) => {
-    const active = button.dataset.shellKey === selected.key;
+    const active =
+      !button.disabled && button.dataset.shellKey === selected?.key;
     button.classList.toggle("active", active);
-    if (active) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+    if (active) {
+      button.setAttribute("aria-current", "page");
+      activeKey = button.dataset.shellKey;
+      if (activeKey !== lastActiveNavKey) {
+        setGroupExpanded(button.closest(".nav-group"), true);
+      }
+    } else button.removeAttribute("aria-current");
   });
+  lastActiveNavKey = activeKey;
+}
+
+function changeScope(scope, destinationId = readDestinationContext()) {
+  if (scope === "destination" && !readableDestinations.has(destinationId))
+    return false;
+  if (scope === "destination")
+    globalThis.sessionStorage.setItem(destinationContextKey, destinationId);
+  globalThis.sessionStorage.setItem(destinationScopeKey, scope);
+  syncScopeControls();
+  return true;
+}
+
+function announceScope(scope) {
+  globalThis.dispatchEvent(
+    new CustomEvent("md:destination-context-changed", {
+      detail: { scope, destinationId: readDestinationContext() || null },
+    }),
+  );
+}
+
+function scrollOverviewSection() {
+  if (!pendingOverviewSection || routeFromHash() !== "overview") return;
+  const content = document.querySelector(
+    '#content[data-rendered-view="overview"][aria-busy="false"]',
+  );
+  const section = content?.querySelector(pendingOverviewSection);
+  if (section) {
+    pendingOverviewSection = null;
+    section.scrollIntoView({ block: "start", inline: "nearest" });
+  }
 }
 
 function readDestinationContext() {
@@ -314,80 +544,123 @@ function syncScopeControls() {
   globalScope.setAttribute("aria-pressed", String(scope === "global"));
   destinationSelector.dataset.scope = scope;
   const current = readDestinationContext();
-  if (
-    current &&
-    [...destinationSelector.options].some((option) => option.value === current)
-  ) {
-    destinationSelector.value = current;
+  const available = readableDestinations.has(current);
+  const state =
+    destinationLoadState === "loading"
+      ? "loading"
+      : available
+        ? "ready"
+        : "unavailable";
+  destinationSelector.dataset.state = state;
+  destinationSelector.disabled = readableDestinations.size === 0;
+  const placeholder = destinationSelector.querySelector('option[value=""]');
+  if (placeholder) {
+    placeholder.textContent =
+      state === "loading"
+        ? "Carregando destinos"
+        : scope === "destination" || current || !readableDestinations.size
+          ? "Destino indisponível"
+          : "Selecione um destino";
   }
+  destinationSelector.value = available ? current : "";
+  destinationSelector.title =
+    state === "unavailable"
+      ? "Destino indisponível. Selecione outro destino ou retorne à Visão Global."
+      : state === "loading"
+        ? "Carregando destinos"
+        : "";
+}
+
+function renderDestinationOptions(readable) {
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  const options = readable.map((destination) => {
+    const option = document.createElement("option");
+    option.value = destination.id;
+    option.textContent =
+      destination.branding?.name ||
+      destination.branding?.shortName ||
+      destination.id;
+    return option;
+  });
+  destinationSelector.replaceChildren(placeholder, ...options);
 }
 
 async function hydrateDestinationSelector() {
   if (!destinationSelector) return;
+  readableDestinations = new Set();
+  destinationLoadState = "loading";
+  renderDestinationOptions([]);
+  refreshDestinationLinks();
+  syncScopeControls();
   try {
     const response = await shellAuth.secureFetch("/api/admin/v1/destinations", {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) throw new Error("DESTINATION_CONTEXT_UNAVAILABLE");
     const body = await response.json();
-    const destinations = Array.isArray(body.destinations)
+    const destinations = Array.isArray(body?.destinations)
       ? body.destinations
       : [];
-    const readable = destinations.filter((destination) => destination?.id);
-    if (!readable.length) {
-      syncScopeControls();
-      return;
-    }
-
-    destinationSelector.innerHTML = readable
-      .map((destination) => {
-        const name =
-          destination.branding?.name ||
-          destination.branding?.shortName ||
-          destination.id;
-        return (
-          '<option value="' +
-          String(destination.id)
-            .replaceAll("&", "&amp;")
-            .replaceAll('"', "&quot;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;") +
-          '">' +
-          String(name)
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;") +
-          "</option>"
-        );
-      })
-      .join("");
+    const readable = destinations.filter(
+      (destination) => typeof destination?.id === "string" && destination.id,
+    );
+    readableDestinations = new Set(
+      readable.map((destination) => destination.id),
+    );
+    destinationLoadState = readable.length ? "ready" : "unavailable";
+    renderDestinationOptions(readable);
 
     const stored = readDestinationContext();
-    const fallback =
-      readable.find((destination) => destination.status === "active")?.id ||
-      readable[0].id;
-    const selected = readable.some((destination) => destination.id === stored)
-      ? stored
-      : fallback;
-    globalThis.sessionStorage.setItem(destinationContextKey, selected);
-    destinationSelector.value = selected;
-    syncScopeControls();
+    const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
+    // A default is allowed only for a pristine Global context. An existing
+    // destination (including a missing ID in destination scope) is never
+    // replaced by another authorized destination implicitly.
+    if (!stored && scope !== "destination" && readable.length) {
+      const fallback =
+        readable.find((destination) => destination.status === "active")?.id ||
+        readable[0].id;
+      globalThis.sessionStorage.setItem(destinationContextKey, fallback);
+    }
   } catch {
-    destinationSelector.dataset.state = "unavailable";
-    syncScopeControls();
+    readableDestinations = new Set();
+    destinationLoadState = "unavailable";
+    renderDestinationOptions([]);
+  }
+  refreshDestinationLinks();
+  syncScopeControls();
+  if (
+    routeFromHash() === "overview" &&
+    globalThis.sessionStorage.getItem(destinationScopeKey) === "destination"
+  ) {
+    announceScope("destination");
   }
 }
 
 function selectDestinationContext(destinationId) {
-  if (!destinationId) return;
-  globalThis.sessionStorage.setItem(destinationContextKey, destinationId);
-  globalThis.sessionStorage.setItem(destinationScopeKey, "destination");
-  syncScopeControls();
-  globalThis.dispatchEvent(
-    new CustomEvent("md:destination-context-changed", {
-      detail: { scope: "destination", destinationId },
-    }),
-  );
+  if (!readableDestinations.has(destinationId)) {
+    syncScopeControls();
+    return;
+  }
+  // A destination switch cannot relabel an already rendered global/detail page.
+  // Until the form-specific dirty guard is integrated, require explicit consent
+  // before leaving any non-overview surface.
+  if (
+    routeFromHash() !== "overview" &&
+    !globalThis.confirm(
+      "Alterar o destino e voltar ao resumo? Alterações não salvas poderão ser perdidas.",
+    )
+  ) {
+    syncScopeControls();
+    return;
+  }
+  if (!changeScope("destination", destinationId)) return;
+  globalThis.sessionStorage.setItem(selectedNavKey, "overview");
+  pendingOverviewSection = null;
+  refreshDestinationLinks();
+  if (routeFromHash() === "overview") announceScope("destination");
+  else globalThis.location.hash = "#overview";
 }
 
 function closeSidebar({ restoreFocus = false } = {}) {
@@ -460,18 +733,56 @@ function syncActorIdentity() {
 nav?.addEventListener(
   "click",
   (event) => {
+    const root = event.target.closest("[data-shell-root]");
+    if (root) {
+      setGroupExpanded(
+        root.closest(".nav-group"),
+        root.getAttribute("aria-expanded") !== "true",
+      );
+      return;
+    }
     const button = event.target.closest("[data-shell-key]");
     if (!button || button.disabled) return;
-    globalThis.sessionStorage.setItem(selectedNavKey, button.dataset.shellKey);
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      event.stopPropagation();
+      return;
+    }
+    const item = allItems.find(
+      (entry) => entry.key === button.dataset.shellKey,
+    );
+    if (!item) return;
+    event.preventDefault();
+    const target = navHref(item);
+    if (!target || !changeScope(item.scope || "global")) {
+      event.stopPropagation();
+      return;
+    }
+    globalThis.sessionStorage.setItem(selectedNavKey, item.key);
+    pendingOverviewSection = item.section || null;
     syncActive();
-    const view = button.dataset.shellView;
-    if (!button.hasAttribute("data-view") && view) {
-      globalThis.location.hash = "#" + view;
+    if (!button.hasAttribute("data-view")) {
+      if (globalThis.location.hash === target && item.view === "overview") {
+        announceScope(item.scope || "global");
+      } else globalThis.location.hash = target;
     }
     if (globalThis.matchMedia("(max-width: 1199px)").matches) closeSidebar();
   },
   true,
 );
+
+const observedContent = document.querySelector("#content");
+if (observedContent) {
+  new MutationObserver(scrollOverviewSection).observe(observedContent, {
+    attributes: true,
+    attributeFilter: ["data-rendered-view", "aria-busy"],
+  });
+}
 
 nav?.addEventListener("focusin", (event) => {
   const item = event.target.closest(".nav-item");
@@ -501,6 +812,7 @@ userMenuLogout?.addEventListener("click", () => logoutButton?.click());
 globalScope?.addEventListener("click", () => {
   globalThis.sessionStorage.setItem(selectedNavKey, "global");
   globalThis.sessionStorage.setItem(destinationScopeKey, "global");
+  pendingOverviewSection = null;
   globalThis.location.hash = "#overview";
   syncActive();
   syncScopeControls();
@@ -541,6 +853,7 @@ document.addEventListener("click", (event) => {
 });
 
 globalThis.addEventListener("hashchange", () => {
+  if (routeFromHash() !== "overview") pendingOverviewSection = null;
   const current = globalThis.sessionStorage.getItem(selectedNavKey);
   const item = allItems.find((candidate) => candidate.key === current);
   if (!item || item.view !== routeFromHash()) {
