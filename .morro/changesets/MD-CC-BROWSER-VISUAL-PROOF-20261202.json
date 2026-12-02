@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-BROWSER-VISUAL-PROOF-20261202",
   "objective": "adapt-browser-disclosure-interactions-and-collect-all-strict-visual-comparisons",
-  "baseSha": "932d6888c1c1f065370b98aa08af3f05a0ad5cdb",
+  "baseSha": "7fd42c2e182352c5ce18f86635d2921b5dfa0db9",
   "branch": "fix/cc-browser-visual-proof-20261202",
   "state": "IMPLEMENTING",
   "risk": "critical",
