@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-BROWSER-COMPAT-20261202",
   "objective": "adapt-browser-tests-to-navigation-disclosures-without-changing-auth-contracts",
-  "baseSha": "6027b1cc1f79e941368f3def8b44fda9eae2970e",
-  "branch": "fix/cc-browser-compat-20261202",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "32c4b106a9570140f9e27b86acbef3a40293fbdf",
+  "branch": "chore/retire-cc-browser-compat-20261202",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
