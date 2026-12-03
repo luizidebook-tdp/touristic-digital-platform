@@ -37,8 +37,12 @@ export function publicDestinationApiHostGate({
   } catch {
     return Object.freeze({ status: 404, error: "DESTINATION_PATH_INVALID" });
   }
+  const governedDestinationDocument =
+    decodedPath === "/destination.html" ||
+    decodedPath === "/apps/morro-digital-platform/public/destination.html";
   if (
     isNonLegacyDefault &&
+    !governedDestinationDocument &&
     (decodedPath.startsWith("/media/") ||
       decodedPath.startsWith("/proposals/view/") ||
       decodedPath.startsWith("/contracts/view/") ||
