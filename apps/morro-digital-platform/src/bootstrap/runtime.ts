@@ -10,6 +10,7 @@ import {
 } from "@touristic/core";
 import type { GeospatialEngine, MapMarker } from "@touristic/geospatial";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
+import type { MorroPublicDestination } from "../runtime/public-destination.js";
 
 const geospatialModule: PlatformModule = Object.freeze({
   id: "geospatial",
@@ -28,10 +29,16 @@ export type GeospatialInitializer = (
   events: EventBus,
 ) => Promise<GeospatialEngine>;
 
+export interface RuntimeDestinationConfig {
+  readonly id: MorroPublicDestination["id"] | string;
+  readonly name: MorroPublicDestination["name"] | string;
+}
+
 export interface BootstrapMorroDigitalOptions {
   readonly events?: EventBus;
   readonly initializeGeospatial?: GeospatialInitializer;
   readonly initialMarkers?: readonly MapMarker[];
+  readonly destination?: RuntimeDestinationConfig;
 }
 
 export interface BootstrapResult {
@@ -60,6 +67,7 @@ async function cleanupGeospatialEngine(
 
 async function publishMarkerFailure(
   events: EventBus,
+  destination: RuntimeDestinationConfig,
   markers: readonly MapMarker[],
   error: unknown,
 ): Promise<void> {
@@ -67,11 +75,11 @@ async function publishMarkerFailure(
     await events.publish(
       "MapMarkersLoadFailed",
       Object.freeze({
-        destinationId: morroDeSaoPauloDestination.id,
+        destinationId: destination.id,
         markerIds: Object.freeze(markers.map((marker) => marker.id)),
         reason: describeMarkerError(error),
       }),
-      { destinationId: morroDeSaoPauloDestination.id },
+      { destinationId: destination.id },
     );
   } catch {
     return;
@@ -81,6 +89,7 @@ async function publishMarkerFailure(
 async function loadInitialMarkers(
   engine: GeospatialEngine,
   events: EventBus,
+  destination: RuntimeDestinationConfig,
   markers: readonly MapMarker[],
 ): Promise<number> {
   if (markers.length === 0) return 0;
@@ -90,16 +99,16 @@ async function loadInitialMarkers(
     await events.publish(
       "MapMarkersLoaded",
       Object.freeze({
-        destinationId: morroDeSaoPauloDestination.id,
+        destinationId: destination.id,
         count: markers.length,
         markerIds: Object.freeze(markers.map((marker) => marker.id)),
       }),
-      { destinationId: morroDeSaoPauloDestination.id },
+      { destinationId: destination.id },
     );
     return markers.length;
   } catch (error) {
     await cleanupGeospatialEngine(engine);
-    await publishMarkerFailure(events, markers, error);
+    await publishMarkerFailure(events, destination, markers, error);
     throw error;
   }
 }
@@ -136,17 +145,16 @@ function createBootstrapReadiness(
 export async function bootstrapMorroDigital(
   options: BootstrapMorroDigitalOptions = {},
 ): Promise<BootstrapResult> {
+  const destination = options.destination ?? morroDeSaoPauloDestination;
   const registry = new ModuleRegistry();
   registry.register(geospatialModule);
   registry.register(marketplaceModule);
 
-  const events =
-    options.events ??
-    new EventBus({ destinationId: morroDeSaoPauloDestination.id });
+  const events = options.events ?? new EventBus({ destinationId: destination.id });
   const runtime = createPlatformRuntime({
     destination: {
-      id: morroDeSaoPauloDestination.id,
-      name: morroDeSaoPauloDestination.name,
+      id: destination.id,
+      name: destination.name,
       locale: "pt-BR",
       enabledModules: ["geospatial", "marketplace"],
     },
@@ -173,7 +181,12 @@ export async function bootstrapMorroDigital(
   }
 
   const loadedMarkerCount = geospatialEngine
-    ? await loadInitialMarkers(geospatialEngine, runtime.events, initialMarkers)
+    ? await loadInitialMarkers(
+        geospatialEngine,
+        runtime.events,
+        destination,
+        initialMarkers,
+      )
     : 0;
   const readiness = createBootstrapReadiness(
     runtime,
