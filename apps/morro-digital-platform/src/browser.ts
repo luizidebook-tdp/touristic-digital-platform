@@ -89,11 +89,11 @@ export async function startMorroDigitalBrowser(
         : undefined);
 
     const result = await bootstrapMorroDigital({
-      destination: options.destination,
+      ...(options.destination ? { destination: options.destination } : {}),
       initializeGeospatial: createMorroGeospatialInitializer({
         sdk: options.sdk,
         ...config,
-        destination: options.destination,
+        ...(options.destination ? { destination: options.destination } : {}),
         createMarkerElement: (input) =>
           options.createMarkerElement?.(input) ??
           createV1ExploreMarkerElement(input),
