@@ -77,6 +77,37 @@ describe("createMorroGeospatialInitializer", () => {
     expect(lifecycle).toEqual(["MapInitialized", "MapReady"]);
   });
 
+  it("uses destination overrides for map center and lifecycle events", async () => {
+    const fixture = createSdk();
+    const events = new EventBus();
+    const initialized = vi.fn();
+    events.subscribe("MapInitialized", initialized);
+
+    const initialize = createMorroGeospatialInitializer({
+      sdk: fixture.sdk,
+      accessToken: "runtime-token",
+      containerId: "map",
+      style: "mapbox://styles/mapbox/streets-v12",
+      zoom: 13.5,
+      destination: {
+        id: "itacare",
+        center: {
+          latitude: -14.277,
+          longitude: -38.996,
+        },
+      },
+    });
+
+    await initialize(events);
+
+    expect(fixture.mapOptions[0]).toMatchObject({
+      center: [-38.996, -14.277],
+    });
+    expect(initialized.mock.calls[0]?.[0].payload).toMatchObject({
+      destinationId: "itacare",
+    });
+  });
+
   it("publishes failure and does not publish ready when validation fails", async () => {
     const fixture = createSdk();
     const events = new EventBus();
