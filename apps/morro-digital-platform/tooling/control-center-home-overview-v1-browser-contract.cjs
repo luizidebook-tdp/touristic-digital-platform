@@ -389,7 +389,109 @@ async function login(page) {
       globalBusinessSuppressed: true,
     };
 
+    // Model authority must remain fail-closed when the selected destination
+    // becomes unreadable after selection. Exercise the real Overview renderer
+    // without depending on shell hydration or changing authentication.
+    evidence.unavailableDestination = [];
+    for (const scenario of [
+      {
+        name: "revoked",
+        status: 200,
+        rows: destinations.filter((d) => d.id !== "itacare"),
+        id: "itacare",
+      },
+      { name: "api-unavailable", status: 503, rows: [], id: "itacare" },
+      { name: "empty", status: 200, rows: [], id: "itacare" },
+      { name: "missing-id", status: 200, rows: destinations, id: null },
+    ]) {
+      await page.locator("#global-scope").click();
+      await page
+        .locator('[data-home-overview-v1][data-scope="global"]')
+        .waitFor();
+      const handler = (route) =>
+        route.fulfill({
+          status: scenario.status,
+          contentType: "application/json",
+          body: JSON.stringify({ destinations: scenario.rows }),
+        });
+      await page.route("**/api/admin/v1/destinations", handler);
+      try {
+        await page.evaluate((id) => {
+          sessionStorage.setItem(
+            "md_control_center_destination_scope_v1",
+            "destination",
+          );
+          if (id === null)
+            sessionStorage.removeItem(
+              "md_control_center_destination_context_v1",
+            );
+          else
+            sessionStorage.setItem(
+              "md_control_center_destination_context_v1",
+              id,
+            );
+          dispatchEvent(
+            new CustomEvent("md:destination-context-changed", {
+              detail: { scope: "destination", destinationId: id },
+            }),
+          );
+        }, scenario.id);
+        const unavailable = page.locator(
+          '[data-home-overview-v1][data-scope="destination"][data-scope-state="unavailable"]',
+        );
+        await unavailable.waitFor();
+        const values = await unavailable
+          .locator(".home-kpi__value")
+          .allTextContents();
+        if (
+          values.length !== 5 ||
+          values.some((value) => value.trim() !== "—") ||
+          (await unavailable
+            .locator('[data-home-kpi][data-state="unavailable"]')
+            .count()) !== 5
+        ) {
+          throw new Error(
+            "Unavailable destination exposed aggregate: " + scenario.name,
+          );
+        }
+        if (
+          await unavailable
+            .locator(
+              "[data-home-destination-id], [data-home-attention], [data-home-recent], [data-home-affiliate-card], a[href]",
+            )
+            .count()
+        ) {
+          throw new Error(
+            "Unavailable destination exposed contextual rows or global actions: " +
+              scenario.name,
+          );
+        }
+        await unavailable
+          .getByRole("status")
+          .filter({ hasText: "Destino selecionado indisponível" })
+          .waitFor();
+        evidence.unavailableDestination.push({
+          scenario: scenario.name,
+          metricsUnavailable: true,
+          actionsSuppressed: true,
+        });
+      } finally {
+        await page.unroute("**/api/admin/v1/destinations", handler);
+      }
+    }
     await page.locator("#global-scope").click();
+    await page
+      .locator('[data-home-overview-v1][data-scope="global"]')
+      .waitFor();
+    if (
+      (
+        await page
+          .locator('[data-home-kpi="businesses"] .home-kpi__value')
+          .textContent()
+      ).trim() !== "123.456.789"
+    ) {
+      throw new Error("Explicit global recovery lost the authoritative total");
+    }
     evidence.businessAvailability = [];
     for (const scenario of [
       { name: "missing", value: undefined, expected: "—" },
