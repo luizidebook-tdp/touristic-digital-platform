@@ -16,7 +16,10 @@ import {
   installMorroBrowserAnalytics,
 } from "./analytics/browser-analytics.js";
 import { installAssistantShellUi } from "./assistant/assistant-shell-ui.js";
-import { startMorroDigitalBrowser } from "./browser.js";
+import {
+  startMorroDigitalBrowser,
+  type BrowserDestinationConfig,
+} from "./browser.js";
 import { morroDeSaoPauloDestination } from "./config/destination.js";
 import type { RuntimeEnvironment } from "./config/mapbox-runtime.js";
 import {
@@ -302,6 +305,16 @@ let activeDiscoverRecenterCleanup: (() => void) | undefined;
 let activeMapLayerCleanup: (() => void) | undefined;
 let activeDiscoverPoiMarkers: MapboxGlMarkerLike[] = [];
 let activeDiscoverPoiCleanup: (() => void) | undefined;
+
+function toCoreDestinationConfig(
+  destination: MorroPublicDestination,
+): BrowserDestinationConfig {
+  return Object.freeze({
+    id: destination.id,
+    name: destination.name,
+    center: destination.center,
+  });
+}
 
 installTouristExperienceSnapshotCapture({
   document,
@@ -912,11 +925,13 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
     "data-map-provider",
     provider.mode === "real" ? "mapbox" : provider.mode,
   );
+  const destination = toCoreDestinationConfig(activeDestination);
 
   try {
     return await startMorroDigitalBrowser({
       sdk: provider.sdk,
       environment: provider.environment,
+      destination,
       document,
       createMarkerElement: createTourMarkerElement,
       ...(provider.mode === "real"
@@ -989,6 +1004,7 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
     return await startMorroDigitalBrowser({
       sdk: fallbackProvider.sdk,
       environment: fallbackProvider.environment,
+      destination,
       document,
       createMarkerElement: createTourMarkerElement,
       onMapCreated: (map: MapboxGlMapLike) => {
