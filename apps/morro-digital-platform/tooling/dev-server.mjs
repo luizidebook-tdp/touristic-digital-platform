@@ -796,21 +796,22 @@ const server = createServer(async (request, response) => {
       return;
     }
     // SERVER_BOUND_UI_ABSENT: no destination HTML or Morro fallback on new hosts.
-    if (requestUrl.pathname === "/" || requestUrl.pathname.startsWith("/d/")) {
+    const destinationUiRoute =
+      requestUrl.pathname === "/" || /^\/d\/[^/]+\/?$/u.test(requestUrl.pathname);
+    if (destinationUiRoute) {
       const page = resolvePublicDestinationPage({
         host: request.headers.host,
         pathname: requestUrl.pathname,
         allowedHosts: destinationPublicHosts,
       });
-      if (
-        page.status === 200 &&
-        page.pageKind !== "legacy-morro" &&
-        !requestUrl.pathname.includes("/api/")
-      ) {
+      if (page.status !== 200) {
         response.statusCode = 404;
         response.setHeader("Cache-Control", "no-store");
         response.end(JSON.stringify({ error: "DESTINATION_UI_NOT_RELEASED" }));
         return;
+      }
+      if (page.pageKind === "governed-destination") {
+        requestUrl.pathname = "/destination.html";
       }
     }
     if (
@@ -858,7 +859,7 @@ const server = createServer(async (request, response) => {
         pathname: "/",
         allowedHosts: destinationPublicHosts,
       });
-      if (page.status !== 200 || page.pageKind !== "legacy-morro") {
+      if (page.status !== 200) {
         response.statusCode = 404;
         response.setHeader("Cache-Control", "no-store");
         response.end(JSON.stringify({ error: "DESTINATION_UI_NOT_RELEASED" }));
