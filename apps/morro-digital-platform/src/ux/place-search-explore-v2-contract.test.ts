@@ -133,7 +133,8 @@ describe("Place + Search/Explore V2 contract", () => {
     // installed by the active Explore runtime.
     expect(legacyPlace).toContain("place-bottom-sheet-image");
     expect(legacyPlace).toContain("place-bottom-sheet-title");
-    expect(legacyPlace).toContain("resolveAssistantV1Photos");
+    expect(legacyPlace).not.toContain("resolveAssistantV1Photos");
+    expect(legacyPlace).toContain("const photo = next.heroImage?.src;");
   });
 
   it("renders Search/Explore through the contextual rail and projects results onto the map", async () => {
