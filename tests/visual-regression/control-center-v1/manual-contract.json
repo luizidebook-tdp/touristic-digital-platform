@@ -7,10 +7,22 @@
     "workflowRun": 35697518097,
     "artifactId": 10681151958,
     "artifactDigest": "sha256:f816e3b6d86b8b29efd0a81e52557551f714b2c8d50fc6f685acfc26c0beb0a2",
-    "note": "Baselines are copied from the exact-head responsive/accessibility evidence produced after Wave 1 shell + Wave 2 Home + Wave 3 responsive integration. They are review-only assets and are never auto-updated by CI.",
+    "note": "Default provenance is the exact-head responsive/accessibility evidence produced after Wave 1 shell + Wave 2 Home + Wave 3 responsive integration, except for the two explicitly approved desktop replacements below. Baselines are review-only assets and are never auto-updated by CI.",
+    "desktopReplacement": {
+      "pullRequest": 190,
+      "candidateHead": "a104088b1b8d9171e5e53d15de361ea3d141abf8",
+      "captureHead": "12923bc8664a6bda981469ec625c22d32b57243c",
+      "candidateTree": "a4ee95318d89b19b87fe629456b87f58fb157758",
+      "workflowRun": 47009825828,
+      "artifactId": 15674500102,
+      "artifactDigest": "sha256:661476ad594898dd6e6d9feb17e0da281a51be6ca1664640a2cfdaebd7c2b5f6",
+      "viewports": ["1440x900", "1280x800"],
+      "ownerApproval": "https://github.com/luizidebook-tdp/touristic-digital-platform/issues/154#issuecomment-7364191695",
+      "note": "Owner reviewed the exact candidate desktop captures and approved only these two replacements. The original run failed the old desktop pixel comparison; manual geometry assertions passed. The capture commit is the CI synthetic merge with the same tree as candidateHead. The three other viewport references retain Wave 3 provenance."
+    },
     "pngSha256": {
-      "1440x900": "4ca9dc2995aa51cecb6f7cd699bbf77b0cafbb9aa2a02d5d9bc41883712bf659",
-      "1280x800": "aaa4a5ee6ae2c6933536fe97701a5af3ce0861feb8f5bc9aefe041e0d5be7630",
+      "1440x900": "d88946b95e4aca89711e397be5add6b89c1d299fec0aaaac46f47970514291cd",
+      "1280x800": "82d40a61f1ec57f349de917ee9e8b380db4204043d5a09d720ffb4aca6904ca5",
       "1024x768": "577b5b970cff2809b76b2da1cf9ae7b410ff7c8527b8cabbafa9acc4e1263302",
       "768x1024": "ec8f87995e0099bd54acbf8d85bd5106d93e1594695ce115ce35cccc5d7136c5",
       "390x844": "116fc0ea9ee9f2d75504929cd15594dc1205691f4c0ba5700e04ee191888e867"

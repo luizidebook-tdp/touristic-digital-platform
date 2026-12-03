@@ -4,69 +4,44 @@ const { chromium } = require("/tmp/pw/node_modules/playwright");
 const origin = process.env.CONTROL_CENTER_ORIGIN || "http://127.0.0.1:4196";
 const password = "control center shell browser fixture";
 
-const requiredGroups = [
-  "Principal",
-  "Operação",
-  "Relacionamentos",
-  "Comercial",
-  "Reservas",
-  "Financeiro",
-  "Controle",
-  "Plataforma",
-];
-
-const requiredItems = [
-  "Visão Global",
-  "Visão Geral",
-  "Empresas",
-  "Usuários",
-  "Afiliados",
-  "CRM",
-  "Produtos",
-  "Ofertas",
-  "Reservas",
-  "Ticketing",
-  "Check-in",
-  "Pedidos",
-  "Pagamentos",
-  "Reembolsos",
-  "Comissões",
-  "Suporte",
-  "Auditoria",
-  "Sistema",
-  "Integrações",
-  "Configurações",
-];
-
+// First shell slice: supported routes are links, unimplemented contextual
+// modules are intentionally disabled (never aliases to global data).
 const manualRootSubmenus = {
-  "Visão geral": ["Resumo", "Indicadores", "Pendências", "Atividade recente"],
-  Destino: [
-    "Resumo do destino",
-    "Informações",
-    "Locais e conteúdo",
-    "Empresas",
-    "Configurações",
-  ],
-  CRM: [
-    "Funil de vendas",
-    "Empresas e contatos",
-    "Planos e propostas",
-    "Contratos e renovações",
-  ],
-  Afiliados: [
-    "Participantes",
-    "Indicações e conversões",
-    "Comissões",
-    "Configurações",
-    "Minha participação",
-  ],
-  Plataforma: [
-    "Usuários e acessos",
-    "Configurações gerais",
-    "Integrações",
-    "Auditoria",
-    "Sistema / Atendimento",
-  ],
+  "Visão geral": {
+    links: ["Resumo", "Indicadores", "Pendências", "Atividade recente"],
+    unavailable: [],
+  },
+  Destino: {
+    links: ["Resumo do destino", "Informações", "Empresas · diretório global"],
+    unavailable: ["Locais e conteúdo", "Configurações"],
+  },
+  CRM: {
+    links: ["Funil de vendas"],
+    unavailable: [
+      "Empresas e contatos",
+      "Planos e propostas",
+      "Contratos e renovações",
+    ],
+  },
+  Afiliados: {
+    links: ["Participantes"],
+    unavailable: [
+      "Indicações e conversões",
+      "Comissões do programa",
+      "Configurações",
+      "Minha participação",
+    ],
+  },
+  Plataforma: {
+    links: [
+      "Usuários e acessos",
+      "Configurações gerais",
+      "Auditoria",
+      "Sistema",
+      "Atendimento e diagnóstico",
+    ],
+    unavailable: ["Integrações"],
+  },
 };
 
 const shortcutViews = {
@@ -132,26 +107,12 @@ async function inspectNavigation(page, evidence) {
     exact: true,
   });
 
-  if ((await destinationRoot.count()) === 0) {
-    for (const group of requiredGroups) {
-      const count = await page
-        .locator(".nav-group-label", { hasText: group })
-        .count();
-      if (count !== 1) throw new Error(`Missing nav group: ${group}`);
-      evidence.groups.push(group);
-    }
-
-    for (const item of requiredItems) {
-      const count = await nav
-        .getByRole("button", { name: item, exact: true })
-        .count();
-      if (count !== 1)
-        throw new Error(`Missing or duplicate nav item: ${item}`);
-      evidence.items.push(item);
-    }
-    evidence.navigationMode = "legacy-compatible";
-    return "legacy";
+  if ((await destinationRoot.count()) !== 1) {
+    throw new Error("Five-root navigation is required");
   }
+  await nav
+    .locator('a[data-shell-key="destination-info"]')
+    .waitFor({ state: "attached" });
 
   const rootControls = nav.locator("button[aria-expanded]");
   const rootControlCount = await rootControls.count();
@@ -169,8 +130,8 @@ async function inspectNavigation(page, evidence) {
     ),
   );
   if (
-    JSON.stringify([...rootNames].sort()) !==
-    JSON.stringify(Object.keys(manualRootSubmenus).sort())
+    JSON.stringify(rootNames) !==
+    JSON.stringify(Object.keys(manualRootSubmenus))
   ) {
     throw new Error(
       `Unexpected Control Center roots: ${JSON.stringify(rootNames)}`,
@@ -191,9 +152,50 @@ async function inspectNavigation(page, evidence) {
     throw new Error("Overview route must have exactly one active nav item");
   }
 
-  for (const [rootName, expectedChildren] of Object.entries(
-    manualRootSubmenus,
-  )) {
+  if (initialOverview) {
+    const initialRoots = await rootControls.evaluateAll((nodes) => {
+      const scrollport = document
+        .querySelector("#main-nav")
+        .getBoundingClientRect();
+      return nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          label: node.getAttribute("aria-label"),
+          expanded: node.getAttribute("aria-expanded") === "true",
+          visible:
+            rect.top >= scrollport.top - 1 &&
+            rect.bottom <= scrollport.bottom + 1,
+        };
+      });
+    });
+    if (
+      !initialRoots.every((root) => root.visible) ||
+      initialRoots.filter((root) => root.expanded).length !== 1 ||
+      !initialRoots.find((root) => root.label === "Visão geral")?.expanded
+    ) {
+      throw new Error(
+        `Initial navigation roots not simultaneously visible: ${JSON.stringify(initialRoots)}`,
+      );
+    }
+    const overviewRoot = nav.getByRole("button", {
+      name: "Visão geral",
+      exact: true,
+    });
+    await overviewRoot.click();
+    await page.evaluate(() => dispatchEvent(new HashChangeEvent("hashchange")));
+    if ((await overviewRoot.getAttribute("aria-expanded")) !== "false") {
+      throw new Error(
+        "Same-route synchronization reopened manually collapsed group",
+      );
+    }
+    await overviewRoot.click();
+    evidence.initialRoots = initialRoots;
+    evidence.keyboard.push(
+      "initial-roots-visible-and-manual-collapse-preserved",
+    );
+  }
+
+  for (const [rootName, submenu] of Object.entries(manualRootSubmenus)) {
     const root = nav.getByRole("button", { name: rootName, exact: true });
     if ((await root.count()) !== 1) {
       throw new Error(`Missing or duplicate manual root: ${rootName}`);
@@ -244,6 +246,7 @@ async function inspectNavigation(page, evidence) {
       }));
     });
 
+    const expectedChildren = submenu.links;
     for (const child of expectedChildren) {
       const matches = children.filter((item) => item.label === child);
       if (
@@ -254,6 +257,21 @@ async function inspectNavigation(page, evidence) {
       ) {
         throw new Error(
           `Missing, hidden, or unrouted submenu link ${rootName} → ${child}`,
+        );
+      }
+    }
+    const region = nav.locator(
+      "#" + (await root.getAttribute("aria-controls")),
+    );
+    for (const label of submenu.unavailable) {
+      const disabled = region.getByRole("button", { name: label, exact: true });
+      if (
+        (await disabled.count()) !== 1 ||
+        !(await disabled.isDisabled()) ||
+        (await disabled.getAttribute("data-shell-view")) !== null
+      ) {
+        throw new Error(
+          "Unimplemented submenu exposed a route: " + rootName + " / " + label,
         );
       }
     }
@@ -295,7 +313,7 @@ async function inspectNavigation(page, evidence) {
     }
     evidence.groups.push(rootName);
     evidence.manualSubmenus ??= {};
-    evidence.manualSubmenus[rootName] = expectedChildren;
+    evidence.manualSubmenus[rootName] = submenu;
   }
 
   const shortcutNodes = await nav
@@ -326,6 +344,32 @@ async function inspectNavigation(page, evidence) {
     }
   }
 
+  const platformRoot = nav.getByRole("button", {
+    name: "Plataforma",
+    exact: true,
+  });
+  const platformPanel = nav.locator(
+    "#" + (await platformRoot.getAttribute("aria-controls")),
+  );
+  await platformRoot.focus();
+  await platformRoot.press("Enter");
+  if (
+    (await platformRoot.getAttribute("aria-expanded")) !== "false" ||
+    !(await platformPanel.isHidden()) ||
+    !(await platformRoot.evaluate((node) => node === document.activeElement))
+  ) {
+    throw new Error(
+      "Keyboard collapse failed to hide children or retain focus",
+    );
+  }
+  await platformRoot.press("Enter");
+  if (
+    (await platformRoot.getAttribute("aria-expanded")) !== "true" ||
+    !(await platformPanel.isVisible())
+  ) {
+    throw new Error("Keyboard expansion did not restore submenu");
+  }
+  evidence.keyboard.push("root-disclosure-keyboard");
   evidence.items.push(...Object.keys(shortcutViews), ...unavailableShortcuts);
   evidence.navigationMode = "manual-five-roots";
   await page.evaluate(() => {
@@ -355,7 +399,7 @@ async function inspectNavigation(page, evidence) {
 
     await login(page);
 
-    const navigationMode = await inspectNavigation(page, evidence);
+    await inspectNavigation(page, evidence);
     const sidebarNav = page.locator("#main-nav");
 
     const topbarSelectors = [
@@ -409,23 +453,14 @@ async function inspectNavigation(page, evidence) {
         `Sidebar does not start below topbar: ${shellVisual.sidebarTop}`,
       );
     }
-    if (
-      navigationMode === "legacy" &&
-      shellVisual.navScrollHeight <= shellVisual.navClientHeight
-    ) {
+    if (shellVisual.navScrollHeight <= shellVisual.navClientHeight) {
       throw new Error(
         `Sidebar scroll contract not exercised: ${JSON.stringify(shellVisual)}`,
       );
     }
     evidence.shell = shellVisual;
 
-    const lastItem =
-      navigationMode === "legacy"
-        ? page.getByRole("button", { name: "Configurações", exact: true })
-        : page.getByRole("link", {
-            name: "Sistema / Atendimento",
-            exact: true,
-          });
+    const lastItem = sidebarNav.locator('[data-shell-key="commissions"]');
     await lastItem.focus();
     const focusVisibility = await lastItem.evaluate((node) => {
       const nav = document.querySelector("#main-nav").getBoundingClientRect();
@@ -444,42 +479,28 @@ async function inspectNavigation(page, evidence) {
     }
     evidence.keyboard.push("focused-item-scrolls-into-view");
 
-    if (navigationMode === "legacy") {
-      await page
-        .getByRole("button", { name: "Reembolsos", exact: true })
-        .click();
-      await page.waitForURL((url) => url.hash === "#financial", {
-        timeout: 5000,
-      });
-      await page
-        .locator('#main-nav [data-shell-key="refunds"][aria-current="page"]')
-        .waitFor({ state: "visible", timeout: 5000 });
-      const currentLabels = await page
-        .locator('#main-nav [aria-current="page"]')
-        .allTextContents();
-      if (
-        currentLabels.length !== 1 ||
-        currentLabels[0].trim() !== "Reembolsos"
-      ) {
-        throw new Error(
-          `Alias active state is incorrect: ${JSON.stringify(currentLabels)}`,
-        );
-      }
-      await page.getByRole("heading", { name: "Financeiro" }).waitFor();
-      evidence.keyboard.push("alias-route-active-state");
-      await sidebarNav
-        .getByRole("button", { name: "Visão Global", exact: true })
-        .click();
-    } else {
-      await page.waitForFunction(() => location.hash === "#overview");
-      const activeOverview = sidebarNav.locator(
-        '[data-shell-view="overview"][aria-current="page"]',
-      );
-      if ((await activeOverview.count()) !== 1) {
-        throw new Error("Overview route did not retain one active shortcut");
-      }
-      evidence.keyboard.push("manual-root-and-shortcut-route-contract");
-    }
+    await sidebarNav.locator('[data-shell-key="refunds"]').click();
+    await page.waitForURL((url) => url.hash === "#financial");
+    await sidebarNav
+      .locator('[data-shell-key="refunds"][aria-current="page"]')
+      .waitFor();
+    await page.getByRole("heading", { name: "Financeiro" }).waitFor();
+    await sidebarNav.locator('[data-shell-key="overview"]').click();
+    await page.waitForURL((url) => url.hash === "#overview");
+    await page
+      .locator('[data-home-overview-v1][data-scope="destination"]')
+      .waitFor();
+    await sidebarNav
+      .locator('[data-shell-key="overview"][aria-current="page"]')
+      .waitFor();
+    await sidebarNav.locator('[data-shell-key="global"]').click();
+    await page
+      .locator('[data-home-overview-v1][data-scope="global"]')
+      .waitFor();
+    await sidebarNav
+      .locator('[data-shell-key="global"][aria-current="page"]')
+      .waitFor();
+    evidence.keyboard.push("alias-route-and-explicit-scope");
     await page.locator("[data-home-overview-v1]").waitFor();
     await page
       .getByRole("heading", { name: /^(Bom dia|Boa tarde|Boa noite), / })

@@ -711,3 +711,36 @@ a:focus-visible,
     transition: none;
   }
 }
+
+/* Administrative navigation: expandable roots and explicit global shortcuts. */
+.nav-group-items[hidden] {
+  display: none;
+}
+.nav-root {
+  font-weight: 700;
+  min-height: 44px;
+}
+.nav-root-chevron {
+  margin-left: auto;
+}
+.nav-root[aria-expanded="false"] .nav-root-chevron {
+  transform: rotate(-90deg);
+}
+.nav-group-items .nav-item {
+  text-decoration: none;
+  min-height: 44px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.nav-group-items .nav-item:disabled {
+  color: var(--md-text-muted);
+  cursor: not-allowed;
+}
+
+@media (min-width: 1200px) and (max-width: 1439px) {
+  .nav-group-items .nav-item {
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}

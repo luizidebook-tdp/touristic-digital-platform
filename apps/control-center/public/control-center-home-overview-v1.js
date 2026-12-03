@@ -96,7 +96,7 @@ function currentScope() {
   const scope = globalThis.sessionStorage?.getItem(SCOPE_KEY);
   const destinationId = globalThis.sessionStorage?.getItem(DESTINATION_KEY);
   return {
-    scope: scope === "destination" && destinationId ? "destination" : "global",
+    scope: scope === "destination" ? "destination" : "global",
     destinationId:
       scope === "destination" && destinationId ? destinationId : null,
   };
@@ -367,6 +367,38 @@ export function buildHomeModelV1({
     allowedDestinations.has(scope.destinationId)
       ? scope.destinationId
       : null;
+
+  if (scope.scope === "destination" && !selectedDestination) {
+    const unavailable = {
+      value: "—",
+      state: "unavailable",
+      hint: "Destino selecionado indisponível",
+    };
+    return {
+      scope: {
+        scope: "destination",
+        destinationId: scope.destinationId || null,
+        state: "unavailable",
+      },
+      metrics: [
+        ["businesses", "Empresas"],
+        ["affiliates", "Afiliados"],
+        ["reservations", "Reservas Hoje"],
+        ["revenue", "Receita Hoje"],
+        ["alerts", "Alertas"],
+      ].map(([key, label]) => ({ key, label, ...unavailable })),
+      attention: {
+        state: "unavailable",
+        count: null,
+        items: [],
+        hiddenCount: 0,
+      },
+      destinations: { state: "unavailable", rows: [] },
+      recent: { state: "unavailable", items: [] },
+      affiliateOwnerKnown: false,
+      affiliateSliceCount: null,
+    };
+  }
 
   const attentionAggregate =
     dashboard.attention && typeof dashboard.attention === "object"
@@ -928,8 +960,11 @@ export async function renderHomeOverviewV1({
   const breadcrumb = document.querySelector("#breadcrumb");
   const actions = document.querySelector("#page-actions");
   if (title) title.textContent = greetingFor(now) + ", " + firstName;
+  const unavailableScope = model.scope.state === "unavailable";
   if (description)
-    description.textContent = "Resumo da operação da plataforma.";
+    description.textContent = unavailableScope
+      ? "Destino selecionado indisponível. Selecione outro destino ou retorne ao contexto Global."
+      : "Resumo da operação da plataforma.";
   if (breadcrumb) breadcrumb.textContent = "Control Center / Visão Geral";
   if (actions) {
     actions.innerHTML =
@@ -945,16 +980,20 @@ export async function renderHomeOverviewV1({
   content.innerHTML =
     '<div class="home-overview-v1" data-home-overview-v1 data-scope="' +
     escapeHtml(model.scope.scope) +
-    '">' +
+    (unavailableScope
+      ? '" data-scope-state="unavailable"><p role="status" class="home-empty-state">Destino selecionado indisponível. Selecione outro destino ou retorne ao contexto Global.</p>'
+      : '">') +
     '<section class="home-kpi-grid" aria-label="Indicadores principais">' +
     model.metrics.map(metricMarkup).join("") +
     "</section>" +
-    attentionMarkup(model.attention) +
-    destinationsMarkup(model.destinations) +
-    '<div class="home-lower-grid">' +
-    recentMarkup(model.recent) +
-    affiliateCardMarkup(model) +
-    "</div>" +
+    (unavailableScope
+      ? ""
+      : attentionMarkup(model.attention) +
+        destinationsMarkup(model.destinations) +
+        '<div class="home-lower-grid">' +
+        recentMarkup(model.recent) +
+        affiliateCardMarkup(model) +
+        "</div>") +
     '<p id="home-destination-context-status" class="sr-only" aria-live="polite"></p>' +
     "</div>";
 
