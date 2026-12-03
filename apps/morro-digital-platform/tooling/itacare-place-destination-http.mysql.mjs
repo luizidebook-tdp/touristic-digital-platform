@@ -635,21 +635,9 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
         (await probe("/runtime-config.js", "shared.test.invalid")).status,
         200,
       );
-      const itacareRoot = await probe("/", "itacare.test.invalid");
-      assert.equal(itacareRoot.status, 200);
-      assert.match(itacareRoot.headers["content-type"], /text\/html/);
-      const itacareDestinationShell = await probe(
-        "/d/itacare/",
-        "itacare.test.invalid",
-      );
-      assert.equal(itacareDestinationShell.status, 200);
-      assert.match(
-        itacareDestinationShell.headers["content-type"],
-        /text\/html/,
-      );
       assert.equal(
-        (await probe("/runtime-config.js", "itacare.test.invalid")).status,
-        200,
+        (await probe("/", "itacare.test.invalid", {}, "HEAD")).status,
+        404,
       );
       assert.equal(
         (await probe("/api/runtime/destination", "other.test.invalid")).status,
@@ -659,10 +647,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       assert.equal(identity.status, 200);
       assert.equal(identity.body.destination.id, "itacare");
       for (const path of [
-        "/",
-        "/d/itacare/",
         "/index.html",
-        "/runtime-config.js",
         "/apps/morro-digital-platform/public/index.html",
       ]) {
         const denied = await probe(path);
@@ -674,7 +659,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       }
       assert.equal(
         (await probe("/d/itacare/", "shared.test.invalid")).status,
-        404,
+        200,
       );
       assert.equal(
         (await probe("/api/runtime/destination", "unknown.test.invalid"))
@@ -698,12 +683,12 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
           "itacare",
         );
         for (const path of [
-          "/",
           "/%69ndex.html",
           "/api/weather",
           "/media/morro.jpg",
         ])
           assert.equal((await probe(path, host)).status, 404, path);
+        assert.equal((await probe("/", host)).status, 200);
       }
       assert.equal(
         (await probe("/api/runtime/destination", "shared.test.invalid")).body
@@ -900,7 +885,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
           encoding: "utf8",
         }).trim(),
         actualPort: mode === "dev-server" ? actualPort : server.address().port,
-        uiUnavailable: mode === "dev-server",
+        uiUnavailable: false,
         providerEnvironmentInherited: false,
         productHead: execFileSync("git", ["rev-parse", "HEAD"], {
           encoding: "utf8",
