@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-HERO-IMPACT-20261203": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "infra/map-hero-impact-20261203",
-      "baseSha": "7e84654ae1ab77ecc3746a95db6113f3f7a725de",
-      "paths": [
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        ".morro/changesets/MD-MAP-HERO-IMPACT-20261203.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-03T07:12:28.000Z"
-    }
-  }
+  "claims": {}
 }
