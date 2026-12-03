@@ -48,6 +48,7 @@ function isValidDestination(value: unknown): value is PublicDestinationConfig {
     /^[A-Z]{3}$/u.test(candidate.currency) &&
     Number.isFinite(candidate.center?.latitude) &&
     Number.isFinite(candidate.center?.longitude) &&
+    typeof candidate.radiusMeters === "number" &&
     Number.isFinite(candidate.radiusMeters) &&
     candidate.radiusMeters > 0 &&
     typeof candidate.modules === "object" &&
