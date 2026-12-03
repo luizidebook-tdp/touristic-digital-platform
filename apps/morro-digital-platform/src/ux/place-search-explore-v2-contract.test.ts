@@ -134,6 +134,7 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(legacyPlace).toContain("place-bottom-sheet-image");
     expect(legacyPlace).toContain("place-bottom-sheet-title");
     expect(legacyPlace).not.toContain("resolveAssistantV1Photos");
+    expect(legacyPlace).toContain("const photo = next.heroImage?.src;");
   });
 
   it("renders Search/Explore through the contextual rail and projects results onto the map", async () => {

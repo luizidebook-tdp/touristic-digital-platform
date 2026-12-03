@@ -460,7 +460,7 @@ export function installPlaceBottomSheet(
     const photo = next.heroImage?.src;
     if (photo) {
       heroImage.src = photo;
-      heroImage.alt = next.heroImage?.alt ?? next.location.name;
+      heroImage.alt = next.heroImage?.alt || next.location.name;
       hero.classList.remove("hidden");
     } else {
       heroImage.removeAttribute("src");
