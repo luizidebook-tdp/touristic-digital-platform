@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light" data-destination-theme="governed">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0867b2" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/assets/brand/morro-digital-micro-v2.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/morro-digital-touch-v2.png" />
+    <meta
+      name="description"
+      content="Guia digital interativo do destino ativo"
+    />
+    <title>Morro Digital — Destino ativo</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/apps/morro-digital-platform/public/destination.css" />
+    <link
+      rel="stylesheet"
+      data-entry-css
+      data-feature-css="/apps/morro-digital-platform/public/dist/entry-css/features.css"
+      href="/apps/morro-digital-platform/public/dist/entry-css/home.css"
+    />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "@touristic/analytics": "/packages/analytics/dist/index.js",
+          "@touristic/assistant": "/packages/assistant/dist/index.js",
+          "@touristic/core": "/packages/core/dist/index.js",
+          "@touristic/geospatial": "/packages/geospatial/dist/index.js",
+          "@touristic/navigation": "/packages/navigation/dist/index.js",
+          "@touristic/search": "/packages/search/dist/index.js"
+        }
+      }
+    </script>
+    <script src="/runtime-config.js"></script>
+    <script type="module" src="/pwa-register.js"></script>
+  </head>
+  <body>
+    <div id="destination-shell" class="destination-shell">
+      <header class="destination-header">
+        <p id="destination-kicker" class="destination-kicker">Destino ativo</p>
+        <h1 id="destination-title" class="destination-title">Morro Digital</h1>
+      </header>
+      <main id="app" class="destination-main"></main>
+    </div>
+    <script
+      type="module"
+      src="/apps/morro-digital-platform/public/assistant-input-v1-parity.js"
+    ></script>
+    <script
+      type="module"
+      src="/apps/morro-digital-platform/dist/destinations/destination-browser-entry.js"
+    ></script>
+  </body>
+</html>
