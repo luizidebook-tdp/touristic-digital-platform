@@ -43,7 +43,7 @@ describe("destination-only API host gate", () => {
       assert.equal(guard("itacare.example.test", path).status, 404);
     }
   });
-  it("blocks Morro media and all direct HTML documents on dedicated hosts", () => {
+  it("blocks Morro media and direct legacy HTML while allowing governed destination shell", () => {
     for (const path of [
       "/media/morro-photo.jpg",
       "/media%2Fmorro-photo.jpg",
@@ -60,6 +60,14 @@ describe("destination-only API host gate", () => {
         "DEDICATED_HOST_STATIC_LEAK:" + path,
       );
     }
+    assert.equal(guard("itacare.example.test", "/destination.html"), null);
+    assert.equal(
+      guard(
+        "itacare.example.test",
+        "/apps/morro-digital-platform/public/destination.html",
+      ),
+      null,
+    );
     assert.equal(guard("staging.example.test", "/index.html"), null);
     assert.equal(guard("staging.example.test", "/media/morro-photo.jpg"), null);
     assert.equal(
