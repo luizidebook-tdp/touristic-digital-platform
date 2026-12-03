@@ -1,33 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-NAVIGATION-ACCEPTANCE-SUCCESSOR-20261202": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/cc-navigation-acceptance-successor-20261202",
-      "baseSha": "66d9e77d9c1a826f08f439b9ff660c3214efde25",
-      "paths": [
-        ".morro/changesets/MD-CC-NAVIGATION-ACCEPTANCE-SUCCESSOR-20261202.json",
-        "apps/control-center/public/control-center-shell-v1.css",
-        "apps/control-center/public/control-center-shell-v1.js",
-        "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
-        "apps/morro-digital-platform/tooling/control-center-shell-v1-browser-contract.cjs",
-        ".github/workflows/control-center-browser-contract.yml",
-        "tooling/ci/workflow-coverage.json",
-        "apps/control-center/public/control-center-home-overview-v1.js",
-        "apps/morro-digital-platform/tooling/control-center-home-overview-v1-browser-contract.cjs",
-        "tests/visual-regression/control-center-v1/manual-contract.json",
-        "tests/visual-regression/control-center-v1/control-center-v1-1440x900.png",
-        "tests/visual-regression/control-center-v1/control-center-v1-1280x800.png",
-        "tests/visual-regression/control-center-v1/control-center-v1-1024x768.png",
-        "tests/visual-regression/control-center-v1/control-center-v1-768x1024.png",
-        "tests/visual-regression/control-center-v1/control-center-v1-390x844.png"
-      ],
-      "domains": ["auth", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-03T04:30:00.000Z"
-    }
-  }
+  "claims": {}
 }
