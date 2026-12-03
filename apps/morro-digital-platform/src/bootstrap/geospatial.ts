@@ -9,9 +9,16 @@ import {
 } from "@touristic/geospatial";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
 import type { MorroMapboxRuntimeConfig } from "../config/mapbox-runtime.js";
+import type { MorroPublicDestination } from "../runtime/public-destination.js";
+
+export interface GeospatialDestinationConfig {
+  readonly id: MorroPublicDestination["id"] | string;
+  readonly center: MorroPublicDestination["center"];
+}
 
 export interface MorroMapboxBootstrapOptions extends MorroMapboxRuntimeConfig {
   readonly sdk: MapboxGlModuleLike;
+  readonly destination?: GeospatialDestinationConfig;
   readonly createMarkerElement?: (input: {
     readonly id: string;
     readonly label?: string;
@@ -64,7 +71,7 @@ async function publishInitializationFailure(
         ...payload,
         reason: describeInitializationError(error),
       }),
-      { destinationId: morroDeSaoPauloDestination.id },
+      { destinationId: payload.destinationId },
     );
   } catch {
     return;
@@ -75,6 +82,7 @@ export async function initializeMorroGeospatial(
   options: MorroMapboxBootstrapOptions,
   events: EventBus,
 ): Promise<MorroGeospatialBootstrapResult> {
+  const destination = options.destination ?? morroDeSaoPauloDestination;
   const driver = createMapboxGlDriver({
     sdk: options.sdk,
     accessToken: options.accessToken,
@@ -90,18 +98,18 @@ export async function initializeMorroGeospatial(
   });
   const engine = createGeospatialEngine(adapter);
   const payload = Object.freeze({
-    destinationId: morroDeSaoPauloDestination.id,
+    destinationId: destination.id,
     providerId: engine.providerId,
     containerId: options.containerId,
   });
   const eventMetadata = Object.freeze({
-    destinationId: morroDeSaoPauloDestination.id,
+    destinationId: destination.id,
   });
 
   try {
     await engine.initialize({
       containerId: options.containerId,
-      center: morroDeSaoPauloDestination.center,
+      center: destination.center,
       zoom: options.zoom,
     });
 
