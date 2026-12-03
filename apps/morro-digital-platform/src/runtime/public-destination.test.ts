@@ -2,10 +2,31 @@ import { describe, expect, it } from "vitest";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { loadPublicDestination } from "./public-destination.js";
 
-const dynamic = {
+const morroDynamic = {
   ...morroDeSaoPauloDestination,
   name: "Morro governado",
   center: { latitude: -13.4, longitude: -38.9 },
+};
+
+const itacareDynamic = {
+  id: "itacare",
+  name: "Itacaré Digital",
+  countryCode: "BR",
+  timezone: "America/Bahia",
+  currency: "BRL",
+  center: { latitude: -14.278, longitude: -39.0 },
+  radiusMeters: 35000,
+  modules: {
+    map: true,
+    navigation: true,
+    assistant: true,
+    marketplace: true,
+    businessPortal: true,
+    adminCrm: true,
+    booking: false,
+    payments: false,
+    affiliates: false,
+  },
 };
 
 describe("public Destination browser runtime", () => {
@@ -13,7 +34,7 @@ describe("public Destination browser runtime", () => {
     const fetcher = (async () =>
       new Response(
         JSON.stringify({
-          destination: dynamic,
+          destination: morroDynamic,
           source: "destination-owner",
         }),
         { status: 200 },
@@ -22,6 +43,21 @@ describe("public Destination browser runtime", () => {
     expect(result.source).toBe("destination-owner");
     expect(result.destination.name).toBe("Morro governado");
     expect(result.destination.center.latitude).toBe(-13.4);
+  });
+
+  it("accepts a governed Itacaré destination payload", async () => {
+    const fetcher = (async () =>
+      new Response(
+        JSON.stringify({
+          destination: itacareDynamic,
+          source: "destination-owner",
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+    const result = await loadPublicDestination(fetcher);
+    expect(result.source).toBe("destination-owner");
+    expect(result.destination.id).toBe("itacare");
+    expect(result.destination.name).toBe("Itacaré Digital");
   });
 
   it("preserves an explicit static fallback source from the server", async () => {
@@ -51,7 +87,7 @@ describe("public Destination browser runtime", () => {
     const fetcher = (async () =>
       new Response(
         JSON.stringify({
-          destination: { id: "morro-de-sao-paulo", center: {} },
+          destination: { id: "itacare", center: {} },
           source: "destination-owner",
         }),
         { status: 200 },
@@ -66,7 +102,7 @@ describe("public Destination browser runtime", () => {
     const fetcher = (async () =>
       new Response(
         JSON.stringify({
-          destination: dynamic,
+          destination: itacareDynamic,
           source: "unexpected-source",
         }),
         { status: 200 },
