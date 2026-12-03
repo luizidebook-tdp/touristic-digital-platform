@@ -17,6 +17,7 @@ import {
   installBrowserNavigationRuntime,
   type BrowserNavigationRuntimeInstall,
 } from "./navigation/browser-navigation-runtime-install.js";
+import type { MorroPublicDestination } from "./runtime/public-destination.js";
 
 export interface BrowserMapContainer {
   setAttribute(name: string, value: string): void;
@@ -27,10 +28,17 @@ export interface BrowserDocument {
   getElementById(id: string): BrowserMapContainer | null;
 }
 
+export interface BrowserDestinationConfig {
+  readonly id: MorroPublicDestination["id"] | string;
+  readonly name: MorroPublicDestination["name"] | string;
+  readonly center: MorroPublicDestination["center"];
+}
+
 export interface StartMorroDigitalBrowserOptions {
   readonly sdk: MapboxGlModuleLike;
   readonly environment: RuntimeEnvironment;
   readonly document: BrowserDocument;
+  readonly destination?: BrowserDestinationConfig;
   readonly initialMarkers?: readonly MapMarker[];
   readonly createMarkerElement?: (input: {
     readonly id: string;
@@ -81,9 +89,11 @@ export async function startMorroDigitalBrowser(
         : undefined);
 
     const result = await bootstrapMorroDigital({
+      destination: options.destination,
       initializeGeospatial: createMorroGeospatialInitializer({
         sdk: options.sdk,
         ...config,
+        destination: options.destination,
         createMarkerElement: (input) =>
           options.createMarkerElement?.(input) ??
           createV1ExploreMarkerElement(input),
