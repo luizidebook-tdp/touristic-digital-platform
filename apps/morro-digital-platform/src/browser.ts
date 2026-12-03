@@ -29,8 +29,8 @@ export interface BrowserDocument {
 }
 
 export interface BrowserDestinationConfig {
-  readonly id: MorroPublicDestination["id"] | string;
-  readonly name: MorroPublicDestination["name"] | string;
+  readonly id: MorroPublicDestination["id"];
+  readonly name: MorroPublicDestination["name"];
   readonly center: MorroPublicDestination["center"];
 }
 

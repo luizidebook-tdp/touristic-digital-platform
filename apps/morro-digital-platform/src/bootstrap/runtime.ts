@@ -30,8 +30,8 @@ export type GeospatialInitializer = (
 ) => Promise<GeospatialEngine>;
 
 export interface RuntimeDestinationConfig {
-  readonly id: MorroPublicDestination["id"] | string;
-  readonly name: MorroPublicDestination["name"] | string;
+  readonly id: MorroPublicDestination["id"];
+  readonly name: MorroPublicDestination["name"];
 }
 
 export interface BootstrapMorroDigitalOptions {

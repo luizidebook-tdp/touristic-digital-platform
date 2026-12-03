@@ -12,7 +12,7 @@ import type { MorroMapboxRuntimeConfig } from "../config/mapbox-runtime.js";
 import type { MorroPublicDestination } from "../runtime/public-destination.js";
 
 export interface GeospatialDestinationConfig {
-  readonly id: MorroPublicDestination["id"] | string;
+  readonly id: MorroPublicDestination["id"];
   readonly center: MorroPublicDestination["center"];
 }
 
