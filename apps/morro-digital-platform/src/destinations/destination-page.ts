@@ -42,7 +42,10 @@ export function applyDestinationPagePresentation(
   destination: PublicDestinationConfig,
   source: PublicDestinationSource,
 ): DestinationPagePresentation {
-  const presentation = createDestinationPagePresentation(destination, source);
+  const presentation = createDestinationPagePresentation(
+    destination,
+    source,
+  );
 
   document.documentElement.dataset.destinationId = presentation.destinationId;
   document.documentElement.dataset.destinationSource = presentation.source;

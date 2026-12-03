@@ -150,7 +150,8 @@ export async function bootstrapMorroDigital(
   registry.register(geospatialModule);
   registry.register(marketplaceModule);
 
-  const events = options.events ?? new EventBus({ destinationId: destination.id });
+  const events =
+    options.events ?? new EventBus({ destinationId: destination.id });
   const runtime = createPlatformRuntime({
     destination: {
       id: destination.id,
