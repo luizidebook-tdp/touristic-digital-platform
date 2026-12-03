@@ -736,3 +736,11 @@ a:focus-visible,
   color: var(--md-text-muted);
   cursor: not-allowed;
 }
+
+@media (min-width: 1200px) and (max-width: 1439px) {
+  .nav-group-items .nav-item {
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}
