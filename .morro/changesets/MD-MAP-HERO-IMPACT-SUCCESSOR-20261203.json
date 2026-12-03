@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-HERO-IMPACT-SUCCESSOR-20261203",
   "objective": "register-exact-place-bottom-sheet-impact-preserve-explore-visual-proof",
-  "baseSha": "571e6b8f57dc1704e168607ca21875aa958e4279",
+  "baseSha": "c7678cd83e05de0224f72296a87750c89f0a9680",
   "branch": "infra/map-hero-impact-successor-20261203",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
