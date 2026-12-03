@@ -1,5 +1,4 @@
 import type { AssistantLocale } from "@touristic/assistant";
-import { resolveAssistantV1Photos } from "../assistant/assistant-v1-photo-catalog.js";
 
 export type PlaceBottomSheetState = "peek" | "half" | "full";
 
@@ -458,11 +457,10 @@ export function installPlaceBottomSheet(
             : undefined),
     );
 
-    const legacyPhoto = resolveAssistantV1Photos(next.location.name)?.images[0];
-    const photo = next.heroImage?.src || legacyPhoto;
+    const photo = next.heroImage?.src;
     if (photo) {
       heroImage.src = photo;
-      heroImage.alt = next.heroImage?.alt || next.location.name;
+      heroImage.alt = next.heroImage?.alt ?? next.location.name;
       hero.classList.remove("hidden");
     } else {
       heroImage.removeAttribute("src");
