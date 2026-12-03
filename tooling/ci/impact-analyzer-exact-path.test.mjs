@@ -438,6 +438,9 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
         assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
     }
   }
+  additions["explore-marker-rendering"].push(
+    "apps/morro-digital-platform/src/map/place-bottom-sheet.ts",
+  );
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
     assert.deepEqual(after.domains[domain].paths, [
@@ -458,6 +461,7 @@ const manualImpactCases = [
     paths: [
       "apps/morro-digital-platform/src/map/explore-location-actions-v1.ts",
       "apps/morro-digital-platform/src/map/explore-location-actions-v1.test.ts",
+      "apps/morro-digital-platform/src/map/place-bottom-sheet.ts",
     ],
     reference: "apps/morro-digital-platform/src/map/explore-marker-grouping.ts",
     risk: "HIGH",
