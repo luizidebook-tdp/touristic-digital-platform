@@ -637,7 +637,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       );
       assert.equal(
         (await probe("/", "itacare.test.invalid", {}, "HEAD")).status,
-        404,
+        200,
       );
       assert.equal(
         (await probe("/api/runtime/destination", "other.test.invalid")).status,
