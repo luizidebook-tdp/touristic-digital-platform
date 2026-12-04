@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cross-spawn-security-20261204",
-      "baseSha": "5287844a217a95c375d0069f0c916b61e7993866",
+      "baseSha": "da0606b4b10ff293bc4252151bdb6590d0959403",
       "paths": [
         ".morro/changesets/MD-CROSS-SPAWN-SECURITY-20261204.json",
         "package.json",
