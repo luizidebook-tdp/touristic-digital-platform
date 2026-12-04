@@ -36,6 +36,9 @@ export interface PublicOfferSummary {
   readonly description: string;
   readonly price: PublicOfferPrice | null;
   readonly salesEndsAt: string | null;
+  /** Published experience times, distinct from the sales window. Older responses may omit them. */
+  readonly experienceStartsAt?: string | null;
+  readonly experienceEndsAt?: string | null;
 }
 
 export interface PublicMenuItem {

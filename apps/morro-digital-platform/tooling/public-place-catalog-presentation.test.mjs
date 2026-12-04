@@ -58,6 +58,131 @@ describe("published catalog presentation", () => {
     );
   });
 
+  it("projects published experience dates separately from sales dates", async () => {
+    const offer = {
+      id: "offer-a",
+      productId: product.id,
+      businessId: place.businessId,
+      placeId: place.id,
+      destinationId: place.destinationId,
+      status: "active",
+      price: { minorUnits: 5000, currency: "BRL" },
+      salesStartsAt: null,
+      salesEndsAt: "2099-01-01T00:00:00.000Z",
+      experienceStartsAt: "2099-01-02T19:30:00.000Z",
+      experienceEndsAt: "2099-01-03T03:00:00.000Z",
+    };
+    const execute = vi.fn(async () => [
+      [
+        {
+          catalog_json: {
+            products: [product],
+            offers: [
+              offer,
+              {
+                ...offer,
+                id: "old-snapshot",
+                experienceStartsAt: undefined,
+                experienceEndsAt: undefined,
+              },
+              {
+                ...offer,
+                id: "bad-dates",
+                experienceStartsAt: "not-a-date",
+                experienceEndsAt: null,
+              },
+              {
+                ...offer,
+                id: "expired",
+                salesEndsAt: "2000-01-01T00:00:00.000Z",
+              },
+              { ...offer, id: "draft", status: "draft" },
+            ],
+            menus: [],
+          },
+        },
+      ],
+    ]);
+    const result = await createCatalogRuntime({ execute }).getPublicCommerce(
+      place,
+      16,
+    );
+    expect(result.offers.map(({ id }) => id)).toEqual([
+      "offer-a",
+      "old-snapshot",
+      "bad-dates",
+    ]);
+    expect(result.offers[0]).toMatchObject({
+      id: "offer-a",
+      productId: "product-a",
+      salesEndsAt: offer.salesEndsAt,
+      experienceStartsAt: offer.experienceStartsAt,
+      experienceEndsAt: offer.experienceEndsAt,
+    });
+    for (const item of result.offers.slice(1)) {
+      expect(item.experienceStartsAt).toBeNull();
+      expect(item.experienceEndsAt).toBeNull();
+      expect(item.salesEndsAt).toBe(offer.salesEndsAt);
+    }
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][1]).toEqual([place.id, place.businessId, 16]);
+  });
+
+  it("rejects published offers outside the selected place and active product scope", async () => {
+    const offer = {
+      id: "offer-a",
+      productId: product.id,
+      businessId: place.businessId,
+      placeId: place.id,
+      destinationId: place.destinationId,
+      status: "active",
+      price: { minorUnits: 5000, currency: "BRL" },
+      salesStartsAt: null,
+      salesEndsAt: null,
+    };
+    const execute = vi.fn(async () => [
+      [
+        {
+          catalog_json: {
+            products: [
+              product,
+              { ...product, id: "foreign-product", businessId: "business-b" },
+              { ...product, id: "draft-product", status: "draft" },
+            ],
+            offers: [
+              offer,
+              { ...offer, id: "global", destinationId: null },
+              { ...offer, id: "foreign-business", businessId: "business-b" },
+              { ...offer, id: "foreign-place", placeId: "place-b" },
+              { ...offer, id: "foreign-destination", destinationId: "itacare" },
+              {
+                ...offer,
+                id: "foreign-product-offer",
+                productId: "foreign-product",
+              },
+              {
+                ...offer,
+                id: "draft-product-offer",
+                productId: "draft-product",
+              },
+              { ...offer, id: "missing-product-offer", productId: "missing" },
+            ],
+            menus: [],
+          },
+        },
+      ],
+    ]);
+    const result = await createCatalogRuntime({ execute }).getPublicCommerce(
+      place,
+      16,
+    );
+    expect(result.offers.map(({ id }) => id)).toEqual(["offer-a", "global"]);
+    expect(result.offers.every((item) => item.name === product.name)).toBe(
+      true,
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("does not read editable catalog when a published snapshot is absent", async () => {
     const execute = vi.fn(async () => [[]]);
     const result = await createCatalogRuntime({ execute }).getPublicCommerce(

@@ -12,7 +12,11 @@ import type {
   PublicPlaceMediaImage,
 } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
-import { publicPlaceCatalogText } from "./public-place-catalog-presentation.js";
+import {
+  publicPlaceCatalogText,
+  publicPlaceCatalogCards,
+  type PublicCatalogCard,
+} from "./public-place-catalog-presentation.js";
 import { groupProjectedMarkers } from "./explore-marker-grouping.js";
 import {
   getAssistantMainMenu,
@@ -732,6 +736,124 @@ function unifiedDockBottomPadding(document: Document, fallback = 260): number {
   );
 }
 
+/** Center a selected point in the exposed map, not underneath an expanded dock. */
+export function selectedLocationMapPadding(document: Document): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  const fallback = {
+    top: 120,
+    bottom: unifiedDockBottomPadding(document),
+    left: 56,
+    right: 56,
+  };
+  const mapElement = document.getElementById("map");
+  const map = mapElement?.getBoundingClientRect();
+  const dock = document
+    .getElementById("unified-assistant-dock")
+    ?.getBoundingClientRect();
+  if (
+    !map ||
+    !dock ||
+    ![
+      map.left,
+      map.top,
+      map.width,
+      map.height,
+      dock.left,
+      dock.top,
+      dock.width,
+      dock.height,
+    ].every(Number.isFinite) ||
+    map.width <= 48 ||
+    map.height <= 48 ||
+    dock.width <= 0 ||
+    dock.height <= 0
+  )
+    return fallback;
+
+  // Use the actual free strip, even when the expanded sheet starts above
+  // the old fixed 120px top padding. Check real overlay hit targets below.
+  const margin = 24;
+  const bounds = {
+    left: Math.max(margin, -map.left + margin),
+    right: Math.min(
+      map.width - margin,
+      (document.defaultView?.innerWidth ?? map.left + map.width) -
+        map.left -
+        margin,
+    ),
+    top: Math.max(margin, -map.top + margin),
+    bottom: Math.min(
+      map.height - margin,
+      (document.defaultView?.innerHeight ?? map.top + map.height) -
+        map.top -
+        margin,
+    ),
+  };
+  const obstruction = {
+    left: dock.left - map.left - margin,
+    right: dock.left + dock.width - map.left + margin,
+    top: dock.top - map.top - margin,
+    bottom: dock.top + dock.height - map.top + margin,
+  };
+  const candidates =
+    obstruction.left >= bounds.right ||
+    obstruction.right <= bounds.left ||
+    obstruction.top >= bounds.bottom ||
+    obstruction.bottom <= bounds.top
+      ? [bounds]
+      : [
+          { ...bounds, bottom: Math.min(bounds.bottom, obstruction.top) },
+          { ...bounds, top: Math.max(bounds.top, obstruction.bottom) },
+          { ...bounds, right: Math.min(bounds.right, obstruction.left) },
+          { ...bounds, left: Math.max(bounds.left, obstruction.right) },
+        ];
+  const area = (region: typeof bounds): number =>
+    (region.right - region.left) * (region.bottom - region.top);
+  const regions = candidates
+    .filter(
+      (candidate) =>
+        candidate.right - candidate.left >= 24 &&
+        candidate.bottom - candidate.top >= 24,
+    )
+    .sort((a, b) => area(b) - area(a));
+  for (const region of regions) {
+    const middleX = (region.left + region.right) / 2;
+    const middleY = (region.top + region.bottom) / 2;
+    // Prefer the middle of the largest exposed rectangle. If another shell
+    // control covers it, sample nearby points within that same rectangle.
+    for (const [fx, fy] of [
+      [0.5, 0.5],
+      [0.5, 0.75],
+      [0.25, 0.5],
+      [0.75, 0.5],
+      [0.25, 0.75],
+      [0.75, 0.75],
+      [0.5, 0.25],
+      [0.25, 0.25],
+      [0.75, 0.25],
+    ] as const) {
+      const x = region.left + (region.right - region.left) * fx;
+      const y = region.top + (region.bottom - region.top) * fy;
+      if (mapElement && typeof document.elementFromPoint === "function") {
+        const hit = document.elementFromPoint(map.left + x, map.top + y);
+        if (!hit || !mapElement.contains(hit) || hit.closest(".mapboxgl-ctrl"))
+          continue;
+      }
+      return {
+        top: region.top + 2 * Math.max(0, y - middleY),
+        bottom: map.height - region.bottom + 2 * Math.max(0, middleY - y),
+        left: region.left + 2 * Math.max(0, x - middleX),
+        right: map.width - region.right + 2 * Math.max(0, middleX - x),
+      };
+    }
+  }
+  return fallback;
+}
+
 function categoryCenter(
   locations: readonly ExploreMapLocation[],
 ): { latitude: number; longitude: number } | null {
@@ -749,6 +871,7 @@ function frameLocationsOnMap(
   document: Document,
   locations: readonly ExploreMapLocation[],
   geospatialEngine: GeospatialEngine | undefined,
+  selected = false,
 ): void {
   const map = currentMap();
   if (locations.length === 1) {
@@ -774,12 +897,14 @@ function frameLocationsOnMap(
         zoom: 16,
         duration: 650,
         essential: true,
-        padding: {
-          top: 120,
-          bottom: unifiedDockBottomPadding(document),
-          left: 56,
-          right: 56,
-        },
+        padding: selected
+          ? selectedLocationMapPadding(document)
+          : {
+              top: 120,
+              bottom: unifiedDockBottomPadding(document),
+              left: 56,
+              right: 56,
+            },
       });
     } else if (map) {
       map.setCenter([location.longitude, location.latitude]);
@@ -886,7 +1011,16 @@ function getCurrentPosition(
   });
 }
 
+type ExploreCameraPadding = Readonly<{
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}>;
+
 type ExploreCameraMap = MapboxGlMapLike & {
+  getPadding?(): ExploreCameraPadding;
+  setPadding?(padding: ExploreCameraPadding): void;
   getPitch?(): number;
   getBearing?(): number;
   stop?(): void;
@@ -895,6 +1029,7 @@ type ExploreCameraMap = MapboxGlMapLike & {
     zoom: number;
     pitch?: number;
     bearing?: number;
+    padding?: ExploreCameraPadding;
   }): void;
 };
 
@@ -924,6 +1059,7 @@ export function createExploreCameraReturn({
           zoom: number;
           pitch?: number;
           bearing?: number;
+          padding?: ExploreCameraPadding;
         };
       }
     | undefined;
@@ -985,6 +1121,14 @@ export function createExploreCameraReturn({
             (bearing !== undefined && !Number.isFinite(bearing))
           )
             return;
+          const padding = map.getPadding?.();
+          if (
+            padding &&
+            ![padding.top, padding.bottom, padding.left, padding.right].every(
+              (value) => Number.isFinite(value) && value >= 0,
+            )
+          )
+            return;
           saved = {
             map,
             dataset: state.dataset,
@@ -993,6 +1137,7 @@ export function createExploreCameraReturn({
               zoom,
               ...(pitch === undefined ? {} : { pitch }),
               ...(bearing === undefined ? {} : { bearing }),
+              ...(padding === undefined ? {} : { padding: { ...padding } }),
             },
           };
         } catch {
@@ -1031,6 +1176,10 @@ export function createExploreCameraReturn({
             else if (map.flyTo) map.flyTo({ ...expected.camera, duration: 0 });
             else {
               if (!map.setZoom) return false;
+              if (expected.camera.padding) {
+                if (!map.setPadding) return false;
+                map.setPadding(expected.camera.padding);
+              }
               map.setCenter(expected.camera.center);
               map.setZoom(expected.camera.zoom);
             }
@@ -1941,7 +2090,7 @@ export function installExploreLocationsControl({
         selected &&
         !isExploreLocationVisible(document, selected, nativeMap ?? currentMap())
       )
-        frameLocationsOnMap(document, [selected], geospatialEngine);
+        frameLocationsOnMap(document, [selected], geospatialEngine, true);
       if (
         !publishContext &&
         exploreRuntimeStatusDescriptor?.kind === "map-error" &&
@@ -2075,6 +2224,7 @@ export function installExploreLocationsControl({
       restore?: NonNullable<ReturnType<typeof capturePlaceSectionOrigin>>;
       preserveSelectionContext?: boolean;
     }>,
+    catalogCards?: readonly PublicCatalogCard[],
   ): void => {
     const area = assistantMessagesArea(document);
     if (!area) return;
@@ -2127,6 +2277,8 @@ export function installExploreLocationsControl({
       : null;
     message.className = "message assistant md-assistant-place-detail-message";
     message.dataset.messageType = "place-detail";
+    delete message.dataset.placeDetailLoadState;
+    message.removeAttribute("aria-busy");
     message.dataset.category = location.category;
     message.dataset.place = location.name;
     if (
@@ -2175,25 +2327,115 @@ export function installExploreLocationsControl({
 
     const meta = document.createElement("span");
     meta.className = "md-assistant-place-detail-meta";
-    meta.textContent = [categoryLabel, location.area]
-      .filter(Boolean)
-      .join(" · ");
+    const tags = [categoryLabel, location.area]
+      .filter((label): label is string => typeof label === "string")
+      .map((label) => label.trim())
+      .filter(Boolean);
+    // "praia" is a legacy area classification, not a distinct location
+    // for a beach. Preserve actual geographic names and canonical CMS areas.
+    if (
+      "source" in location &&
+      location.source === "local" &&
+      location.category === "beaches" &&
+      ["praia", "praias"].includes(normalizeSearchText(location.area ?? ""))
+    ) {
+      tags.splice(1);
+    }
+    const uniqueTags = tags.filter(
+      (label, index) =>
+        tags.findIndex(
+          (other) => normalizeSearchText(other) === normalizeSearchText(label),
+        ) === index,
+    );
+    if (visual) {
+      for (const label of uniqueTags) {
+        const tag = document.createElement("span");
+        tag.className = "md-place-detail-tag";
+        tag.textContent = label;
+        meta.appendChild(tag);
+      }
+    } else {
+      meta.textContent = uniqueTags.join(" · ");
+    }
 
     const content: Node[] = [title];
-    if (meta.textContent) content.push(meta);
+    if (uniqueTags.length) content.push(meta);
     if (description) {
       const body = document.createElement("span");
       body.className = "md-assistant-place-detail-description";
-      body.textContent = description;
-      if (description.includes("\n")) {
-        const lines: Node[] = [];
-        for (const [index, text] of description.split("\n").entries()) {
-          if (index > 0) lines.push(document.createElement("br"));
-          const line = document.createElement("span");
-          line.textContent = (index > 0 ? "\n" : "") + text;
-          lines.push(line);
+      const renderDescriptionText = (
+        target: HTMLElement,
+        text: string,
+      ): void => {
+        target.textContent = text;
+        if (text.includes("\n")) {
+          const lines: Node[] = [];
+          for (const [index, part] of text.split("\n").entries()) {
+            if (index > 0) lines.push(document.createElement("br"));
+            const line = document.createElement("span");
+            line.textContent = (index > 0 ? "\n" : "") + part;
+            lines.push(line);
+          }
+          target.replaceChildren(...lines);
         }
-        body.replaceChildren(...lines);
+      };
+      // Only rich details truncate. Existing conversation copy and short
+      // descriptions retain their complete text and semantic order.
+      const characters = Array.from(description);
+      if (catalogCards?.length) {
+        const heading = document.createElement("span");
+        heading.className = "md-place-catalog-heading";
+        heading.textContent = description.split("\n", 1)[0] ?? "";
+        const nodes: Node[] = [heading];
+        for (const card of catalogCards) {
+          nodes.push(document.createElement("br"));
+          const item = document.createElement("span");
+          item.className = "md-card md-place-catalog-card";
+          item.dataset.catalogItemId = card.id;
+          item.dataset.catalogProductId = card.productId;
+          item.textContent =
+            "\n" +
+            [card.name, card.priceLabel, card.scheduleLabel, card.description]
+              .filter(Boolean)
+              .join(" — ");
+          nodes.push(item);
+        }
+        body.replaceChildren(...nodes);
+      } else if (visual && characters.length > 240) {
+        const initial = characters.slice(0, 240).join("");
+        const preview =
+          (initial.replace(/\s+\S*$/u, "").trimEnd() || initial) + "…";
+        const copy = {
+          pt: { expand: "Ler descrição completa", collapse: "Mostrar menos" },
+          en: { expand: "Read full description", collapse: "Show less" },
+          es: {
+            expand: "Leer descripción completa",
+            collapse: "Mostrar menos",
+          },
+          he: { expand: "קרא את התיאור המלא", collapse: "הצג פחות" },
+        }[currentLocale()];
+        const text = document.createElement("span");
+        text.id = ASSISTANT_FLOW_MESSAGE_ID + "-description-content";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className =
+          "md-button md-button--secondary md-place-detail-description-toggle";
+        toggle.setAttribute("aria-controls", text.id);
+        let expanded = false;
+        const renderExpansion = (): void => {
+          renderDescriptionText(text, expanded ? description : preview);
+          toggle.setAttribute("aria-expanded", String(expanded));
+          toggle.textContent = expanded ? copy.collapse : copy.expand;
+        };
+        toggle.addEventListener("click", () => {
+          if (!message.contains(toggle)) return;
+          expanded = !expanded;
+          renderExpansion();
+        });
+        renderExpansion();
+        body.replaceChildren(text, document.createElement("br"), toggle);
+      } else {
+        renderDescriptionText(body, description);
       }
       content.push(body);
     }
@@ -2213,6 +2455,68 @@ export function installExploreLocationsControl({
       );
     } else {
       delete message.dataset.placeDetailVisual;
+    }
+    // The pilot overview displays only the selected place's published catalog.
+    // A card is read-only: existing authorized actions remain the only way
+    // into commercial flows, and beaches never gain related-tour cards.
+    const overviewDetail = activePlaceDetail;
+    if (
+      visual?.placeId &&
+      overviewDetail &&
+      overviewDetail.placeId === visual.placeId &&
+      overviewDetail.location === location &&
+      overviewDetail.locale === currentLocale() &&
+      activeStage === "detail" &&
+      (location.category === "nightlife" ||
+        location.category === "restaurants") &&
+      overviewDetail.commerce
+    ) {
+      const locale = overviewDetail.locale;
+      const offers = activePlaceActionValues.includes(
+        "place-action:offers:" + overviewDetail.placeId,
+      )
+        ? publicPlaceCatalogCards("offers", overviewDetail.commerce, locale)
+        : [];
+      const offeredProducts = new Set(offers.map((card) => card.productId));
+      const products = activePlaceActionValues.includes(
+        "place-action:products:" + overviewDetail.placeId,
+      )
+        ? publicPlaceCatalogCards(
+            "products",
+            overviewDetail.commerce,
+            locale,
+          ).filter((card) => !offeredProducts.has(card.productId))
+        : [];
+      const cards = [...offers, ...products];
+      if (cards.length) {
+        const section = document.createElement("section");
+        section.className = "md-place-catalog-overview";
+        const heading = document.createElement("h3");
+        heading.className = "md-place-catalog-heading";
+        heading.textContent = {
+          pt: "Experiências e ofertas",
+          en: "Experiences and offers",
+          es: "Experiencias y ofertas",
+          he: "חוויות והצעות",
+        }[locale];
+        section.appendChild(heading);
+        for (const card of cards) {
+          const item = document.createElement("div");
+          item.className = "md-card md-place-catalog-card";
+          item.dataset.catalogItemId = card.id;
+          item.dataset.catalogProductId = card.productId;
+          item.textContent = [
+            card.name,
+            card.priceLabel,
+            card.scheduleLabel,
+            card.description,
+          ]
+            .filter(Boolean)
+            .join(" — ");
+          section.appendChild(item);
+        }
+        content.push(section);
+      }
     }
     if (contextualCopy) content.push(contextualCopy);
     message.replaceChildren(...content);
@@ -2707,6 +3011,9 @@ export function installExploreLocationsControl({
             kind === "info"
               ? { placeId: detail.placeId, media: detail.media ?? null }
               : undefined,
+            kind === "products" || kind === "offers"
+              ? publicPlaceCatalogCards(kind, detail.commerce, detail.locale)
+              : undefined,
           );
           if (isSection && current() && message instanceof HTMLElement) {
             if (kind === "photos") {
@@ -3195,6 +3502,88 @@ export function installExploreLocationsControl({
     const selectionMessage = !refreshingLocale
       ? document.getElementById(ASSISTANT_FLOW_MESSAGE_ID)
       : null;
+    let detailStatus: HTMLElement | undefined;
+    const setDetailLoadState = (
+      state: "loading" | "missing" | "error" | "ready",
+    ): void => {
+      if (
+        refreshingLocale ||
+        !canonicalPlaceId ||
+        !(selectionMessage instanceof HTMLElement) ||
+        !isPresentationCurrent() ||
+        generation !== interactionGeneration ||
+        activePlaceLocation !== presentationLocation ||
+        document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !==
+          selectionMessage ||
+        !selectionMessage.isConnected
+      )
+        return;
+      detailStatus?.remove();
+      delete selectionMessage.dataset.placeDetailLoadState;
+      selectionMessage.removeAttribute("aria-busy");
+      if (state === "ready") return;
+      selectionMessage.dataset.placeDetailLoadState = state;
+      selectionMessage.setAttribute("aria-busy", String(state === "loading"));
+      const copy = {
+        pt: {
+          loading: "Carregando informações do local…",
+          missing: "Informações publicadas indisponíveis.",
+          error: "Não foi possível carregar as informações do local.",
+          retry: "Tentar novamente",
+        },
+        en: {
+          loading: "Loading place information…",
+          missing: "Published information is unavailable.",
+          error: "Could not load place information.",
+          retry: "Try again",
+        },
+        es: {
+          loading: "Cargando información del lugar…",
+          missing: "Información publicada no disponible.",
+          error: "No se pudo cargar la información del lugar.",
+          retry: "Intentar nuevamente",
+        },
+        he: {
+          loading: "טוען מידע על המקום…",
+          missing: "מידע שפורסם אינו זמין.",
+          error: "לא ניתן לטעון את המידע על המקום.",
+          retry: "נסה שוב",
+        },
+      }[locale];
+      const region = document.createElement("div");
+      region.className = "md-place-detail-load-state";
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+      status.textContent = copy[state];
+      region.appendChild(status);
+      if (state === "loading") {
+        const skeleton = document.createElement("span");
+        skeleton.className = "md-place-detail-loading-skeleton";
+        skeleton.setAttribute("aria-hidden", "true");
+        region.appendChild(skeleton);
+      } else {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className =
+          "md-button md-button--secondary md-place-detail-retry";
+        retry.textContent = copy.retry;
+        retry.addEventListener("click", () => {
+          if (
+            !isPresentationCurrent() ||
+            generation !== interactionGeneration ||
+            activePlaceLocation !== presentationLocation ||
+            detailStatus !== region ||
+            !selectionMessage.contains(retry)
+          )
+            return;
+          void selectLocation(location, "restore");
+        });
+        region.appendChild(retry);
+      }
+      detailStatus = region;
+      selectionMessage.appendChild(region);
+    };
+    setDetailLoadState("loading");
     const firstPlaceAction = renderPlaceActionsRail(
       safeFallbackActions,
       null,
@@ -3264,12 +3653,21 @@ export function installExploreLocationsControl({
     const browserFetch = document.defaultView?.fetch?.bind(
       document.defaultView,
     );
+    // Attach rejection handling immediately; marker work may finish after the API.
     const canonicalDetailPromise =
       canonicalPlaceId && browserFetch
-        ? createPublicPlaceMapClient(browserFetch).getDetail(canonicalPlaceId, {
-            locale: document.documentElement.lang || "pt-BR",
-          })
-        : Promise.resolve(null);
+        ? Promise.resolve(
+            createPublicPlaceMapClient(browserFetch).getDetail(
+              canonicalPlaceId,
+              {
+                locale: document.documentElement.lang || "pt-BR",
+              },
+            ),
+          ).then(
+            (detail) => ({ detail, failed: false }),
+            () => ({ detail: null, failed: true }),
+          )
+        : Promise.resolve({ detail: null, failed: true });
 
     if (!refreshingLocale && !restoringDetail) {
       await renderLocationsOnMap(
@@ -3284,7 +3682,7 @@ export function installExploreLocationsControl({
 
     if (canonicalPlaceId) {
       try {
-        const detail = await canonicalDetailPromise;
+        const { detail, failed } = await canonicalDetailPromise;
         if (
           !isPresentationCurrent() ||
           generation !== interactionGeneration ||
@@ -3299,6 +3697,7 @@ export function installExploreLocationsControl({
           detail.profile.id === canonicalPlaceId &&
           detail.actions.placeId === canonicalPlaceId
         ) {
+          setDetailLoadState("ready");
           const detailDescription = [
             detail.profile.description,
             detail.profile.shortDescription,
@@ -3487,10 +3886,13 @@ export function installExploreLocationsControl({
               );
             }
           }
+        } else {
+          setDetailLoadState(failed || detail ? "error" : "missing");
         }
       } catch {
         // Canonical Places fail closed: never fall back to inferred commercial
-        // actions when the authoritative detail projection is unavailable.
+        // actions. Keep that boundary while letting the visitor recover.
+        setDetailLoadState("error");
       }
     }
 

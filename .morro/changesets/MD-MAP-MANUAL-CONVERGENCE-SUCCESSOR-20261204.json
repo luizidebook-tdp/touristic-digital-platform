@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-MANUAL-CONVERGENCE-SUCCESSOR-20261204",
   "objective": "converge-canonical-map-detail-manual-published-catalog-and-experience-schedule",
-  "baseSha": "95d94f5556e8f459fd1e7d8cc7b727735e604fb8",
+  "baseSha": "7427b2188eb5fde049ffe11e1a9cb7288abd689f",
   "branch": "fix/map-manual-convergence-successor-r2-20261204",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
