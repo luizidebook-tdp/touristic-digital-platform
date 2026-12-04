@@ -1,5 +1,25 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-FUNCTIONAL-CLOSURE-20261203": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/control-center-functional-closure-20261203",
+      "baseSha": "daad4c43e7f4d1ed62d76b419a3fb93c98011e11",
+      "paths": [
+        "apps/control-center/public/control-center-business-cms.js",
+        "apps/control-center/public/control-center-shell-v1.js",
+        "apps/control-center/public/control-center-portal-actions.js",
+        "apps/control-center/public/control-center.js",
+        "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
+        "apps/morro-digital-platform/tooling/control-center-shell-v1-browser-contract.cjs",
+        ".morro/changesets/MD-CC-FUNCTIONAL-CLOSURE-20261203.json"
+      ],
+      "domains": ["auth"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-04T14:49:55.000Z"
+    }
+  }
 }
