@@ -20,6 +20,29 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-04T14:49:55.000Z"
+    },
+    "MD-MAP-MANUAL-CONVERGENCE-SUCCESSOR-20261204": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/map-manual-convergence-successor-20261204",
+      "baseSha": "7165b9e0236f94f4775f8fba3f5a593f5967f9f3",
+      "paths": [
+        "apps/morro-digital-platform/public/explore-locations.css",
+        "apps/morro-digital-platform/public/tourist-shell-v2.css",
+        "apps/morro-digital-platform/src/layouts/app-shell.ts",
+        "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
+        "apps/morro-digital-platform/src/map/explore-locations-control.ts",
+        "apps/morro-digital-platform/src/map/public-place-catalog-presentation.ts",
+        "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+        "packages/business/src/public-place-projection.ts",
+        "tooling/ci/entry-css-manifest.json",
+        ".morro/changesets/MD-MAP-MANUAL-CONVERGENCE-SUCCESSOR-20261204.json"
+      ],
+      "domains": ["map", "business", "ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-04T20:24:58.000Z"
     }
   }
 }
