@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CROSS-SPAWN-SECURITY-20261204": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/cross-spawn-security-20261204",
+      "baseSha": "5287844a217a95c375d0069f0c916b61e7993866",
+      "paths": [
+        ".morro/changesets/MD-CROSS-SPAWN-SECURITY-20261204.json",
+        "package.json",
+        "pnpm-lock.yaml",
+        "tooling/quality/cross-spawn-security-remediation.test.mjs"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-05T01:30:00.000Z"
+    }
+  }
 }
