@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/control-center-functional-closure-20261203",
-      "baseSha": "daad4c43e7f4d1ed62d76b419a3fb93c98011e11",
+      "baseSha": "ab113a63a4abe0e3eddeed3e53197cdb0c46e16b",
       "paths": [
         "apps/control-center/public/control-center-business-cms.js",
         "apps/control-center/public/control-center-shell-v1.js",
