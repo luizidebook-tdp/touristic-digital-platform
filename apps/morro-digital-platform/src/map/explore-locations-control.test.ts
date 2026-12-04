@@ -443,6 +443,7 @@ interface PlaceDetailConsumer {
   presenter(): Record<string, string>;
   media(): { state: string; src?: string } | undefined;
   detailOrder(): string[];
+  retryDetail(): void;
   setPresenterData(values: Record<string, string>): void;
   setAssistantHidden(hidden: boolean): void;
   setReadingScroll(value: number): void;
@@ -723,6 +724,7 @@ function actualPlaceDetailConsumer(
         simulateHeadingAnchor:()=>{anchorOnVisualInsert=true;},
         returnFromSection:()=>{const button=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className?.includes("md-place-section-return"));if(!button)throw Error("Missing section return");button.listeners.get("click")?.();},
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
+        retryDetail:()=>{const region=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-detail-load-state");const retry=region?.children.find(n=>n.className?.includes("md-place-detail-retry"));if(!retry)throw Error("Missing detail retry");retry.listeners.get("click")?.();},
         media:()=>{const figure=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(node=>node.className==="md-place-detail-media");return figure?{state:figure.dataset.mediaState,src:figure.children.find(node=>node.tagName==="img")?.src}:undefined;},
         setPresenterData:values=>Object.assign(elements.get(ASSISTANT_FLOW_MESSAGE_ID).dataset,values),
         snapshot:()=>({place:activePlace,stage:activeStage,generation:interactionGeneration,mapCalls,detailRequests,positionRequests})};
@@ -1275,6 +1277,29 @@ describe("confirmed details conversation continuity", () => {
       previousTurnId: first?.id,
       entities: { placeId: "place-b" },
     });
+  });
+
+  it("shows recoverable canonical detail failure and retries without reframing", async () => {
+    let requests = 0;
+    const consumer = actualPlaceDetailConsumer("pt", (id) => {
+      requests += 1;
+      return requests === 1
+        ? Promise.reject(Error("unavailable"))
+        : canonicalDetail(id);
+    });
+    await consumer.select(canonicalLocation("place-a"));
+    expect(consumer.presenter().placeDetailLoadState).toBe("error");
+    expect(
+      consumer.rails.at(-1)?.some(({ value }) => value.startsWith("commerce:")),
+    ).toBe(false);
+    const before = consumer.snapshot();
+    const camera = consumer.camera();
+    consumer.retryDetail();
+    await settleDetailRefresh();
+    expect(consumer.presenter().placeDetailLoadState).toBeUndefined();
+    expect(consumer.snapshot().detailRequests).toBe(before.detailRequests + 1);
+    expect(consumer.snapshot().mapCalls).toBe(before.mapCalls);
+    expect(consumer.camera()).toEqual(camera);
   });
 
   it.each(["profile", "actions", "empty", "error"] as const)(
@@ -3739,6 +3764,13 @@ describe("canonical detail layout integration", () => {
         top: scroller.top + scroller.clientTop + offset - scroller.scrollTop,
       });
       detail.heading = heading;
+      // The hero precedes the heading visually; anchor the card itself.
+      detail.getBoundingClientRect = () => ({
+        top: scroller.top + scroller.clientTop + offset - scroller.scrollTop,
+      });
+      heading.getBoundingClientRect = () => ({
+        top: detail.getBoundingClientRect().top + 220,
+      });
     }
     return {
       messages,
@@ -3754,7 +3786,7 @@ describe("canonical detail layout integration", () => {
   }
 
   describe("canonical place detail scroll ownership", () => {
-    it("anchors the current heading, not history start or content bottom", () => {
+    it("anchors the current card including its hero, not the heading or retained history", () => {
       const f = fixture();
       f.messages.push(new ElementFixture());
       f.addDetail(420);

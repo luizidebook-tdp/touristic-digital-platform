@@ -3329,10 +3329,13 @@ body[data-md-mode="discover"] .md-home-header h1 {
 #unified-assistant-dock
   .md-assistant-place-detail-message[data-place-detail-visual="true"] {
   gap: 0.75rem;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--md-color-border);
-  border-radius: 1rem;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
   background: var(--md-color-surface-card);
 }
 
@@ -3352,7 +3355,11 @@ body[data-md-mode="discover"] .md-home-header h1 {
   place-items: center;
   width: 100%;
   min-width: 0;
-  height: min(22dvh, 13.75rem);
+  /* Preserve semantic heading-first DOM order, with the hero first visually. */
+  order: -1;
+  height: auto;
+  max-height: 13.75rem;
+  aspect-ratio: 350 / 220;
   margin: 0;
   overflow: hidden;
   border-radius: 1.25rem;
@@ -3436,13 +3443,19 @@ body[data-md-mode="discover"] .md-home-header h1 {
 #unified-assistant-dock
   [data-place-detail-visual="true"]
   .md-assistant-place-detail-meta {
-  width: fit-content;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: 100%;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+#unified-assistant-dock .md-place-detail-tag {
   max-width: 100%;
   padding: 0.25rem 0.5rem;
   border-radius: 0.75rem;
   background: var(--md-color-surface);
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
   overflow-wrap: anywhere;
 }
 
@@ -3455,11 +3468,27 @@ body[data-md-mode="discover"] .md-home-header h1 {
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 22rem) {
-  #unified-assistant-dock
-    .md-assistant-place-detail-message[data-place-detail-visual="true"] {
-    padding: 0.75rem;
-  }
+#unified-assistant-dock .md-place-detail-load-state {
+  display: grid;
+  gap: 0.75rem;
+  color: var(--md-color-text-secondary);
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+#unified-assistant-dock .md-place-detail-loading-skeleton {
+  display: block;
+  width: 100%;
+  aspect-ratio: 350 / 220;
+  max-height: 13.75rem;
+  border-radius: 1.25rem;
+  background: var(--md-color-surface);
+}
+
+#unified-assistant-dock .md-place-detail-retry {
+  min-height: 3.25rem;
+  width: 100%;
+  white-space: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {
