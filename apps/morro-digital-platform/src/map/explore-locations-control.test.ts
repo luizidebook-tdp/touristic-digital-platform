@@ -1570,6 +1570,11 @@ describe("selected place camera padding", () => {
       dock: { left: 8, top: 200, width: 374, height: 636 },
     },
     {
+      width: 390,
+      height: 844,
+      dock: { left: 8, top: 128, width: 374, height: 708 },
+    },
+    {
       width: 768,
       height: 1024,
       dock: { left: 24, top: 210, width: 360, height: 802 },
@@ -1621,6 +1626,42 @@ describe("selected place camera padding", () => {
       }
     },
   );
+  it("avoids a shell control covering the midpoint of the measured mobile strip", () => {
+    const rect = { left: 0, top: 0, width: 390, height: 844 };
+    const dock = {
+      left: 8,
+      top: 128,
+      width: 374,
+      height: 708,
+      right: 382,
+      bottom: 836,
+    };
+    const canvas = { closest: () => null };
+    const overlay = { closest: () => null };
+    const mapElement = {
+      getBoundingClientRect: () => rect,
+      contains: (hit: unknown) => hit === canvas,
+    };
+    const document = {
+      defaultView: { innerWidth: 390, innerHeight: 844 },
+      getElementById: (id: string) =>
+        id === "map"
+          ? mapElement
+          : id === "unified-assistant-dock"
+            ? { getBoundingClientRect: () => dock, offsetHeight: dock.height }
+            : null,
+      elementFromPoint: (_x: number, y: number) => (y < 80 ? overlay : canvas),
+    } as unknown as Document;
+    const padding = selectedLocationMapPadding(document);
+    const x = (390 + padding.left - padding.right) / 2;
+    const y = (844 + padding.top - padding.bottom) / 2;
+    expect(y).toBeGreaterThanOrEqual(80);
+    expect(
+      isExploreLocationVisible(document, selected, {
+        project: () => ({ x, y }),
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("camera return ownership", () => {
@@ -1675,6 +1716,19 @@ describe("camera return ownership", () => {
         changed([{ oldValue } as MutationRecord], {} as MutationObserver),
     };
   }
+  it("restores the original provider padding together with center and zoom", async () => {
+    const f = cameraFixture();
+    const padding = { top: 120, bottom: 260, left: 56, right: 56 };
+    Object.assign(f.map, { getPadding: () => padding });
+    f.camera.select(false);
+    padding.bottom = 780;
+    expect(await f.camera.restore(Promise.resolve())).toBe(true);
+    expect(f.jumpTo).toHaveBeenCalledWith({
+      center: [-38.92, -13.39],
+      zoom: 13,
+      padding: { top: 120, bottom: 260, left: 56, right: 56 },
+    });
+  });
   it.each([
     "dataset",
     "map",

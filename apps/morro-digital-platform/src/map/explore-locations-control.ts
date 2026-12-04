@@ -749,7 +749,8 @@ export function selectedLocationMapPadding(document: Document): {
     left: 56,
     right: 56,
   };
-  const map = document.getElementById("map")?.getBoundingClientRect();
+  const mapElement = document.getElementById("map");
+  const map = mapElement?.getBoundingClientRect();
   const dock = document
     .getElementById("unified-assistant-dock")
     ?.getBoundingClientRect();
@@ -773,7 +774,8 @@ export function selectedLocationMapPadding(document: Document): {
   )
     return fallback;
 
-  // Keep the center away from the map edge and the controls above the sheet.
+  // Use the actual free strip, even when the expanded sheet starts above
+  // the old fixed 120px top padding. Check real overlay hit targets below.
   const margin = 24;
   const bounds = {
     left: Math.max(margin, -map.left + margin),
@@ -783,7 +785,7 @@ export function selectedLocationMapPadding(document: Document): {
         map.left -
         margin,
     ),
-    top: Math.max(margin, Math.min(120, map.height / 4), -map.top + margin),
+    top: Math.max(margin, -map.top + margin),
     bottom: Math.min(
       map.height - margin,
       (document.defaultView?.innerHeight ?? map.top + map.height) -
@@ -811,20 +813,45 @@ export function selectedLocationMapPadding(document: Document): {
         ];
   const area = (region: typeof bounds): number =>
     (region.right - region.left) * (region.bottom - region.top);
-  const region = candidates
+  const regions = candidates
     .filter(
       (candidate) =>
         candidate.right - candidate.left >= 24 &&
         candidate.bottom - candidate.top >= 24,
     )
-    .sort((a, b) => area(b) - area(a))[0];
-  if (!region) return fallback;
-  return {
-    top: region.top,
-    bottom: map.height - region.bottom,
-    left: region.left,
-    right: map.width - region.right,
-  };
+    .sort((a, b) => area(b) - area(a));
+  for (const region of regions) {
+    const middleX = (region.left + region.right) / 2;
+    const middleY = (region.top + region.bottom) / 2;
+    // Prefer the middle of the largest exposed rectangle. If another shell
+    // control covers it, sample nearby points within that same rectangle.
+    for (const [fx, fy] of [
+      [0.5, 0.5],
+      [0.5, 0.75],
+      [0.25, 0.5],
+      [0.75, 0.5],
+      [0.25, 0.75],
+      [0.75, 0.75],
+      [0.5, 0.25],
+      [0.25, 0.25],
+      [0.75, 0.25],
+    ] as const) {
+      const x = region.left + (region.right - region.left) * fx;
+      const y = region.top + (region.bottom - region.top) * fy;
+      if (mapElement && typeof document.elementFromPoint === "function") {
+        const hit = document.elementFromPoint(map.left + x, map.top + y);
+        if (!hit || !mapElement.contains(hit) || hit.closest(".mapboxgl-ctrl"))
+          continue;
+      }
+      return {
+        top: region.top + 2 * Math.max(0, y - middleY),
+        bottom: map.height - region.bottom + 2 * Math.max(0, middleY - y),
+        left: region.left + 2 * Math.max(0, x - middleX),
+        right: map.width - region.right + 2 * Math.max(0, middleX - x),
+      };
+    }
+  }
+  return fallback;
 }
 
 function categoryCenter(
@@ -984,7 +1011,16 @@ function getCurrentPosition(
   });
 }
 
+type ExploreCameraPadding = Readonly<{
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}>;
+
 type ExploreCameraMap = MapboxGlMapLike & {
+  getPadding?(): ExploreCameraPadding;
+  setPadding?(padding: ExploreCameraPadding): void;
   getPitch?(): number;
   getBearing?(): number;
   stop?(): void;
@@ -993,6 +1029,7 @@ type ExploreCameraMap = MapboxGlMapLike & {
     zoom: number;
     pitch?: number;
     bearing?: number;
+    padding?: ExploreCameraPadding;
   }): void;
 };
 
@@ -1022,6 +1059,7 @@ export function createExploreCameraReturn({
           zoom: number;
           pitch?: number;
           bearing?: number;
+          padding?: ExploreCameraPadding;
         };
       }
     | undefined;
@@ -1083,6 +1121,14 @@ export function createExploreCameraReturn({
             (bearing !== undefined && !Number.isFinite(bearing))
           )
             return;
+          const padding = map.getPadding?.();
+          if (
+            padding &&
+            ![padding.top, padding.bottom, padding.left, padding.right].every(
+              (value) => Number.isFinite(value) && value >= 0,
+            )
+          )
+            return;
           saved = {
             map,
             dataset: state.dataset,
@@ -1091,6 +1137,7 @@ export function createExploreCameraReturn({
               zoom,
               ...(pitch === undefined ? {} : { pitch }),
               ...(bearing === undefined ? {} : { bearing }),
+              ...(padding === undefined ? {} : { padding: { ...padding } }),
             },
           };
         } catch {
@@ -1129,6 +1176,10 @@ export function createExploreCameraReturn({
             else if (map.flyTo) map.flyTo({ ...expected.camera, duration: 0 });
             else {
               if (!map.setZoom) return false;
+              if (expected.camera.padding) {
+                if (!map.setPadding) return false;
+                map.setPadding(expected.camera.padding);
+              }
               map.setCenter(expected.camera.center);
               map.setZoom(expected.camera.zoom);
             }
