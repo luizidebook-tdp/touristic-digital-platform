@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-MANUAL-CONVERGENCE-20261204",
   "objective": "bounded-map-detail-hero-loading-recovery-and-entry-css-manifest",
-  "baseSha": "ab113a63a4abe0e3eddeed3e53197cdb0c46e16b",
+  "baseSha": "36b32d82540b9d5c7e9a885754671da2d9907074",
   "branch": "fix/map-manual-convergence-authority-20261204",
   "state": "IMPLEMENTING",
   "risk": "high",

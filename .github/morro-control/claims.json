@@ -25,7 +25,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/map-manual-convergence-authority-20261204",
-      "baseSha": "ab113a63a4abe0e3eddeed3e53197cdb0c46e16b",
+      "baseSha": "36b32d82540b9d5c7e9a885754671da2d9907074",
       "paths": [
         "apps/morro-digital-platform/public/tourist-shell-v2.css",
         "apps/morro-digital-platform/src/layouts/app-shell.ts",
