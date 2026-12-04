@@ -736,6 +736,97 @@ function unifiedDockBottomPadding(document: Document, fallback = 260): number {
   );
 }
 
+/** Center a selected point in the exposed map, not underneath an expanded dock. */
+export function selectedLocationMapPadding(document: Document): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  const fallback = {
+    top: 120,
+    bottom: unifiedDockBottomPadding(document),
+    left: 56,
+    right: 56,
+  };
+  const map = document.getElementById("map")?.getBoundingClientRect();
+  const dock = document
+    .getElementById("unified-assistant-dock")
+    ?.getBoundingClientRect();
+  if (
+    !map ||
+    !dock ||
+    ![
+      map.left,
+      map.top,
+      map.width,
+      map.height,
+      dock.left,
+      dock.top,
+      dock.width,
+      dock.height,
+    ].every(Number.isFinite) ||
+    map.width <= 48 ||
+    map.height <= 48 ||
+    dock.width <= 0 ||
+    dock.height <= 0
+  )
+    return fallback;
+
+  // Keep the center away from the map edge and the controls above the sheet.
+  const margin = 24;
+  const bounds = {
+    left: Math.max(margin, -map.left + margin),
+    right: Math.min(
+      map.width - margin,
+      (document.defaultView?.innerWidth ?? map.left + map.width) -
+        map.left -
+        margin,
+    ),
+    top: Math.max(margin, Math.min(120, map.height / 4), -map.top + margin),
+    bottom: Math.min(
+      map.height - margin,
+      (document.defaultView?.innerHeight ?? map.top + map.height) -
+        map.top -
+        margin,
+    ),
+  };
+  const obstruction = {
+    left: dock.left - map.left - margin,
+    right: dock.left + dock.width - map.left + margin,
+    top: dock.top - map.top - margin,
+    bottom: dock.top + dock.height - map.top + margin,
+  };
+  const candidates =
+    obstruction.left >= bounds.right ||
+    obstruction.right <= bounds.left ||
+    obstruction.top >= bounds.bottom ||
+    obstruction.bottom <= bounds.top
+      ? [bounds]
+      : [
+          { ...bounds, bottom: Math.min(bounds.bottom, obstruction.top) },
+          { ...bounds, top: Math.max(bounds.top, obstruction.bottom) },
+          { ...bounds, right: Math.min(bounds.right, obstruction.left) },
+          { ...bounds, left: Math.max(bounds.left, obstruction.right) },
+        ];
+  const area = (region: typeof bounds): number =>
+    (region.right - region.left) * (region.bottom - region.top);
+  const region = candidates
+    .filter(
+      (candidate) =>
+        candidate.right - candidate.left >= 24 &&
+        candidate.bottom - candidate.top >= 24,
+    )
+    .sort((a, b) => area(b) - area(a))[0];
+  if (!region) return fallback;
+  return {
+    top: region.top,
+    bottom: map.height - region.bottom,
+    left: region.left,
+    right: map.width - region.right,
+  };
+}
+
 function categoryCenter(
   locations: readonly ExploreMapLocation[],
 ): { latitude: number; longitude: number } | null {
@@ -753,6 +844,7 @@ function frameLocationsOnMap(
   document: Document,
   locations: readonly ExploreMapLocation[],
   geospatialEngine: GeospatialEngine | undefined,
+  selected = false,
 ): void {
   const map = currentMap();
   if (locations.length === 1) {
@@ -778,12 +870,14 @@ function frameLocationsOnMap(
         zoom: 16,
         duration: 650,
         essential: true,
-        padding: {
-          top: 120,
-          bottom: unifiedDockBottomPadding(document),
-          left: 56,
-          right: 56,
-        },
+        padding: selected
+          ? selectedLocationMapPadding(document)
+          : {
+              top: 120,
+              bottom: unifiedDockBottomPadding(document),
+              left: 56,
+              right: 56,
+            },
       });
     } else if (map) {
       map.setCenter([location.longitude, location.latitude]);
@@ -1945,7 +2039,7 @@ export function installExploreLocationsControl({
         selected &&
         !isExploreLocationVisible(document, selected, nativeMap ?? currentMap())
       )
-        frameLocationsOnMap(document, [selected], geospatialEngine);
+        frameLocationsOnMap(document, [selected], geospatialEngine, true);
       if (
         !publishContext &&
         exploreRuntimeStatusDescriptor?.kind === "map-error" &&

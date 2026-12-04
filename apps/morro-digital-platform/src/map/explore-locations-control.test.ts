@@ -54,6 +54,7 @@ import {
   resolvePlaceDetailMedia,
   resolvePlaceDetailGallery,
   isExploreLocationVisible,
+  selectedLocationMapPadding,
   appliedMapFilterSummary,
   createExploreLocationDetailsCommand,
   type ExternalTourMapPreparation,
@@ -1558,6 +1559,68 @@ describe("selected place viewport visibility", () => {
     };
     expect(isExploreLocationVisible(document, location, map)).toBe(false);
   });
+});
+
+describe("selected place camera padding", () => {
+  const selected = canonicalLocation("place-a");
+  it.each([
+    {
+      width: 390,
+      height: 844,
+      dock: { left: 8, top: 200, width: 374, height: 636 },
+    },
+    {
+      width: 768,
+      height: 1024,
+      dock: { left: 24, top: 210, width: 360, height: 802 },
+    },
+    {
+      width: 1440,
+      height: 900,
+      dock: { left: 24, top: 150, width: 420, height: 738 },
+    },
+  ])(
+    "frames a point outside a large contextual dock ($width x $height)",
+    ({ width, height, dock }) => {
+      const map = { left: 0, top: 0, width, height };
+      const dockRect = {
+        ...dock,
+        right: dock.left + dock.width,
+        bottom: dock.top + dock.height,
+      };
+      const document = {
+        defaultView: { innerWidth: width, innerHeight: height },
+        getElementById: (id: string) =>
+          id === "map"
+            ? { getBoundingClientRect: () => map }
+            : id === "unified-assistant-dock"
+              ? {
+                  getBoundingClientRect: () => dockRect,
+                  offsetHeight: dock.height,
+                }
+              : null,
+      } as unknown as Document;
+      const padding = selectedLocationMapPadding(document);
+      const x = (width + padding.left - padding.right) / 2;
+      const y = (height + padding.top - padding.bottom) / 2;
+      expect(padding.left + padding.right).toBeLessThan(width);
+      expect(padding.top + padding.bottom).toBeLessThan(height);
+      expect(
+        isExploreLocationVisible(document, selected, {
+          project: () => ({ x, y }),
+        }),
+      ).toBe(true);
+      if (width === 390) {
+        const oldY =
+          (height + 120 - Math.min(height * 0.58, dock.height + 40)) / 2;
+        expect(
+          isExploreLocationVisible(document, selected, {
+            project: () => ({ x: width / 2, y: oldY }),
+          }),
+        ).toBe(false);
+      }
+    },
+  );
 });
 
 describe("camera return ownership", () => {
