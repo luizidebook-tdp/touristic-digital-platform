@@ -1,5 +1,36 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-ITACARE-ACTIVATION-SUCCESSOR-20261203": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/itacare-activation-successor-20261203",
+      "baseSha": "daad4c43e7f4d1ed62d76b419a3fb93c98011e11",
+      "paths": [
+        ".morro/changesets/MD-ITACARE-ACTIVATION-SUCCESSOR-20261203.json",
+        "apps/morro-digital-platform/public/destination.css",
+        "apps/morro-digital-platform/public/destination.html",
+        "apps/morro-digital-platform/src/bootstrap/geospatial.test.ts",
+        "apps/morro-digital-platform/src/bootstrap/geospatial.ts",
+        "apps/morro-digital-platform/src/bootstrap/runtime.test.ts",
+        "apps/morro-digital-platform/src/bootstrap/runtime.ts",
+        "apps/morro-digital-platform/src/browser-entry.ts",
+        "apps/morro-digital-platform/src/browser.ts",
+        "apps/morro-digital-platform/src/destinations/destination-browser-entry.ts",
+        "apps/morro-digital-platform/src/destinations/destination-page.test.ts",
+        "apps/morro-digital-platform/src/destinations/destination-page.ts",
+        "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
+        "apps/morro-digital-platform/src/runtime/public-destination.ts",
+        "apps/morro-digital-platform/tooling/destination-api-host-gate.mjs",
+        "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs"
+      ],
+      "domains": ["map", "auth", "business"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-04T04:17:36.000Z"
+    }
+  }
 }

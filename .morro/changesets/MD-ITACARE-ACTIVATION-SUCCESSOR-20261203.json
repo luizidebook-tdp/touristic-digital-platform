@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-ITACARE-ACTIVATION-SUCCESSOR-20261203",
+  "objective": "recover-itacare-activation-pr-199-with-canonical-ownership-and-exact-head-proof",
+  "baseSha": "daad4c43e7f4d1ed62d76b419a3fb93c98011e11",
+  "branch": "fix/itacare-activation-successor-20261203",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "CROSS_DESTINATION",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-ITACARE-ACTIVATION-SUCCESSOR-20261203.json",
+      "apps/morro-digital-platform/public/destination.css",
+      "apps/morro-digital-platform/public/destination.html",
+      "apps/morro-digital-platform/src/bootstrap/geospatial.test.ts",
+      "apps/morro-digital-platform/src/bootstrap/geospatial.ts",
+      "apps/morro-digital-platform/src/bootstrap/runtime.test.ts",
+      "apps/morro-digital-platform/src/bootstrap/runtime.ts",
+      "apps/morro-digital-platform/src/browser-entry.ts",
+      "apps/morro-digital-platform/src/browser.ts",
+      "apps/morro-digital-platform/src/destinations/destination-browser-entry.ts",
+      "apps/morro-digital-platform/src/destinations/destination-page.test.ts",
+      "apps/morro-digital-platform/src/destinations/destination-page.ts",
+      "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
+      "apps/morro-digital-platform/src/runtime/public-destination.ts",
+      "apps/morro-digital-platform/tooling/destination-api-host-gate.mjs",
+      "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
+      "apps/morro-digital-platform/tooling/dev-server.mjs",
+      "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [
+    "MD-ITACARE-SERVER-BOUNDARY-20261017",
+    "MD-ITACARE-INTEGRATION-CLASSIFICATION-20261020"
+  ],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 900
+    },
+    "commands": [
+      {
+        "id": "itacare-claim-authority",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/control-state/mdctl-claim-lifecycle.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "itacare-activation-census",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/itacare-activation-census.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity",
+      "full-quality",
+      "domain-invariants",
+      "exact-head-release-gates"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
