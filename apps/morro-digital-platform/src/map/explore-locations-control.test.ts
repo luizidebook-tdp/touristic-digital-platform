@@ -2678,14 +2678,12 @@ describe("published catalog actions on the selected place", () => {
     expect(consumer.messages.at(-1)?.description).toContain(
       "Sunset offer — R$",
     );
-    expect(consumer.catalogCards()).toEqual([
-      {
-        id: "offer-a",
-        productId: "product-a",
-        text: expect.stringContaining("Sunset offer — R$"),
-      },
-    ]);
-    expect(consumer.catalogCards()[0]?.text).toContain("45,00");
+    const offerCards = consumer.catalogCards();
+    expect(offerCards).toHaveLength(1);
+    expect(offerCards[0]?.id).toBe("offer-a");
+    expect(offerCards[0]?.productId).toBe("product-a");
+    expect(offerCards[0]?.text).toContain("Sunset offer — R$");
+    expect(offerCards[0]?.text).toContain("45,00");
     consumer.click("place-action:menu:place-a");
     expect(consumer.messages.at(-1)?.description).toContain("Juice — R$");
     expect(
