@@ -4,33 +4,40 @@ const { chromium } = require("/tmp/pw/node_modules/playwright");
 const origin = process.env.CONTROL_CENTER_ORIGIN || "http://127.0.0.1:4196";
 const password = "control center shell browser fixture";
 
-// First shell slice: supported routes are links, unimplemented contextual
-// modules are intentionally disabled (never aliases to global data).
+// Supported routes are links; unavailable integrations remain disabled.
 const manualRootSubmenus = {
   "Visão geral": {
     links: ["Resumo", "Indicadores", "Pendências", "Atividade recente"],
     unavailable: [],
   },
   Destino: {
-    links: ["Resumo do destino", "Informações", "Empresas · diretório global"],
-    unavailable: ["Locais e conteúdo", "Configurações"],
+    links: [
+      "Resumo do destino",
+      "Informações",
+      "Locais e conteúdo",
+      "Empresas · diretório global",
+      "Configurações",
+    ],
+    unavailable: [],
   },
   CRM: {
-    links: ["Funil de vendas"],
-    unavailable: [
+    links: [
+      "Funil de vendas",
       "Empresas e contatos",
       "Planos e propostas",
       "Contratos e renovações",
     ],
+    unavailable: [],
   },
   Afiliados: {
-    links: ["Participantes"],
-    unavailable: [
+    links: [
+      "Participantes",
       "Indicações e conversões",
       "Comissões do programa",
       "Configurações",
       "Minha participação",
     ],
+    unavailable: [],
   },
   Plataforma: {
     links: [
@@ -66,6 +73,17 @@ const shortcutViews = {
   settings: "settings",
 };
 
+const integratedViews = {
+  "destination-content": "businesses",
+  "destination-settings": "destinations",
+  "crm-contacts": "crm",
+  "crm-proposals": "crm",
+  "crm-contracts": "crm",
+  "affiliate-conversions": "affiliates",
+  "affiliate-commissions": "affiliates",
+  "affiliate-settings": "affiliates",
+  "affiliate-self": "affiliates",
+};
 const unavailableShortcuts = ["integrations"];
 
 const viewports = [
@@ -333,6 +351,11 @@ async function inspectNavigation(page, evidence) {
       throw new Error(`Legacy shortcut route changed for ${key}`);
     }
   }
+  for (const [key, view] of Object.entries(integratedViews)) {
+    const matches = shortcutNodes.filter((node) => node.key === key);
+    if (matches.length !== 1 || matches[0].view !== view || matches[0].disabled)
+      throw new Error(`Integrated submenu is not actionable: ${key}`);
+  }
   for (const key of unavailableShortcuts) {
     const matches = shortcutNodes.filter((node) => node.key === key);
     if (
@@ -370,7 +393,11 @@ async function inspectNavigation(page, evidence) {
     throw new Error("Keyboard expansion did not restore submenu");
   }
   evidence.keyboard.push("root-disclosure-keyboard");
-  evidence.items.push(...Object.keys(shortcutViews), ...unavailableShortcuts);
+  evidence.items.push(
+    ...Object.keys(shortcutViews),
+    ...Object.keys(integratedViews),
+    ...unavailableShortcuts,
+  );
   evidence.navigationMode = "manual-five-roots";
   await page.evaluate(() => {
     if (location.hash !== "#overview") location.hash = "#overview";

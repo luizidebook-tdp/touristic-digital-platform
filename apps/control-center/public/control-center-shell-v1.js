@@ -89,7 +89,9 @@ const groups = [
         key: "destination-content",
         label: "Locais e conteúdo",
         icon: "building",
-        disabled: true,
+        view: "businesses",
+        scope: "destination",
+        href: (id) => "#businesses?destinationId=" + encodeURIComponent(id),
       },
       {
         key: "businesses",
@@ -102,7 +104,9 @@ const groups = [
         key: "destination-settings",
         label: "Configurações",
         icon: "settings",
-        disabled: true,
+        view: "destinations",
+        scope: "destination",
+        detail: true,
       },
     ],
   },
@@ -122,19 +126,22 @@ const groups = [
         key: "crm-contacts",
         label: "Empresas e contatos",
         icon: "users",
-        disabled: true,
+        view: "crm",
+        href: "#crm?segment=contacts",
       },
       {
         key: "crm-proposals",
         label: "Planos e propostas",
         icon: "audit",
-        disabled: true,
+        view: "crm",
+        href: "#crm?segment=proposals",
       },
       {
         key: "crm-contracts",
         label: "Contratos e renovações",
         icon: "audit",
-        disabled: true,
+        view: "crm",
+        href: "#crm?segment=contracts",
       },
     ],
   },
@@ -154,25 +161,29 @@ const groups = [
         key: "affiliate-conversions",
         label: "Indicações e conversões",
         icon: "network",
-        disabled: true,
+        view: "affiliates",
+        href: "#affiliates?segment=conversions",
       },
       {
         key: "affiliate-commissions",
         label: "Comissões do programa",
         icon: "percent",
-        disabled: true,
+        view: "affiliates",
+        href: "#affiliates?segment=commissions",
       },
       {
         key: "affiliate-settings",
         label: "Configurações",
         icon: "settings",
-        disabled: true,
+        view: "affiliates",
+        href: "#affiliates?segment=settings",
       },
       {
         key: "affiliate-self",
         label: "Minha participação",
         icon: "users",
-        disabled: true,
+        view: "affiliates",
+        href: "#affiliates?segment=self",
       },
     ],
   },
@@ -346,19 +357,46 @@ function routeFromHash() {
 
 function selectedItem() {
   const route = routeFromHash();
+  const { query } = parseControlCenterHash(globalThis.location.hash);
+  const params = new URLSearchParams(query);
   const stored = globalThis.sessionStorage.getItem(selectedNavKey);
   const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
   if (route === "destinations") {
     const { detail } = parseControlCenterHash(globalThis.location.hash);
     return scope === "destination" &&
       detail === encodeURIComponent(readDestinationContext())
-      ? allItems.find((item) => item.key === "destination-info")
+      ? allItems.find(
+          (item) =>
+            item.key ===
+            (stored === "destination-settings" ? stored : "destination-info"),
+        )
       : null;
   }
   if (route === "overview" && scope === "destination") {
     return allItems.find((item) => item.key === "overview");
   }
-  const storedItem = allItems.find((item) => item.key === stored);
+  if (
+    route === "businesses" &&
+    scope === "destination" &&
+    params.get("destinationId") === readDestinationContext() &&
+    readableDestinations.has(readDestinationContext())
+  )
+    return allItems.find((item) => item.key === "destination-content");
+  if (route === "crm" || route === "affiliates") {
+    const segment = params.get("segment");
+    const matched = allItems.find(
+      (item) =>
+        item.view === route &&
+        item.href === "#" + route + "?segment=" + segment,
+    );
+    if (matched) return matched;
+    return (
+      allItems.find((item) => item.view === route && item.canonical) || null
+    );
+  }
+  const storedItem = allItems.find(
+    (item) => item.key === stored && item.key !== "destination-content",
+  );
   if (storedItem?.view === route && storedItem.key !== "overview")
     return storedItem;
   return (
@@ -374,7 +412,9 @@ function navHref(item) {
     const id = readDestinationContext();
     if (!readableDestinations.has(id)) return null;
     if (item.detail) return "#destinations:" + encodeURIComponent(id);
+    if (typeof item.href === "function") return item.href(id);
   }
+  if (typeof item.href === "string") return item.href;
   return "#" + item.view;
 }
 

@@ -1617,6 +1617,37 @@ async function renderBusinesses(businessId) {
   );
 }
 
+async function resolveOwnAffiliate(actor, read, isCurrent) {
+  const identities = [
+    ...new Set(
+      [actor?.email, actor?.id].filter(
+        (value) => typeof value === "string" && value.length > 0,
+      ),
+    ),
+  ];
+  const matches = new Map();
+  for (const identity of identities) {
+    const result = await read(
+      "/affiliates?" + new URLSearchParams({ query: identity, limit: "250" }),
+    );
+    if (!isCurrent()) return null;
+    if (!Array.isArray(result?.data))
+      throw new Error("AFFILIATE_IDENTITY_RESPONSE_INVALID");
+    // A bounded substring search cannot establish uniqueness if truncated.
+    if (result.data.length >= 250) return null;
+    for (const entry of result.data) {
+      if (
+        entry &&
+        identities.includes(entry.identityReference) &&
+        typeof entry.affiliateId === "string" &&
+        entry.affiliateId
+      )
+        matches.set(entry.affiliateId, entry);
+    }
+  }
+  return matches.size === 1 ? [...matches.values()][0] : null;
+}
+
 async function renderAffiliates(affiliateId) {
   const currentRender = captureRenderGuard();
   const hash = globalThis.location.hash;
@@ -1624,7 +1655,29 @@ async function renderAffiliates(affiliateId) {
   const route = affiliateReturnRoute(hash, affiliateId);
   const initialQuery =
     new URLSearchParams(route.filterQuery).get("query") ?? "";
-  const suffix = route.filterQuery ? "?" + route.filterQuery : "";
+  const segment = route.segment;
+  const routeQuery = new URLSearchParams(route.filterQuery);
+  if (segment) routeQuery.set("segment", segment);
+  const suffix = routeQuery.size ? "?" + routeQuery.toString() : "";
+  let ownAffiliate = null;
+  if (segment === "self") {
+    ownAffiliate = await resolveOwnAffiliate(
+      state.adminSession?.actor,
+      api,
+      isCurrent,
+    );
+    if (!isCurrent()) return;
+    if (
+      !ownAffiliate ||
+      (affiliateId && affiliateId !== ownAffiliate.affiliateId)
+    ) {
+      content.innerHTML =
+        '<section class="card empty-surface" data-empty-state="empty" data-affiliate-self="unlinked"><h2>Minha participação</h2><p>Nenhum vínculo único com a identidade autenticada foi encontrado.</p></section>';
+      return;
+    }
+    affiliateId = ownAffiliate.affiliateId;
+    route.detail = affiliateId;
+  }
   if (!affiliateId) {
     const response = await api(
       "/affiliates?limit=100" + (initialQuery ? "&" + route.filterQuery : ""),
@@ -1643,7 +1696,7 @@ async function renderAffiliates(affiliateId) {
     content.innerHTML = `
       <section class="card section-card">
         <div class="section-title">
-          <h2>Afiliados</h2>
+          <h2>${escapeHtml({ conversions: "Indicações e conversões", commissions: "Comissões do programa", settings: "Configurações de afiliados" }[segment] ?? "Afiliados")}</h2>
           <span class="badge">${affiliates.length} registro(s)</span>
         </div>
         <p style="color:var(--muted)">
@@ -1699,9 +1752,11 @@ async function renderAffiliates(affiliateId) {
         const query =
           document.querySelector("#affiliate-search-query")?.value?.trim() ??
           "";
+        const filters = new URLSearchParams();
+        if (query) filters.set("query", query);
+        if (segment) filters.set("segment", segment);
         globalThis.location.hash =
-          "affiliates" +
-          (query ? "?" + new URLSearchParams({ query }).toString() : "");
+          "affiliates" + (filters.size ? "?" + filters.toString() : "");
       });
     return;
   }
@@ -1710,6 +1765,12 @@ async function renderAffiliates(affiliateId) {
   if (!isCurrent()) return;
   const detail = response.data;
   const affiliate = detail.affiliate;
+  if (
+    ownAffiliate &&
+    (affiliate?.affiliateId !== ownAffiliate.affiliateId ||
+      affiliate.identityReference !== ownAffiliate.identityReference)
+  )
+    throw new Error("AFFILIATE_IDENTITY_MISMATCH");
   const memberships = detail.memberships ?? [];
   const auditResult = await readOwnerProjection("/audit?limit=250", "entries");
   if (!isCurrent()) return;
@@ -1913,9 +1974,10 @@ async function renderAffiliates(affiliateId) {
     .join("");
   const relationshipsContent =
     affiliateRenderedSections[1]?.children?.[0]?.outerHTML ?? "";
-  const commercialContent =
-    affiliateRenderedSections[1]?.children?.[1]?.outerHTML ?? "";
   const activityContent = affiliateRenderedSections[2]?.outerHTML ?? "";
+  const commercialContent =
+    (affiliateRenderedSections[1]?.children?.[1]?.outerHTML ?? "") +
+    (segment === "conversions" ? activityContent : "");
   const actionsContent = affiliateRenderedSections[3]?.outerHTML ?? "";
   const backLinkContent = affiliateRenderedSections[4]?.outerHTML ?? "";
   const profileContent = `<section class="card section-card">
@@ -1977,6 +2039,23 @@ async function renderAffiliates(affiliateId) {
     ]) +
     backLinkContent;
   bindEntityTabs();
+  const targetTab = {
+    conversions: "commercial",
+    commissions: "commercial",
+    settings: "actions",
+    self: "overview",
+  }[segment];
+  if (targetTab) {
+    const tab = content.querySelector(`[data-entity-tab="${targetTab}"]`);
+    if (tab) tab.click();
+    else if (segment === "settings") {
+      const notice = document.createElement("p");
+      notice.className = "callout";
+      notice.textContent =
+        "Nenhuma ação de configuração disponível para este afiliado.";
+      content.prepend(notice);
+    }
+  }
   const grant = portalGrantForRender(isCurrent);
   appendServerPortalActions({
     root: content,
@@ -2048,6 +2127,25 @@ async function renderAffiliates(affiliateId) {
 
 async function renderCrm(leadId) {
   const isCurrent = captureRenderGuard();
+  const { query } = parseControlCenterHash(globalThis.location.hash);
+  const params = new URLSearchParams(query);
+  const segment = params.get("segment") ?? "";
+  if (
+    params.getAll("segment").length > 1 ||
+    (segment && !["contacts", "proposals", "contracts"].includes(segment))
+  )
+    throw new Error("CRM_SEGMENT_INVALID");
+  if (segment === "proposals" || segment === "contracts") {
+    const result = await api(
+      "/crm/" + segment + (leadId ? "?" + new URLSearchParams({ leadId }) : ""),
+    );
+    if (!isCurrent()) return;
+    if (!Array.isArray(result?.data)) throw new Error("CRM_COLLECTION_INVALID");
+    const title =
+      segment === "proposals" ? "Planos e propostas" : "Contratos e renovações";
+    content.innerHTML = `<section class="card section-card" id="crm-${segment}" data-crm-segment="${segment}"><div class="section-title"><h2>${title}</h2><span class="badge">Somente consulta</span></div><div class="table-wrap" tabindex="0"><table><thead><tr><th>Título</th><th>Lead</th><th>Estado</th></tr></thead><tbody>${result.data.map((entry) => `<tr><td>${escapeHtml(entry.title ?? entry.id ?? "—")}</td><td>${entry.leadId == null ? "—" : `<a href="#crm:${encodeURIComponent(entry.leadId)}?segment=contacts">${escapeHtml(entry.leadId)}</a>`}</td><td>${escapeHtml(entry.status ?? "—")}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">Nenhum registro encontrado.</td></tr>'}</tbody></table></div></section>`;
+    return;
+  }
   const canManage =
     actorHasCapability("crm.manage") && !Boolean(state.adminSession?.support);
   const [list, selectedPayload] = await Promise.all([
@@ -2172,7 +2270,7 @@ async function renderCrm(leadId) {
         : ""
     }
 
-    <div class="table-wrap" tabindex="0">
+    <div class="table-wrap" tabindex="0" id="crm-contacts" data-crm-segment="contacts">
       <table>
         <thead>
           <tr>
@@ -2185,7 +2283,7 @@ async function renderCrm(leadId) {
               .map(
                 (lead) => `<tr>
                   <td>
-                    <a href="#crm:${encodeURIComponent(lead.id)}"><strong>${escapeHtml(
+                    <a href="#crm:${encodeURIComponent(lead.id)}${segment === "contacts" ? "?segment=contacts" : ""}"><strong>${escapeHtml(
                       lead.companyName ?? "—",
                     )}</strong></a>
                     <br><small>#${escapeHtml(lead.id)}</small>

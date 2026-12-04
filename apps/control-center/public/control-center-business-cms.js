@@ -23,12 +23,12 @@ export const businessCmsContract = Object.freeze({
 let businessCmsRuntimeUnavailable = false;
 
 const lifecycleLabels = Object.freeze({
-  draft: "Draft",
-  review: "Ready",
-  ready: "Ready",
-  published: "Published",
-  suspended: "Suspended",
-  archived: "Archived",
+  draft: "Rascunho",
+  review: "Em revisão",
+  ready: "Pronto",
+  published: "Publicado",
+  suspended: "Suspenso",
+  archived: "Arquivado",
 });
 
 function safeArray(value) {
@@ -72,7 +72,7 @@ async function imageDimensions(file) {
 }
 
 function statusLabel(value) {
-  return lifecycleLabels[String(value ?? "").toLowerCase()] ?? value ?? "Draft";
+  return lifecycleLabels[String(value ?? "").toLowerCase()] ?? "Rascunho";
 }
 
 function isCmsContractUnavailable(error) {
@@ -693,8 +693,8 @@ function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
         <h2>Publicação</h2>
         <div class="module-list">
           <div class="module-row"><span>Estado</span><strong>${escapeHtml(statusLabel(publication.state ?? detail.publicationState))}</strong></div>
-          <div class="module-row"><span>Published revision</span><strong>${escapeHtml(publication.publishedRevision ?? "—")}</strong></div>
-          <div class="module-row"><span>Editable revision</span><strong>${escapeHtml(publication.editableRevision ?? "—")}</strong></div>
+          <div class="module-row"><span>Revisão publicada</span><strong>${escapeHtml(publication.publishedRevision ?? "—")}</strong></div>
+          <div class="module-row"><span>Revisão editável</span><strong>${escapeHtml(publication.editableRevision ?? "—")}</strong></div>
         </div>
 
       </section>`,
@@ -1286,7 +1286,17 @@ export async function renderBusinessCms(
     return true;
   }
 
-  if (businessCmsRuntimeUnavailable && legacyRender) {
+  const scopedDirectory =
+    !businessId &&
+    new URLSearchParams(globalThis.location.hash.split("?", 2)[1] ?? "").has(
+      "destinationId",
+    ) &&
+    Boolean(
+      new URLSearchParams(globalThis.location.hash.split("?", 2)[1] ?? "").get(
+        "destinationId",
+      ),
+    );
+  if (businessCmsRuntimeUnavailable && legacyRender && !scopedDirectory) {
     await legacyRender(businessId);
     if (ctx.isCurrent?.() === false) return;
     return false;
@@ -1310,7 +1320,7 @@ export async function renderBusinessCms(
       return true;
     } catch (error) {
       if (ctx.isCurrent?.() === false) return;
-      if (isCmsContractUnavailable(error) && legacyRender) {
+      if (isCmsContractUnavailable(error) && legacyRender && !scopedDirectory) {
         if (error?.body?.error === "PLACE_PLATFORM_UNAVAILABLE") {
           businessCmsRuntimeUnavailable = true;
         }

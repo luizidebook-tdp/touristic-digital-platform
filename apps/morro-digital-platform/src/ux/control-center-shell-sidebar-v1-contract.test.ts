@@ -149,23 +149,35 @@ describe("Control Center UX V1 shell contract", () => {
     ]);
   });
 
-  it("does not map unimplemented scoped modules to global endpoints", () => {
-    for (const key of [
-      "destination-content",
-      "destination-settings",
-      "crm-contacts",
-      "crm-proposals",
-      "crm-contracts",
-      "affiliate-conversions",
-      "affiliate-commissions",
-      "affiliate-settings",
-      "affiliate-self",
-      "integrations",
+  it("routes supported scoped modules and keeps only integrations unavailable", () => {
+    for (const [key, view] of [
+      ["destination-content", "businesses"],
+      ["destination-settings", "destinations"],
+      ["crm-contacts", "crm"],
+      ["crm-proposals", "crm"],
+      ["crm-contracts", "crm"],
+      ["affiliate-conversions", "affiliates"],
+      ["affiliate-commissions", "affiliates"],
+      ["affiliate-settings", "affiliates"],
+      ["affiliate-self", "affiliates"],
     ]) {
       const item = navigation.allItems.find((entry) => entry.key === key);
-      expect(item?.disabled).toBe(true);
-      expect(item?.view).toBeUndefined();
+      expect(item?.disabled).not.toBe(true);
+      expect(item?.view).toBe(view);
     }
+    expect(
+      navigation.allItems
+        .filter((entry) => entry.disabled)
+        .map((entry) => entry.key),
+    ).toEqual(["integrations"]);
+    expect(
+      navigation.allItems.find((entry) => entry.key === "destination-content")
+        ?.scope,
+    ).toBe("destination");
+    expect(
+      navigation.allItems.find((entry) => entry.key === "destination-settings")
+        ?.scope,
+    ).toBe("destination");
     expect(shell).toContain("Indisponível");
     expect(shell).toContain("readableDestinations.has(id)");
     expect(shell).toContain("Acessos globais existentes");
@@ -812,5 +824,111 @@ describe("Control Center async generation isolation", () => {
     await current;
     expect(h.content.innerHTML).toContain("CURRENT FAILURE");
     expect(h.content.busy).toBe("false");
+  });
+});
+
+describe("Control Center segment and authenticated affiliate contract", () => {
+  const portalSource = readFileSync(
+    new URL(
+      "../../../control-center/public/control-center-portal-actions.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const centerSource = readFileSync(
+    new URL(
+      "../../../control-center/public/control-center.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const parse = runInNewContext(
+    portalSource
+      .slice(portalSource.indexOf("export function affiliateReturnRoute("))
+      .replace(/^export /gm, "") + "\naffiliateReturnRoute;",
+    { URLSearchParams },
+  ) as (
+    hash: string,
+    id?: string,
+  ) => { segment: string; filterQuery: string; detail?: string };
+  const resolveOwn = runInNewContext(
+    centerSource.slice(
+      centerSource.indexOf("async function resolveOwnAffiliate("),
+      centerSource.indexOf("async function renderAffiliates("),
+    ) + "\nresolveOwnAffiliate;",
+    { URLSearchParams },
+  ) as (
+    actor: { email?: string; id?: string },
+    read: (url: string) => Promise<{
+      data: Array<{ affiliateId: string; identityReference: string }>;
+    }>,
+    isCurrent: () => boolean,
+  ) => Promise<{ affiliateId: string; identityReference: string } | null>;
+
+  it.each(["conversions", "commissions", "settings", "self"])(
+    "accepts only the governed affiliate segment %s",
+    (segment) => {
+      expect(parse("#affiliates?segment=" + segment, "aff_own").segment).toBe(
+        segment,
+      );
+    },
+  );
+  it.each([
+    "segment=other",
+    "segment=",
+    "segment=self&segment=settings",
+    "ccScope=destination",
+    "unknown=x",
+  ])("rejects invalid context %s", (query) => {
+    expect(() => parse("#affiliates?" + query)).toThrow(
+      "PORTAL_CONTEXT_INVALID",
+    );
+  });
+  it("does not accept a supplied search term as self identity", () => {
+    expect(parse("#affiliates?segment=self&query=other")).toMatchObject({
+      segment: "self",
+      filterQuery: "",
+    });
+  });
+  it("uses only exact authenticated identities and refuses ambiguous or missing links", async () => {
+    const actor = { email: "owner@example.test", id: "owner-id" };
+    const own = { affiliateId: "aff_own", identityReference: actor.email };
+    const other = {
+      affiliateId: "aff_other",
+      identityReference: "not-owner@example.test",
+    };
+    const byId = { affiliateId: "aff_id", identityReference: actor.id };
+    const queries: string[] = [];
+    const read = async (url: string) => {
+      queries.push(
+        new URLSearchParams(url.split("?", 2)[1]).get("query") ?? "",
+      );
+      return { data: [other, own] };
+    };
+    expect(await resolveOwn(actor, read, () => true)).toEqual(own);
+    expect(queries).toEqual([actor.email, actor.id]);
+    expect(
+      await resolveOwn(
+        actor,
+        async () => ({ data: [other] }),
+        () => true,
+      ),
+    ).toBeNull();
+    expect(
+      await resolveOwn(
+        actor,
+        async () => ({ data: [own, byId] }),
+        () => true,
+      ),
+    ).toBeNull();
+    expect(await resolveOwn(actor, read, () => false)).toBeNull();
+    expect(
+      await resolveOwn(
+        actor,
+        async () => ({ data: Array.from({ length: 250 }, () => own) }),
+        () => true,
+      ),
+    ).toBeNull();
+    expect(await resolveOwn({}, read, () => true)).toBeNull();
   });
 });

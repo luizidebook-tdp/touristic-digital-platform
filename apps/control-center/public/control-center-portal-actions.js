@@ -217,10 +217,14 @@ export function contextualBusinessRoute(hash, businessId) {
   });
 }
 export function contextualBusinessLink(entry, filterQuery = "") {
+  const filter = new URLSearchParams(filterQuery);
+  const destinationId = filter.get("destinationId");
+  if (destinationId && destinationId !== entry.destinationId) return null;
   const route = {
     view: "businesses",
     detail: entry.businessId ?? entry.id,
-    scope: "global",
+    scope: destinationId ? "destination" : "global",
+    destinationId: destinationId || null,
     placeId: entry.placeId,
     placeDestinationId: entry.destinationId,
     tab: "overview",
@@ -237,16 +241,27 @@ export function affiliateReturnRoute(hash, affiliateId) {
   const q = new URLSearchParams(hash.split("?", 2)[1] ?? "");
   if (
     [...q.keys()].some(
-      (k) => !["ccScope", "query"].includes(k) || q.getAll(k).length !== 1,
+      (k) =>
+        !["ccScope", "query", "segment"].includes(k) ||
+        q.getAll(k).length !== 1,
     ) ||
-    (q.has("ccScope") && q.get("ccScope") !== "global")
+    (q.has("ccScope") && q.get("ccScope") !== "global") ||
+    (q.has("segment") &&
+      !["conversions", "commissions", "settings", "self"].includes(
+        q.get("segment"),
+      ))
   )
     throw Error("PORTAL_CONTEXT_INVALID");
   const query = q.get("query") ?? "";
+  const segment = q.get("segment") ?? "";
   return {
     view: "affiliates",
     detail: affiliateId,
     scope: "global",
-    filterQuery: query ? new URLSearchParams({ query }).toString() : "",
+    segment,
+    filterQuery:
+      query && segment !== "self"
+        ? new URLSearchParams({ query }).toString()
+        : "",
   };
 }
