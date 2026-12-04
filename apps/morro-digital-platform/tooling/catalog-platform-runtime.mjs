@@ -751,10 +751,19 @@ export function createCatalogRuntime(pool) {
     );
     const now = new Date().toISOString();
     const productById = new Map(
-      context.products.map((product) => [String(product.id), product]),
+      products.map((product) => [product.id, product]),
     );
     const offers = context.offers
       .filter((offer) => {
+        if (
+          String(offer.businessId) !== String(place.businessId) ||
+          String(offer.placeId) !== String(place.id) ||
+          (offer.destinationId !== null &&
+            String(offer.destinationId) !== String(place.destinationId)) ||
+          !productById.has(String(offer.productId))
+        ) {
+          return false;
+        }
         const result = evaluateOfferSellability(offer, { now });
         return result.reason !== "EXPIRED" && result.reason !== "NOT_ACTIVE";
       })
@@ -767,6 +776,16 @@ export function createCatalogRuntime(pool) {
           description: product?.description ?? "",
           price: offer.price,
           salesEndsAt: offer.salesEndsAt,
+          experienceStartsAt:
+            typeof offer.experienceStartsAt === "string" &&
+            Number.isFinite(Date.parse(offer.experienceStartsAt))
+              ? offer.experienceStartsAt
+              : null,
+          experienceEndsAt:
+            typeof offer.experienceEndsAt === "string" &&
+            Number.isFinite(Date.parse(offer.experienceEndsAt))
+              ? offer.experienceEndsAt
+              : null,
         });
       });
 

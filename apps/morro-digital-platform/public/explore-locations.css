@@ -1584,3 +1584,8 @@ body:has(#map[data-tour-flow-stage="stop"])
     bottom: var(--md-shell-bottom);
   }
 }
+
+/* The contextual dock owns dismissal; hidden standalone controls must stay hidden. */
+.explore-flow-sheet-close[hidden] {
+  display: none;
+}

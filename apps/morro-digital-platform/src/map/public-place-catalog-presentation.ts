@@ -1,5 +1,6 @@
 import type { PublicPlaceCommerceProjection } from "@touristic/business";
 import type { AssistantLocale } from "@touristic/assistant";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 
 const copy = {
   pt: {
@@ -32,6 +33,90 @@ const copy = {
   },
 } as const;
 
+export type PublicCatalogCard = Readonly<{
+  id: string;
+  productId: string;
+  name: string;
+  description: string;
+  priceLabel: string;
+  scheduleLabel?: string;
+}>;
+
+function publishedInstant(value: unknown): number | undefined {
+  // Require an explicit offset rather than interpreting a naive timestamp
+  // in the visitor's timezone.
+  if (typeof value !== "string" || !/T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value))
+    return undefined;
+  const instant = Date.parse(value);
+  return Number.isFinite(instant) ? instant : undefined;
+}
+
+/** Read-only cards from the published projection, with no inferred booking authority. */
+export function publicPlaceCatalogCards(
+  kind: "products" | "offers",
+  commerce: PublicPlaceCommerceProjection | null | undefined,
+  locale: AssistantLocale,
+): readonly PublicCatalogCard[] {
+  if (kind === "products") {
+    return (commerce?.products ?? []).map((product) => ({
+      id: product.id,
+      productId: product.id,
+      name: product.name,
+      description: product.description,
+      priceLabel: "",
+    }));
+  }
+  const localeTag = { pt: "pt-BR", en: "en-US", es: "es-ES", he: "he-IL" }[
+    locale
+  ];
+  const dateTime = new Intl.DateTimeFormat(localeTag, {
+    timeZone: morroDeSaoPauloDestination.timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  return (commerce?.offers ?? [])
+    .map((offer, index) => ({
+      offer,
+      index,
+      start: publishedInstant(offer.experienceStartsAt),
+      end: publishedInstant(offer.experienceEndsAt),
+    }))
+    .sort((a, b) =>
+      a.start === b.start
+        ? a.index - b.index
+        : a.start === undefined
+          ? 1
+          : b.start === undefined
+            ? -1
+            : a.start - b.start,
+    )
+    .map(({ offer, start, end }) => {
+      const scheduleLabel =
+        start === undefined
+          ? ""
+          : end !== undefined && end >= start
+            ? dateTime.formatRange(start, end)
+            : dateTime.format(start);
+      return {
+        id: offer.id,
+        productId: offer.productId,
+        name: offer.name,
+        description: offer.description,
+        priceLabel: offer.price
+          ? new Intl.NumberFormat(localeTag, {
+              style: "currency",
+              currency: offer.price.currency,
+            }).format(offer.price.minorUnits / 100)
+          : "",
+        ...(scheduleLabel ? { scheduleLabel } : {}),
+      };
+    });
+}
+
 /** Display only the server's published projection; never infer catalog from CMS counts. */
 export function publicPlaceCatalogText(
   kind: "products" | "offers" | "menu",
@@ -39,37 +124,20 @@ export function publicPlaceCatalogText(
   locale: AssistantLocale,
 ): string {
   const labels = copy[locale];
-  if (kind === "products") {
-    const products = commerce?.products ?? [];
-    return products.length
+  if (kind === "products" || kind === "offers") {
+    const cards = publicPlaceCatalogCards(kind, commerce, locale);
+    return cards.length
       ? [
-          labels.products,
-          ...products.map((product) =>
-            [product.name, product.description].filter(Boolean).join(" — "),
+          labels[kind],
+          ...cards.map((card) =>
+            [card.name, card.priceLabel, card.scheduleLabel, card.description]
+              .filter(Boolean)
+              .join(" — "),
           ),
         ].join("\n")
-      : labels.unavailable;
-  }
-  if (kind === "offers") {
-    const offers = commerce?.offers ?? [];
-    return offers.length
-      ? [
-          labels.offers,
-          ...offers.map((offer) => {
-            const price = offer.price
-              ? new Intl.NumberFormat(
-                  { pt: "pt-BR", en: "en-US", es: "es-ES", he: "he-IL" }[
-                    locale
-                  ],
-                  { style: "currency", currency: offer.price.currency },
-                ).format(offer.price.minorUnits / 100)
-              : "";
-            return [offer.name, price, offer.description]
-              .filter(Boolean)
-              .join(" — ");
-          }),
-        ].join("\n")
-      : labels.offersUnavailable;
+      : kind === "offers"
+        ? labels.offersUnavailable
+        : labels.unavailable;
   }
   const menu = commerce?.menu;
   if (!menu) return labels.unavailable;

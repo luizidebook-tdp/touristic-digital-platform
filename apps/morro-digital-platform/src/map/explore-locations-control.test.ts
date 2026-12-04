@@ -1,6 +1,9 @@
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
-import { publicPlaceCatalogText } from "./public-place-catalog-presentation.js";
+import {
+  publicPlaceCatalogText,
+  publicPlaceCatalogCards,
+} from "./public-place-catalog-presentation.js";
 import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
@@ -443,6 +446,12 @@ interface PlaceDetailConsumer {
   presenter(): Record<string, string>;
   media(): { state: string; src?: string } | undefined;
   detailOrder(): string[];
+  detailTags(): string[];
+  catalogCards(): { id: string; productId: string; text: string }[];
+  overviewCards(): { id: string; productId: string; text: string }[];
+  descriptionDetails(): { text: string; expanded?: string; label?: string };
+  toggleDescription(): void;
+  retryDetail(): void;
   setPresenterData(values: Record<string, string>): void;
   setAssistantHidden(hidden: boolean): void;
   setReadingScroll(value: number): void;
@@ -597,7 +606,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -723,6 +732,12 @@ function actualPlaceDetailConsumer(
         simulateHeadingAnchor:()=>{anchorOnVisualInsert=true;},
         returnFromSection:()=>{const button=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className?.includes("md-place-section-return"));if(!button)throw Error("Missing section return");button.listeners.get("click")?.();},
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
+        detailTags:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-meta")?.children.map(n=>n.textContent)??[],
+        overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
+        catalogCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
+        descriptionDetails:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));return {text:toggle?body.children[0].textContent:body?.textContent??"",expanded:toggle?.getAttribute("aria-expanded")??undefined,label:toggle?.textContent};},
+        toggleDescription:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));if(!toggle)throw Error("Missing description toggle");toggle.listeners.get("click")?.();},
+        retryDetail:()=>{const region=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-detail-load-state");const retry=region?.children.find(n=>n.className?.includes("md-place-detail-retry"));if(!retry)throw Error("Missing detail retry");retry.listeners.get("click")?.();},
         media:()=>{const figure=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(node=>node.className==="md-place-detail-media");return figure?{state:figure.dataset.mediaState,src:figure.children.find(node=>node.tagName==="img")?.src}:undefined;},
         setPresenterData:values=>Object.assign(elements.get(ASSISTANT_FLOW_MESSAGE_ID).dataset,values),
         snapshot:()=>({place:activePlace,stage:activeStage,generation:interactionGeneration,mapCalls,detailRequests,positionRequests})};
@@ -752,6 +767,7 @@ function actualPlaceDetailConsumer(
     resolvePlaceDetailGallery,
     photosCopy,
     publicPlaceCatalogText,
+    publicPlaceCatalogCards,
     locale,
     getDetail,
     normalizeSearchText,
@@ -1275,6 +1291,29 @@ describe("confirmed details conversation continuity", () => {
       previousTurnId: first?.id,
       entities: { placeId: "place-b" },
     });
+  });
+
+  it("shows recoverable canonical detail failure and retries without reframing", async () => {
+    let requests = 0;
+    const consumer = actualPlaceDetailConsumer("pt", (id) => {
+      requests += 1;
+      return requests === 1
+        ? Promise.reject(Error("unavailable"))
+        : canonicalDetail(id);
+    });
+    await consumer.select(canonicalLocation("place-a"));
+    expect(consumer.presenter().placeDetailLoadState).toBe("error");
+    expect(
+      consumer.rails.at(-1)?.some(({ value }) => value.startsWith("commerce:")),
+    ).toBe(false);
+    const before = consumer.snapshot();
+    const camera = consumer.camera();
+    consumer.retryDetail();
+    await settleDetailRefresh();
+    expect(consumer.presenter().placeDetailLoadState).toBeUndefined();
+    expect(consumer.snapshot().detailRequests).toBe(before.detailRequests + 1);
+    expect(consumer.snapshot().mapCalls).toBe(before.mapCalls);
+    expect(consumer.camera()).toEqual(camera);
   });
 
   it.each(["profile", "actions", "empty", "error"] as const)(
@@ -2491,6 +2530,75 @@ describe("canonical saved/share action routing", () => {
 });
 
 describe("published catalog actions on the selected place", () => {
+  it("shows the authorized published catalog directly in the pilot overview and preserves the place", async () => {
+    const detailFor = (id: string) => {
+      const detail = canonicalDetail(id, "");
+      return {
+        ...detail,
+        commerce: {
+          products: [
+            { id: "product-a", name: "Sunset", description: "Published" },
+            { id: "product-b", name: "Other experience", description: "" },
+          ],
+          offers: [
+            {
+              id: "offer-a",
+              productId: "product-a",
+              name: "Sunset offer",
+              description: "Published",
+              price: { minorUnits: 4500, currency: "BRL" },
+              salesEndsAt: null,
+            },
+          ],
+          menu: null,
+        },
+        actions: {
+          ...detail.actions,
+          secondaryActions: [
+            ...detail.actions.secondaryActions,
+            ...["products", "offers"].map((kind) => ({
+              id: kind,
+              label: kind,
+              value: "place-action:" + kind + ":" + id,
+              disabled: id === "place-b",
+            })),
+          ],
+        },
+      };
+    };
+    const consumer = actualPlaceDetailConsumer("pt", detailFor);
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      category: "nightlife",
+    });
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
+    expect(consumer.overviewCards()[0]?.text).toContain("45,00");
+    const before = consumer.snapshot();
+    consumer.click("place-action:offers:place-a");
+    expect(consumer.overviewCards()).toEqual([]);
+    consumer.returnFromSection();
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
+    expect(consumer.snapshot()).toEqual(before);
+    await consumer.select({
+      ...canonicalLocation("place-b"),
+      category: "restaurants",
+    });
+    expect(consumer.overviewCards()).toEqual([]);
+    await consumer.select(canonicalLocation("place-a"));
+    expect(consumer.overviewCards()).toEqual([]);
+    expect(
+      consumer.events.some(
+        (event) => event.type === "morro:commerce-cta-activated",
+      ),
+    ).toBe(false);
+  });
+
   it("renders server published products and menu without falling through to free-text assistant", async () => {
     const detail = {
       ...canonicalDetail("place-a", ""),
@@ -2555,6 +2663,13 @@ describe("published catalog actions on the selected place", () => {
     expect(consumer.messages.at(-1)?.description).toContain(
       "Sunset — Published experience",
     );
+    expect(consumer.catalogCards()).toEqual([
+      {
+        id: "product-a",
+        productId: "product-a",
+        text: "\nSunset — Published experience",
+      },
+    ]);
     expect(consumer.messages.at(-1)?.lineBreaks).toBe(
       (consumer.messages.at(-1)?.description.match(/\n/g) ?? []).length,
     );
@@ -2563,6 +2678,14 @@ describe("published catalog actions on the selected place", () => {
     expect(consumer.messages.at(-1)?.description).toContain(
       "Sunset offer — R$",
     );
+    expect(consumer.catalogCards()).toEqual([
+      {
+        id: "offer-a",
+        productId: "product-a",
+        text: expect.stringContaining("Sunset offer — R$"),
+      },
+    ]);
+    expect(consumer.catalogCards()[0]?.text).toContain("45,00");
     consumer.click("place-action:menu:place-a");
     expect(consumer.messages.at(-1)?.description).toContain("Juice — R$");
     expect(
@@ -2750,6 +2873,46 @@ describe("manual visual pilot in the active detail flow", () => {
     expect(consumer.media()?.src).toBe("/images/place-b.jpg");
   });
 
+  it("expands and collapses long published descriptions without changing selection", async () => {
+    const description = "Descrição publicada do estabelecimento. "
+      .repeat(12)
+      .trim();
+    const consumer = actualPlaceDetailConsumer("pt", (id) => ({
+      ...photoDetail(id),
+      profile: { ...photoDetail(id).profile, description },
+    }));
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.click("place-action:info:place-a");
+    const before = consumer.snapshot();
+    const camera = consumer.camera();
+    const initial = consumer.descriptionDetails();
+    expect(initial.expanded).toBe("false");
+    expect(initial.label).toBe("Ler descrição completa");
+    expect(initial.text.endsWith("…")).toBe(true);
+    expect(Array.from(initial.text).length).toBeLessThanOrEqual(241);
+    consumer.toggleDescription();
+    expect(consumer.descriptionDetails()).toEqual({
+      text: description,
+      expanded: "true",
+      label: "Mostrar menos",
+    });
+    consumer.toggleDescription();
+    expect(consumer.descriptionDetails()).toEqual(initial);
+    expect(consumer.snapshot()).toEqual(before);
+    expect(consumer.camera()).toEqual(camera);
+  });
+
+  it("does not add an expansion control to short descriptions", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", photoDetail);
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.click("place-action:info:place-a");
+    expect(consumer.descriptionDetails()).toEqual({
+      text: "Full place details",
+      expanded: undefined,
+      label: undefined,
+    });
+  });
+
   it.each(["beaches", "restaurants", "nightlife"] as const)(
     "keeps related tours out of the %s place detail",
     async (category) => {
@@ -2923,6 +3086,38 @@ describe("local place selection presents its available detail directly", () => {
   const unexpectedDetail = (): never => {
     throw new Error("Local places must not be resolved through a canonical ID");
   };
+
+  it("removes only redundant legacy beach classification from the detail tags", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", unexpectedDetail);
+    await consumer.select({ ...local(), area: "praia" });
+    const tags = consumer.detailTags();
+    expect(tags).toHaveLength(1);
+    await consumer.select({ ...local(), area: "  PRAIAS  " });
+    expect(consumer.detailTags()).toEqual(tags);
+    await consumer.select({ ...local(), area: "Segunda Praia" });
+    expect(consumer.detailTags()).toEqual([...tags, "Segunda Praia"]);
+    await consumer.select({
+      ...local(),
+      category: "restaurants",
+      area: "praia",
+    });
+    expect(consumer.detailTags()).toContain("praia");
+  });
+
+  it("preserves canonical geographic area rather than treating it as legacy metadata", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) =>
+      canonicalDetail(id),
+    );
+    await consumer.select({ ...canonicalLocation("place-a"), area: "praia" });
+    consumer.click("place-action:info:place-a");
+    expect(consumer.detailTags()).toContain("praia");
+    await consumer.select({
+      ...canonicalLocation("place-b"),
+      area: "Morro de São Paulo",
+    });
+    consumer.click("place-action:info:place-b");
+    expect(consumer.detailTags()).toContain("Morro de São Paulo");
+  });
 
   it.each(["pt", "en", "es", "he"] as const)(
     "opens an expanded local detail without invented identity or media (%s)",
@@ -3739,6 +3934,13 @@ describe("canonical detail layout integration", () => {
         top: scroller.top + scroller.clientTop + offset - scroller.scrollTop,
       });
       detail.heading = heading;
+      // The hero precedes the heading visually; anchor the card itself.
+      detail.getBoundingClientRect = () => ({
+        top: scroller.top + scroller.clientTop + offset - scroller.scrollTop,
+      });
+      heading.getBoundingClientRect = () => ({
+        top: detail.getBoundingClientRect().top + 220,
+      });
     }
     return {
       messages,
@@ -3754,7 +3956,7 @@ describe("canonical detail layout integration", () => {
   }
 
   describe("canonical place detail scroll ownership", () => {
-    it("anchors the current heading, not history start or content bottom", () => {
+    it("anchors the current card including its hero, not the heading or retained history", () => {
       const f = fixture();
       f.messages.push(new ElementFixture());
       f.addDetail(420);
@@ -3880,6 +4082,95 @@ describe("published catalog empty states", () => {
     ["he", "אין הצעות שפורסמו."],
   ] as const)("states the absence of offers in %s", (locale, expected) => {
     expect(publicPlaceCatalogText("offers", empty, locale)).toBe(expected);
+  });
+  it("orders published experience times in the destination timezone without substituting sales dates", () => {
+    const offer = {
+      id: "late",
+      productId: "product-a",
+      name: "Event",
+      description: "",
+      price: null,
+      salesEndsAt: "2099-01-01T00:00:00Z",
+      experienceStartsAt: "2099-01-03T02:00:00Z",
+      experienceEndsAt: "2099-01-03T06:00:00Z",
+    };
+    const projection = {
+      offers: [
+        offer,
+        { ...offer, id: "undated", experienceStartsAt: null },
+        {
+          ...offer,
+          id: "early",
+          experienceStartsAt: "2099-01-02T19:00:00Z",
+          experienceEndsAt: "2099-01-02T20:00:00Z",
+        },
+        { ...offer, id: "naive", experienceStartsAt: "2099-01-02T01:00:00" },
+        { ...offer, id: "invalid", experienceStartsAt: "invalid" },
+        {
+          ...offer,
+          id: "reversed",
+          experienceStartsAt: "2099-01-04T12:00:00Z",
+          experienceEndsAt: "2099-01-04T10:00:00Z",
+        },
+      ],
+      menu: null,
+    };
+    const cards = publicPlaceCatalogCards("offers", projection, "pt");
+    expect(cards.map(({ id }) => id)).toEqual([
+      "early",
+      "late",
+      "reversed",
+      "undated",
+      "naive",
+      "invalid",
+    ]);
+    expect(cards[0]?.scheduleLabel).toContain("16:00");
+    expect(cards[1]?.scheduleLabel).toContain("23:00");
+    expect(cards[1]?.scheduleLabel).toContain("03:00");
+    expect(cards[2]?.scheduleLabel).toContain("09:00");
+    expect(cards[2]?.scheduleLabel).not.toContain("07:00");
+    expect(
+      cards.slice(3).every((card) => card.scheduleLabel === undefined),
+    ).toBe(true);
+    expect(publicPlaceCatalogText("offers", projection, "pt")).toContain(
+      "23:00",
+    );
+  });
+
+  it("does not invent prices or products when the projection has no price", () => {
+    const projection = {
+      products: [{ id: "product-a", name: "Sunset", description: "" }],
+      offers: [
+        {
+          id: "offer-a",
+          productId: "product-a",
+          name: "Sunset offer",
+          description: "",
+          price: null,
+          salesEndsAt: null,
+        },
+      ],
+      menu: null,
+    };
+    expect(publicPlaceCatalogCards("products", projection, "pt")).toEqual([
+      {
+        id: "product-a",
+        productId: "product-a",
+        name: "Sunset",
+        description: "",
+        priceLabel: "",
+      },
+    ]);
+    expect(publicPlaceCatalogCards("offers", projection, "pt")).toEqual([
+      {
+        id: "offer-a",
+        productId: "product-a",
+        name: "Sunset offer",
+        description: "",
+        priceLabel: "",
+      },
+    ]);
+    expect(publicPlaceCatalogCards("offers", null, "pt")).toEqual([]);
   });
   it("keeps the generic section copy for products and still lists published offers", () => {
     expect(
