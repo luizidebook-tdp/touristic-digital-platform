@@ -727,13 +727,14 @@ function synchronizeAssistantLayout(document: Document): void {
     }
     previousLatestMessage = latestMessage;
 
-    if (detailHeading && readingDetail) {
+    if (detailHeading && visualDetail && readingDetail) {
       if (isNewDetailRender) {
-        // Anchor the current heading, not the start of retained conversation history.
+        // The semantic heading identifies each render; the card starts with its
+        // hero visually. Anchor the card so the photograph is not skipped.
         messagesArea.scrollTop = Math.max(
           0,
           messagesArea.scrollTop +
-            detailHeading.getBoundingClientRect().top -
+            visualDetail.getBoundingClientRect().top -
             messagesArea.getBoundingClientRect().top -
             messagesArea.clientTop,
         );

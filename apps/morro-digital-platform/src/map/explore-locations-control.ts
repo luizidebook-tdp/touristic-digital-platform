@@ -2127,6 +2127,8 @@ export function installExploreLocationsControl({
       : null;
     message.className = "message assistant md-assistant-place-detail-message";
     message.dataset.messageType = "place-detail";
+    delete message.dataset.placeDetailLoadState;
+    message.removeAttribute("aria-busy");
     message.dataset.category = location.category;
     message.dataset.place = location.name;
     if (
@@ -2175,12 +2177,22 @@ export function installExploreLocationsControl({
 
     const meta = document.createElement("span");
     meta.className = "md-assistant-place-detail-meta";
-    meta.textContent = [categoryLabel, location.area]
-      .filter(Boolean)
-      .join(" · ");
+    const tags = [categoryLabel, location.area].filter(
+      (label): label is string => typeof label === "string" && Boolean(label),
+    );
+    if (visual) {
+      for (const label of tags) {
+        const tag = document.createElement("span");
+        tag.className = "md-place-detail-tag";
+        tag.textContent = label;
+        meta.appendChild(tag);
+      }
+    } else {
+      meta.textContent = tags.join(" · ");
+    }
 
     const content: Node[] = [title];
-    if (meta.textContent) content.push(meta);
+    if (tags.length) content.push(meta);
     if (description) {
       const body = document.createElement("span");
       body.className = "md-assistant-place-detail-description";
@@ -3195,6 +3207,88 @@ export function installExploreLocationsControl({
     const selectionMessage = !refreshingLocale
       ? document.getElementById(ASSISTANT_FLOW_MESSAGE_ID)
       : null;
+    let detailStatus: HTMLElement | undefined;
+    const setDetailLoadState = (
+      state: "loading" | "missing" | "error" | "ready",
+    ): void => {
+      if (
+        refreshingLocale ||
+        !canonicalPlaceId ||
+        !(selectionMessage instanceof HTMLElement) ||
+        !isPresentationCurrent() ||
+        generation !== interactionGeneration ||
+        activePlaceLocation !== presentationLocation ||
+        document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !==
+          selectionMessage ||
+        !selectionMessage.isConnected
+      )
+        return;
+      detailStatus?.remove();
+      delete selectionMessage.dataset.placeDetailLoadState;
+      selectionMessage.removeAttribute("aria-busy");
+      if (state === "ready") return;
+      selectionMessage.dataset.placeDetailLoadState = state;
+      selectionMessage.setAttribute("aria-busy", String(state === "loading"));
+      const copy = {
+        pt: {
+          loading: "Carregando informações do local…",
+          missing: "Informações publicadas indisponíveis.",
+          error: "Não foi possível carregar as informações do local.",
+          retry: "Tentar novamente",
+        },
+        en: {
+          loading: "Loading place information…",
+          missing: "Published information is unavailable.",
+          error: "Could not load place information.",
+          retry: "Try again",
+        },
+        es: {
+          loading: "Cargando información del lugar…",
+          missing: "Información publicada no disponible.",
+          error: "No se pudo cargar la información del lugar.",
+          retry: "Intentar nuevamente",
+        },
+        he: {
+          loading: "טוען מידע על המקום…",
+          missing: "מידע שפורסם אינו זמין.",
+          error: "לא ניתן לטעון את המידע על המקום.",
+          retry: "נסה שוב",
+        },
+      }[locale];
+      const region = document.createElement("div");
+      region.className = "md-place-detail-load-state";
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+      status.textContent = copy[state];
+      region.appendChild(status);
+      if (state === "loading") {
+        const skeleton = document.createElement("span");
+        skeleton.className = "md-place-detail-loading-skeleton";
+        skeleton.setAttribute("aria-hidden", "true");
+        region.appendChild(skeleton);
+      } else {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className =
+          "md-button md-button--secondary md-place-detail-retry";
+        retry.textContent = copy.retry;
+        retry.addEventListener("click", () => {
+          if (
+            !isPresentationCurrent() ||
+            generation !== interactionGeneration ||
+            activePlaceLocation !== presentationLocation ||
+            detailStatus !== region ||
+            !selectionMessage.contains(retry)
+          )
+            return;
+          void selectLocation(location, "restore");
+        });
+        region.appendChild(retry);
+      }
+      detailStatus = region;
+      selectionMessage.appendChild(region);
+    };
+    setDetailLoadState("loading");
     const firstPlaceAction = renderPlaceActionsRail(
       safeFallbackActions,
       null,
@@ -3264,12 +3358,21 @@ export function installExploreLocationsControl({
     const browserFetch = document.defaultView?.fetch?.bind(
       document.defaultView,
     );
+    // Attach rejection handling immediately; marker work may finish after the API.
     const canonicalDetailPromise =
       canonicalPlaceId && browserFetch
-        ? createPublicPlaceMapClient(browserFetch).getDetail(canonicalPlaceId, {
-            locale: document.documentElement.lang || "pt-BR",
-          })
-        : Promise.resolve(null);
+        ? Promise.resolve(
+            createPublicPlaceMapClient(browserFetch).getDetail(
+              canonicalPlaceId,
+              {
+                locale: document.documentElement.lang || "pt-BR",
+              },
+            ),
+          ).then(
+            (detail) => ({ detail, failed: false }),
+            () => ({ detail: null, failed: true }),
+          )
+        : Promise.resolve({ detail: null, failed: true });
 
     if (!refreshingLocale && !restoringDetail) {
       await renderLocationsOnMap(
@@ -3284,7 +3387,7 @@ export function installExploreLocationsControl({
 
     if (canonicalPlaceId) {
       try {
-        const detail = await canonicalDetailPromise;
+        const { detail, failed } = await canonicalDetailPromise;
         if (
           !isPresentationCurrent() ||
           generation !== interactionGeneration ||
@@ -3299,6 +3402,7 @@ export function installExploreLocationsControl({
           detail.profile.id === canonicalPlaceId &&
           detail.actions.placeId === canonicalPlaceId
         ) {
+          setDetailLoadState("ready");
           const detailDescription = [
             detail.profile.description,
             detail.profile.shortDescription,
@@ -3487,10 +3591,13 @@ export function installExploreLocationsControl({
               );
             }
           }
+        } else {
+          setDetailLoadState(failed || detail ? "error" : "missing");
         }
       } catch {
         // Canonical Places fail closed: never fall back to inferred commercial
-        // actions when the authoritative detail projection is unavailable.
+        // actions. Keep that boundary while letting the visitor recover.
+        setDetailLoadState("error");
       }
     }
 
