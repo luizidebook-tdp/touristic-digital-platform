@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MINIMATCH-SECURITY-20261204",
   "objective": "remediate-cve-2026-141514-minimatch-with-compatible-exact-pin-and-unchanged-audit-gate",
-  "baseSha": "efdc298a30c02aa23d36880d3cb1dca871acbdd4",
-  "branch": "fix/minimatch-security-20261204",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c09fb2f3d7cf0d57c1238c5fcbb8878f1708876e",
+  "branch": "chore/retire-minimatch-security-20261204",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
