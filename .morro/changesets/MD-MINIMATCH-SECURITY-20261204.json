@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MINIMATCH-SECURITY-20261204",
+  "objective": "remediate-cve-2026-141514-minimatch-with-compatible-exact-pin-and-unchanged-audit-gate",
+  "baseSha": "205b798c8e6335f2a1f51d0fa1602c3d7059b1f2",
+  "branch": "fix/minimatch-security-20261204",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MINIMATCH-SECURITY-20261204.json",
+      "package.json",
+      "pnpm-lock.yaml",
+      "tooling/quality/minimatch-cache-security-remediation.test.mjs"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "dependency-audit",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "minimatch-cache-security-regression",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/minimatch-cache-security-remediation.test.mjs"
+        ],
+        "timeoutSeconds": 180
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity",
+      "dependency-audit"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
