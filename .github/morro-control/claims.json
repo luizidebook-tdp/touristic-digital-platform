@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/minimatch-security-20261204",
-      "baseSha": "205b798c8e6335f2a1f51d0fa1602c3d7059b1f2",
+      "baseSha": "efdc298a30c02aa23d36880d3cb1dca871acbdd4",
       "paths": [
         ".morro/changesets/MD-MINIMATCH-SECURITY-20261204.json",
         "package.json",
