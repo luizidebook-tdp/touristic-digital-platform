@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CROSS-SPAWN-SECURITY-20261204",
   "objective": "remediate-cve-2026-137197-cross-spawn-with-compatible-exact-pin-and-unchanged-audit-gate",
-  "baseSha": "da0606b4b10ff293bc4252151bdb6590d0959403",
-  "branch": "fix/cross-spawn-security-20261204",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "b817dfa72e20903d01affadbdf44e8363dc179e1",
+  "branch": "chore/retire-cross-spawn-security-20261204",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
