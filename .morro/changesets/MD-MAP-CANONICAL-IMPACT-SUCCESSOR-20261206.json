@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-CANONICAL-IMPACT-SUCCESSOR-20261206",
+  "objective": "register-canonical-place-identity-resolver-and-regression-impact",
+  "baseSha": "10fabfc0daec372b53c84807fa9c13a36c110364",
+  "branch": "chore/map-canonical-impact-successor-20261206",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/ci/test-impact-manifest.json",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      ".morro/changesets/MD-MAP-CANONICAL-IMPACT-SUCCESSOR-20261206.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "impact-classification",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs",
+          "tooling/ci/impact-analyzer.test.mjs"
+        ],
+        "timeoutSeconds": 120
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
