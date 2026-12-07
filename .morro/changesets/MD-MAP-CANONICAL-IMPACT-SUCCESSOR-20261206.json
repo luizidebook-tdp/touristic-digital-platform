@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CANONICAL-IMPACT-SUCCESSOR-20261206",
   "objective": "register-canonical-place-identity-resolver-and-regression-impact",
-  "baseSha": "17f9be52da6d26968f6f040c23a5adbf90d58143",
-  "branch": "chore/map-canonical-impact-successor-20261206",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "dbbb509bc701c4ea924341b145f50ee765fbe2e9",
+  "branch": "chore/retire-map-canonical-impact-20261207",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
