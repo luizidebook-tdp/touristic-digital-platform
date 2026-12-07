@@ -2,6 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { analyzeFiles } from "./impact-analyzer.mjs";
 
+test("canonical place identity files retain Explore browser and visual proof", () => {
+  for (const name of [
+    "explore-canonical-identity.ts",
+    "explore-canonical-identity.test.ts",
+    "explore-legacy-identity-projection.ts",
+  ]) {
+    const path = "apps/morro-digital-platform/src/map/" + name;
+    const result = analyzeFiles([path]);
+    assert.equal(result.classificationBlocked, false, path);
+    assert.ok(result.domains.includes("explore-marker-rendering"), path);
+    assert.equal(result.risk, "HIGH", path);
+    assert.equal(result.needsBrowser, true, path);
+    assert.equal(result.needsVisual, true, path);
+    assert.ok(
+      result.suites.includes("place-explore-v2-visual-regression.yml"),
+      path,
+    );
+    assert.equal(
+      analyzeFiles([path + ".bak"]).classificationBlocked,
+      true,
+      path,
+    );
+  }
+});
+
 test("file-like literal rules are exact while directory and stem rules retain prefix semantics", () => {
   const exact = analyzeFiles([".gitignore"]);
   assert.ok(exact.domains.includes("ci-tooling"));
@@ -440,6 +465,9 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
   }
   additions["explore-marker-rendering"].push(
     "apps/morro-digital-platform/src/map/place-bottom-sheet.ts",
+    "apps/morro-digital-platform/src/map/explore-canonical-identity.ts",
+    "apps/morro-digital-platform/src/map/explore-canonical-identity.test.ts",
+    "apps/morro-digital-platform/src/map/explore-legacy-identity-projection.ts",
   );
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
