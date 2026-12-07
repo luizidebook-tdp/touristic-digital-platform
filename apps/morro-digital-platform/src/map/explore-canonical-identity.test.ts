@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getExploreLocationsForCategory } from "./explore-locations-control.js";
+import {
+  getExploreLocationsForCategory,
+  resolveExploreLocationByName,
+} from "./explore-locations-control.js";
 import { readFileSync } from "node:fs";
 import { morroV1SearchCatalog } from "@touristic/search";
 import { legacyPlaceIdentityProjection } from "./explore-legacy-identity-projection.js";
@@ -33,6 +36,27 @@ describe("published pilot identity at category entry", () => {
       });
     },
   );
+});
+
+describe("canonical name resolution compatibility", () => {
+  it("preserves the first discovery membership only for the same approved identity", () => {
+    expect(resolveExploreLocationByName("Toca do Morcego")).toMatchObject({
+      category: "attractions",
+      source: "canonical",
+      placeId: "place-toca-do-morcego",
+      businessId: "toca-do-morcego",
+      destinationId: "morro-de-sao-paulo",
+    });
+    for (const category of ["attractions", "nightlife"]) {
+      expect(
+        resolveExploreLocationByName("Toca do Morcego", category),
+      ).toMatchObject({
+        category,
+        placeId: "place-toca-do-morcego",
+        businessId: "toca-do-morcego",
+      });
+    }
+  });
 });
 
 describe("approved identity boundaries", () => {

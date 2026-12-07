@@ -596,15 +596,15 @@ export function resolveExploreLocationByName(
       (normalizedCategory === null ||
         normalizeSearchText(candidate.category) === normalizedCategory),
   );
-  const identities = new Map(
-    matches.map((candidate) => {
-      const resolved = resolveExplorePlaceIdentity(candidate);
-      return [
-        "placeId" in resolved ? resolved.placeId : legacyLocationKey(resolved),
-        resolved,
-      ];
-    }),
-  );
+  const identities = new Map<unknown, MorroV1SearchCatalogItem>();
+  for (const candidate of matches) {
+    const resolved = resolveExplorePlaceIdentity(candidate);
+    const key =
+      "placeId" in resolved ? resolved.placeId : legacyLocationKey(resolved);
+    // Preserve discovery membership for the same identity, not a first-match
+    // choice between distinct identities. Published detail owns its category.
+    if (!identities.has(key)) identities.set(key, resolved);
+  }
   return identities.size === 1 ? [...identities.values()][0] : undefined;
 }
 
