@@ -572,7 +572,10 @@
         "apps/morro-digital-platform/src/map/detail-viewport-restorer.test.ts",
         "apps/morro-digital-platform/src/map/detail-surface-lifecycle.ts",
         "apps/morro-digital-platform/src/map/detail-surface-lifecycle.test.ts",
-        "apps/morro-digital-platform/src/map/place-bottom-sheet.ts"
+        "apps/morro-digital-platform/src/map/place-bottom-sheet.ts",
+        "apps/morro-digital-platform/src/map/explore-canonical-identity.ts",
+        "apps/morro-digital-platform/src/map/explore-canonical-identity.test.ts",
+        "apps/morro-digital-platform/src/map/explore-legacy-identity-projection.ts"
       ],
       "risk": "HIGH",
       "dependsOn": [],
