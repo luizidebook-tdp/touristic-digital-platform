@@ -47,6 +47,7 @@ import {
 import {
   getV1ExploreSubcategoryOptions,
   resolveV1ExploreAppliedResult,
+  type V1ExploreOption,
 } from "./explore-locations-v1-flow.js";
 
 import {
@@ -471,6 +472,8 @@ interface PlaceDetailConsumer {
   failMarkers(): void;
   mapFailureCount(): number;
   holdMarkers(): () => void;
+  holdCatalog(): (rows: ExploreSearchResult[]) => void;
+  applyFilter(option: V1ExploreOption): Promise<void>;
   holdPosition(): () => void;
   listenerCount(type: string): number;
   click(value: string): void;
@@ -614,8 +617,9 @@ function actualPlaceDetailConsumer(
   const javascript = ts.transpileModule(
     `
       const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
-      const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime,loadPublishedLocations=async()=>{};let catalogCommandGeneration=0;const publishedLocations=[];
-      const runtimeLocations=(category)=>mergeExplorePlaceCatalog([],morroV1SearchCatalog,category);
+      const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
+      const loadPublishedLocations=()=>catalogReady;
+      const runtimeLocations=(category)=>mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category);
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -718,7 +722,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
         setCamera:(longitude,latitude,zoom)=>{camera={...camera,center:[longitude,latitude],zoom};},camera:()=>({...camera,center:[...camera.center]}),
@@ -847,6 +851,86 @@ function canonicalDetail(placeId: string, description = "Full place details") {
 }
 
 describe("canonical command lookup causality", () => {
+  it("starts detail for a visible exact ID without waiting for a pending catalog", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    const release = consumer.holdCatalog();
+    const location = canonicalLocation("place-a");
+    consumer.setLocations([location]);
+    const pending = consumer.execute({
+      type: "select_place_id",
+      placeId: "place-a",
+    });
+    expect(consumer.snapshot().detailRequests).toBe(1);
+    expect(await pending).toBe(true);
+    release([]);
+  });
+  it("waits for the catalog only when the requested canonical ID is unknown", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({
+      type: "select_place_id",
+      placeId: "place-new",
+    });
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    release([canonicalLocation("place-new")]);
+    expect(await pending).toBe(true);
+    expect(consumer.snapshot().detailRequests).toBe(1);
+  });
+  it("applies the native all filter to the completed published catalog", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    expect(
+      await consumer.execute({ type: "open_category", category: "beaches" }),
+    ).toBe(true);
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    expect(consumer.snapshot().stage).toBe("filters");
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("places");
+    expect(consumer.getLocations()).toContainEqual(
+      expect.objectContaining({ placeId: "place-new" }),
+    );
+  });
+  it("does not install delayed filter results after a newer menu intent", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    await consumer.execute({ type: "open_category", category: "beaches" });
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    await consumer.execute({ type: "back_to_menu" });
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("menu");
+  });
   it("does not cancel pending detail when an unknown canonical command cannot apply", async () => {
     let finish!: (value: ReturnType<typeof canonicalDetail>) => void;
     const detail = new Promise<ReturnType<typeof canonicalDetail>>(

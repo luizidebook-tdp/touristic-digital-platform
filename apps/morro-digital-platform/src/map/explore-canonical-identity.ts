@@ -128,7 +128,10 @@ export function mergeExplorePlaceCatalog(
         ? Object.freeze({
             ...identity,
             ...current,
-            category: category ?? current.category,
+            category: category ?? row.category,
+            aliases: Object.freeze([
+              ...new Set([...(row.aliases ?? []), row.name]),
+            ]),
           })
         : identity,
     );

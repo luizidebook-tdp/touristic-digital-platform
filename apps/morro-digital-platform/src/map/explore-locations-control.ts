@@ -3,7 +3,6 @@ import {
   loadExplorePublishedPlaces,
   mergeExplorePlaceCatalog,
   resolveExplorePlaceIdentity,
-  readExploreSharedPlaceUrl,
   uniqueExplorePlaceIdentities,
 } from "./explore-canonical-identity.js";
 import { createDetailViewportRestorer } from "./detail-viewport-restorer.js";
@@ -4232,7 +4231,6 @@ export function installExploreLocationsControl({
     const generation = ++interactionGeneration;
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
-    const allLocations = runtimeLocations(categoryValue);
 
     if (option.action === "back-menu") {
       backToMenu();
@@ -4242,6 +4240,16 @@ export function installExploreLocationsControl({
       startImmersiveTour(option.tourId);
       return;
     }
+    if (canonicalPlaceRuntimeAvailable()) {
+      await loadPublishedLocations();
+      if (
+        destroyed ||
+        generation !== interactionGeneration ||
+        activeCategory?.value !== categoryValue
+      )
+        return;
+    }
+    const allLocations = runtimeLocations(categoryValue);
     if (option.action === "all") {
       renderPlaces(
         allLocations,
@@ -4631,12 +4639,29 @@ export function installExploreLocationsControl({
     command: ExploreLocationsCommand,
   ): Promise<boolean> => {
     if (destroyed) return false;
+    const findCanonicalLocation = (placeId: string) =>
+      [...visibleLocations, ...runtimeLocations()].find(
+        (candidate) =>
+          "source" in candidate &&
+          candidate.source === "canonical" &&
+          "placeId" in candidate &&
+          candidate.placeId?.trim() === placeId.trim(),
+      );
+    if (command.type === "select_place_id") {
+      const known = findCanonicalLocation(command.placeId);
+      if (known) {
+        catalogCommandGeneration += 1;
+        await selectLocation(known);
+        return true;
+      }
+    }
     if (
       canonicalPlaceRuntimeAvailable() &&
       [
         "open_category",
         "map_filter_category",
         "show_all_locations",
+        "show_all",
         "select_place_id",
         "select_place",
       ].includes(command.type)
@@ -4735,13 +4760,7 @@ export function installExploreLocationsControl({
     }
 
     if (command.type === "select_place_id") {
-      const location = [...visibleLocations, ...runtimeLocations()].find(
-        (candidate) =>
-          "source" in candidate &&
-          candidate.source === "canonical" &&
-          "placeId" in candidate &&
-          candidate.placeId?.trim() === command.placeId.trim(),
-      );
+      const location = findCanonicalLocation(command.placeId);
       if (!location) return false;
       await selectLocation(location);
       return true;
@@ -5133,12 +5152,6 @@ export function installExploreLocationsControl({
     onAssistantOptionSelected,
   );
   document.addEventListener("morro:tour-stop-requested", onTourStopRequested);
-
-  const sharedPlaceId = readExploreSharedPlaceUrl(
-    document.defaultView?.location?.href,
-  );
-  if (sharedPlaceId)
-    void execute({ type: "select_place_id", placeId: sharedPlaceId });
 
   return Object.freeze({
     async prepareExternalTour() {

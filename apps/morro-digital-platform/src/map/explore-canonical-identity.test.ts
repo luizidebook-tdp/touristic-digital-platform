@@ -145,11 +145,17 @@ describe("approved identity boundaries", () => {
         placeId: "place-toca-do-morcego",
       },
     ];
-    expect(
-      mergeExplorePlaceCatalog(published).filter(
-        (row) => "placeId" in row && row.placeId === "place-toca-do-morcego",
-      ),
-    ).toHaveLength(1);
+    const toca = mergeExplorePlaceCatalog(published).filter(
+      (row) => "placeId" in row && row.placeId === "place-toca-do-morcego",
+    );
+    expect(toca).toHaveLength(1);
+    expect(toca[0]).toMatchObject({
+      name: "Toca publicada",
+      category: "attractions",
+    });
+    expect(toca[0] && "aliases" in toca[0] ? toca[0].aliases : []).toContain(
+      "Toca do Morcego",
+    );
     for (const category of ["attractions", "nightlife"]) {
       expect(
         mergeExplorePlaceCatalog(published, morroV1SearchCatalog, category),
