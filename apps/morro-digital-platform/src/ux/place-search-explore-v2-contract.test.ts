@@ -277,17 +277,18 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(control).toContain("CANONICAL_MAP_DESTINATION_ID");
     expect(control).toContain("canonicalPlaceRuntimeAvailable");
     expect(control).toContain("VITE_PLACE_PLATFORM_AVAILABLE");
-    expect(control).toContain('source: "canonical" as const');
-    expect(control).toContain("placeId: String(item.id)");
+    expect(control).toContain("loadExplorePublishedPlaces");
+    expect(control).toContain("runtimeLocations");
+
     expect(control).toContain(
       "`explore:${location.category}:canonical:${canonicalPlaceId}`",
     );
     expect(control).toContain('"select_place_id"');
-    expect(control).toContain("visibleLocations.find");
+    expect(control).toContain("...visibleLocations, ...runtimeLocations()");
     expect(marker).toContain("root.dataset.canonicalPlaceId");
     expect(entry).toContain("marker.dataset.canonicalPlaceId");
     expect(entry).toContain('type: "select_place_id"');
-    expect(control).toContain("legacyFallback");
+    expect(control).toContain("mergeExplorePlaceCatalog");
     expect(control).toContain("canonicalPlaceId");
     expect(control).toContain("detail.actions.secondaryActions");
     expect(control).toContain("detail.actions.primaryAction");

@@ -1,3 +1,7 @@
+import {
+  resolveExplorePlaceIdentity,
+  mergeExplorePlaceCatalog,
+} from "./explore-canonical-identity.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -511,6 +515,7 @@ function actualPlaceDetailConsumer(
   getDetail: (placeId: string, options: { locale: string }) => unknown,
   styleReady?: Promise<void>,
   contextualEvents = false,
+  canonicalRuntime = false,
 ): PlaceDetailConsumer {
   const sourcePath = new URL("./explore-locations-control.ts", import.meta.url);
   const ast = ts.createSourceFile(
@@ -520,6 +525,7 @@ function actualPlaceDetailConsumer(
   );
   const names = new Set([
     "CANONICAL_MAP_DESTINATION_ID",
+    "UNREGISTERED_COMMERCIAL_ACTION_IDS",
     "emitStateChange",
     "renderExploreRuntimeStatus",
     "setExploreRuntimeStatus",
@@ -607,7 +613,9 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime,loadPublishedLocations=async()=>{};let catalogCommandGeneration=0;const publishedLocations=[];
+      const runtimeLocations=(category)=>mergeExplorePlaceCatalog([],morroV1SearchCatalog,category);
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -682,7 +690,6 @@ function actualPlaceDetailConsumer(
         showContextualControls(request){if(!request.isCurrent())return;bindingRequest=request;sheetBinding={dock:request.dock,contextKey:request.contextKey,state:request.initialState};request.onBound?.();}};
       let detailSheetEpoch=0;
       const sectionOrigins=new WeakMap();
-      const UNREGISTERED_COMMERCIAL_ACTION_IDS=new Set();
       const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{surface.setAttribute("aria-hidden","false");};
       const renderContextualRail=(stage,label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);bindContextualSheet(stage,label,++contextualRailEpoch);return null;};
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
@@ -746,6 +753,9 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    canonicalRuntime,
+    resolveExplorePlaceIdentity,
+    mergeExplorePlaceCatalog,
     createDetailViewportRestorer,
     createDetailSurfaceLifecycle,
     capturePlaceSectionOrigin,
@@ -806,12 +816,17 @@ function canonicalDetail(placeId: string, description = "Full place details") {
     revision: { id: "fixture-revision-" + placeId, number: 1 },
     profile: {
       id: placeId,
+      destinationId: "morro-de-sao-paulo",
+      categoryId: "beaches",
+      location: { latitude: -13.38, longitude: -38.91, area: "", address: "" },
       name: "Same place name",
       description,
       shortDescription: "",
     },
     actions: {
       placeId,
+      destinationId: "morro-de-sao-paulo",
+      businessId: "fixture-business",
       primaryAction: null,
       secondaryActions: [
         {
@@ -830,6 +845,43 @@ function canonicalDetail(placeId: string, description = "Full place details") {
     },
   };
 }
+
+describe("canonical command lookup causality", () => {
+  it("does not cancel pending detail when an unknown canonical command cannot apply", async () => {
+    let finish!: (value: ReturnType<typeof canonicalDetail>) => void;
+    const detail = new Promise<ReturnType<typeof canonicalDetail>>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      () => detail,
+      undefined,
+      false,
+      true,
+    );
+    const pending = consumer.select(canonicalLocation("place-a"));
+    expect(
+      await consumer.execute({ type: "select_place_id", placeId: "missing" }),
+    ).toBe(false);
+    finish(canonicalDetail("place-a", "Still current"));
+    await pending;
+    expect(consumer.messages.at(-1)?.description).toBe("Still current");
+  });
+  it.each(["profile", "actions"] as const)(
+    "rejects another destination in %s",
+    async (field) => {
+      const detail = canonicalDetail("place-a");
+      detail[field].destinationId = "itacare";
+      const consumer = actualPlaceDetailConsumer("pt", () => detail);
+      await consumer.select(canonicalLocation("place-a"));
+      expect(consumer.rails.at(-1)?.map((row) => row.value)).toEqual([
+        "__back_to_places__",
+      ]);
+    },
+  );
+});
 
 describe("canonical place action projection fails closed", () => {
   it("hides inferred actions while the projection is pending and when it is absent", async () => {
@@ -1036,9 +1088,23 @@ describe("selected canonical place detail action", () => {
   ] as const)(
     "labels only the handled canonical rail in %s",
     async (locale, label) => {
-      const consumer = actualPlaceDetailConsumer(locale, () =>
-        canonicalDetail("place-a"),
-      );
+      const consumer = actualPlaceDetailConsumer(locale, () => ({
+        ...canonicalDetail("place-a"),
+        media: {
+          placeId: "place-a",
+          coverImage: {
+            mediaId: "photo-a",
+            providerReference: "/images/fotos/toca_do_morcego1.jpg",
+            alt: "Published image",
+            width: 768,
+            height: 506,
+            mimeType: "image/jpeg",
+            provider: "static",
+          },
+          gallery: [],
+          logo: null,
+        },
+      }));
       await consumer.select(canonicalLocation("place-a"));
       expect(consumer.rails.at(-1)).toContainEqual(
         expect.objectContaining({ label, value: "place-action:info:place-a" }),
@@ -1436,6 +1502,8 @@ function actualConversationRuntime(
   const uiStates: string[] = [];
   const voice = { speak: vi.fn() };
   const dependencies = {
+    resolveExplorePlaceIdentity,
+    mergeExplorePlaceCatalog,
     options: {
       document: consumer.document,
       explore: { execute, getState: () => consumer.snapshot() },
@@ -2647,11 +2715,44 @@ describe("canonical saved/share action routing", () => {
 });
 
 describe("published catalog actions on the selected place", () => {
+  it.each([
+    "nightlife",
+    "restaurants",
+    "hotels",
+    "shops",
+    "transport",
+    "emergencies",
+    "tours",
+    "attractions",
+    "beaches",
+  ] as const)(
+    "does not invent media or operational facts for an unlinked %s",
+    async (category) => {
+      const consumer = actualPlaceDetailConsumer("pt", () => null);
+      await consumer.select({
+        name: "Unlinked local place",
+        category,
+        latitude: -13.38,
+        longitude: -38.91,
+      });
+      const actions = consumer.rails.at(-1) ?? [];
+      expect(
+        actions.some(({ value }) =>
+          /fotos|horários|encontro|embarque|whatsapp|reservar|ingressos/iu.test(
+            value,
+          ),
+        ),
+      ).toBe(false);
+      expect(consumer.snapshot().detailRequests).toBe(0);
+    },
+  );
+
   it("shows the authorized published catalog directly in the pilot overview and preserves the place", async () => {
     const detailFor = (id: string) => {
       const detail = canonicalDetail(id, "");
       return {
         ...detail,
+        profile: { ...detail.profile, categoryId: "nightlife" },
         commerce: {
           products: [
             { id: "product-a", name: "Sunset", description: "Published" },
@@ -2708,7 +2809,19 @@ describe("published catalog actions on the selected place", () => {
     });
     expect(consumer.overviewCards()).toEqual([]);
     await consumer.select(canonicalLocation("place-a"));
-    expect(consumer.overviewCards()).toEqual([]);
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
+    // Discovery memberships never replace the published business category.
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      category: "attractions",
+    });
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
     expect(
       consumer.events.some(
         (event) => event.type === "morro:commerce-cta-activated",
@@ -2765,6 +2878,8 @@ describe("published catalog actions on the selected place", () => {
       },
       actions: {
         placeId: "place-a",
+        destinationId: "morro-de-sao-paulo",
+        businessId: "fixture-business",
         primaryAction: null,
         secondaryActions: ["products", "menu", "offers"].map((id) => ({
           id,
@@ -2820,12 +2935,14 @@ describe("published catalog actions on the selected place", () => {
   });
 
   it.each(["pt", "en", "es", "he"] as const)(
-    "keeps canonical photos in the current place presenter (%s)",
+    "omits canonical photos without authorized media (%s)",
     async (locale) => {
       const detail = {
         ...canonicalDetail("place-a"),
         actions: {
           placeId: "place-a",
+          destinationId: "morro-de-sao-paulo",
+          businessId: "fixture-business",
           primaryAction: null,
           secondaryActions: [
             {
@@ -2840,15 +2957,13 @@ describe("published catalog actions on the selected place", () => {
       const consumer = actualPlaceDetailConsumer(locale, () => detail);
       await consumer.select(canonicalLocation("place-a"));
       const count = consumer.messages.length;
-      consumer.click("place-action:photos:place-b");
-      expect(consumer.messages).toHaveLength(count);
+      expect(
+        consumer.rails
+          .at(-1)
+          ?.some((row) => row.value === "place-action:photos:place-a"),
+      ).toBe(false);
       consumer.click("place-action:photos:place-a");
-      expect(consumer.messages.at(-1)?.description).toContain(
-        photosCopy(locale, "unavailable", "Same place name"),
-      );
-      expect(consumer.detailOrder()).toContain(
-        "md-button md-button--secondary md-place-section-return",
-      );
+      expect(consumer.messages).toHaveLength(count);
       expect(
         consumer.events.some(
           (e) => e.type === "morro:assistant-option-selected",
@@ -2864,6 +2979,8 @@ describe("published catalog actions on the selected place", () => {
         ...canonicalDetail("place-a"),
         actions: {
           placeId: "place-a",
+          destinationId: "morro-de-sao-paulo",
+          businessId: "fixture-business",
           primaryAction: null,
           secondaryActions: [
             {
@@ -2915,6 +3032,8 @@ it("preserves the current catalog section during locale refresh", async () => {
     },
     actions: {
       placeId: id,
+      destinationId: "morro-de-sao-paulo",
+      businessId: "fixture-business",
       primaryAction: null,
       secondaryActions: [
         {
@@ -3220,10 +3339,20 @@ describe("local place selection presents its available detail directly", () => {
   });
 
   it("preserves canonical geographic area rather than treating it as legacy metadata", async () => {
-    const consumer = actualPlaceDetailConsumer("pt", (id) =>
-      canonicalDetail(id),
-    );
-    await consumer.select({ ...canonicalLocation("place-a"), area: "praia" });
+    const consumer = actualPlaceDetailConsumer("pt", (id) => ({
+      ...canonicalDetail(id),
+      profile: {
+        ...canonicalDetail(id).profile,
+        location: {
+          ...canonicalDetail(id).profile.location,
+          area: id === "place-a" ? "praia" : "Morro de São Paulo",
+        },
+      },
+    }));
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      area: "old area",
+    });
     consumer.click("place-action:info:place-a");
     expect(consumer.detailTags()).toContain("praia");
     await consumer.select({
