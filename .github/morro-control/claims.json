@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-CANONICAL-IMPACT-SUCCESSOR-20261206": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/map-canonical-impact-successor-20261206",
-      "baseSha": "17f9be52da6d26968f6f040c23a5adbf90d58143",
-      "paths": [
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        ".morro/changesets/MD-MAP-CANONICAL-IMPACT-SUCCESSOR-20261206.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-07T08:11:36.000Z"
-    }
-  }
+  "claims": {}
 }
