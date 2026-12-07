@@ -185,10 +185,10 @@ describe("complete published discovery snapshot", () => {
   const client = (pages: unknown[]) => {
     let index = 0;
     return createPublicPlaceMapClient(
-      (async () =>
+      async () =>
         new Response(JSON.stringify(pages[index++]), {
           status: 200,
-        })) as typeof fetch,
+        }),
     );
   };
   it("loads later pages by canonical ID", async () => {
