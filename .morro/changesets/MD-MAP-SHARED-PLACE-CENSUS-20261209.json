@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-SHARED-PLACE-CENSUS-20261209",
   "objective": "prove-only-exact-morro-shared-place-startup-maintenance-without-partial-itacare-activation",
-  "baseSha": "f37f7b705ddd1cf4b49d38029ccfe99f05eee2b2",
-  "branch": "chore/acquire-map-shared-place-census-20261209",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "f4e5236decf49504a5982baafdb58a825eb2ee87",
+  "branch": "chore/retire-map-shared-place-census-20261209",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
