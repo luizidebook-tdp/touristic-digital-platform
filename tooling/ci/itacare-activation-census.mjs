@@ -91,6 +91,57 @@ const LEAFLET_CAMERA_EDITS = [
     ].join("\n"),
   },
 ];
+// A closed, one-time maintenance recipe for the certified Morro map delta.
+// The full raw Git tree delta binds all eight paths, modes and before/after
+// blob identities; no arbitrary helper or concurrent source delta qualifies.
+const MORRO_SHARED_DELTA_SHA256 =
+  "6a9f52931861148327bcb2f821ddc8222d9eb4f1183855bfa919bccfa4697e9a";
+const MORRO_SHARED_IMPORT =
+  'import { readExploreSharedPlaceUrl } from "./map/explore-canonical-identity.js";\n';
+const MORRO_SHARED_BEFORE = [
+  "  await restoreTouristExperienceSnapshot({",
+  "    document,",
+  "    window,",
+  "    ...(activeRealMap ? { map: activeRealMap } : {}),",
+  "    restorePlace: (place, category) =>",
+  "      application.exploreLocations.execute({",
+  '        type: "select_place",',
+  "        place,",
+  "        ...(category ? { category } : {}),",
+  "      }),",
+  "    restoreCategory: (category) =>",
+  '      application.exploreLocations.execute({ type: "open_category", category }),',
+  "  });",
+  "",
+].join("\n");
+const MORRO_SHARED_AFTER = [
+  "  const sharedPlaceId = readExploreSharedPlaceUrl(window.location.href);",
+  "  if (sharedPlaceId && activeDestination.id === morroDeSaoPauloDestination.id) {",
+  "    // Explicit URL intent takes precedence over a previous local snapshot.",
+  "    await application.exploreLocations.execute({",
+  '      type: "select_place_id",',
+  "      placeId: sharedPlaceId,",
+  "    });",
+  "  } else {",
+  "    await restoreTouristExperienceSnapshot({",
+  "      document,",
+  "      window,",
+  "      ...(activeRealMap ? { map: activeRealMap } : {}),",
+  "      restorePlace: (place, category) =>",
+  "        application.exploreLocations.execute({",
+  '          type: "select_place",',
+  "          place,",
+  "          ...(category ? { category } : {}),",
+  "        }),",
+  "      restoreCategory: (category) =>",
+  "        application.exploreLocations.execute({",
+  '          type: "open_category",',
+  "          category,",
+  "        }),",
+  "    });",
+  "  }",
+  "",
+].join("\n");
 const SHA = /^[a-f0-9]{40}$/u;
 const MAX_BYTES = 1024 * 1024;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -211,7 +262,31 @@ export function classifyNeutralMaintenance(snapshot) {
     "ITACARE_ACTIVATION_BINDING_PRESENT",
   );
   let classification, reversed, limits;
-  if (LEAFLET_CAMERA_EDITS.some((edit) => after.includes(edit.after))) {
+  if (
+    after.includes(MORRO_SHARED_IMPORT) &&
+    !before.includes(MORRO_SHARED_IMPORT)
+  ) {
+    requireThat(
+      snapshot.rawDeltaSha256 === MORRO_SHARED_DELTA_SHA256,
+      "ITACARE_MORRO_SHARED_DELTA_MISMATCH",
+    );
+    requireThat(
+      occurrences(before, MORRO_SHARED_BEFORE) === 1 &&
+        occurrences(before, MORRO_SHARED_AFTER) === 0 &&
+        occurrences(after, MORRO_SHARED_IMPORT) === 1 &&
+        occurrences(after, MORRO_SHARED_BEFORE) === 0 &&
+        occurrences(after, MORRO_SHARED_AFTER) === 1,
+      "ITACARE_MORRO_SHARED_RECIPE_CARDINALITY_INVALID",
+    );
+    reversed = Buffer.from(
+      after
+        .replace(MORRO_SHARED_IMPORT, "")
+        .replace(MORRO_SHARED_AFTER, MORRO_SHARED_BEFORE),
+    );
+    classification = "NEUTRAL_MORRO_SHARED_PLACE_STARTUP_V1";
+    limits =
+      "Only the exact eight-file Morro map delta and reversible shared-place startup recipe. No Itacare UI activation, scoped Place, server or SQL gate is waived.";
+  } else if (LEAFLET_CAMERA_EDITS.some((edit) => after.includes(edit.after))) {
     for (const edit of LEAFLET_CAMERA_EDITS) {
       requireThat(
         occurrences(before, edit.before) === 1 &&
@@ -260,6 +335,9 @@ export function classifyNeutralMaintenance(snapshot) {
     headTreeSha: snapshot.headTreeSha,
     originalChangedActivationPaths: changed,
     reversedEntrySha256: hash(reversed),
+    ...(classification === "NEUTRAL_MORRO_SHARED_PLACE_STARTUP_V1"
+      ? { rawDeltaSha256: snapshot.rawDeltaSha256 }
+      : {}),
     sources: Object.fromEntries(
       SNAPSHOT_PATHS.map((path) => [
         path,
@@ -284,6 +362,22 @@ function runGit(root, args) {
     "ITACARE_GIT_COMMAND_FAILED",
   );
   return result.stdout;
+}
+
+function rawDeltaSha256(root, baseSha, headSha) {
+  return hash(
+    runGit(root, [
+      "diff-tree",
+      "--no-commit-id",
+      "--no-renames",
+      "--no-abbrev",
+      "-r",
+      "-z",
+      "--raw",
+      baseSha,
+      headSha,
+    ]),
+  );
 }
 
 function gitText(root, args) {
@@ -392,6 +486,11 @@ export function assertCapturedHeadUnchanged(root, snapshot) {
       current.headTreeSha === snapshot.headTreeSha,
     "ITACARE_CURRENT_HEAD_MISMATCH",
   );
+  requireThat(
+    rawDeltaSha256(root, snapshot.baseSha, snapshot.headSha) ===
+      snapshot.rawDeltaSha256,
+    "ITACARE_RAW_DELTA_CHANGED",
+  );
   assertPhysicalSources(root, snapshot.headFiles);
 }
 
@@ -466,6 +565,7 @@ export function captureSnapshot(root, baseSha, headSha) {
     baseSha,
     headSha,
     headTreeSha: current.headTreeSha,
+    rawDeltaSha256: rawDeltaSha256(root, baseSha, headSha),
     baseFiles: captureFiles(root, baseSha),
     headFiles: captureFiles(root, headSha),
   };

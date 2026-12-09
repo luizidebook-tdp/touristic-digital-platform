@@ -402,6 +402,140 @@ test("no-change and twelve-path activation do not enter the neutral recipe", () 
   );
 });
 
+// A synthetic snapshot exercises the recipe only; real Git capture below
+// independently proves that an invented digest cannot authorize a candidate.
+const sharedImport =
+  'import { readExploreSharedPlaceUrl } from "./map/explore-canonical-identity.js";\n';
+const sharedBefore = [
+  "  await restoreTouristExperienceSnapshot({",
+  "    document,",
+  "    window,",
+  "    ...(activeRealMap ? { map: activeRealMap } : {}),",
+  "    restorePlace: (place, category) =>",
+  "      application.exploreLocations.execute({",
+  '        type: "select_place",',
+  "        place,",
+  "        ...(category ? { category } : {}),",
+  "      }),",
+  "    restoreCategory: (category) =>",
+  '      application.exploreLocations.execute({ type: "open_category", category }),',
+  "  });",
+  "",
+].join("\n");
+const sharedAfter = [
+  "  const sharedPlaceId = readExploreSharedPlaceUrl(window.location.href);",
+  "  if (sharedPlaceId && activeDestination.id === morroDeSaoPauloDestination.id) {",
+  "    // Explicit URL intent takes precedence over a previous local snapshot.",
+  "    await application.exploreLocations.execute({",
+  '      type: "select_place_id",',
+  "      placeId: sharedPlaceId,",
+  "    });",
+  "  } else {",
+  "    await restoreTouristExperienceSnapshot({",
+  "      document,",
+  "      window,",
+  "      ...(activeRealMap ? { map: activeRealMap } : {}),",
+  "      restorePlace: (place, category) =>",
+  "        application.exploreLocations.execute({",
+  '          type: "select_place",',
+  "          place,",
+  "          ...(category ? { category } : {}),",
+  "        }),",
+  "      restoreCategory: (category) =>",
+  "        application.exploreLocations.execute({",
+  '          type: "open_category",',
+  "          category,",
+  "        }),",
+  "    });",
+  "  }",
+  "",
+].join("\n");
+const sharedDeltaSha256 =
+  "6a9f52931861148327bcb2f821ddc8222d9eb4f1183855bfa919bccfa4697e9a";
+
+function sharedFixture() {
+  const snapshot = fixture();
+  const entryBefore = leafletAfter + sharedBefore;
+  const entryAfter = sharedImport + leafletAfter + sharedAfter;
+  put(snapshot, ENTRY, entryBefore, "baseFiles");
+  put(snapshot, ENTRY, entryAfter);
+  snapshot.rawDeltaSha256 = sharedDeltaSha256;
+  return { snapshot, entryBefore, entryAfter };
+}
+
+test("Morro shared-place maintenance requires exact delta and reversible startup despite existing Leaflet recipe", () => {
+  const { snapshot, entryBefore } = sharedFixture();
+  const receipt = classifyNeutralMaintenance(snapshot);
+  assert.equal(receipt.classification, "NEUTRAL_MORRO_SHARED_PLACE_STARTUP_V1");
+  assert.equal(receipt.activated, false);
+  assert.equal(receipt.rawDeltaSha256, sharedDeltaSha256);
+  assert.equal(receipt.reversedEntrySha256, sha256(entryBefore));
+  assert.deepEqual(receipt.originalChangedActivationPaths, [ENTRY]);
+});
+
+for (const [name, mutate, expected] of [
+  [
+    "missing full delta",
+    (s) => {
+      delete s.rawDeltaSha256;
+    },
+    /MORRO_SHARED_DELTA_MISMATCH/,
+  ],
+  [
+    "different full delta",
+    (s) => {
+      s.rawDeltaSha256 = "0".repeat(64);
+    },
+    /MORRO_SHARED_DELTA_MISMATCH/,
+  ],
+  [
+    "extra source",
+    (s, text) => put(s, ENTRY, text + "activateDestination();\n"),
+    /REVERSAL_MISMATCH/,
+  ],
+  [
+    "duplicate import",
+    (s, text) => put(s, ENTRY, text + sharedImport),
+    /MORRO_SHARED_RECIPE_CARDINALITY_INVALID/,
+  ],
+  [
+    "missing destination restriction",
+    (s, text) =>
+      put(
+        s,
+        ENTRY,
+        text.replace(
+          " && activeDestination.id === morroDeSaoPauloDestination.id",
+          "",
+        ),
+      ),
+    /MORRO_SHARED_RECIPE_CARDINALITY_INVALID/,
+  ],
+  [
+    "activation marker",
+    (s, text) => put(s, ENTRY, text + "toCoreDestinationConfig();\n"),
+    /ACTIVATION_BINDING_PRESENT/,
+  ],
+]) {
+  test("Morro shared-place recipe rejects " + name, () => {
+    const { snapshot, entryAfter } = sharedFixture();
+    mutate(snapshot, entryAfter);
+    assert.throws(() => classifyNeutralMaintenance(snapshot), expected);
+  });
+}
+
+for (const path of SNAPSHOT_PATHS.filter((path) => path !== ENTRY)) {
+  test(
+    "Morro shared-place maintenance rejects concurrent activation/context delta: " +
+      path,
+    () => {
+      const { snapshot } = sharedFixture();
+      put(snapshot, path, "unrelated delta\n");
+      assert.throws(() => classifyNeutralMaintenance(snapshot));
+    },
+  );
+}
+
 function realFixture(
   t,
   { withValidator = true, entryBefore = baseline, entryAfter = localized } = {},
@@ -448,6 +582,18 @@ function realFixture(
   const receiptPath = join(dir, "receipt.json");
   return { dir, repo, git, baseSha, headSha, receiptPath };
 }
+test("real Git rejects a lookalike Morro startup recipe without the exact complete eight-file delta", (t) => {
+  const { entryBefore, entryAfter } = sharedFixture();
+  const f = realFixture(t, { entryBefore, entryAfter });
+  const snapshot = captureSnapshot(f.repo, f.baseSha, f.headSha);
+  assert.notEqual(snapshot.rawDeltaSha256, sharedDeltaSha256);
+  assert.throws(
+    () => runMaintenanceProof(f.repo, f),
+    /MORRO_SHARED_DELTA_MISMATCH/,
+  );
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
 test("real Git capture binds exact HEAD, tree, source blobs and a create-only receipt", (t) => {
   const f = realFixture(t);
   const receipt = runMaintenanceProof(f.repo, f);

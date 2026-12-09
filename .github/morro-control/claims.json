@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/acquire-map-shared-place-census-20261209",
-      "baseSha": "ce4ea7f5d08961d2aa3e2109629a565199cc7013",
+      "baseSha": "f37f7b705ddd1cf4b49d38029ccfe99f05eee2b2",
       "paths": [
         "tooling/ci/itacare-activation-census.mjs",
         "tooling/ci/itacare-activation-census.test.mjs",
