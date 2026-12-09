@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/actions/ci-bootstrap/action.yml"
       - ".github/workflows/commerce-browser-regression.yml"
+      - "tooling/ci/explore-detail-browser-proof.mjs"
       - "apps/morro-digital-platform/tooling/ticketing-api-startup.test.mjs"
       - "tests/visual-regression/ux-v2-manual-reference-matrix.json"
       - ".github/workflows/final-release-acceptance.yml"
@@ -98,6 +99,7 @@ jobs:
           const { pathToFileURL } = require('node:url');
           const { chromium } = require('/tmp/pw/node_modules/playwright');
           const origin = 'http://127.0.0.1:4173';
+          const detailProof = import('./tooling/ci/explore-detail-browser-proof.mjs');
           const now = Date.now();
           const DAY = 24 * 60 * 60 * 1000;
           const HOUR = 60 * 60 * 1000;
@@ -263,6 +265,11 @@ jobs:
                 const errors = [];
                 page.on('pageerror', error => errors.push(error.message));
                 await commerceRoutes(page, state);
+                const proof = await detailProof;
+                const canonicalMode = proof.readCatalogIdentityContract() === 'CANONICAL_CATALOG';
+                const unpublishedFixture = canonicalMode
+                  ? await proof.installUnpublishedCatalogFixture(page, ['place-toca-do-morcego'])
+                  : null;
                 await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
                 const home = await page.evaluate(() => ({
                   values: [...document.querySelectorAll('.assistant-option-btn')].map(node => node.getAttribute('data-value')),
@@ -292,9 +299,13 @@ jobs:
                 await page.locator(
                   '#assistant-category-rail[data-rail-stage="places"] [data-location-name="Toca do Morcego"]',
                 ).click();
-                await page.locator(
-                  '#assistant-category-rail[data-rail-stage="detail"] [data-value="como chegar"]',
-                ).waitFor({ state: 'visible', timeout: 10000 });
+                if (unpublishedFixture) {
+                  await proof.verifyUnavailableCanonicalPlace(page, 'place-toca-do-morcego', unpublishedFixture);
+                } else {
+                  await page.locator(
+                    '#assistant-category-rail[data-rail-stage="detail"] [data-value="como chegar"]',
+                  ).waitFor({ state: 'visible', timeout: 10000 });
+                }
                 const placeActions = await page.evaluate(() => {
                   const rail = document.querySelector(
                     '#assistant-category-rail[data-rail-stage="detail"]',
@@ -327,7 +338,7 @@ jobs:
                     legacySheetExists: Boolean(document.getElementById('place-bottom-sheet')),
                   };
                 });
-                const expectedContextualActions = [
+                const expectedContextualActions = canonicalMode ? ['__back_to_places__'] : [
                   'como chegar',
                   'ver fotos',
                   'programação',

@@ -75,7 +75,11 @@ jobs:
             const key = item => JSON.stringify([item.category, item.name]);
             const allKeys = catalog.map(key);
             if (new Set(allKeys).size !== allKeys.length) throw new Error('Local catalog identity tuple is not unique');
-            const expected = catalog.filter(item => (!category || item.category === category) && (!selectedName || item.name === selectedName) && (!filterTags || filterTags.some(tag => item.tags.includes(tag)))).map(key).sort();
+            const identityProof = await import('./tooling/ci/explore-detail-browser-proof.mjs');
+            const identityMode = identityProof.readCatalogIdentityContract();
+            const mappings = JSON.parse(require('node:fs').readFileSync('apps/morro-digital-platform/src/migration/legacy-commercial-place-mappings.json', 'utf8'));
+            const membership = identityProof.expectedCatalogMembers(catalog, mappings, identityMode, { category, selectedName, filterTags });
+            const expected = membership.map(key).sort();
             const deadline = Date.now() + 10000;
             let stable = 0;
             while (Date.now() < deadline) {
@@ -110,7 +114,7 @@ jobs:
             const sourceDeclaresMemberContract = require('node:fs').readFileSync(
               'apps/morro-digital-platform/src/map/explore-locations-control.ts', 'utf8').includes('"data-map-member-count"');
             if (counts.members === null) {
-              if (sourceDeclaresMemberContract) throw new Error('U7 producer contract declared but runtime membership capability missing');
+              if (sourceDeclaresMemberContract || identityMode === 'CANONICAL_CATALOG') throw new Error('U7 producer contract declared but runtime membership capability missing');
               const compareLegacy = expectedCount => {
                 if (markers.length !== expectedCount) throw new Error('Legacy physical marker contract changed');
               };
@@ -133,7 +137,7 @@ jobs:
             const observed = [];
             for (const marker of markers) {
               if (!marker.clustered) {
-                observed.push(key(marker));
+                observed.push(identityProof.assertCatalogMarker(marker, membership));
                 continue;
               }
               await page.locator(`.morro-explore-marker[data-marker-id=${JSON.stringify(marker.id)}]`).evaluate(node => node.click());
@@ -143,12 +147,12 @@ jobs:
                 category: node.getAttribute('data-location-category'), name: node.getAttribute('data-location-name'),
                 source: node.getAttribute('data-location-source'), canonicalId: node.getAttribute('data-canonical-place-id'),
               })));
-              if (members.length !== marker.count || members.some(member => member.source !== 'catalog'))
-                throw new Error('Actual local cluster list disagrees with declared membership/source');
+              if (members.length !== marker.count)
+                throw new Error('Actual local cluster list disagrees with declared membership count');
               const selectedSemantic = await page.locator('#map').getAttribute('data-explore-location-count');
               if (selectedSemantic === null || Number(selectedSemantic) !== members.length)
                 throw new Error('Semantic count disagrees with the actual opened subset');
-              observed.push(...members.map(key));
+              observed.push(...members.map(member => identityProof.assertCatalogMember(member, membership)));
               await back.click();
               await back.waitFor({ state: 'hidden', timeout: 5000 });
               const restoredSemantic = await page.locator('#map').getAttribute('data-explore-location-count');
@@ -165,7 +169,7 @@ jobs:
               try { compare(wrong); } catch { rejected = true; }
               if (!rejected) throw new Error('Membership missing/duplicate/wrong identity negative canary failed');
             }
-            const proof = { proofMode: 'U7_LOCAL_CATALOG_MEMBERSHIP', localIdentity: 'unique category/name tuple', locations: expected.length, physical: markers.length, negativeCanaries: ['missing', 'duplicate', 'wrong-identity'] };
+            const proof = { proofMode: 'U7_LOCAL_CATALOG_MEMBERSHIP', localIdentity: identityMode, canonicalMembers: membership.filter(member => member.canonicalId).length, locations: expected.length, physical: markers.length, negativeCanaries: ['missing', 'duplicate', 'wrong-identity'] };
             console.log(JSON.stringify(proof));
             return proof;
           }

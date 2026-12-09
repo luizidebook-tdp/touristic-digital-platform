@@ -69,6 +69,531 @@ export function readDetailContract(source = readFileSync(controller, "utf8")) {
   });
 }
 
+// Determine identity mode from the actual catalog producers, not runtime flags,
+// observed counts, comments, or the retained-detail call signature.
+export function readCatalogIdentityContract(
+  source = readFileSync(controller, "utf8"),
+) {
+  const file = ts.createSourceFile(
+    controller,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  assert.equal(file.parseDiagnostics.length, 0, "CATALOG_SOURCE_PARSE_FAILED");
+  const nodes = [];
+  const walk = (node) => {
+    nodes.push(node);
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  const printer = ts.createPrinter({ removeComments: true });
+  const compact = (node) =>
+    printer.printNode(ts.EmitHint.Unspecified, node, file).replace(/\s+/gu, "");
+  const only = (matches, error) => {
+    assert.equal(matches.length, 1, error);
+    return matches[0];
+  };
+  const filters = only(
+    nodes.filter(
+      (n) => ts.isFunctionDeclaration(n) && n.name?.text === "renderFilters",
+    ),
+    "CATALOG_FILTER_PRODUCER_AMBIGUOUS",
+  );
+  const execute = only(
+    nodes.filter(
+      (n) =>
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text === "execute",
+    ),
+    "CATALOG_COMMAND_PRODUCER_AMBIGUOUS",
+  );
+  assert.ok(
+    filters.body &&
+      execute.initializer &&
+      ts.isArrowFunction(execute.initializer) &&
+      ts.isBlock(execute.initializer.body),
+    "CATALOG_PRODUCER_UNKNOWN",
+  );
+  const filterInput = only(
+    filters.body.statements
+      .flatMap((n) =>
+        ts.isVariableStatement(n) ? [...n.declarationList.declarations] : [],
+      )
+      .filter((n) => ts.isIdentifier(n.name) && n.name.text === "allLocations"),
+    "CATALOG_FILTER_INPUT_AMBIGUOUS",
+  );
+  assert.ok(filterInput.initializer, "CATALOG_FILTER_INPUT_MISSING");
+  const isGlobalCommand = (node) => {
+    if (!ts.isIfStatement(node)) return false;
+    const expression = node.expression;
+    return (
+      ts.isBinaryExpression(expression) &&
+      expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ts.isPropertyAccessExpression(expression.left) &&
+      ts.isIdentifier(expression.left.expression) &&
+      expression.left.expression.text === "command" &&
+      expression.left.name.text === "type" &&
+      ts.isStringLiteral(expression.right) &&
+      expression.right.text === "show_all_locations"
+    );
+  };
+  const all = only(
+    execute.initializer.body.statements.filter(isGlobalCommand),
+    "CATALOG_GLOBAL_INPUT_AMBIGUOUS",
+  );
+  assert.ok(
+    ts.isBlock(all.thenStatement) &&
+      all.thenStatement.statements.length === 1 &&
+      ts.isReturnStatement(all.thenStatement.statements[0]) &&
+      all.thenStatement.statements[0].expression,
+    "CATALOG_GLOBAL_INPUT_UNKNOWN",
+  );
+  const globalInput = compact(all.thenStatement.statements[0].expression);
+  const filter = compact(filterInput.initializer);
+  assert.equal(
+    filters.body.statements.filter(
+      (n) =>
+        compact(n) ===
+        "voidrenderLocationsOnMap(allLocations,activeCategory.value);",
+    ).length,
+    1,
+    "CATALOG_FILTER_RENDER_UNKNOWN",
+  );
+  const runtime = nodes.filter(
+    (n) =>
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.name.text === "runtimeLocations",
+  );
+  const imports = file.statements.filter(
+    (n) =>
+      ts.isImportDeclaration(n) &&
+      ts.isStringLiteral(n.moduleSpecifier) &&
+      n.moduleSpecifier.text === "./explore-canonical-identity.js",
+  );
+  if (
+    filter === "getExploreLocationsForCategory(activeCategory.value)" &&
+    globalInput === "renderMapOnlyLocations(morroV1SearchCatalog)"
+  ) {
+    assert.equal(runtime.length, 0, "CATALOG_MIXED_PRODUCER");
+    assert.equal(imports.length, 0, "CATALOG_MIXED_IMPORT");
+    const legacy = only(
+      nodes.filter(
+        (n) =>
+          ts.isFunctionDeclaration(n) &&
+          n.name?.text === "getExploreLocationsForCategory",
+      ),
+      "CATALOG_LEGACY_PRODUCER_AMBIGUOUS",
+    );
+    assert.ok(
+      legacy.body &&
+        legacy.body.statements.length === 1 &&
+        ts.isReturnStatement(legacy.body.statements[0]) &&
+        legacy.body.statements[0].expression,
+      "CATALOG_LEGACY_PRODUCER_UNKNOWN",
+    );
+    assert.equal(
+      compact(legacy.body.statements[0].expression),
+      "morroV1SearchCatalog.filter((location)=>location.category===category)",
+      "CATALOG_LEGACY_PRODUCER_UNKNOWN",
+    );
+    return "LEGACY_CATALOG";
+  }
+  assert.equal(
+    filter,
+    "runtimeLocations(activeCategory.value)",
+    "CATALOG_FILTER_INPUT_UNKNOWN",
+  );
+  assert.equal(
+    globalInput,
+    "renderMapOnlyLocations(runtimeLocations())",
+    "CATALOG_GLOBAL_INPUT_UNKNOWN",
+  );
+  const canonical = only(runtime, "CATALOG_CANONICAL_PRODUCER_AMBIGUOUS");
+  assert.ok(
+    canonical.initializer && ts.isArrowFunction(canonical.initializer),
+    "CATALOG_CANONICAL_PRODUCER_UNKNOWN",
+  );
+  assert.equal(
+    compact(canonical.initializer.body),
+    "mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category)",
+    "CATALOG_CANONICAL_PRODUCER_UNKNOWN",
+  );
+  const imported = only(imports, "CATALOG_CANONICAL_IMPORT_AMBIGUOUS");
+  const named = imported.importClause?.namedBindings;
+  assert.ok(
+    named &&
+      ts.isNamedImports(named) &&
+      named.elements.some(
+        (e) =>
+          e.name.text === "mergeExplorePlaceCatalog" &&
+          !e.propertyName &&
+          !e.isTypeOnly,
+      ) &&
+      !imported.importClause.isTypeOnly,
+    "CATALOG_CANONICAL_IMPORT_UNKNOWN",
+  );
+  return "CANONICAL_CATALOG";
+}
+
+// This oracle deliberately reads the approved migration records, not the
+// production projection/resolver. Only the documented exact Toca alias joins
+// discovery memberships. No name-only join or observed DOM count is accepted.
+export function expectedCatalogMembers(
+  catalog,
+  mappings,
+  mode,
+  { category, selectedName, filterTags } = {},
+) {
+  assert.ok(
+    ["LEGACY_CATALOG", "CANONICAL_CATALOG"].includes(mode),
+    "CATALOG_IDENTITY_MODE_UNKNOWN",
+  );
+  const seen = new Set();
+  const result = [];
+  for (const row of catalog) {
+    if (
+      (category && row.category !== category) ||
+      (selectedName && row.name !== selectedName) ||
+      (filterTags && !filterTags.some((tag) => row.tags?.includes(tag)))
+    )
+      continue;
+    const alias =
+      row.category === "attractions" &&
+      row.name === "Toca do Morcego" &&
+      row.latitude === -13.3766787 &&
+      row.longitude === -38.9172057;
+    const sourceCategory = alias ? "nightlife" : row.category;
+    const coordinateSuffix = `:${row.latitude.toFixed(7)}:${row.longitude.toFixed(7)}`;
+    const matches =
+      mode === "CANONICAL_CATALOG"
+        ? mappings.filter(
+            (m) =>
+              m.sourceSystem === "morro-v1-search-catalog" &&
+              m.destinationId === "morro-de-sao-paulo" &&
+              m.legacyCategory === sourceCategory &&
+              m.legacyName === row.name &&
+              m.sourceKey.endsWith(coordinateSuffix),
+          )
+        : [];
+    assert.ok(matches.length <= 1, "CATALOG_MAPPING_AMBIGUOUS");
+    const canonicalId = matches[0]?.placeId ?? null;
+    if (matches.length)
+      assert.ok(
+        typeof canonicalId === "string" &&
+          canonicalId.trim() === canonicalId &&
+          canonicalId.length > 0,
+        "CATALOG_MAPPING_ID_INVALID",
+      );
+    const identity = canonicalId ? `canonical:${canonicalId}` : key(row);
+    if (seen.has(identity)) {
+      assert.ok(
+        canonicalId &&
+          alias === false &&
+          row.name === "Toca do Morcego" &&
+          row.category === "nightlife" &&
+          result.some(
+            (member) =>
+              member.canonicalId === canonicalId &&
+              member.category === "attractions" &&
+              member.name === row.name,
+          ),
+        "CATALOG_UNEXPECTED_DUPLICATE",
+      );
+      continue;
+    }
+    seen.add(identity);
+    result.push(
+      Object.freeze({
+        category: row.category,
+        name: row.name,
+        source: canonicalId ? "canonical" : "catalog",
+        canonicalId,
+      }),
+    );
+  }
+  assert.ok(result.length > 0, "CATALOG_EXPECTATION_EMPTY");
+  return Object.freeze(result);
+}
+
+export function assertCatalogMember(observed, expected) {
+  const matches = expected.filter((member) => key(member) === key(observed));
+  assert.equal(matches.length, 1, "DETAIL_MEMBER_IDENTITY_CHANGED");
+  assert.equal(
+    observed.source,
+    matches[0].source,
+    "DETAIL_CLUSTER_SOURCE_CHANGED",
+  );
+  assert.equal(
+    observed.canonicalId ?? null,
+    matches[0].canonicalId,
+    "DETAIL_CANONICAL_ID_CHANGED",
+  );
+  return key(observed);
+}
+
+export function assertCatalogMarker(marker, expected) {
+  const hasCanonicalMarkerId =
+    typeof marker.id === "string" &&
+    /^explore:[^:]+:canonical:/u.test(marker.id);
+  if (marker.canonicalId || hasCanonicalMarkerId) {
+    assert.ok(
+      typeof marker.canonicalId === "string" &&
+        marker.canonicalId.trim().length > 0,
+      "DETAIL_CANONICAL_MARKER_ID_CHANGED",
+    );
+    assert.equal(
+      marker.id,
+      `explore:${marker.category}:canonical:${marker.canonicalId}`,
+      "DETAIL_CANONICAL_MARKER_ID_CHANGED",
+    );
+  }
+  return assertCatalogMember(
+    { ...marker, source: marker.canonicalId ? "canonical" : "catalog" },
+    expected,
+  );
+}
+
+// A migration identity is not proof of publication. The unpublished legacy
+// beach has a photo action only before canonical identity convergence.
+export function assertUnpublishedBeachActions(observed, identityMode) {
+  assert.ok(
+    ["LEGACY_CATALOG", "CANONICAL_CATALOG"].includes(identityMode),
+    "UNPUBLISHED_BEACH_IDENTITY_MODE_UNKNOWN",
+  );
+  const expected = [
+    "saiba mais",
+    "como chegar",
+    "adicionar aos favoritos",
+    "__back_to_places__",
+  ];
+  if (identityMode === "LEGACY_CATALOG") expected.splice(2, 0, "ver fotos");
+  assert.ok(Array.isArray(observed), "UNPUBLISHED_BEACH_ACTIONS_INVALID");
+  assert.equal(
+    new Set(observed).size,
+    observed.length,
+    "UNPUBLISHED_BEACH_ACTION_DUPLICATE",
+  );
+  assert.deepEqual(
+    sorted(observed),
+    sorted(expected),
+    "UNPUBLISHED_BEACH_ACTIONS_CHANGED",
+  );
+}
+
+// Missing published detail must never inherit actions from a migration identity.
+export function assertUnavailableCanonicalPlaceActions(observed) {
+  assert.deepEqual(
+    observed,
+    ["__back_to_places__"],
+    "UNPUBLISHED_CANONICAL_ACTIONS_CHANGED",
+  );
+}
+
+// A test-only unpublished snapshot, not a claim about the live catalog.
+// Count the exact detail requests so a mere missing button cannot satisfy the proof.
+export async function installUnpublishedCatalogFixture(page, placeIds) {
+  const ids = [...new Set(placeIds)];
+  assert.ok(
+    ids.length > 0 && ids.every((id) => /^place-[a-z0-9_-]+$/u.test(id)),
+    "UNPUBLISHED_FIXTURE_IDS_INVALID",
+  );
+  const reads = new Map(ids.map((id) => [id, 0]));
+  await page.route("**/api/places/v1/map?*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [], nextCursor: null }),
+    }),
+  );
+  for (const id of ids) {
+    await page.route(`**/api/places/v1/${id}?*`, (route) => {
+      reads.set(id, reads.get(id) + 1);
+      return route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: "{}",
+      });
+    });
+  }
+  return Object.freeze({
+    assertRead(id) {
+      assert.ok((reads.get(id) ?? 0) > 0, "UNPUBLISHED_DETAIL_NOT_REQUESTED");
+    },
+  });
+}
+
+export async function verifyUnavailableCanonicalPlace(page, placeId, fixture) {
+  const detail = page.locator(
+    `#assistant-category-results-message[data-place-id="${placeId}"][data-place-detail-load-state="missing"]`,
+  );
+  await detail.waitFor({ state: "visible", timeout: 10000 });
+  fixture.assertRead(placeId);
+  const values = await page
+    .locator(
+      '#assistant-category-rail[data-rail-stage="detail"] [data-context-rail-option="true"]',
+    )
+    .evaluateAll((buttons) =>
+      buttons.map((button) => button.getAttribute("data-value")),
+    );
+  assertUnavailableCanonicalPlaceActions(values);
+  assert.equal(
+    await detail.locator(".md-place-detail-retry").count(),
+    1,
+    "UNPUBLISHED_DETAIL_RETRY_MISSING",
+  );
+  assert.equal(
+    await detail
+      .locator(".md-place-detail-media[data-media-state=ready] img")
+      .count(),
+    0,
+    "UNPUBLISHED_DETAIL_MEDIA_EXPOSED",
+  );
+}
+
+// Explicit browser-only published revision built from approved migration media.
+// Different cover ordering makes a legacy name-based fallback fail the oracle.
+// This is not a claim that the fixture revision exists in staging or production.
+export function publishedTocaPhotoFixture() {
+  const records = readFileSync(
+    new URL(
+      "../../apps/morro-digital-platform/src/migration/legacy-commercial-media-mappings.ndjson",
+      import.meta.url,
+    ),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const id = "place-toca-do-morcego";
+  const businessId = "toca-do-morcego";
+  const destinationId = "morro-de-sao-paulo";
+  const matches = records.filter(
+    (record) =>
+      record.sourceKey === "nightlife:toca-do-morcego:-13.3766787:-38.9172057",
+  );
+  assert.equal(matches.length, 1, "TOCA_FIXTURE_MAPPING_AMBIGUOUS");
+  const record = matches[0];
+  assert.equal(record.placeId, id);
+  assert.equal(record.businessId, businessId);
+  assert.equal(record.destinationId, destinationId);
+  assert.equal(record.disposition, "migrate");
+  const imagePaths = [2, 1, 3].map(
+    (number) => `/images/fotos/toca_do_morcego${number}.jpg`,
+  );
+  const images = imagePaths.map((path) => {
+    const assets = record.assets.filter(
+      (asset) =>
+        asset.providerReference === path &&
+        asset.publicationState === "published",
+    );
+    assert.equal(assets.length, 1, "TOCA_FIXTURE_MEDIA_NOT_PUBLISHED");
+    const {
+      mediaId,
+      provider,
+      providerReference,
+      mimeType,
+      width,
+      height,
+      alt,
+    } = assets[0];
+    return {
+      mediaId,
+      provider,
+      providerReference,
+      mimeType,
+      width,
+      height,
+      alt,
+    };
+  });
+  const item = {
+    id,
+    name: "Toca do Morcego",
+    category: "nightlife",
+    lat: -13.3766787,
+    lng: -38.9172057,
+    presentation: { markerKey: "nightlife", priority: 10 },
+  };
+  const action = (actionId, label, priority) => ({
+    id: actionId,
+    label,
+    value: `place-action:${actionId}:${id}`,
+    presentation: "secondary",
+    priority,
+    disabled: false,
+    availability: "available",
+  });
+  const detail = {
+    profile: {
+      id,
+      businessId,
+      destinationId,
+      name: item.name,
+      categoryId: item.category,
+      description: "Fixture de publicação para prova de navegador.",
+      shortDescription: "",
+      location: {
+        latitude: item.lat,
+        longitude: item.lng,
+        address: "",
+        area: "",
+      },
+      contact: {},
+    },
+    media: { placeId: id, coverImage: images[0], gallery: images, logo: null },
+    commerce: null,
+    actions: {
+      placeId: id,
+      businessId,
+      destinationId,
+      primaryAction: null,
+      secondaryActions: [
+        action("directions", "Como chegar", 30),
+        action("photos", "Ver fotos", 40),
+      ],
+    },
+    partial: { media: "ready", commerce: "ready", actions: "ready" },
+    revision: { id: "browser-fixture-published-toca-media-v1", number: 1 },
+  };
+  return { item, detail, imagePaths };
+}
+
+export async function installPublishedTocaPhotoFixture(page) {
+  const { item, detail, imagePaths } = publishedTocaPhotoFixture();
+  let detailReads = 0;
+  await page.route("**/api/places/v1/map?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const category = params.get("category");
+    const eligible =
+      params.get("destinationId") === detail.profile.destinationId &&
+      (!category || category === item.category) &&
+      !params.get("cursor");
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: eligible ? [item] : [], nextCursor: null }),
+    });
+  });
+  await page.route(`**/api/places/v1/${item.id}?*`, (route) => {
+    detailReads += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(detail),
+    });
+  });
+  return Object.freeze({
+    imagePaths: Object.freeze(imagePaths),
+    readCount: () => detailReads,
+    assertReadAfter(previous) {
+      assert.ok(detailReads > previous, "PUBLISHED_TOCA_DETAIL_NOT_REQUESTED");
+    },
+  });
+}
+
 export function assertMembers(observed, expected) {
   assert.ok(
     expected.length > 0 && new Set(expected).size === expected.length,
@@ -176,6 +701,7 @@ async function snapshot(page) {
         id: node.getAttribute("data-marker-id"),
         name: node.getAttribute("data-location-name"),
         category: node.getAttribute("data-explore-category"),
+        canonicalId: node.getAttribute("data-canonical-place-id"),
         clustered:
           node.getAttribute("data-marker-cluster") === "true" ||
           node.getAttribute("data-tour-cluster") === "true",
@@ -207,9 +733,24 @@ async function settle(page, check) {
 export async function captureDetailSelectionOrigin(page, category, place) {
   const { morroV1SearchCatalog } =
     await import("../../packages/search/dist/index.js");
-  const expected = morroV1SearchCatalog
-    .filter((item) => item.category === category)
-    .map(key);
+  const producer = readFileSync(controller, "utf8");
+  const identityMode = readCatalogIdentityContract(producer);
+  const mappings = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../apps/morro-digital-platform/src/migration/legacy-commercial-place-mappings.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const membership = expectedCatalogMembers(
+    morroV1SearchCatalog,
+    mappings,
+    identityMode,
+    { category },
+  );
+  const expected = membership.map(key);
   assert.ok(
     expected.includes(key({ category, name: place })),
     "DETAIL_SELECTED_PLACE_NOT_IN_CATALOG",
@@ -254,7 +795,8 @@ export async function captureDetailSelectionOrigin(page, category, place) {
     expected,
     coordinates: [selected.longitude, selected.latitude],
     camera: state.camera,
-    contract: readDetailContract(),
+    contract: { ...readDetailContract(producer), identityMode },
+    membership,
   };
   assertCamera(origin.camera, origin.camera);
   return Object.freeze(origin);
@@ -263,10 +805,27 @@ export async function captureDetailSelectionOrigin(page, category, place) {
 export async function verifyDetailSelection(page, origin) {
   const state = await settle(page, (state) => assertDetailState(state, origin));
   const expected = assertDetailState(state, origin);
+  const membership = origin.membership;
+  assert.ok(Array.isArray(membership), "DETAIL_EXPECTED_PROVENANCE_MISSING");
+  assert.ok(
+    ["LEGACY_CATALOG", "CANONICAL_CATALOG"].includes(
+      origin.contract.identityMode,
+    ),
+    "CATALOG_IDENTITY_MODE_UNKNOWN",
+  );
+  if (origin.contract.identityMode === "LEGACY_CATALOG") {
+    assert.ok(
+      membership.every(
+        (row) => row.source === "catalog" && row.canonicalId === null,
+      ),
+      "DETAIL_EXPECTED_PROVENANCE_INVALID",
+    );
+  }
+  assertMembers(membership.map(key), origin.expected);
   const observed = [];
   let selectedMemberGroups = 0;
   for (const marker of state.markers) {
-    let members = [key(marker)];
+    let rows = [marker];
     if (marker.clustered) {
       await page
         .locator(`${selector}[data-marker-id=${JSON.stringify(marker.id)}]`)
@@ -284,21 +843,24 @@ export async function verifyDetailSelection(page, origin) {
             name: node.getAttribute("data-location-name"),
             category: node.getAttribute("data-location-category"),
             source: node.getAttribute("data-location-source"),
+            canonicalId: node.getAttribute("data-canonical-place-id"),
           })),
         );
       assert.equal(listed.length, marker.count, "DETAIL_CLUSTER_COUNT_CHANGED");
-      assert.ok(
-        listed.every((item) => item.source === "catalog"),
-        "DETAIL_CLUSTER_SOURCE_CHANGED",
-      );
-      members = listed.map(key);
+      rows = listed;
       await back.click();
       await back.waitFor({ state: "hidden", timeout: 5000 });
       await settle(page, (state) => assertDetailState(state, origin));
     }
+    const members = rows.map(key);
     if (origin.contract.mode === "RETAINED_FILTER" && marker.selected) {
       assert.ok(members.includes(key(origin)), "DETAIL_WRONG_GROUP_SELECTED");
       selectedMemberGroups += 1;
+    }
+    if (marker.clustered) {
+      for (const row of rows) assertCatalogMember(row, membership);
+    } else {
+      assertCatalogMarker(marker, membership);
     }
     observed.push(...members);
   }
@@ -328,7 +890,10 @@ export async function verifyDetailSelection(page, origin) {
     contract: origin.contract,
     members: observed.length,
     selected: key(origin),
-    canonicalPlace: "UNAVAILABLE_IN_THIS_LEGACY_CATALOG_SCENARIO",
+    catalogIdentityMode: origin.contract.identityMode,
+    selectedCanonicalId: membership.find((row) => key(row) === key(origin))
+      .canonicalId,
+    publicationProof: "NOT_EVALUATED_BY_MEMBERSHIP_PROOF",
   };
   console.log(JSON.stringify(proof));
   return proof;

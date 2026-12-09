@@ -94,12 +94,6 @@ jobs:
             nightlife: 5,
             emergencies: 4,
           };
-          const expectedBeachDetailValues = [
-            'saiba mais',
-            'como chegar',
-            'ver fotos',
-            'adicionar aos favoritos',
-          ];
           const weather = {
             temperatureCelsius: 28,
             temperatureMaxCelsius: 31,
@@ -452,15 +446,11 @@ jobs:
                   })(),
                 };
               });
+              (await detailProof).assertUnpublishedBeachActions(placeState.actionValues, detailOrigin.contract.identityMode);
               if (
                 placeState.legacySheetExists ||
                 placeState.title !== 'Primeira Praia' ||
                 placeState.category !== 'beaches' ||
-                !placeState.actionValues.includes('saiba mais') ||
-                !placeState.actionValues.includes('como chegar') ||
-                !placeState.actionValues.includes('ver fotos') ||
-                !placeState.actionValues.includes('adicionar aos favoritos') ||
-                !placeState.actionValues.includes('__back_to_places__') ||
                 placeState.touchTargets.some(
                   ({ width, height, visible }) => !visible || width < 44 || height < 44,
                 ) ||
@@ -492,8 +482,7 @@ jobs:
                 !selected.mainHidden ||
                 (detailOrigin.contract.mode === 'LEGACY_SINGLE' && selected.markerCount !== '1') ||
                 selected.activeTour !== null ||
-                selected.popupVisible ||
-                expectedBeachDetailValues.some(value => !placeState.actionValues.includes(value))
+                selected.popupVisible
               ) {
                 throw new Error(
                   `Location detail diverged in ${viewport.id}: ${JSON.stringify({ selected, placeState })}`,

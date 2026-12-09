@@ -730,18 +730,12 @@ jobs:
                     })(),
                   };
                 });
-                const requiredValues = [
-                  'saiba mais',
-                  'como chegar',
-                  'ver fotos',
-                  'adicionar aos favoritos',
-                  '__back_to_places__',
-                ];
+                const detailProof = await import('./tooling/ci/explore-detail-browser-proof.mjs');
+                detailProof.assertUnpublishedBeachActions(detailState.actionValues, detailProof.readCatalogIdentityContract());
                 if (
                   detailState.legacySheetExists ||
                   detailState.title !== 'Primeira Praia' ||
                   !detailState.meta ||
-                  requiredValues.some(value => !detailState.actionValues.includes(value)) ||
                   detailState.actionTargets.some(target => {
                     if (!target.visible) return true;
                     const minVisualTarget = target.isStructuralBack ? 40 : 44;
