@@ -7,6 +7,8 @@ on:
     paths:
       - ".github/actions/ci-bootstrap/action.yml"
       - .github/workflows/assistant-photo-browser-contract.yml
+      - tooling/ci/explore-detail-browser-proof.mjs
+      - tooling/ci/explore-detail-browser-proof.test.mjs
       - images/fotos/**
       - docs/qa/ASSISTANT-V1-PHOTO-ASSETS.sha256
       - apps/morro-digital-platform/src/assistant/assistant-v1-photo-assets.test.ts
@@ -63,6 +65,7 @@ jobs:
           node <<'NODE'
           const { createHash } = require('node:crypto');
           const { chromium } = require('/tmp/pw/node_modules/playwright');
+          const detailProof = import('./tooling/ci/explore-detail-browser-proof.mjs');
 
           const expectedAssets = new Map([
             ['/images/fotos/farol_do_morro1.jpg', 'e404a31c4f155637f1c5e969c9b25610cc824b0fdc1528dd04a3f067065a0434'],
@@ -123,10 +126,16 @@ jobs:
               const page = await context.newPage();
               const pageErrors = [];
               page.on('pageerror', (error) => pageErrors.push(error.message));
+              const proof = await detailProof;
+              const identityMode = proof.readCatalogIdentityContract();
+              const publishedFixture = identityMode === 'CANONICAL_CATALOG'
+                ? await proof.installPublishedTocaPhotoFixture(page)
+                : null;
 
               await page.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded', timeout: 30000 });
               await waitForMap(page);
               await openAssistant(page);
+              const directPhotoReads = publishedFixture?.readCount() ?? 0;
               await page.locator('#assistantInput').fill('Fotos de Toca do Morcego');
               await page.locator('#sendButton').evaluate(button => button.click());
 
@@ -179,7 +188,7 @@ jobs:
               const sources = await carousel.locator('img').evaluateAll((images) =>
                 images.map((image) => new URL(image.src).pathname),
               );
-              const expectedSources = [
+              const expectedSources = publishedFixture?.imagePaths ?? [
                 '/images/fotos/toca_do_morcego1.jpg',
                 '/images/fotos/toca_do_morcego2.jpg',
                 '/images/fotos/toca_do_morcego3.jpg',
@@ -188,6 +197,7 @@ jobs:
                 throw new Error(`Unexpected carousel sources: ${JSON.stringify(sources)}`);
               }
 
+              publishedFixture?.assertReadAfter(directPhotoReads);
               const firstPhoto = page.locator('.assistant-photo-carousel img').first();
               await firstPhoto.waitFor({ state: 'visible', timeout: 10000 });
               const photoLoaded = await firstPhoto.evaluate(
@@ -229,6 +239,77 @@ jobs:
               ).evaluateAll((buttons) =>
                 buttons.map((button) => button.getAttribute('data-value')),
               );
+              if (publishedFixture) {
+                const rail = page.locator('#assistant-category-rail[data-rail-stage="detail"]');
+                const allValues = await rail.locator('[data-context-rail-option="true"]').evaluateAll(
+                  buttons => buttons.map(button => button.getAttribute('data-value')),
+                );
+                proof.assertUnpublishedBeachActions(allValues, identityMode);
+                const beachDetail = page.locator('#assistant-category-results-message[data-place="Primeira Praia"]');
+                await beachDetail.waitFor({ state: 'visible', timeout: 5000 });
+                if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
+                  throw new Error('Unpublished beach exposed a legacy photo.');
+                }
+                await rail.locator('[data-value="__back_to_places__"]').click();
+                const beachList = page.locator('#assistant-category-rail[data-rail-stage="places"][data-context-category="beaches"]');
+                await beachList.waitFor({ state: 'visible', timeout: 5000 });
+                if (await beachList.locator('[data-location-name]').count() !== 8) {
+                  throw new Error('Unpublished beach return did not restore its category.');
+                }
+
+                // Prove the canonical gallery using a published response, not the
+                // unavailable beach or a fallback resolved by its legacy name.
+                await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+                await waitForMap(page);
+                await openAssistant(page);
+                await page.locator('#assistant-category-rail[data-rail-stage="menu"] [data-assistant-category="nightlife"]').click();
+                await page.locator('#assistant-category-rail[data-rail-stage="filters"] [data-value="ver todos"]').click();
+                const tocaList = page.locator('#assistant-category-rail[data-rail-stage="places"][data-context-category="nightlife"]');
+                await tocaList.waitFor({ state: 'visible', timeout: 5000 });
+                const namesBefore = await tocaList.locator('[data-location-name]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-location-name')));
+                const selectionReads = publishedFixture.readCount();
+                await tocaList.locator('[data-location-name="Toca do Morcego"]').click();
+                const tocaRail = page.locator('#assistant-category-rail[data-rail-stage="detail"][data-context-place="Toca do Morcego"]');
+                const photos = tocaRail.locator('[data-value="place-action:photos:place-toca-do-morcego"]');
+                await photos.waitFor({ state: 'visible', timeout: 10000 });
+                publishedFixture.assertReadAfter(selectionReads);
+                const projected = await tocaRail.locator('[data-context-rail-option="true"]').evaluateAll(buttons => buttons.map(button => button.getAttribute('data-value')));
+                const expectedProjected = ['place-action:directions:place-toca-do-morcego', 'place-action:photos:place-toca-do-morcego', '__back_to_places__'];
+                if (JSON.stringify(projected) !== JSON.stringify(expectedProjected)) {
+                  throw new Error(`Published photo actions drifted: ${JSON.stringify(projected)}`);
+                }
+                const tocaDetail = page.locator('#assistant-category-results-message[data-place-id="place-toca-do-morcego"]');
+                await tocaDetail.locator('.md-place-detail-media[data-media-state="ready"]').waitFor({ state: 'visible', timeout: 10000 });
+                await photos.click();
+                const returnToPlace = tocaDetail.locator('.md-place-section-return');
+                await returnToPlace.waitFor({ state: 'visible', timeout: 10000 });
+                const gallery = tocaDetail.locator('.md-place-detail-media[data-media-state="ready"]');
+                await gallery.waitFor({ state: 'visible', timeout: 10000 });
+                if (await tocaDetail.locator('.md-place-detail-media').count() !== 1 || await page.locator('.assistant-photo-carousel, .assistant-photo-back-options, .assistant-options[data-presentation="photo-actions"]').count() !== 0) {
+                  throw new Error('Canonical photo section duplicated the media or legacy actions.');
+                }
+                for (const [index, expectedPath] of publishedFixture.imagePaths.entries()) {
+                  if (index > 0) await gallery.locator('.md-place-detail-gallery-next').click();
+                  await gallery.locator('img').scrollIntoViewIfNeeded();
+                  await page.waitForFunction(({ expectedPath }) => {
+                    const image = document.querySelector('#assistant-category-results-message .md-place-detail-media img');
+                    return image instanceof HTMLImageElement && new URL(image.src).pathname === expectedPath && image.complete && image.naturalWidth > 0;
+                  }, { expectedPath }, { timeout: 10000 });
+                  if (await gallery.locator('.md-place-detail-gallery-counter').textContent() !== `${index + 1} de 3`) {
+                    throw new Error('Published gallery counter drifted.');
+                  }
+                }
+                await returnToPlace.click();
+                await returnToPlace.waitFor({ state: 'detached', timeout: 5000 });
+                await photos.waitFor({ state: 'visible', timeout: 5000 });
+                await tocaDetail.locator('.md-place-detail-media[data-media-state="ready"]').waitFor({ state: 'visible', timeout: 5000 });
+                await tocaRail.locator('[data-value="__back_to_places__"]').click();
+                await tocaList.waitFor({ state: 'visible', timeout: 5000 });
+                const namesAfter = await tocaList.locator('[data-location-name]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-location-name')));
+                if (JSON.stringify(namesAfter) !== JSON.stringify(namesBefore)) {
+                  throw new Error('Canonical gallery return changed the category membership.');
+                }
+              } else {
               if (
                 placeValues.length !== expectedBeachDetailValues.length ||
                 expectedBeachDetailValues.some(value => !placeValues.includes(value))
@@ -305,6 +386,8 @@ jobs:
               ).count();
               if (returnedPlaces !== 8) {
                 throw new Error(`Photo Back did not restore the beach list: ${returnedPlaces}`);
+              }
+
               }
 
               if (pageErrors.length) {

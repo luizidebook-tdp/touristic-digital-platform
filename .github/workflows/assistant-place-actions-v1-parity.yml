@@ -96,6 +96,16 @@ jobs:
                 }),
               }));
 
+              const proof = await detailProof;
+              const identityMode = proof.readCatalogIdentityContract();
+              const unpublishedIds = new Map([
+                ['Morena Bela', 'place-morena-bela'],
+                ['Pousada Natureza', 'place-pousada-natureza'],
+              ]);
+              const unpublishedFixture = identityMode === 'CANONICAL_CATALOG'
+                ? await proof.installUnpublishedCatalogFixture(page, [...unpublishedIds.values()])
+                : null;
+
               await page.goto('http://127.0.0.1:4173/', {
                 waitUntil: 'domcontentloaded',
                 timeout: 30000,
@@ -172,7 +182,16 @@ jobs:
                 const detailOrigin = await (await detailProof).captureDetailSelectionOrigin(page, category, place);
                 await submit(place);
                 await (await detailProof).verifyDetailSelection(page, detailOrigin);
-                const detailAction = detailActionValues[category];
+                const missingId = unpublishedIds.get(place);
+                if (unpublishedFixture && missingId) {
+                  await proof.verifyUnavailableCanonicalPlace(page, missingId, unpublishedFixture);
+                  return;
+                }
+                const detailAction = identityMode === 'CANONICAL_CATALOG' && category === 'tours'
+                  ? 'saiba mais'
+                  : identityMode === 'CANONICAL_CATALOG' && category === 'transport'
+                    ? 'como chegar'
+                    : detailActionValues[category];
                 if (!detailAction) throw new Error(`Missing detail action for ${category}`);
                 await page.locator(
                   `#assistant-category-rail[data-rail-stage="detail"][data-context-place="${place}"] [data-value="${detailAction}"]`,
@@ -228,6 +247,12 @@ jobs:
               );
 
               await openPlace('tours', 'Passeio de Barco Volta à Ilha');
+              if (identityMode === 'CANONICAL_CATALOG') {
+                await expectRailValuesAbsent(
+                  ['ponto de encontro', 'ver horários', 'ver fotos', 'reservar passeio', 'whatsapp'],
+                  'unpublished tour',
+                );
+              }
               await expectAction(
                 'ponto de encontro',
                 'tour_meeting_point',
@@ -235,6 +260,12 @@ jobs:
               );
 
               await openPlace('transport', 'Píer de Morro de São Paulo');
+              if (identityMode === 'CANONICAL_CATALOG') {
+                await expectRailValuesAbsent(
+                  ['horários', 'ver ponto', 'solicitar transporte', 'comprar passagem', 'whatsapp'],
+                  'unpublished transport',
+                );
+              }
               await expectAction(
                 'tarifas',
                 'transport_fares',
