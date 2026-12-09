@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MAP-SHARED-PLACE-CENSUS-20261209": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/acquire-map-shared-place-census-20261209",
+      "baseSha": "ce4ea7f5d08961d2aa3e2109629a565199cc7013",
+      "paths": [
+        "tooling/ci/itacare-activation-census.mjs",
+        "tooling/ci/itacare-activation-census.test.mjs",
+        ".morro/changesets/MD-MAP-SHARED-PLACE-CENSUS-20261209.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-10T02:33:03.000Z"
+    }
+  }
 }
