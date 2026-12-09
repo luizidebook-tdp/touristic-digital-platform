@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CANONICAL-BROWSER-PROOF-SUCCESSOR-R2-20261209",
   "objective": "reconcile-map-browser-proof-with-canonical-identity-and-published-place-provenance",
-  "baseSha": "b38fee62d8e603f07b09ea19740dc15671c94bb2",
-  "branch": "chore/acquire-map-canonical-browser-proof-r2-20261209",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "bd49acd230cee61dbd475b490553d48255568d27",
+  "branch": "chore/retire-merged-map-browser-proof-r2-20261209",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
