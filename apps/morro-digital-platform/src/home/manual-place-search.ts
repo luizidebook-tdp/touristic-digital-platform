@@ -8,6 +8,7 @@ import {
   type PublicPlaceMapClient,
 } from "../map/public-place-map-client-v2.js";
 import type { ExploreSearchResult } from "../map/explore-locations-control.js";
+import { mergeExplorePlaceCatalog } from "../map/explore-canonical-identity.js";
 import { getShellPresentationCopy } from "../runtime/shell-v1-i18n.js";
 
 const BBOX = [-39.05, -13.5, -38.89, -13.35] as const;
@@ -107,7 +108,15 @@ export function createManualPlaceSearch(
             source: "canonical",
           });
         if (result.nextCursor === null) {
-          const published = [...items.values()];
+          const published = mergeExplorePlaceCatalog([
+            ...items.values(),
+          ]).filter(
+            (row): row is ExploreSearchResult =>
+              "source" in row &&
+              row.source === "canonical" &&
+              "placeId" in row &&
+              Boolean(row.placeId && items.has(row.placeId)),
+          );
           const normalized = normalizeSearchText(query);
           // Named beaches are map features even when they have no business profile.
           const beach =

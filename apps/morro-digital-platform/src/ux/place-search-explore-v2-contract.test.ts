@@ -112,6 +112,60 @@ function executeActualBackToMenu(
 }
 
 describe("Place + Search/Explore V2 contract", () => {
+  it("coordinates explicit shared URL selection and saved startup restoration in one owner", async () => {
+    const [entry, control] = await Promise.all([
+      readRepository("apps/morro-digital-platform/src/browser-entry.ts"),
+      readRepository(
+        "apps/morro-digital-platform/src/map/explore-locations-control.ts",
+      ),
+    ]);
+    const start = entry.indexOf(
+      "  const sharedPlaceId = readExploreSharedPlaceUrl",
+    );
+    const end = entry.indexOf("\n\n  homeRuntimeReady = true;", start);
+    expect(start).toBeGreaterThan(entry.indexOf("async function start()"));
+    expect(end).toBeGreaterThan(start);
+    const source = entry.slice(start, end);
+    const code = ts.transpileModule(
+      "const {readExploreSharedPlaceUrl,window,activeDestination,morroDeSaoPauloDestination,application,restoreTouristExperienceSnapshot,document,activeRealMap}=deps; return (async()=>{" +
+        source +
+        "})()",
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+    ).outputText;
+    const placeId = "place-toca-do-morcego";
+    for (const [shared, destination, expected] of [
+      [placeId, "morro-de-sao-paulo", placeId],
+      [null, "morro-de-sao-paulo", "snapshot"],
+      [placeId, "itacare", "snapshot"],
+    ] as const) {
+      const calls: string[] = [];
+      const deps = {
+        readExploreSharedPlaceUrl: () => shared,
+        window: { location: { href: "https://example.test" } },
+        activeDestination: { id: destination },
+        morroDeSaoPauloDestination: { id: "morro-de-sao-paulo" },
+        application: {
+          exploreLocations: {
+            execute: async (command: { placeId: string }) => {
+              calls.push(command.placeId);
+              return true;
+            },
+          },
+        },
+        restoreTouristExperienceSnapshot: async () => {
+          calls.push("snapshot");
+        },
+        document: {},
+        activeRealMap: null,
+      };
+      const execute = compileFunction(code, ["deps"]) as (
+        input: typeof deps,
+      ) => Promise<void>;
+      await execute(deps);
+      expect(calls).toEqual([expected]);
+    }
+    expect(control).not.toContain("readExploreSharedPlaceUrl");
+  });
   it("retires the legacy Place Bottom Sheet from runtime ownership", async () => {
     const [control, legacyPlace] = await Promise.all([
       readRepository(
@@ -277,17 +331,18 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(control).toContain("CANONICAL_MAP_DESTINATION_ID");
     expect(control).toContain("canonicalPlaceRuntimeAvailable");
     expect(control).toContain("VITE_PLACE_PLATFORM_AVAILABLE");
-    expect(control).toContain('source: "canonical" as const');
-    expect(control).toContain("placeId: String(item.id)");
+    expect(control).toContain("loadExplorePublishedPlaces");
+    expect(control).toContain("runtimeLocations");
+
     expect(control).toContain(
       "`explore:${location.category}:canonical:${canonicalPlaceId}`",
     );
     expect(control).toContain('"select_place_id"');
-    expect(control).toContain("visibleLocations.find");
+    expect(control).toContain("...visibleLocations, ...runtimeLocations()");
     expect(marker).toContain("root.dataset.canonicalPlaceId");
     expect(entry).toContain("marker.dataset.canonicalPlaceId");
     expect(entry).toContain('type: "select_place_id"');
-    expect(control).toContain("legacyFallback");
+    expect(control).toContain("mergeExplorePlaceCatalog");
     expect(control).toContain("canonicalPlaceId");
     expect(control).toContain("detail.actions.secondaryActions");
     expect(control).toContain("detail.actions.primaryAction");

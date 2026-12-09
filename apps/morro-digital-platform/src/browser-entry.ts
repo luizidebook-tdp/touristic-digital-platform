@@ -42,6 +42,7 @@ import {
   type GlobalViewControl,
 } from "./map/global-view-control.js";
 import { getExploreLocationsCategories } from "./map/explore-locations-control.js";
+import { readExploreSharedPlaceUrl } from "./map/explore-canonical-identity.js";
 import { createV1ExploreMarkerElement } from "./map/explore-marker-element.js";
 import { getV1ExploreUiCopy } from "./map/explore-v1-i18n.js";
 import { initializeMorroBrowserLocale } from "./runtime/browser-locale.js";
@@ -1034,19 +1035,31 @@ async function start(): Promise<void> {
     ...(providerId ? { providerId } : {}),
   });
 
-  await restoreTouristExperienceSnapshot({
-    document,
-    window,
-    ...(activeRealMap ? { map: activeRealMap } : {}),
-    restorePlace: (place, category) =>
-      application.exploreLocations.execute({
-        type: "select_place",
-        place,
-        ...(category ? { category } : {}),
-      }),
-    restoreCategory: (category) =>
-      application.exploreLocations.execute({ type: "open_category", category }),
-  });
+  const sharedPlaceId = readExploreSharedPlaceUrl(window.location.href);
+  if (sharedPlaceId && activeDestination.id === morroDeSaoPauloDestination.id) {
+    // Explicit URL intent takes precedence over a previous local snapshot.
+    await application.exploreLocations.execute({
+      type: "select_place_id",
+      placeId: sharedPlaceId,
+    });
+  } else {
+    await restoreTouristExperienceSnapshot({
+      document,
+      window,
+      ...(activeRealMap ? { map: activeRealMap } : {}),
+      restorePlace: (place, category) =>
+        application.exploreLocations.execute({
+          type: "select_place",
+          place,
+          ...(category ? { category } : {}),
+        }),
+      restoreCategory: (category) =>
+        application.exploreLocations.execute({
+          type: "open_category",
+          category,
+        }),
+    });
+  }
 
   homeRuntimeReady = true;
   maybeRevealPublicOnboarding();
