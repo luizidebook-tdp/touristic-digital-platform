@@ -1,28 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-CANONICAL-BROWSER-PROOF-SUCCESSOR-R2-20261209": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/acquire-map-canonical-browser-proof-r2-20261209",
-      "baseSha": "b38fee62d8e603f07b09ea19740dc15671c94bb2",
-      "paths": [
-        ".morro/changesets/MD-MAP-CANONICAL-BROWSER-PROOF-SUCCESSOR-R2-20261209.json",
-        ".github/workflows/place-explore-v2-visual-regression.yml",
-        ".github/workflows/assistant-photo-browser-contract.yml",
-        ".github/workflows/v1-explore-locations-browser-regression.yml",
-        ".github/workflows/assistant-place-actions-v1-parity.yml",
-        ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
-        ".github/workflows/assistant-v1-residual-command-parity.yml",
-        ".github/workflows/commerce-browser-regression.yml",
-        "tooling/ci/explore-detail-browser-proof.mjs",
-        "tooling/ci/explore-detail-browser-proof.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-09T21:59:44.000Z"
-    }
-  }
+  "claims": {}
 }
