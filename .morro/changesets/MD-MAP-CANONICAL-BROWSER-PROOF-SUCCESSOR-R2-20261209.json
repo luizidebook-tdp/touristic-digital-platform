@@ -4,7 +4,7 @@
   "objective": "reconcile-map-browser-proof-with-canonical-identity-and-published-place-provenance",
   "baseSha": "b38fee62d8e603f07b09ea19740dc15671c94bb2",
   "branch": "chore/acquire-map-canonical-browser-proof-r2-20261209",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
