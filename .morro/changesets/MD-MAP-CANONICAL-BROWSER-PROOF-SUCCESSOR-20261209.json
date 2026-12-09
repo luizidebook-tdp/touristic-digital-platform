@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-CANONICAL-BROWSER-PROOF-SUCCESSOR-20261209",
+  "objective": "reconcile-map-browser-proof-with-canonical-identity-and-published-place-provenance",
+  "baseSha": "991f1fb79c2852a62fe4378b672ddb02e06ae10f",
+  "branch": "chore/acquire-map-canonical-browser-proof-successor-20261209",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MAP-CANONICAL-BROWSER-PROOF-SUCCESSOR-20261209.json",
+      ".github/workflows/place-explore-v2-visual-regression.yml",
+      ".github/workflows/assistant-photo-browser-contract.yml",
+      ".github/workflows/v1-explore-locations-browser-regression.yml",
+      ".github/workflows/assistant-place-actions-v1-parity.yml",
+      ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
+      ".github/workflows/assistant-v1-residual-command-parity.yml",
+      ".github/workflows/commerce-browser-regression.yml",
+      "tooling/ci/explore-detail-browser-proof.mjs",
+      "tooling/ci/explore-detail-browser-proof.test.mjs"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "canonical-browser-proof-and-authority-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/explore-detail-browser-proof.test.mjs",
+          "tooling/fabric/claim-guard.test.mjs",
+          "tooling/control-state/mdctl-merge-gate.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
