@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/acquire-map-typed-media-proof-r2-20261210",
-      "baseSha": "0699b80be5fee6e42d84e3755db59ccad2e8d233",
+      "baseSha": "264fa83d2c207f13c694c1243c999760c4d081f4",
       "paths": [
         ".morro/changesets/MD-MAP-TYPED-MEDIA-PROOF-R2-20261210.json",
         ".github/workflows/assistant-input-menu-flow-v1-parity.yml",

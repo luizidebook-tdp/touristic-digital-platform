@@ -215,6 +215,11 @@ jobs:
               });
 
               const page = await context.newPage();
+              const proof = await detailProof;
+              const identityMode = proof.readCatalogIdentityContract();
+              const publishedFixture = identityMode === 'CANONICAL_CATALOG'
+                ? await proof.installPublishedTocaPhotoFixture(page)
+                : null;
               const pageErrors = [];
               page.on('pageerror', error => pageErrors.push(error.message));
               await page.route('**/api/weather', route => route.fulfill({
@@ -418,50 +423,118 @@ jobs:
               let detailOrigin = await (await detailProof).captureDetailSelectionOrigin(page, 'beaches', 'Primeira Praia');
               await submit('Primeira Praia');
               await waitStage('beaches', 'detail', 1, detailOrigin);
-              await page.locator(
-                '#assistant-category-rail[data-rail-stage="detail"][data-context-place="Primeira Praia"] [data-value="ver fotos"]',
-              ).waitFor({ state: 'visible', timeout: 8000 });
+              if (publishedFixture) {
+                const beachRail = page.locator('#assistant-category-rail[data-rail-stage="detail"][data-context-place="Primeira Praia"]');
+                const beachDetail = page.locator('#assistant-category-results-message[data-place="Primeira Praia"]');
+                await beachRail.waitFor({ state: 'visible', timeout: 8000 });
+                await beachDetail.waitFor({ state: 'visible', timeout: 8000 });
+                proof.assertUnpublishedBeachActions(await beachRail.locator('[data-context-rail-option="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-value'))), identityMode);
+                if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
+                  throw new Error('Unpublished typed beach selection exposed legacy media');
+                }
+                const beforePhotoRoutes = await page.evaluate(() => globalThis.__typedMenuRoutes.length);
+                await submit('fotos', true);
+                await page.waitForFunction(before => globalThis.__typedMenuRoutes.slice(before).some(route => route.message === 'fotos'), beforePhotoRoutes, { timeout: 8000 });
+                if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
+                  throw new Error('Unavailable contextual photo command exposed legacy media');
+                }
+                await beachRail.locator('[data-value="__back_to_places__"]').click();
+                await waitStage('beaches', 'places', 8);
+                await proof.verifyDetailReturn(page, detailOrigin);
 
-              await submit('fotos', true);
-              await page.locator('.assistant-photo-carousel').waitFor({ state: 'attached', timeout: 8000 });
-              const photoOwnership = await page.evaluate(() => ({
-                contextualPhotoAction: document.querySelectorAll(
-                  '#assistant-category-rail[data-rail-stage="detail"] [data-context-rail-option="true"][data-value="ver fotos"]',
-                ).length,
-                assistantPhotoDuplicates: document.querySelectorAll(
-                  '#assistant-messages:not(.hidden) .assistant-options:not([data-presentation="photo-actions"]) .assistant-option-btn[data-value="ver fotos"]',
-                ).length,
-                photoCarouselVisible: Array.from(
-                  document.querySelectorAll('.assistant-photo-carousel'),
-                ).some(node => {
-                  const style = getComputedStyle(node);
-                  return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
-                }),
-              }));
-              if (
-                photoOwnership.contextualPhotoAction !== 1 ||
-                photoOwnership.assistantPhotoDuplicates !== 0 ||
-                !photoOwnership.photoCarouselVisible
-              ) {
-                throw new Error(
-                  `Typed photos violated contextual Place action ownership: ${JSON.stringify(photoOwnership)}`,
-                );
+                await submit('nightlife');
+                await waitStage('nightlife', 'filters', 5);
+                await page.locator('#assistant-category-rail[data-rail-stage="filters"] [data-value="ver todos"]').click();
+                await waitStage('nightlife', 'places', 5);
+                detailOrigin = await proof.captureDetailSelectionOrigin(page, 'nightlife', 'Toca do Morcego');
+                const selectionReads = publishedFixture.readCount();
+                await submit('Toca do Morcego');
+                await waitStage('nightlife', 'detail', 1, detailOrigin);
+                const tocaRail = page.locator('#assistant-category-rail[data-rail-stage="detail"][data-context-place="Toca do Morcego"]');
+                const photos = tocaRail.locator('[data-value="place-action:photos:place-toca-do-morcego"]');
+                const tocaDetail = page.locator('#assistant-category-results-message[data-place-id="place-toca-do-morcego"]');
+                await photos.waitFor({ state: 'visible', timeout: 10000 });
+                publishedFixture.assertReadAfter(selectionReads);
+                const assertTypedGallery = async () => {
+                  await submit('fotos', true);
+                  await tocaDetail.locator('.md-place-section-return').waitFor({ state: 'visible', timeout: 8000 });
+                  const gallery = tocaDetail.locator('.md-place-detail-media[data-media-state="ready"]');
+                  await gallery.waitFor({ state: 'visible', timeout: 8000 });
+                  if (await tocaDetail.locator('.md-place-detail-media').count() !== 1 ||
+                      await page.locator('.assistant-photo-carousel, .assistant-photo-back-options, .assistant-options[data-presentation="photo-actions"]').count()) {
+                    throw new Error('Typed published gallery duplicated legacy presentation');
+                  }
+                  for (const [index, expectedPath] of publishedFixture.imagePaths.entries()) {
+                    if (index > 0) await gallery.locator('.md-place-detail-gallery-next').click();
+                    await gallery.locator('img').scrollIntoViewIfNeeded();
+                    await page.waitForFunction(expected => {
+                      const image = document.querySelector('#assistant-category-results-message .md-place-detail-media img');
+                      return image instanceof HTMLImageElement && new URL(image.src).pathname === expected && image.complete && image.naturalWidth > 0;
+                    }, expectedPath, { timeout: 10000 });
+                    if (await gallery.locator('.md-place-detail-gallery-counter').textContent() !== `${index + 1} de 3`) {
+                      throw new Error('Typed canonical gallery counter drifted');
+                    }
+                  }
+                };
+                await assertTypedGallery();
+                await tocaDetail.locator('.md-place-section-return').click();
+                await tocaDetail.locator('.md-place-section-return').waitFor({ state: 'detached', timeout: 5000 });
+                await photos.waitFor({ state: 'visible', timeout: 5000 });
+                await tocaRail.locator('[data-value="__back_to_places__"]').click();
+                await waitStage('nightlife', 'places', 5);
+                await proof.verifyDetailReturn(page, detailOrigin);
+                detailOrigin = await proof.captureDetailSelectionOrigin(page, 'nightlife', 'Toca do Morcego');
+                await submit('Toca do Morcego');
+                await waitStage('nightlife', 'detail', 1, detailOrigin);
+                await photos.waitFor({ state: 'visible', timeout: 10000 });
+                await assertTypedGallery();
+              } else {
+                await page.locator(
+                  '#assistant-category-rail[data-rail-stage="detail"][data-context-place="Primeira Praia"] [data-value="ver fotos"]',
+                ).waitFor({ state: 'visible', timeout: 8000 });
+
+                await submit('fotos', true);
+                await page.locator('.assistant-photo-carousel').waitFor({ state: 'attached', timeout: 8000 });
+                const photoOwnership = await page.evaluate(() => ({
+                  contextualPhotoAction: document.querySelectorAll(
+                    '#assistant-category-rail[data-rail-stage="detail"] [data-context-rail-option="true"][data-value="ver fotos"]',
+                  ).length,
+                  assistantPhotoDuplicates: document.querySelectorAll(
+                    '#assistant-messages:not(.hidden) .assistant-options:not([data-presentation="photo-actions"]) .assistant-option-btn[data-value="ver fotos"]',
+                  ).length,
+                  photoCarouselVisible: Array.from(
+                    document.querySelectorAll('.assistant-photo-carousel'),
+                  ).some(node => {
+                    const style = getComputedStyle(node);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+                  }),
+                }));
+                if (
+                  photoOwnership.contextualPhotoAction !== 1 ||
+                  photoOwnership.assistantPhotoDuplicates !== 0 ||
+                  !photoOwnership.photoCarouselVisible
+                ) {
+                  throw new Error(
+                    `Typed photos violated contextual Place action ownership: ${JSON.stringify(photoOwnership)}`,
+                  );
+                }
+
+                await page.locator(
+                  '#assistant-category-rail[data-rail-stage="detail"] [data-value="__back_to_places__"]',
+                ).click();
+                await page.locator(
+                  '#assistant-category-rail[data-rail-stage="places"] [data-location-name="Primeira Praia"]',
+                ).waitFor({ state: 'visible', timeout: 8000 });
+                await waitStage('beaches', 'places', 8);
+                await (await detailProof).verifyDetailReturn(page, detailOrigin);
+
+                detailOrigin = await (await detailProof).captureDetailSelectionOrigin(page, 'beaches', 'Primeira Praia');
+                await submit('Primeira Praia');
+                await waitStage('beaches', 'detail', 1, detailOrigin);
+                await submit('fotos');
+                await page.locator('.assistant-photo-carousel').waitFor({ state: 'attached', timeout: 8000 });
+
               }
-
-              await page.locator(
-                '#assistant-category-rail[data-rail-stage="detail"] [data-value="__back_to_places__"]',
-              ).click();
-              await page.locator(
-                '#assistant-category-rail[data-rail-stage="places"] [data-location-name="Primeira Praia"]',
-              ).waitFor({ state: 'visible', timeout: 8000 });
-              await waitStage('beaches', 'places', 8);
-              await (await detailProof).verifyDetailReturn(page, detailOrigin);
-
-              detailOrigin = await (await detailProof).captureDetailSelectionOrigin(page, 'beaches', 'Primeira Praia');
-              await submit('Primeira Praia');
-              await waitStage('beaches', 'detail', 1, detailOrigin);
-              await submit('fotos');
-              await page.locator('.assistant-photo-carousel').waitFor({ state: 'attached', timeout: 8000 });
 
               await submit('restaurantes', true);
               await page.locator(
@@ -469,12 +542,12 @@ jobs:
               ).waitFor({ state: 'visible' });
               await waitStage('restaurants', 'filters', 45);
               const cleanupState = await page.evaluate(() => ({
-                photos: document.querySelectorAll('.assistant-photo-carousel').length,
+                photos: document.querySelectorAll('.assistant-photo-carousel, .md-place-detail-media, .md-place-section-return').length,
                 stalePhotoButtons: Array.from(
                   document.querySelectorAll(
                     '#assistant-messages .assistant-options:not(#assistant-category-results) .assistant-option-btn',
                   ),
-                ).filter(button => button.getAttribute('data-value') === 'ver fotos').length,
+                ).filter(button => button.getAttribute('data-value') === 'ver fotos' || button.getAttribute('data-value')?.startsWith('place-action:photos:')).length,
               }));
               if (cleanupState.photos !== 0 || cleanupState.stalePhotoButtons !== 0) {
                 throw new Error(`Typed category transition left stale detail UI: ${JSON.stringify(cleanupState)}`);
