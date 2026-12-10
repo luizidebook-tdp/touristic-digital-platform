@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MAP-TYPED-MEDIA-PROOF-R2-20261210": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/acquire-map-typed-media-proof-r2-20261210",
+      "baseSha": "0699b80be5fee6e42d84e3755db59ccad2e8d233",
+      "paths": [
+        ".morro/changesets/MD-MAP-TYPED-MEDIA-PROOF-R2-20261210.json",
+        ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
+        "tooling/ci/explore-detail-browser-proof.test.mjs"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-10T21:27:49.000Z"
+    }
+  }
 }
