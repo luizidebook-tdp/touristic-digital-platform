@@ -4,6 +4,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 
 import { describe, expect, it } from "vitest";
+import { resolveExplorePlaceIdentity } from "../map/explore-canonical-identity.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -181,14 +182,16 @@ describe("Place + Search/Explore V2 contract", () => {
       const renderFlow=()=>undefined,selectLocation=()=>{},backToMenu=()=>{},emitStateChange=()=>{};
       const calls=[],renderLocationsOnMap=(...args)=>calls.push(args);
       const render=(${searchExpression});
-      const locations=[{name:"Restaurant",category:"restaurants"}];
+      const locations=[{name:"Restaurant",category:"restaurants",latitude:-13.38,longitude:-38.92,source:"local"}];
       const criteria=[{kind:"category",value:"restaurants"},{kind:"search",value:"food"}];
       render(locations,"Results","food","ready",undefined,criteria);
       return {calls,criteria,locations,placeReturnCriteria,activeStage,activeSearchQuery};
     `,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
-    const executeSearch = compileFunction(code, []) as () => {
+    const executeSearch = compileFunction(code, [
+      "resolveExplorePlaceIdentity",
+    ]) as (resolveIdentity: typeof resolveExplorePlaceIdentity) => {
       calls: unknown[][];
       criteria: object[];
       locations: object[];
@@ -196,7 +199,7 @@ describe("Place + Search/Explore V2 contract", () => {
       activeStage: string;
       activeSearchQuery: string;
     };
-    const searchProjection = executeSearch();
+    const searchProjection = executeSearch(resolveExplorePlaceIdentity);
     expect(searchProjection.calls).toEqual([
       [
         searchProjection.locations,
