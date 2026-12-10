@@ -287,7 +287,11 @@ describe("Place + Search/Explore V2 contract", () => {
       "`explore:${location.category}:canonical:${canonicalPlaceId}`",
     );
     expect(control).toContain('"select_place_id"');
-    expect(control).toContain("...visibleLocations, ...runtimeLocations()");
+    expect(control).toContain("...visibleLocations,");
+    expect(control).toMatch(
+      /activeStage === "menu" && !visibleLocations.length\s*\? initialLocations/,
+    );
+    expect(control).toContain("...runtimeLocations(),");
     expect(marker).toContain("root.dataset.canonicalPlaceId");
     expect(entry).toContain("marker.dataset.canonicalPlaceId");
     expect(entry).toContain('type: "select_place_id"');

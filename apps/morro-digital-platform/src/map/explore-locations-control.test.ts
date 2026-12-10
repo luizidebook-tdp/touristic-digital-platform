@@ -483,7 +483,7 @@ interface PlaceDetailConsumer {
   readState(): { placeId?: string | null; stage: string };
   setFavorites(value: unknown[]): void;
   refreshSaved(): void;
-  setLocations(locations: ExploreMapLocation[]): void;
+  setLocations(locations: ExploreMapLocation[], initial?: boolean): void;
   getLocations(): ExploreSearchResult[];
   getRenderedLocations(): ExploreSearchResult[];
   getFramedLocations(): ExploreSearchResult[];
@@ -700,7 +700,7 @@ function actualPlaceDetailConsumer(
       const renderContextualRail=(stage,label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);bindContextualSheet(stage,label,++contextualRailEpoch);return null;};
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
-      let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[];
+      let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[],initialLocations=[];
       let activeCategoryButton,activeSearchQuery="",restoreCurrentFlow,closeMarkerList,refreshMarkerList,returnToMarkerList;
       let placeReturnLocations=[],placeReturnCriteria=[],placeReturnMessage="",placeReturnIsSearch=false;
       let markerQueue=Promise.resolve(),markerProviderReady=Promise.resolve();
@@ -732,7 +732,7 @@ function actualPlaceDetailConsumer(
         setProjectedPoint:(x,y)=>{projectedPoint={x,y};},
         setMapMode:mode=>{document.body.dataset.mdMode=mode;},
         getFramingCalls:()=>framingCalls,
-        setLocations:locations=>{visibleLocations=locations;datasetCategory="search";},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
+        setLocations:(locations,initial)=>{if(initial)initialLocations=locations;else{visibleLocations=locations;datasetCategory="search";}},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
         listenerCount:type=>listeners.get(type)?.size??0,
         getRuntimeStatus:()=>exploreRuntimeStatusDescriptor,
         setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
@@ -888,19 +888,23 @@ describe("canonical command lookup causality", () => {
       ).toBe("2 places");
     },
   );
-  it("starts detail for a visible exact ID without waiting for a pending catalog", async () => {
-    const consumer = catalogConsumer();
-    const release = consumer.holdCatalog();
-    const location = canonicalLocation("place-a");
-    consumer.setLocations([location]);
-    const pending = consumer.execute({
-      type: "select_place_id",
-      placeId: "place-a",
-    });
-    expect(consumer.snapshot().detailRequests).toBe(1);
-    expect(await pending).toBe(true);
-    release([]);
-  });
+  it.each([false, true])(
+    "preserves discovery for exact ID (initial=%s)",
+    async (initial) => {
+      const consumer = catalogConsumer();
+      const release = consumer.holdCatalog();
+      const location = canonicalLocation("place-a");
+      consumer.setLocations([location, canonicalLocation("peer")], initial);
+      const pending = consumer.execute({
+        type: "select_place_id",
+        placeId: "place-a",
+      });
+      expect(consumer.snapshot().detailRequests).toBe(1);
+      expect(await pending).toBe(true);
+      expect(consumer.getLocations()).toHaveLength(2);
+      release([]);
+    },
+  );
   it("waits for the catalog only when the requested canonical ID is unknown", async () => {
     const consumer = catalogConsumer();
     const release = consumer.holdCatalog();

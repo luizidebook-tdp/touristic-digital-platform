@@ -3464,8 +3464,11 @@ export function installExploreLocationsControl({
       detailSheetEpoch += 1;
       viewportRestorer.cancel();
       returnToMarkerList = undefined;
-      if (visibleLocations.length === 0)
-        installDataset([location], location.category, datasetCriteria);
+      if (visibleLocations.length === 0) {
+        if (activeStage === "menu" && initialLocations.length)
+          installDataset(initialLocations, "places", []);
+        else installDataset([location], location.category, datasetCriteria);
+      }
       placeCamera.select(activeStage === "detail");
     }
     const generation = ++interactionGeneration;
@@ -4653,7 +4656,13 @@ export function installExploreLocationsControl({
   ): Promise<boolean> => {
     if (destroyed) return false;
     const findCanonicalLocation = (placeId: string) =>
-      [...visibleLocations, ...runtimeLocations()].find(
+      [
+        ...visibleLocations,
+        ...(activeStage === "menu" && !visibleLocations.length
+          ? initialLocations
+          : []),
+        ...runtimeLocations(),
+      ].find(
         (candidate) =>
           "source" in candidate &&
           candidate.source === "canonical" &&
