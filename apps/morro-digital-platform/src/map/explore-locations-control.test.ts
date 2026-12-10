@@ -853,16 +853,14 @@ function canonicalDetail(placeId: string, description = "Full place details") {
 }
 
 describe("canonical command lookup causality", () => {
+  const catalogConsumer = (
+    getDetail: Parameters<typeof actualPlaceDetailConsumer>[1] = (id) =>
+      canonicalDetail(id),
+  ) => actualPlaceDetailConsumer("pt", getDetail, undefined, false, true);
   it.each(["command", "filter"])(
     "preserves a newer cluster over a pending catalog %s",
     async (kind) => {
-      const c = actualPlaceDetailConsumer(
-        "pt",
-        (id) => canonicalDetail(id),
-        undefined,
-        false,
-        true,
-      );
+      const c = catalogConsumer();
       await c.execute({ type: "open_category", category: "beaches" });
       await vi.waitFor(() => expect(c.snapshot().mapCalls).toBeGreaterThan(0));
       const members = [canonicalLocation("a"), canonicalLocation("b")];
@@ -889,13 +887,7 @@ describe("canonical command lookup causality", () => {
     },
   );
   it("starts detail for a visible exact ID without waiting for a pending catalog", async () => {
-    const consumer = actualPlaceDetailConsumer(
-      "pt",
-      (id) => canonicalDetail(id),
-      undefined,
-      false,
-      true,
-    );
+    const consumer = catalogConsumer();
     const release = consumer.holdCatalog();
     const location = canonicalLocation("place-a");
     consumer.setLocations([location]);
@@ -908,13 +900,7 @@ describe("canonical command lookup causality", () => {
     release([]);
   });
   it("waits for the catalog only when the requested canonical ID is unknown", async () => {
-    const consumer = actualPlaceDetailConsumer(
-      "pt",
-      (id) => canonicalDetail(id),
-      undefined,
-      false,
-      true,
-    );
+    const consumer = catalogConsumer();
     const release = consumer.holdCatalog();
     const pending = consumer.execute({
       type: "select_place_id",
@@ -926,13 +912,7 @@ describe("canonical command lookup causality", () => {
     expect(consumer.snapshot().detailRequests).toBe(1);
   });
   it("applies the native all filter to the completed published catalog", async () => {
-    const consumer = actualPlaceDetailConsumer(
-      "pt",
-      (id) => canonicalDetail(id),
-      undefined,
-      false,
-      true,
-    );
+    const consumer = catalogConsumer();
     expect(
       await consumer.execute({ type: "open_category", category: "beaches" }),
     ).toBe(true);
@@ -950,13 +930,7 @@ describe("canonical command lookup causality", () => {
     );
   });
   it("does not install delayed filter results after a newer menu intent", async () => {
-    const consumer = actualPlaceDetailConsumer(
-      "pt",
-      (id) => canonicalDetail(id),
-      undefined,
-      false,
-      true,
-    );
+    const consumer = catalogConsumer();
     await consumer.execute({ type: "open_category", category: "beaches" });
     const release = consumer.holdCatalog();
     const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
@@ -975,13 +949,7 @@ describe("canonical command lookup causality", () => {
         finish = resolve;
       },
     );
-    const consumer = actualPlaceDetailConsumer(
-      "pt",
-      () => detail,
-      undefined,
-      false,
-      true,
-    );
+    const consumer = catalogConsumer(() => detail);
     const pending = consumer.select(canonicalLocation("place-a"));
     expect(
       await consumer.execute({ type: "select_place_id", placeId: "missing" }),

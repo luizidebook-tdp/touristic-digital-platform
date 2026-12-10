@@ -45,11 +45,9 @@ export function resolveExplorePlaceIdentity(
   if (cached) return cached;
   const sourceKey = legacyCommercialSourceKey(location);
   const alias = sourceAliases[sourceKey];
-  const mapping = legacyPlaceIdentityProjection.find(
-    ([key]) => key === (alias ?? sourceKey),
-  );
+  const mapping = legacyPlaceIdentityProjection[alias ?? sourceKey];
   if (!mapping) return location;
-  const [, placeId, businessId] = mapping;
+  const [placeId, businessId] = mapping;
   const result = Object.freeze({
     ...location,
     source: "canonical" as const,

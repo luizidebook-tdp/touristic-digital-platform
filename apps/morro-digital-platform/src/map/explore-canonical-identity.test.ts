@@ -76,12 +76,14 @@ describe("approved identity boundaries", () => {
           row.destinationId === "morro-de-sao-paulo",
       ),
     ).toBe(true);
-    expect(legacyPlaceIdentityProjection).toEqual(
-      manifest.map((row) => [row.sourceKey, row.placeId, row.businessId]),
+    expect(Object.entries(legacyPlaceIdentityProjection)).toEqual(
+      manifest.map((row) => [row.sourceKey, [row.placeId, row.businessId]]),
     );
   });
   it("preserves all 72 approved IDs and aliases without name-derived proposals", () => {
-    for (const [key, placeId, businessId] of legacyPlaceIdentityProjection) {
+    for (const [key, [placeId, businessId]] of Object.entries(
+      legacyPlaceIdentityProjection,
+    )) {
       const source = morroV1SearchCatalog.find(
         (row) => legacyCommercialSourceKey(row) === key,
       )!;

@@ -2791,15 +2791,10 @@ export function installExploreLocationsControl({
     const shareUrl = (() => {
       try {
         const url = new URL(view.location.href);
-        if (url.protocol !== "https:" && url.protocol !== "http:")
-          return undefined;
-        url.search = "";
-        url.hash = "";
-        if ("placeId" in location && location.placeId) {
-          url.searchParams.set("placeId", location.placeId);
-          url.searchParams.set("destinationId", CANONICAL_MAP_DESTINATION_ID);
-        }
-        return url.href;
+        // Share the public page, never transient session/referral query or hash.
+        return url.protocol === "https:" || url.protocol === "http:"
+          ? `${url.origin}${url.pathname}`
+          : undefined;
       } catch {
         return undefined;
       }
