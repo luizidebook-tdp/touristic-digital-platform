@@ -3176,7 +3176,21 @@ export function installExploreLocationsControl({
       return;
     }
     const normalized = normalizeSearchText(value);
-    const location = activePlaceLocation;
+    const canonicalDirections = value.startsWith("place-action:directions:");
+    const directionDetail = activePlaceDetail;
+    if (
+      canonicalDirections &&
+      (!directionDetail ||
+        directionDetail.location !== activePlaceLocation ||
+        directionDetail.locale !== currentLocale() ||
+        value !== `place-action:directions:${directionDetail.placeId}` ||
+        !activePlaceActionValues.includes(value) ||
+        !directionDetail.publishedLocation)
+    )
+      return;
+    const location = canonicalDirections
+      ? directionDetail?.publishedLocation
+      : activePlaceLocation;
     if (normalized === "compartilhar" || normalized === "share") {
       if (!activePlaceActionValues.includes(value)) return;
       shareActivePlace();
@@ -3184,9 +3198,10 @@ export function installExploreLocationsControl({
     }
     if (
       location &&
-      ["como chegar", "directions", "localizacao", "location"].includes(
-        normalized,
-      )
+      (canonicalDirections ||
+        ["como chegar", "directions", "localizacao", "location"].includes(
+          normalized,
+        ))
     ) {
       // Routing to an explicitly selected public coordinate is not a
       // commercial action. The rail still validates its own current epoch.
@@ -4232,6 +4247,7 @@ export function installExploreLocationsControl({
   const applyFlowOption = async (option: V1ExploreOption): Promise<void> => {
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
+    const clusterEpoch = clusterSheetEpoch;
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
 
@@ -4247,6 +4263,7 @@ export function installExploreLocationsControl({
       await loadPublishedLocations();
       if (
         destroyed ||
+        clusterEpoch !== clusterSheetEpoch ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       )
@@ -4671,9 +4688,11 @@ export function installExploreLocationsControl({
     ) {
       const generation = interactionGeneration;
       const request = ++catalogCommandGeneration;
+      const clusterEpoch = clusterSheetEpoch;
       await loadPublishedLocations();
       if (
         destroyed ||
+        clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
         generation !== interactionGeneration
       )

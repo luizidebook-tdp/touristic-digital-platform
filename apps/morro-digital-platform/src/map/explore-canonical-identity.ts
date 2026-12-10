@@ -101,10 +101,20 @@ export function mergeExplorePlaceCatalog(
   for (const row of local) {
     if (category && row.category !== category) continue;
     const identity = resolveExplorePlaceIdentity(row);
+    const exact = published.filter(
+      (candidate) =>
+        candidate.source === "canonical" &&
+        candidate.placeId &&
+        (!candidate.destinationId ||
+          candidate.destinationId === EXPLORE_DESTINATION_ID) &&
+        legacyCommercialSourceKey(candidate) === legacyCommercialSourceKey(row),
+    );
     const current =
       "placeId" in identity && typeof identity.placeId === "string"
         ? byId.get(identity.placeId)
-        : undefined;
+        : exact.length === 1
+          ? exact[0]
+          : undefined;
     // Keep legacy tags/aliases only for discovery. Published detail owns the UI.
     add(
       current

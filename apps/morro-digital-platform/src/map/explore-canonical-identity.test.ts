@@ -170,6 +170,28 @@ describe("approved identity boundaries", () => {
       mergeExplorePlaceCatalog(published, morroV1SearchCatalog, "beaches"),
     ).toHaveLength(8);
   });
+  it("reconciles a unique exact published beach without conflating homonyms", () => {
+    const local = morroV1SearchCatalog.find(
+      (row) => row.name === "Segunda Praia",
+    )!;
+    const row: ExploreSearchResult = {
+      name: local.name,
+      category: local.category,
+      latitude: local.latitude,
+      longitude: local.longitude,
+      source: "canonical",
+      placeId: "beach",
+    };
+    const merge = (published: ExploreSearchResult[]) =>
+      mergeExplorePlaceCatalog(published, [local], "beaches");
+    expect(merge([row])).toEqual([
+      expect.objectContaining({ placeId: "beach" }),
+    ]);
+    expect(
+      merge([row, { ...row, placeId: "other", latitude: row.latitude + 0.01 }]),
+    ).toHaveLength(2);
+    expect(merge([row, { ...row, placeId: "ambiguous" }])).toHaveLength(3);
+  });
   it("preserves homonymous published IDs and adds a new published place to its category", () => {
     const rows: ExploreSearchResult[] = ["one", "two"].map((id) => ({
       name: "Same name",

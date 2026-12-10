@@ -853,6 +853,41 @@ function canonicalDetail(placeId: string, description = "Full place details") {
 }
 
 describe("canonical command lookup causality", () => {
+  it.each(["command", "filter"])(
+    "preserves a newer cluster over a pending catalog %s",
+    async (kind) => {
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        (id) => canonicalDetail(id),
+        undefined,
+        false,
+        true,
+      );
+      await c.execute({ type: "open_category", category: "beaches" });
+      await vi.waitFor(() => expect(c.snapshot().mapCalls).toBeGreaterThan(0));
+      const members = [canonicalLocation("a"), canonicalLocation("b")];
+      c.setLocations(members);
+      const release = c.holdCatalog();
+      const pending =
+        kind === "command"
+          ? c.execute({ type: "show_all_locations" })
+          : c.applyFilter(
+              getV1ExploreSubcategoryOptions("beaches", "pt").find(
+                (row) => row.action === "all",
+              )!,
+            );
+      c.openMembers(members);
+      const before = c.snapshot();
+      release([canonicalLocation("new")]);
+      await pending;
+      expect(c.snapshot()).toEqual(before);
+      expect(
+        c.document
+          .getElementById("assistant-category-results")
+          ?.getAttribute("aria-label"),
+      ).toBe("2 places");
+    },
+  );
   it("starts detail for a visible exact ID without waiting for a pending catalog", async () => {
     const consumer = actualPlaceDetailConsumer(
       "pt",
@@ -1293,6 +1328,42 @@ describe("selected canonical place detail action", () => {
     ]);
   });
 
+  it("routes only an authorized current canonical direction using published coordinates", async () => {
+    const c = actualPlaceDetailConsumer("pt", (id) => {
+      const detail = canonicalDetail(id);
+      detail.profile.location.latitude = -13.39;
+      detail.actions.secondaryActions.push({
+        id: "directions",
+        label: "Como chegar",
+        value: `place-action:directions:${id}`,
+        disabled: id === "disabled",
+      });
+      return detail;
+    });
+    await c.select(canonicalLocation("a"));
+    c.click("place-action:directions:b");
+    expect(c.events).toEqual([]);
+    c.click("place-action:directions:a");
+    expect(c.events).toEqual([
+      {
+        type: "morro:navigation-requested",
+        detail: {
+          source: "place-v2",
+          destination: {
+            name: "Same place name",
+            category: "beaches",
+            latitude: -13.39,
+            longitude: -38.91,
+          },
+        },
+      },
+    ]);
+    await c.select(canonicalLocation("disabled"));
+    c.click("place-action:directions:disabled");
+    expect(
+      c.events.filter((event) => event.type === "morro:navigation-requested"),
+    ).toHaveLength(1);
+  });
   it("consumes info safely on a failed request and preserves other action channels", async () => {
     const consumer = actualPlaceDetailConsumer("pt", () =>
       Promise.reject(new Error("unavailable")),
