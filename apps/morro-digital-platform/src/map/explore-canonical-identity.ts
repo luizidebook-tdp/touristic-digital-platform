@@ -59,14 +59,15 @@ export function resolveExplorePlaceIdentity(
   return result;
 }
 
-export function uniqueExplorePlaceIdentities(
-  locations: readonly ExploreMapLocation[],
-): readonly ExploreMapLocation[] {
+export function uniqueExplorePlaceIdentities<T extends ExploreMapLocation>(
+  locations: readonly T[],
+  project = true,
+): readonly T[] {
   const ids = new Set<string>();
   return Object.freeze(
     locations
-      .map((row) => resolveExplorePlaceIdentity(row))
-      .filter((row) => {
+      .filter((location) => {
+        const row = resolveExplorePlaceIdentity(location);
         if (
           !("placeId" in row) ||
           typeof row.placeId !== "string" ||
@@ -76,7 +77,8 @@ export function uniqueExplorePlaceIdentities(
         if (ids.has(row.placeId)) return false;
         ids.add(row.placeId);
         return true;
-      }),
+      })
+      .map((row) => (project ? resolveExplorePlaceIdentity(row) : row)),
   );
 }
 

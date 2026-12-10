@@ -72,6 +72,16 @@ describe("manual search without an assistant or AI endpoint", () => {
       ]);
     },
   );
+  it("deduplicates fallback memberships without claiming publication", async () => {
+    const snapshot = await client([new Error("offline")]).search(
+      "Toca do Morcego",
+    );
+    expect(snapshot.source).toBe("local");
+    expect(snapshot.results).toEqual([
+      expect.objectContaining({ source: "local", name: "Toca do Morcego" }),
+    ]);
+    expect(snapshot.results[0]?.placeId).toBeUndefined();
+  });
   it("keeps canonical empty distinct from unavailable local fallback", async () => {
     expect(
       await client([{ items: [], nextCursor: null }]).search("praia"),

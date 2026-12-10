@@ -4,7 +4,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 
 import { describe, expect, it } from "vitest";
-import { resolveExplorePlaceIdentity } from "../map/explore-canonical-identity.js";
+import { uniqueExplorePlaceIdentities } from "../map/explore-canonical-identity.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -190,8 +190,8 @@ describe("Place + Search/Explore V2 contract", () => {
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
     const executeSearch = compileFunction(code, [
-      "resolveExplorePlaceIdentity",
-    ]) as (resolveIdentity: typeof resolveExplorePlaceIdentity) => {
+      "uniqueExplorePlaceIdentities",
+    ]) as (resolveIdentity: typeof uniqueExplorePlaceIdentities) => {
       calls: unknown[][];
       criteria: object[];
       locations: object[];
@@ -199,7 +199,7 @@ describe("Place + Search/Explore V2 contract", () => {
       activeStage: string;
       activeSearchQuery: string;
     };
-    const searchProjection = executeSearch(resolveExplorePlaceIdentity);
+    const searchProjection = executeSearch(uniqueExplorePlaceIdentities);
     expect(searchProjection.calls).toEqual([
       [
         searchProjection.locations,

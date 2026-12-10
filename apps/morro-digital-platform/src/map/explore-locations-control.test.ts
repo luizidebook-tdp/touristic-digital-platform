@@ -1,6 +1,7 @@
 import {
   resolveExplorePlaceIdentity,
   mergeExplorePlaceCatalog,
+  uniqueExplorePlaceIdentities,
 } from "./explore-canonical-identity.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
@@ -617,7 +618,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const runtimeLocations=(category)=>mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category);
@@ -762,6 +763,7 @@ function actualPlaceDetailConsumer(
     canonicalRuntime,
     resolveExplorePlaceIdentity,
     mergeExplorePlaceCatalog,
+    uniqueExplorePlaceIdentities,
     createDetailViewportRestorer,
     createDetailSurfaceLifecycle,
     capturePlaceSectionOrigin,
@@ -1629,6 +1631,7 @@ function actualConversationRuntime(
   const dependencies = {
     resolveExplorePlaceIdentity,
     mergeExplorePlaceCatalog,
+    uniqueExplorePlaceIdentities,
     options: {
       document: consumer.document,
       explore: { execute, getState: () => consumer.snapshot() },
@@ -2135,7 +2138,7 @@ describe("explicit details across actual runtime async boundaries", () => {
       source: "local",
     };
     const peer = canonicalLocation("place-peer");
-    consumer.search([toca, peer]);
+    consumer.search([toca, { ...toca, category: "attractions" }, peer]);
     await vi.waitFor(() =>
       expect(consumer.getRenderedLocations()).toHaveLength(2),
     );

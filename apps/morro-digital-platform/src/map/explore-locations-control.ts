@@ -4041,9 +4041,7 @@ export function installExploreLocationsControl({
     criteria: readonly AppliedExploreCriterion[] = placeReturnCriteria,
     preserveCamera = false,
   ): void => {
-    locations = locations.map((location) =>
-      resolveExplorePlaceIdentity(location),
-    );
+    locations = uniqueExplorePlaceIdentities(locations);
     resetCategoryTriggerState();
     activeCategory = undefined;
     activeCategoryButton = undefined;
