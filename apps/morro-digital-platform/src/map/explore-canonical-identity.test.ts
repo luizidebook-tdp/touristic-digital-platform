@@ -172,6 +172,24 @@ describe("approved identity boundaries", () => {
       mergeExplorePlaceCatalog(published, morroV1SearchCatalog, "beaches"),
     ).toHaveLength(8);
   });
+  it("normalizes each published source key at most once per merge", () => {
+    let reads = 0;
+    const published: ExploreSearchResult[] = [
+      {
+        get name() {
+          reads++;
+          return "Published beach";
+        },
+        category: "beaches",
+        latitude: -13.38,
+        longitude: -38.91,
+        source: "canonical",
+        placeId: "published-beach",
+      },
+    ];
+    mergeExplorePlaceCatalog(published, morroV1SearchCatalog, "beaches");
+    expect(reads).toBeLessThanOrEqual(1);
+  });
   it("reconciles a unique exact published beach without conflating homonyms", () => {
     const local = morroV1SearchCatalog.find(
       (row) => row.name === "Segunda Praia",

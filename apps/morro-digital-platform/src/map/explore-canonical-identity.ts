@@ -86,6 +86,17 @@ export function mergeExplorePlaceCatalog(
   category?: string,
 ): readonly ExploreMapLocation[] {
   const byId = new Map(published.map((row) => [row.placeId, row]));
+  const bySource = new Map<string, ExploreSearchResult | null>();
+  for (const row of published) {
+    if (
+      row.source !== "canonical" ||
+      !row.placeId ||
+      (row.destinationId && row.destinationId !== EXPLORE_DESTINATION_ID)
+    )
+      continue;
+    const key = legacyCommercialSourceKey(row);
+    bySource.set(key, bySource.has(key) ? null : row);
+  }
   const result: ExploreMapLocation[] = [];
   const seen = new Set<string>();
   const add = (row: ExploreMapLocation) => {
@@ -99,20 +110,11 @@ export function mergeExplorePlaceCatalog(
   for (const row of local) {
     if (category && row.category !== category) continue;
     const identity = resolveExplorePlaceIdentity(row);
-    const exact = published.filter(
-      (candidate) =>
-        candidate.source === "canonical" &&
-        candidate.placeId &&
-        (!candidate.destinationId ||
-          candidate.destinationId === EXPLORE_DESTINATION_ID) &&
-        legacyCommercialSourceKey(candidate) === legacyCommercialSourceKey(row),
-    );
+
     const current =
       "placeId" in identity && typeof identity.placeId === "string"
         ? byId.get(identity.placeId)
-        : exact.length === 1
-          ? exact[0]
-          : undefined;
+        : bySource.get(legacyCommercialSourceKey(row));
     // Keep legacy tags/aliases only for discovery. Published detail owns the UI.
     add(
       current
