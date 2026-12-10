@@ -209,6 +209,10 @@ jobs:
                 localStorage.setItem('morro-digital-language', 'pt-BR');
                 localStorage.setItem('voice-enabled', 'false');
                 globalThis.__typedMenuRoutes = [];
+                globalThis.__typedInputStates = [];
+                document.addEventListener('morro:assistant-ui-state', event => {
+                  globalThis.__typedInputStates.push(event.detail.state);
+                });
                 document.addEventListener('morro:assistant-menu-command-routed', event => {
                   globalThis.__typedMenuRoutes.push(event.detail);
                 });
@@ -432,9 +436,17 @@ jobs:
                 if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
                   throw new Error('Unpublished typed beach selection exposed legacy media');
                 }
-                const beforePhotoRoutes = await page.evaluate(() => globalThis.__typedMenuRoutes.length);
+                const unavailable = page.locator('#assistant-messages:not(.hidden) .message.assistant').filter({
+                  hasText: 'Não encontrei fotos disponíveis de Primeira Praia.',
+                });
+                if (await unavailable.count()) throw new Error('Unavailable photo response was already present');
+                const beforePhotoStates = await page.evaluate(() => globalThis.__typedInputStates.length);
                 await submit('fotos', true);
-                await page.waitForFunction(before => globalThis.__typedMenuRoutes.slice(before).some(route => route.message === 'fotos'), beforePhotoRoutes, { timeout: 8000 });
+                await page.waitForFunction(before => {
+                  const states = globalThis.__typedInputStates.slice(before);
+                  return states[0] === 'loading' && states[1] === 'success';
+                }, beforePhotoStates, { timeout: 8000 });
+                await unavailable.last().waitFor({ state: 'visible', timeout: 8000 });
                 if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
                   throw new Error('Unavailable contextual photo command exposed legacy media');
                 }
