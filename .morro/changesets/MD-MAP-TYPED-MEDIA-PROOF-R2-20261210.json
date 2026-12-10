@@ -4,7 +4,7 @@
   "objective": "reconcile-typed-map-media-browser-proof-with-published-provenance-and-preserve-legacy-base-coverage",
   "baseSha": "264fa83d2c207f13c694c1243c999760c4d081f4",
   "branch": "chore/acquire-map-typed-media-proof-r2-20261210",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
