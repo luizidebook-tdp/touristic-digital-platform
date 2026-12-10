@@ -56,6 +56,22 @@ describe("manual search without an assistant or AI endpoint", () => {
       ),
     ).toBe("page2");
   });
+  it.each(["nightlife", "restaurants"])(
+    "retains a published Toca identity in selected %s category",
+    async (category) => {
+      const snapshot = await client([
+        {
+          items: [
+            { ...place("place-toca-do-morcego", "Toca publicada"), category },
+          ],
+          nextCursor: null,
+        },
+      ]).search("", category);
+      expect(snapshot.results).toEqual([
+        expect.objectContaining({ placeId: "place-toca-do-morcego", category }),
+      ]);
+    },
+  );
   it("keeps canonical empty distinct from unavailable local fallback", async () => {
     expect(
       await client([{ items: [], nextCursor: null }]).search("praia"),
