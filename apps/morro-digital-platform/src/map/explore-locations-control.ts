@@ -401,6 +401,10 @@ export interface ExploreSearchResult {
   readonly description?: string;
   readonly source: "canonical" | "local" | "mapbox";
   readonly placeId?: string;
+  readonly businessId?: string;
+  readonly destinationId?: string;
+  readonly aliases?: readonly string[];
+  readonly tags?: readonly string[];
 }
 
 export type ExploreMapLocation = MorroV1SearchCatalogItem | ExploreSearchResult;
