@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-ASSISTANT-SEARCH-IMPACT-20261211": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/acquire-map-assistant-search-impact-20261211",
-      "baseSha": "70169dfc8afe92ef889b38f6c07a50f688d560c1",
-      "paths": [
-        ".morro/changesets/MD-MAP-ASSISTANT-SEARCH-IMPACT-20261211.json",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-11T16:24:45.000Z"
-    }
-  }
+  "claims": {}
 }
