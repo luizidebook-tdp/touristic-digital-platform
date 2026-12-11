@@ -1720,7 +1720,7 @@ describe("contextual typed photo ownership", () => {
           },
         },
         conversation,
-        eventDetail: (event: CustomEvent) => event.detail,
+        eventDetail: (event: CustomEvent<unknown>) => event.detail,
         dispatchAssistantUiState: vi.fn(),
         syncExploreContext: () => {},
         presentationLanguage: () => "pt",
@@ -1763,7 +1763,7 @@ describe("contextual typed photo ownership", () => {
                 {
                   type: "apply_option",
                   value: "place-action:photos:place-a",
-                  inputPhotoAction: expect.any(Object),
+                  inputPhotoAction: expect.any(Object) as unknown,
                 },
               ],
             ]
