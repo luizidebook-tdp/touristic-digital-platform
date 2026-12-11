@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/acquire-map-assistant-search-impact-20261211",
-      "baseSha": "c57a59cef08a940f204aa1c4f8b611eaa94af92e",
+      "baseSha": "70169dfc8afe92ef889b38f6c07a50f688d560c1",
       "paths": [
         ".morro/changesets/MD-MAP-ASSISTANT-SEARCH-IMPACT-20261211.json",
         "tooling/ci/test-impact-manifest.json",
