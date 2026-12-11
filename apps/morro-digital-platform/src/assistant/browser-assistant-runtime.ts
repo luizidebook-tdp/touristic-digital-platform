@@ -30,6 +30,7 @@ import {
   type AssistantV1MapCommandMap,
 } from "./assistant-v1-residual-command-adapter.js";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantMessageDom } from "./assistant-message-dom.js";
 import {
   installAssistantContextualMessaging,
@@ -1343,6 +1344,47 @@ export function installBrowserAssistantRuntime(
       currentPresentation = snapshotPresentation(savedPlaceResponse.text, []);
       voice?.speak(savedPlaceResponse.text, voiceLanguage());
       return savedPlaceResponse;
+    }
+
+    // Contextual photo requests never fall through to the name-based catalog.
+    const photoState = options.explore?.getState();
+    const explicitPhoto = value.startsWith("place-action:photos:");
+    if (
+      photoState?.stage === "detail" &&
+      photoState.place &&
+      (explicitPhoto ||
+        /^(?:ver |mostrar )?(?:fotos?|photos?|imagens|galeria|תמונות)$/iu.test(
+          value.trim(),
+        ))
+    ) {
+      const action = `place-action:photos:${photoState.placeId ?? ""}`;
+      const opened =
+        photoState.source === "canonical" &&
+        Boolean(photoState.placeId) &&
+        (!explicitPhoto || value === action) &&
+        (await options.explore?.execute({
+          type: "apply_option",
+          value: action,
+        }));
+      if (destroyed || generation !== requestGeneration)
+        return dropStaleResponse();
+      removePhotoPresentation(options.document);
+      const text = opened
+        ? (options.document
+            .getElementById("assistant-category-results-message")
+            ?.textContent?.trim() ?? "")
+        : photosCopy(presentationLanguage(), "unavailable", photoState.place);
+      if (!opened) appendStandardMessage("assistant", text, submittedValue);
+      currentPresentation = snapshotPresentation(text, []);
+      context.addToHistory({ input: submittedValue, response: text });
+      if (text) voice?.speak(text, voiceLanguage());
+      return {
+        text,
+        metadata: {
+          domain: "photos",
+          state: opened ? "contextual" : "unavailable",
+        },
+      };
     }
 
     const residualCommand = resolveAssistantV1ResidualCommand(value);

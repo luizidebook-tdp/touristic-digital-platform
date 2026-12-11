@@ -584,7 +584,12 @@ function commandForButton(
   button: HTMLButtonElement,
 ): ExploreLocationsCommand | null {
   const place = button.dataset.locationName?.trim();
-  if (place) return Object.freeze({ type: "select_place", place });
+  if (place) {
+    const category = button.dataset.locationCategory?.trim();
+    return category
+      ? Object.freeze({ type: "select_place", place, category })
+      : Object.freeze({ type: "select_place", place });
+  }
 
   const action = button.dataset.exploreAction;
   if (action === "all") return Object.freeze({ type: "show_all" });

@@ -18,6 +18,7 @@ import {
   type AssistantDialogIntentHandler,
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { photosCopy } from "./assistant-domain-copy.js";
 import ts from "typescript";
 import { resolveExploreLocationCount } from "./assistant-contextual-state.js";
 import { assistantUiStateStatus } from "./assistant-ui-state.js";
@@ -1646,4 +1647,73 @@ describe("canonical saved place action", () => {
       f.save("Toca do Morcego", f.state, f.profile, f.storage, "pt"),
     ).toBeNull();
   });
+});
+
+describe("contextual typed photo ownership", () => {
+  it.each([
+    ["fotos", "local", null, false, false],
+    ["fotos", "canonical", "place-a", false, true],
+    ["photos", "canonical", "place-a", true, true],
+    ["place-action:photos:place-b", "canonical", "place-a", true, false],
+  ] as const)(
+    "consumes %s for %s identity %s",
+    async (input, source, placeId, allowed, called) => {
+      const execute = vi.fn(async () => allowed);
+      const append = vi.fn();
+      const fallback = vi.fn();
+      const selected = {
+        stage: "detail",
+        place: "Primeira Praia",
+        source,
+        placeId,
+      };
+      const deps = {
+        options: {
+          document: {
+            getElementById: () => ({ textContent: "Published gallery" }),
+          },
+          explore: { getState: () => selected, execute },
+        },
+        syncExploreContext: () => {},
+        presentationLanguage: () => "pt",
+        commerceCheckoutUrl: () => null,
+        removePhotoPresentation: () => {},
+        appendStandardMessage: append,
+        snapshotPresentation: (text: string) => ({ text, options: [] }),
+        context: { addToHistory: vi.fn() },
+        photosCopy,
+        resolveAssistantV1ResidualCommand: fallback,
+        voice: undefined,
+      };
+      const javascript = ts.transpileModule(
+        `let destroyed=false,requestGeneration=0,currentPresentation=null;return ${runtimeClosure("executeInputTurn")};`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+      ).outputText;
+      const createProcess = compileFunction(javascript, Object.keys(deps)) as (
+        ...args: unknown[]
+      ) => (input: string) => Promise<AssistantDialogResponse>;
+      const response = await createProcess(...Object.values(deps))(input);
+      const opened = allowed && called;
+      expect(response.metadata?.state).toBe(
+        opened ? "contextual" : "unavailable",
+      );
+      expect(execute.mock.calls).toEqual(
+        called
+          ? [[{ type: "apply_option", value: "place-action:photos:place-a" }]]
+          : [],
+      );
+      expect(append.mock.calls).toEqual(
+        opened
+          ? []
+          : [
+              [
+                "assistant",
+                "Não encontrei fotos disponíveis de Primeira Praia.",
+                input,
+              ],
+            ],
+      );
+      expect(fallback).not.toHaveBeenCalled();
+    },
+  );
 });
