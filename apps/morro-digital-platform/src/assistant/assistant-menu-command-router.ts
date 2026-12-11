@@ -583,8 +583,11 @@ function tryOpenPlace(document: Document, name: string): boolean {
 function commandForButton(
   button: HTMLButtonElement,
 ): ExploreLocationsCommand | null {
+  if (button.disabled) return null;
   const place = button.dataset.locationName?.trim();
   if (place) {
+    const placeId = button.dataset.canonicalPlaceId?.trim();
+    if (placeId) return Object.freeze({ type: "select_place_id", placeId });
     const category = button.dataset.locationCategory?.trim();
     return category
       ? Object.freeze({ type: "select_place", place, category })
@@ -674,14 +677,23 @@ function commandForVisibleOption(
 
   let bestButton: HTMLButtonElement | null = null;
   let bestScore = 0;
+  let ambiguous = false;
   for (const button of buttons) {
+    if (button.disabled) continue;
     const score = semanticButtonScore(message, button);
     if (score > bestScore) {
       bestButton = button;
       bestScore = score;
+      ambiguous = false;
+    } else if (score === bestScore && bestButton) {
+      const previousId = bestButton.dataset.canonicalPlaceId?.trim();
+      const nextId = button.dataset.canonicalPlaceId?.trim();
+      if ((previousId || nextId) && previousId !== nextId) ambiguous = true;
     }
   }
-  return bestButton && bestScore >= 70 ? commandForButton(bestButton) : null;
+  return !ambiguous && bestButton && bestScore >= 70
+    ? commandForButton(bestButton)
+    : null;
 }
 
 /** Resolves text, voice, or option input to one typed Explore product command. */

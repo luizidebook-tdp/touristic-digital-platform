@@ -1297,7 +1297,22 @@ export function installBrowserAssistantRuntime(
       numericIndex >= 0
         ? currentPresentation?.options[numericIndex]
         : undefined;
-    const value = selectedNumericOption?.value.trim() || submittedValue;
+    // A numbered Explore row carries the published place identity. Resolving
+    // its display value first would collapse distinct places with the same name.
+    const numericCommand =
+      numericIndex >= 0 &&
+      options.explore &&
+      !CONTROLLER_OWNED_AWAITING_TYPES.has(
+        context.getContext().awaiting?.type ?? "",
+      ) &&
+      !(source === "option" && optionOverride !== undefined)
+        ? resolveAssistantMenuCommand(options.document, submittedValue)
+        : null;
+    const numericPlaceCommand =
+      numericCommand?.type === "select_place_id" ? numericCommand : null;
+    const value = numericPlaceCommand
+      ? submittedValue
+      : selectedNumericOption?.value.trim() || submittedValue;
 
     const generation = ++requestGeneration;
 
@@ -1550,7 +1565,9 @@ export function installBrowserAssistantRuntime(
       ? (currentPresentation ?? visiblePresentation)
       : (visiblePresentation ?? currentPresentation);
     const awaitingType = context.getContext().awaiting?.type;
-    const menuCommand = resolveAssistantMenuCommand(options.document, value);
+    const menuCommand =
+      numericPlaceCommand ??
+      resolveAssistantMenuCommand(options.document, value);
     const exploreStateBeforeMenuRouting = options.explore?.getState();
     const deferGlobalPlaceSelectionToSearch =
       menuCommand?.type === "select_place" &&
@@ -1636,6 +1653,20 @@ export function installBrowserAssistantRuntime(
           explore: readExploreState(),
         },
       };
+    }
+
+    if (
+      !controllerOwnsTurn &&
+      menuCommand?.type === "select_place_id" &&
+      options.explore
+    ) {
+      // A rejected ID must never be retried as a homonymous name.
+      const response = assistantRecoveryResponse(presentationLanguage());
+      appendStandardMessage("user", submittedValue);
+      appendStandardMessage("assistant", response.text, submittedValue);
+      context.addToHistory({ input: submittedValue, response: response.text });
+      voice?.speak(response.text, voiceLanguage());
+      return response;
     }
 
     clearAssistantDomOptions(options.document);
