@@ -264,6 +264,25 @@ test("Control Center activation UI has exact auth ownership and retains the auth
   );
 });
 
+test("assistant search adapter inherits exact conversation proof without admitting aliases", () => {
+  const path =
+    "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts";
+  const { files: baselineFiles, ...baseline } = analyzeFiles([
+    "packages/assistant/src/dialog-controller.ts",
+  ]);
+  const { files, ...decision } = analyzeFiles([path]);
+  assert.deepEqual(files, [path]);
+  assert.deepEqual(decision, baseline);
+  assert.equal(decision.classificationBlocked, false);
+  assert.equal(decision.needsBrowser, true);
+  assert.equal(decision.needsVisual, true);
+  for (const alias of nearCollisions(path)) {
+    const rejected = analyzeFiles([alias]);
+    assert.equal(rejected.classificationBlocked, true, alias);
+    assert.ok(rejected.unknownFiles.includes(alias), alias);
+  }
+});
+
 test("assistant profile exact paths inherit existing conversation proof without admitting aliases", () => {
   const manifest = JSON.parse(
     readFileSync(
@@ -408,6 +427,9 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     ),
   );
   const additions = {
+    "assistant-conversation": [
+      "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
+    ],
     business: ownerBusinessPaths,
     "explore-marker-rendering": [
       "apps/morro-digital-platform/src/map/public-place-catalog-presentation.ts",
