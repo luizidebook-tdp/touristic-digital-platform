@@ -87,15 +87,15 @@ export function mergeExplorePlaceCatalog(
   local: readonly MorroV1SearchCatalogItem[] = morroV1SearchCatalog,
   category?: string,
 ): readonly ExploreMapLocation[] {
-  const byId = new Map(published.map((row) => [row.placeId, row]));
+  const eligible = published.filter(
+    (row) =>
+      row.source === "canonical" &&
+      Boolean(row.placeId?.trim()) &&
+      (!row.destinationId || row.destinationId === EXPLORE_DESTINATION_ID),
+  );
+  const byId = new Map(eligible.map((row) => [row.placeId, row]));
   const bySource = new Map<string, ExploreSearchResult | null>();
-  for (const row of published) {
-    if (
-      row.source !== "canonical" ||
-      !row.placeId ||
-      (row.destinationId && row.destinationId !== EXPLORE_DESTINATION_ID)
-    )
-      continue;
+  for (const row of eligible) {
     const key = legacyCommercialSourceKey(row);
     bySource.set(key, bySource.has(key) ? null : row);
   }
@@ -125,13 +125,17 @@ export function mergeExplorePlaceCatalog(
             ...current,
             category: category ?? row.category,
             aliases: Object.freeze([
-              ...new Set([...(row.aliases ?? []), row.name]),
+              ...new Set([
+                ...(row.aliases ?? []),
+                row.name,
+                ...(current.aliases ?? []),
+              ]),
             ]),
           })
         : identity,
     );
   }
-  for (const row of published)
+  for (const row of eligible)
     if (!category || row.category === category) add(row);
   return Object.freeze(result);
 }

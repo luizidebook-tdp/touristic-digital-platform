@@ -126,6 +126,68 @@ describe("approved identity boundaries", () => {
       mergeExplorePlaceCatalog(published, morroV1SearchCatalog, "beaches"),
     ).toHaveLength(8);
   });
+  it("excludes foreign and noncanonical rows before matching or appending", () => {
+    const local = morroV1SearchCatalog.find(
+      (row) => row.name === "Toca do Morcego" && row.category === "nightlife",
+    )!;
+    const row: ExploreSearchResult = {
+      name: "Foreign collision",
+      category: "nightlife",
+      latitude: local.latitude,
+      longitude: local.longitude,
+      source: "canonical",
+      placeId: "place-toca-do-morcego",
+      destinationId: "itacare",
+    };
+    const result = mergeExplorePlaceCatalog(
+      [
+        row,
+        { ...row, placeId: "foreign-only" },
+        { ...row, destinationId: "morro-de-sao-paulo", source: "mapbox" },
+        {
+          ...row,
+          destinationId: "morro-de-sao-paulo",
+          source: "local",
+          placeId: "local-only",
+        },
+        { ...row, destinationId: "morro-de-sao-paulo", placeId: "" },
+      ],
+      [local],
+    );
+    expect(result).toEqual([
+      expect.objectContaining({
+        name: local.name,
+        placeId: "place-toca-do-morcego",
+        destinationId: "morro-de-sao-paulo",
+      }),
+    ]);
+  });
+  it("retains published aliases together with the legacy name and aliases", () => {
+    const local = morroV1SearchCatalog.find(
+      (row) => row.name === "Toca do Morcego" && row.category === "nightlife",
+    )!;
+    const result = mergeExplorePlaceCatalog(
+      [
+        {
+          name: "Toca publicada",
+          category: "nightlife",
+          latitude: local.latitude,
+          longitude: local.longitude,
+          source: "canonical",
+          placeId: "place-toca-do-morcego",
+          destinationId: "morro-de-sao-paulo",
+          aliases: ["Sunset oficial", local.name, "Sunset oficial"],
+        },
+      ],
+      [local],
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      aliases: [
+        ...new Set([...(local.aliases ?? []), local.name, "Sunset oficial"]),
+      ],
+    });
+  });
   it("normalizes each published source key at most once per merge", () => {
     let reads = 0;
     const published: ExploreSearchResult[] = [
