@@ -1083,3 +1083,48 @@ test("Control Center golden references and commerce browser consumer have exact 
   assert.deepEqual(auth.contracts, ["platform-authz"]);
   assert.equal(risk.semanticRiskFloor["platform-authz"], "critical");
 });
+
+test("assistant search adapter has exact map ownership without widening authority", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const risk = JSON.parse(readFileSync(".morro/risk-policy.json", "utf8"));
+  const path =
+    "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts";
+  const owners = (file, value) =>
+    value.domains
+      .filter((domain) =>
+        domain.pathPrefixes.some((prefix) =>
+          prefix.endsWith("/") ? file.startsWith(prefix) : file === prefix,
+        ),
+      )
+      .map((domain) => domain.id);
+  assert.deepEqual(owners(path, registry), ["map"]);
+  assert.deepEqual(assertOwnershipCoverage([path], registry), { covered: 1 });
+  for (const alias of [
+    path + ".backup",
+    path + "/child",
+    path.replace(".ts", "-other.ts"),
+  ]) {
+    assert.deepEqual(owners(alias, registry), []);
+    assert.throws(
+      () => assertOwnershipCoverage([alias], registry),
+      /FAST_GATE_OWNERSHIP_UNCOVERED/u,
+    );
+  }
+  const before = structuredClone(registry);
+  const map = before.domains.find((domain) => domain.id === "map");
+  map.pathPrefixes = map.pathPrefixes.filter((prefix) => prefix !== path);
+  assert.deepEqual(owners(path, before), []);
+  for (const file of execFileSync("git", ["ls-files", "-z"], {
+    encoding: "utf8",
+  })
+    .split("\0")
+    .filter(Boolean)) {
+    if (file !== path)
+      assert.deepEqual(owners(file, registry), owners(file, before), file);
+  }
+  assert.deepEqual(
+    registry.domains.find((domain) => domain.id === "auth").contracts,
+    ["platform-authz"],
+  );
+  assert.equal(risk.semanticRiskFloor["platform-authz"], "critical");
+});
