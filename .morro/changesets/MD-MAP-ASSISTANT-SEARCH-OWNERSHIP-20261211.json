@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-ASSISTANT-SEARCH-OWNERSHIP-20261211",
   "objective": "register-exact-assistant-search-adapter-map-ownership-preserving-risk-and-proof",
-  "baseSha": "914fd3d48f1c011a451045b5709dde39bc864108",
+  "baseSha": "f4c5653e07938e84148b59207a02798c549f3aeb",
   "branch": "chore/acquire-map-assistant-search-ownership-20261211",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
