@@ -19,6 +19,7 @@ import {
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
+import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
 import ts from "typescript";
 import { resolveExploreLocationCount } from "./assistant-contextual-state.js";
 import { assistantUiStateStatus } from "./assistant-ui-state.js";
@@ -1649,11 +1650,46 @@ describe("canonical saved place action", () => {
   });
 });
 
+describe("canonical search response ownership", () => {
+  it("uses a single ordered identity list for text, options and map command", async () => {
+    const handler = createAssistantSearchHandler({
+      fetch: async () =>
+        new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    });
+    const response = await handler({
+      input: "Toca do Morcego",
+      intent: {
+        intent: "place_search",
+        normalized: "toca do morcego",
+        modifiers: [],
+        confidence: 1,
+        entities: { searchQuery: "Toca do Morcego", language: "pt" },
+        requiresLLM: false,
+        contextual: false,
+      },
+      context: createDefaultAssistantContext(),
+    });
+    expect(response?.metadata?.count).toBe(1);
+    expect(response?.options).toHaveLength(1);
+    expect(response?.metadata?.exploreCommands).toEqual([
+      expect.objectContaining({
+        results: [expect.objectContaining({ name: "Toca do Morcego" })],
+      }) as unknown,
+    ]);
+    expect(response?.text).not.toMatch(/2\. .*Toca do Morcego/);
+  });
+});
+
 describe("contextual typed photo ownership", () => {
   it.each([
     ["fotos", "local", null, false, false],
     ["show photos", "local", null, false, false],
     ["📸", "local", null, false, false],
+    ["imagem", "local", null, false, false],
+    ["picture", "local", null, false, false],
+    ["תמונה", "local", null, false, false],
+    ["imagen", "canonical", "place-a", false, true],
+    ["תמונה", "canonical", "place-a", true, true],
     ["fotos", "canonical", "place-a", false, true],
     ["photos", "canonical", "place-a", true, true],
     ["show photos", "canonical", "place-a", true, true],
@@ -1707,7 +1743,9 @@ describe("contextual typed photo ownership", () => {
       const deps = {
         options: {
           document: Object.assign(document, {
-            getElementById: () => ({ textContent: "Published gallery" }),
+            getElementById: () => ({
+              textContent: "Published gallery Foto não disponível",
+            }),
           }),
           explore: {
             getState: () => ({

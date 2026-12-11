@@ -623,7 +623,7 @@ function actualPlaceDetailConsumer(
       const loadPublishedLocations=()=>catalogReady;
       const runtimeLocations=(category)=>mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category);
       let styleGeneration=0;
-      const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
+      let styleCancel;const placeDetailStyles={cancel(){styleGeneration++;const notify=styleCancel;styleCancel=undefined;notify?.();},run(action,onCancel){this.cancel();const generation=++styleGeneration;if(styleReady){styleCancel=onCancel;void styleReady.then(()=>{if(generation===styleGeneration){styleCancel=undefined;action();}}).catch(()=>{if(generation===styleGeneration)this.cancel();});}else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
       let refreshSavedPlaceActions=()=>{};
       let activePlaceActionValues=[],datasetCriteria=[],mapCalls=0,detailRequests=0;
@@ -3250,6 +3250,47 @@ describe("manual visual pilot in the active detail flow", () => {
       gallery: [],
     },
   });
+
+  it.each(["typed", "rail"])(
+    "keeps newer %s photos over a pending catalog command",
+    async (channel) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        (id) => ({
+          ...photoDetail(id),
+          actions: {
+            ...canonicalDetail(id).actions,
+            secondaryActions: [
+              {
+                id: "photos",
+                label: "Ver fotos",
+                value: `place-action:photos:${id}`,
+                disabled: false,
+              },
+            ],
+          },
+        }),
+        undefined,
+        false,
+        true,
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      const release = consumer.holdCatalog();
+      const pending = consumer.execute({ type: "show_all_locations" });
+      const value = "place-action:photos:place-a";
+      if (channel === "typed")
+        expect(await consumer.execute({ type: "apply_option", value })).toBe(
+          true,
+        );
+      else consumer.clickRail(value);
+      expect(consumer.media()?.src).toBe("/images/place-a.jpg");
+      const before = consumer.snapshot();
+      release([canonicalLocation("other")]);
+      expect(await pending).toBe(false);
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.media()?.src).toBe("/images/place-a.jpg");
+    },
+  );
 
   it("routes typed photos only through the current published action", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) => ({

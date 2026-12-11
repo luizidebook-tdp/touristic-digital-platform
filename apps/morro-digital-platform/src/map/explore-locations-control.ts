@@ -2850,8 +2850,9 @@ export function installExploreLocationsControl({
   const handlePlaceAction = (
     value: string,
     inputPhotoAction?: object,
+    onPhotoPresented?: (presented: boolean) => void,
   ): void => {
-    if (destroyed || activeStage !== "detail") return;
+    if (destroyed || activeStage !== "detail") return onPhotoPresented?.(false);
     if (!ownsVisiblePresentation()) {
       // An explicit request for the currently authorized public information
       // may open the closed panel; a stale rail, commercial action or callback
@@ -2917,6 +2918,7 @@ export function installExploreLocationsControl({
       const detail = readActivePlaceDetail(value);
       if (detail && activePlaceActionValues.includes(value)) {
         const kind = value.split(":")[1];
+        if (kind === "photos") catalogCommandGeneration += 1;
         if (kind === "info" && !detail.description.trim()) return;
         const photoCount =
           kind === "photos"
@@ -2956,7 +2958,7 @@ export function installExploreLocationsControl({
                 .getElementById("assistant-messages")
                 ?.getAttribute("aria-hidden") === "true")
           )
-            return;
+            return onPhotoPresented?.(false);
           const area = assistantMessagesArea(document);
           const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
           const generation = interactionGeneration;
@@ -3166,9 +3168,10 @@ export function installExploreLocationsControl({
               detail: { turnId: turn.id, inputPhotoAction },
             }),
           );
+          onPhotoPresented?.(true);
         };
         if (kind === "info" || kind === "photos")
-          placeDetailStyles.run(present);
+          placeDetailStyles.run(present, () => onPhotoPresented?.(false));
         else present();
       }
       return;
@@ -4668,8 +4671,9 @@ export function installExploreLocationsControl({
         !activePlaceActionValues.includes(command.value)
       )
         return false;
-      handlePlaceAction(command.value, command.inputPhotoAction);
-      return true;
+      return new Promise<boolean>((resolve) => {
+        handlePlaceAction(command.value, command.inputPhotoAction, resolve);
+      });
     }
     const findCanonicalLocation = (placeId: string) =>
       [
@@ -4737,8 +4741,8 @@ export function installExploreLocationsControl({
 
     if (command.type === "show_search_results") {
       interactionGeneration += 1;
-      const results = command.results
-        .filter(
+      const results = uniqueExplorePlaceIdentities(
+        command.results.filter(
           (result) =>
             result.name.trim().length > 0 &&
             result.category.trim().length > 0 &&
@@ -4748,8 +4752,8 @@ export function installExploreLocationsControl({
             result.latitude <= 90 &&
             result.longitude >= -180 &&
             result.longitude <= 180,
-        )
-        .slice(0, 20);
+        ),
+      ).slice(0, 20);
       renderSearchPlaces(
         results,
         getV1ExploreUiCopy(currentLocale()).searchResults(

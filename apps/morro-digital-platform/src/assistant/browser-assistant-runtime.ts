@@ -1359,7 +1359,7 @@ export function installBrowserAssistantRuntime(
       photoState?.stage === "detail" &&
       photoState.place &&
       (explicitPhoto ||
-        /^(?:(?:ver |mostrar |show )?(?:fotos?|photos?|imagens|galeria|תמונות)|📸)$/iu.test(
+        /^(?:(?:ver |mostrar |show )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galer[ií]a|תמונ(?:ה|ות))|📸)$/iu.test(
           value.trim(),
         ))
     ) {
@@ -1388,12 +1388,13 @@ export function installBrowserAssistantRuntime(
       )
         return dropStaleResponse();
       removePhotoPresentation(options.document);
-      const text = opened
-        ? (options.document
-            .getElementById("assistant-category-results-message")
-            ?.textContent?.trim() ?? "")
+      const turn = conversation.recentTurns().at(-1);
+      const accepted =
+        opened && turn?.cause === "place_details" && turn.userAction === action;
+      const text = accepted
+        ? turn.renderedText
         : photosCopy(presentationLanguage(), "unavailable", photoState.place);
-      if (!opened) appendStandardMessage("assistant", text, submittedValue);
+      if (!accepted) appendStandardMessage("assistant", text, submittedValue);
       currentPresentation = snapshotPresentation(text, []);
       context.addToHistory({ input: submittedValue, response: text });
       if (text) voice?.speak(text, voiceLanguage());
@@ -1401,7 +1402,7 @@ export function installBrowserAssistantRuntime(
         text,
         metadata: {
           domain: "photos",
-          state: opened ? "contextual" : "unavailable",
+          state: accepted ? "contextual" : "unavailable",
         },
       };
     }
