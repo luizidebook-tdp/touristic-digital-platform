@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-ASSISTANT-SEARCH-IMPACT-20261211",
   "objective": "admit-exact-assistant-search-adapter-path-to-existing-assistant-conversation-impact-domain-without-reducing-risk-or-proof-requirements",
-  "baseSha": "c57a59cef08a940f204aa1c4f8b611eaa94af92e",
+  "baseSha": "70169dfc8afe92ef889b38f6c07a50f688d560c1",
   "branch": "chore/acquire-map-assistant-search-impact-20261211",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
