@@ -18,6 +18,7 @@ import {
   type AssistantDialogIntentHandler,
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { photosCopy } from "./assistant-domain-copy.js";
 import ts from "typescript";
 import { resolveExploreLocationCount } from "./assistant-contextual-state.js";
 import { assistantUiStateStatus } from "./assistant-ui-state.js";
@@ -1646,4 +1647,135 @@ describe("canonical saved place action", () => {
       f.save("Toca do Morcego", f.state, f.profile, f.storage, "pt"),
     ).toBeNull();
   });
+});
+
+describe("contextual typed photo ownership", () => {
+  it.each([
+    ["fotos", "local", null, false, false],
+    ["show photos", "local", null, false, false],
+    ["📸", "local", null, false, false],
+    ["fotos", "canonical", "place-a", false, true],
+    ["photos", "canonical", "place-a", true, true],
+    ["show photos", "canonical", "place-a", true, true],
+    ["📸", "canonical", "place-a", true, true],
+    ["place-action:photos:place-b", "canonical", "place-a", true, false],
+    ["show photos", "canonical", "place-a", true, true, true],
+  ] as const)(
+    "consumes %s for %s identity %s",
+    async (input, source, placeId, allowed, called, superseded?) => {
+      const document = new EventTarget();
+      const conversation = getAssistantConversationOrchestrator(
+        document as Document,
+      );
+      const execute = vi.fn(
+        async ({
+          value,
+          inputPhotoAction,
+        }: {
+          value: string;
+          inputPhotoAction: object;
+        }) => {
+          if (allowed) {
+            const turn = conversation.transition({
+              cause: "place_details",
+              messageKey: "place_details",
+              source: "explore-place-details",
+              userAction: value,
+              renderedText: "Published gallery",
+              priority: "explicit",
+            });
+            document.dispatchEvent(
+              new CustomEvent("morro:assistant-place-details-presented", {
+                detail: { turnId: turn.id, inputPhotoAction },
+              }),
+            );
+            if (superseded)
+              document.dispatchEvent(
+                new CustomEvent("morro:assistant-place-details-presented", {
+                  detail: { turnId: turn.id },
+                }),
+              );
+          }
+          return allowed;
+        },
+      );
+      const append = vi.fn(),
+        fallback = vi.fn(),
+        addToHistory = vi.fn(),
+        speak = vi.fn(),
+        removePhotoPresentation = vi.fn();
+      const deps = {
+        options: {
+          document: Object.assign(document, {
+            getElementById: () => ({ textContent: "Published gallery" }),
+          }),
+          explore: {
+            getState: () => ({
+              stage: "detail",
+              place: "Primeira Praia",
+              source,
+              placeId,
+            }),
+            execute,
+          },
+        },
+        conversation,
+        eventDetail: (event: CustomEvent) => event.detail,
+        dispatchAssistantUiState: vi.fn(),
+        syncExploreContext: () => {},
+        presentationLanguage: () => "pt",
+        voiceLanguage: () => "pt",
+        commerceCheckoutUrl: () => null,
+        removePhotoPresentation,
+        appendStandardMessage: append,
+        snapshotPresentation: (text: string) => ({ text, options: [] }),
+        context: { addToHistory },
+        photosCopy,
+        resolveAssistantV1ResidualCommand: fallback,
+        voice: { speak },
+      };
+      const javascript = ts.transpileModule(
+        `let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null,inputPhotoAction;const dropStaleResponse=()=>({text:"",metadata:{state:"superseded"}});const onPlaceDetailsPresented=${runtimeClosure("onPlaceDetailsPresented")};options.document.addEventListener("morro:assistant-place-details-presented",onPlaceDetailsPresented);return ${runtimeClosure("executeInputTurn")};`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+      ).outputText;
+      const createProcess = compileFunction(javascript, Object.keys(deps)) as (
+        ...args: unknown[]
+      ) => (input: string) => Promise<AssistantDialogResponse>;
+      const response = await createProcess(...Object.values(deps))(input);
+      const opened = allowed && called;
+      const expected = opened
+        ? "Published gallery"
+        : "Não encontrei fotos disponíveis de Primeira Praia.";
+      if (superseded) {
+        expect(response.metadata?.state).toBe("superseded");
+        expect(addToHistory).not.toHaveBeenCalled();
+        expect(speak).not.toHaveBeenCalled();
+        expect(removePhotoPresentation).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.metadata?.state).toBe(
+        opened ? "contextual" : "unavailable",
+      );
+      expect(execute.mock.calls).toEqual(
+        called
+          ? [
+              [
+                {
+                  type: "apply_option",
+                  value: "place-action:photos:place-a",
+                  inputPhotoAction: expect.any(Object),
+                },
+              ],
+            ]
+          : [],
+      );
+      expect(append.mock.calls).toEqual(
+        opened ? [] : [["assistant", expected, input]],
+      );
+      expect(addToHistory).toHaveBeenCalledWith({ input, response: expected });
+      expect(speak).toHaveBeenCalledWith(expected, "pt");
+      expect(removePhotoPresentation).toHaveBeenCalledOnce();
+      expect(fallback).not.toHaveBeenCalled();
+    },
+  );
 });

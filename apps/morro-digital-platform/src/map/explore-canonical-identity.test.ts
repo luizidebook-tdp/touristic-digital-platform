@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  getExploreLocationsForCategory,
+  resolveExploreLocationByName,
+} from "./explore-locations-control.js";
 import { readFileSync } from "node:fs";
 import { morroV1SearchCatalog } from "@touristic/search";
 import { legacyPlaceIdentityProjection } from "./explore-legacy-identity-projection.js";
@@ -11,6 +15,48 @@ import {
 import { legacyCommercialSourceKey } from "../migration/legacy-commercial-place-mapping.js";
 import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
 import type { ExploreSearchResult } from "./explore-locations-control.js";
+
+describe("published pilot identity at category entry", () => {
+  it.each([
+    ["nightlife", "Toca do Morcego", "place-toca-do-morcego"],
+    ["attractions", "Toca do Morcego", "place-toca-do-morcego"],
+    ["restaurants", "Café das Artes", "place-cafe-das-artes"],
+  ])(
+    "resolves %s / %s to the approved canonical ID",
+    (category, name, placeId) => {
+      expect(
+        getExploreLocationsForCategory(category).find(
+          (row) => row.name === name,
+        ),
+      ).toMatchObject({
+        source: "canonical",
+        placeId,
+        destinationId: "morro-de-sao-paulo",
+      });
+    },
+  );
+});
+
+describe("canonical name resolution compatibility", () => {
+  it("preserves the first discovery membership only for the same approved identity", () => {
+    expect(resolveExploreLocationByName("Toca do Morcego")).toMatchObject({
+      category: "attractions",
+      source: "canonical",
+      placeId: "place-toca-do-morcego",
+      businessId: "toca-do-morcego",
+      destinationId: "morro-de-sao-paulo",
+    });
+    for (const category of ["attractions", "nightlife"]) {
+      expect(
+        resolveExploreLocationByName("Toca do Morcego", category),
+      ).toMatchObject({
+        category,
+        placeId: "place-toca-do-morcego",
+        businessId: "toca-do-morcego",
+      });
+    }
+  });
+});
 
 describe("approved identity boundaries", () => {
   it("keeps the compiled compatibility projection identical to the authoritative migration manifest", () => {

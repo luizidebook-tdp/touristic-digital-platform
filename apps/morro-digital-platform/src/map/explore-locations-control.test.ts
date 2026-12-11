@@ -1,3 +1,8 @@
+import {
+  resolveExplorePlaceIdentity,
+  mergeExplorePlaceCatalog,
+  uniqueExplorePlaceIdentities,
+} from "./explore-canonical-identity.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -43,6 +48,7 @@ import {
 import {
   getV1ExploreSubcategoryOptions,
   resolveV1ExploreAppliedResult,
+  type V1ExploreOption,
 } from "./explore-locations-v1-flow.js";
 
 import {
@@ -467,6 +473,8 @@ interface PlaceDetailConsumer {
   failMarkers(): void;
   mapFailureCount(): number;
   holdMarkers(): () => void;
+  holdCatalog(): (rows: ExploreSearchResult[]) => void;
+  applyFilter(option: V1ExploreOption): Promise<void>;
   holdPosition(): () => void;
   listenerCount(type: string): number;
   click(value: string): void;
@@ -475,7 +483,7 @@ interface PlaceDetailConsumer {
   readState(): { placeId?: string | null; stage: string };
   setFavorites(value: unknown[]): void;
   refreshSaved(): void;
-  setLocations(locations: ExploreMapLocation[]): void;
+  setLocations(locations: ExploreMapLocation[], initial?: boolean): void;
   getLocations(): ExploreSearchResult[];
   getRenderedLocations(): ExploreSearchResult[];
   getFramedLocations(): ExploreSearchResult[];
@@ -486,6 +494,7 @@ interface PlaceDetailConsumer {
   search(locations: ExploreSearchResult[]): void;
   back(): void;
   openMembers(locations: ExploreMapLocation[]): () => void;
+  clickFlow(value: string): void;
   setCamera(longitude: number, latitude: number, zoom: number): void;
   camera(): {
     center: [number, number];
@@ -511,6 +520,7 @@ function actualPlaceDetailConsumer(
   getDetail: (placeId: string, options: { locale: string }) => unknown,
   styleReady?: Promise<void>,
   contextualEvents = false,
+  canonicalRuntime = false,
 ): PlaceDetailConsumer {
   const sourcePath = new URL("./explore-locations-control.ts", import.meta.url);
   const ast = ts.createSourceFile(
@@ -520,6 +530,7 @@ function actualPlaceDetailConsumer(
   );
   const names = new Set([
     "CANONICAL_MAP_DESTINATION_ID",
+    "UNREGISTERED_COMMERCIAL_ACTION_IDS",
     "emitStateChange",
     "renderExploreRuntimeStatus",
     "setExploreRuntimeStatus",
@@ -607,7 +618,10 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
+      const loadPublishedLocations=()=>catalogReady;
+      const runtimeLocations=(category)=>mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category);
       let styleGeneration=0;
       const placeDetailStyles={cancel(){styleGeneration++;},run(action){const generation=++styleGeneration;if(styleReady)void styleReady.then(()=>{if(generation===styleGeneration)action()}).catch(()=>{});else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -682,12 +696,11 @@ function actualPlaceDetailConsumer(
         showContextualControls(request){if(!request.isCurrent())return;bindingRequest=request;sheetBinding={dock:request.dock,contextKey:request.contextKey,state:request.initialState};request.onBound?.();}};
       let detailSheetEpoch=0;
       const sectionOrigins=new WeakMap();
-      const UNREGISTERED_COMMERCIAL_ACTION_IDS=new Set();
       const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{surface.setAttribute("aria-hidden","false");};
       const renderContextualRail=(stage,label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);bindContextualSheet(stage,label,++contextualRailEpoch);return null;};
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
-      let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[];
+      let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[],initialLocations=[];
       let activeCategoryButton,activeSearchQuery="",restoreCurrentFlow,closeMarkerList,refreshMarkerList,returnToMarkerList;
       let placeReturnLocations=[],placeReturnCriteria=[],placeReturnMessage="",placeReturnIsSearch=false;
       let markerQueue=Promise.resolve(),markerProviderReady=Promise.resolve();
@@ -699,7 +712,7 @@ function actualPlaceDetailConsumer(
       const frameLocationsOnMap=(_document,locations)=>{framedLocations=locations;framingCalls.push(locations);if(locations[0])camera={...camera,center:[locations[0].longitude,locations[0].latitude],zoom:16};},clearTourPresentation=()=>{},resetCategoryTriggerState=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{};
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
-      const renderFlow=(text)=>{let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}return null;};
+      let flowOptions=[],flowCallback;const renderFlow=(text,options,onSelect)=>{flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}return null;};
       let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
@@ -711,14 +724,15 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
+        clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
         setCamera:(longitude,latitude,zoom)=>{camera={...camera,center:[longitude,latitude],zoom};},camera:()=>({...camera,center:[...camera.center]}),
         setProjectedPoint:(x,y)=>{projectedPoint={x,y};},
         setMapMode:mode=>{document.body.dataset.mdMode=mode;},
         getFramingCalls:()=>framingCalls,
-        setLocations:locations=>{visibleLocations=locations;datasetCategory="search";},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
+        setLocations:(locations,initial)=>{if(initial)initialLocations=locations;else{visibleLocations=locations;datasetCategory="search";}},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
         listenerCount:type=>listeners.get(type)?.size??0,
         getRuntimeStatus:()=>exploreRuntimeStatusDescriptor,
         setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
@@ -746,6 +760,10 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    canonicalRuntime,
+    resolveExplorePlaceIdentity,
+    mergeExplorePlaceCatalog,
+    uniqueExplorePlaceIdentities,
     createDetailViewportRestorer,
     createDetailSurfaceLifecycle,
     capturePlaceSectionOrigin,
@@ -806,12 +824,17 @@ function canonicalDetail(placeId: string, description = "Full place details") {
     revision: { id: "fixture-revision-" + placeId, number: 1 },
     profile: {
       id: placeId,
+      destinationId: "morro-de-sao-paulo",
+      categoryId: "beaches",
+      location: { latitude: -13.38, longitude: -38.91, area: "", address: "" },
       name: "Same place name",
       description,
       shortDescription: "",
     },
     actions: {
       placeId,
+      destinationId: "morro-de-sao-paulo",
+      businessId: "fixture-business",
       primaryAction: null,
       secondaryActions: [
         {
@@ -830,6 +853,130 @@ function canonicalDetail(placeId: string, description = "Full place details") {
     },
   };
 }
+
+describe("canonical command lookup causality", () => {
+  const catalogConsumer = (
+    getDetail: Parameters<typeof actualPlaceDetailConsumer>[1] = (id) =>
+      canonicalDetail(id),
+  ) => actualPlaceDetailConsumer("pt", getDetail, undefined, false, true);
+  it.each(["command", "filter"])(
+    "preserves a newer cluster over a pending catalog %s",
+    async (kind) => {
+      const c = catalogConsumer();
+      await c.execute({ type: "open_category", category: "beaches" });
+      await vi.waitFor(() => expect(c.snapshot().mapCalls).toBeGreaterThan(0));
+      const members = [canonicalLocation("a"), canonicalLocation("b")];
+      c.setLocations(members);
+      const release = c.holdCatalog();
+      const pending =
+        kind === "command"
+          ? c.execute({ type: "show_all_locations" })
+          : c.applyFilter(
+              getV1ExploreSubcategoryOptions("beaches", "pt").find(
+                (row) => row.action === "all",
+              )!,
+            );
+      c.openMembers(members);
+      const before = c.snapshot();
+      release([canonicalLocation("new")]);
+      await pending;
+      expect(c.snapshot()).toEqual(before);
+      expect(
+        c.document
+          .getElementById("assistant-category-results")
+          ?.getAttribute("aria-label"),
+      ).toBe("2 places");
+    },
+  );
+  it.each([false, true])(
+    "preserves discovery for exact ID (initial=%s)",
+    async (initial) => {
+      const consumer = catalogConsumer();
+      const release = consumer.holdCatalog();
+      const location = canonicalLocation("place-a");
+      consumer.setLocations([location, canonicalLocation("peer")], initial);
+      const pending = consumer.execute({
+        type: "select_place_id",
+        placeId: "place-a",
+      });
+      expect(consumer.snapshot().detailRequests).toBe(1);
+      expect(await pending).toBe(true);
+      expect(consumer.getLocations()).toHaveLength(2);
+      release([]);
+    },
+  );
+  it("waits for the catalog only when the requested canonical ID is unknown", async () => {
+    const consumer = catalogConsumer();
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({
+      type: "select_place_id",
+      placeId: "place-new",
+    });
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    release([canonicalLocation("place-new")]);
+    expect(await pending).toBe(true);
+    expect(consumer.snapshot().detailRequests).toBe(1);
+  });
+  it("applies the native all filter to the completed published catalog", async () => {
+    const consumer = catalogConsumer();
+    expect(
+      await consumer.execute({ type: "open_category", category: "beaches" }),
+    ).toBe(true);
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    expect(consumer.snapshot().stage).toBe("filters");
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("places");
+    expect(consumer.getLocations()).toContainEqual(
+      expect.objectContaining({ placeId: "place-new" }),
+    );
+  });
+  it("does not install delayed filter results after a newer menu intent", async () => {
+    const consumer = catalogConsumer();
+    await consumer.execute({ type: "open_category", category: "beaches" });
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    await consumer.execute({ type: "back_to_menu" });
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("menu");
+  });
+  it("does not cancel pending detail when an unknown canonical command cannot apply", async () => {
+    let finish!: (value: ReturnType<typeof canonicalDetail>) => void;
+    const detail = new Promise<ReturnType<typeof canonicalDetail>>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    const consumer = catalogConsumer(() => detail);
+    const pending = consumer.select(canonicalLocation("place-a"));
+    expect(
+      await consumer.execute({ type: "select_place_id", placeId: "missing" }),
+    ).toBe(false);
+    finish(canonicalDetail("place-a", "Still current"));
+    await pending;
+    expect(consumer.messages.at(-1)?.description).toBe("Still current");
+  });
+  it.each(["profile", "actions"] as const)(
+    "rejects another destination in %s",
+    async (field) => {
+      const detail = canonicalDetail("place-a");
+      detail[field].destinationId = "itacare";
+      const consumer = actualPlaceDetailConsumer("pt", () => detail);
+      await consumer.select(canonicalLocation("place-a"));
+      expect(consumer.rails.at(-1)?.map((row) => row.value)).toEqual([
+        "__back_to_places__",
+      ]);
+    },
+  );
+});
 
 describe("canonical place action projection fails closed", () => {
   it("hides inferred actions while the projection is pending and when it is absent", async () => {
@@ -1036,9 +1183,23 @@ describe("selected canonical place detail action", () => {
   ] as const)(
     "labels only the handled canonical rail in %s",
     async (locale, label) => {
-      const consumer = actualPlaceDetailConsumer(locale, () =>
-        canonicalDetail("place-a"),
-      );
+      const consumer = actualPlaceDetailConsumer(locale, () => ({
+        ...canonicalDetail("place-a"),
+        media: {
+          placeId: "place-a",
+          coverImage: {
+            mediaId: "photo-a",
+            providerReference: "/images/fotos/toca_do_morcego1.jpg",
+            alt: "Published image",
+            width: 768,
+            height: 506,
+            mimeType: "image/jpeg",
+            provider: "static",
+          },
+          gallery: [],
+          logo: null,
+        },
+      }));
       await consumer.select(canonicalLocation("place-a"));
       expect(consumer.rails.at(-1)).toContainEqual(
         expect.objectContaining({ label, value: "place-action:info:place-a" }),
@@ -1141,6 +1302,42 @@ describe("selected canonical place detail action", () => {
     ]);
   });
 
+  it("routes only an authorized current canonical direction using published coordinates", async () => {
+    const c = actualPlaceDetailConsumer("pt", (id) => {
+      const detail = canonicalDetail(id);
+      detail.profile.location.latitude = -13.39;
+      detail.actions.secondaryActions.push({
+        id: "directions",
+        label: "Como chegar",
+        value: `place-action:directions:${id}`,
+        disabled: id === "disabled",
+      });
+      return detail;
+    });
+    await c.select(canonicalLocation("a"));
+    c.click("place-action:directions:b");
+    expect(c.events).toEqual([]);
+    c.click("place-action:directions:a");
+    expect(c.events).toEqual([
+      {
+        type: "morro:navigation-requested",
+        detail: {
+          source: "place-v2",
+          destination: {
+            name: "Same place name",
+            category: "beaches",
+            latitude: -13.39,
+            longitude: -38.91,
+          },
+        },
+      },
+    ]);
+    await c.select(canonicalLocation("disabled"));
+    c.click("place-action:directions:disabled");
+    expect(
+      c.events.filter((event) => event.type === "morro:navigation-requested"),
+    ).toHaveLength(1);
+  });
   it("consumes info safely on a failed request and preserves other action channels", async () => {
     const consumer = actualPlaceDetailConsumer("pt", () =>
       Promise.reject(new Error("unavailable")),
@@ -1436,6 +1633,9 @@ function actualConversationRuntime(
   const uiStates: string[] = [];
   const voice = { speak: vi.fn() };
   const dependencies = {
+    resolveExplorePlaceIdentity,
+    mergeExplorePlaceCatalog,
+    uniqueExplorePlaceIdentities,
     options: {
       document: consumer.document,
       explore: { execute, getState: () => consumer.snapshot() },
@@ -1492,7 +1692,7 @@ function actualConversationRuntime(
   // same document as the real Explore queue/selection/locale consumers above.
   const javascript = ts.transpileModule(
     `
-    let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null,legacyMenuRouting=false,navigationActive=false;
+    let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null,legacyMenuRouting=false,navigationActive=false;let inputPhotoAction;
     ${declarations.join("\n")}
     ${subscriptions.join("\n")}
     return {process:processInput,dispose(){destroyed=true;${cleanups.join("\n")}}};
@@ -1929,6 +2129,39 @@ describe("explicit details across actual runtime async boundaries", () => {
     expect(consumer.getFramedLocations()).toEqual([first]);
     expect(consumer.getLocations()).toEqual([first, second]);
     expect(consumer.getRenderedLocations()).toHaveLength(2);
+  });
+  it("keeps a mapped local search identity unique and restores its cluster", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) =>
+      canonicalDetail(id),
+    );
+    const toca: ExploreSearchResult = {
+      name: "Toca do Morcego",
+      category: "nightlife",
+      latitude: -13.3766787,
+      longitude: -38.9172057,
+      source: "local",
+    };
+    const peer = canonicalLocation("place-peer");
+    consumer.search([toca, { ...toca, category: "attractions" }, peer]);
+    await vi.waitFor(() =>
+      expect(consumer.getRenderedLocations()).toHaveLength(2),
+    );
+    await consumer.select(toca);
+    expect(consumer.getRenderedLocations()).toHaveLength(2);
+    expect(consumer.readState().placeId).toBe("place-toca-do-morcego");
+    consumer.back();
+    consumer.openMembers([toca, peer]);
+    consumer.clickFlow("member:0");
+    await vi.waitFor(() =>
+      expect(consumer.readState().placeId).toBe("place-toca-do-morcego"),
+    );
+    consumer.back();
+    expect(consumer.readState().stage).toBe("places");
+    expect(
+      consumer.document
+        .getElementById("assistant-category-results")
+        ?.getAttribute("aria-label"),
+    ).toBe("2 places");
   });
   it("retains the visible search dataset when selecting one place", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
@@ -2647,11 +2880,44 @@ describe("canonical saved/share action routing", () => {
 });
 
 describe("published catalog actions on the selected place", () => {
+  it.each([
+    "nightlife",
+    "restaurants",
+    "hotels",
+    "shops",
+    "transport",
+    "emergencies",
+    "tours",
+    "attractions",
+    "beaches",
+  ] as const)(
+    "does not invent media or operational facts for an unlinked %s",
+    async (category) => {
+      const consumer = actualPlaceDetailConsumer("pt", () => null);
+      await consumer.select({
+        name: "Unlinked local place",
+        category,
+        latitude: -13.38,
+        longitude: -38.91,
+      });
+      const actions = consumer.rails.at(-1) ?? [];
+      expect(
+        actions.some(({ value }) =>
+          /fotos|horários|encontro|embarque|whatsapp|reservar|ingressos/iu.test(
+            value,
+          ),
+        ),
+      ).toBe(false);
+      expect(consumer.snapshot().detailRequests).toBe(0);
+    },
+  );
+
   it("shows the authorized published catalog directly in the pilot overview and preserves the place", async () => {
     const detailFor = (id: string) => {
       const detail = canonicalDetail(id, "");
       return {
         ...detail,
+        profile: { ...detail.profile, categoryId: "nightlife" },
         commerce: {
           products: [
             { id: "product-a", name: "Sunset", description: "Published" },
@@ -2708,7 +2974,19 @@ describe("published catalog actions on the selected place", () => {
     });
     expect(consumer.overviewCards()).toEqual([]);
     await consumer.select(canonicalLocation("place-a"));
-    expect(consumer.overviewCards()).toEqual([]);
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
+    // Discovery memberships never replace the published business category.
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      category: "attractions",
+    });
+    expect(consumer.overviewCards().map((card) => card.id)).toEqual([
+      "offer-a",
+      "product-b",
+    ]);
     expect(
       consumer.events.some(
         (event) => event.type === "morro:commerce-cta-activated",
@@ -2765,6 +3043,8 @@ describe("published catalog actions on the selected place", () => {
       },
       actions: {
         placeId: "place-a",
+        destinationId: "morro-de-sao-paulo",
+        businessId: "fixture-business",
         primaryAction: null,
         secondaryActions: ["products", "menu", "offers"].map((id) => ({
           id,
@@ -2820,12 +3100,14 @@ describe("published catalog actions on the selected place", () => {
   });
 
   it.each(["pt", "en", "es", "he"] as const)(
-    "keeps canonical photos in the current place presenter (%s)",
+    "omits canonical photos without authorized media (%s)",
     async (locale) => {
       const detail = {
         ...canonicalDetail("place-a"),
         actions: {
           placeId: "place-a",
+          destinationId: "morro-de-sao-paulo",
+          businessId: "fixture-business",
           primaryAction: null,
           secondaryActions: [
             {
@@ -2840,15 +3122,17 @@ describe("published catalog actions on the selected place", () => {
       const consumer = actualPlaceDetailConsumer(locale, () => detail);
       await consumer.select(canonicalLocation("place-a"));
       const count = consumer.messages.length;
-      consumer.click("place-action:photos:place-b");
+      expect(
+        consumer.rails
+          .at(-1)
+          ?.some((row) => row.value === "place-action:photos:place-a"),
+      ).toBe(false);
+      const value = "place-action:photos:place-a";
+      expect(await consumer.execute({ type: "apply_option", value })).toBe(
+        false,
+      );
+      consumer.click(value);
       expect(consumer.messages).toHaveLength(count);
-      consumer.click("place-action:photos:place-a");
-      expect(consumer.messages.at(-1)?.description).toContain(
-        photosCopy(locale, "unavailable", "Same place name"),
-      );
-      expect(consumer.detailOrder()).toContain(
-        "md-button md-button--secondary md-place-section-return",
-      );
       expect(
         consumer.events.some(
           (e) => e.type === "morro:assistant-option-selected",
@@ -2864,6 +3148,8 @@ describe("published catalog actions on the selected place", () => {
         ...canonicalDetail("place-a"),
         actions: {
           placeId: "place-a",
+          destinationId: "morro-de-sao-paulo",
+          businessId: "fixture-business",
           primaryAction: null,
           secondaryActions: [
             {
@@ -2915,6 +3201,8 @@ it("preserves the current catalog section during locale refresh", async () => {
     },
     actions: {
       placeId: id,
+      destinationId: "morro-de-sao-paulo",
+      businessId: "fixture-business",
       primaryAction: null,
       secondaryActions: [
         {
@@ -2961,6 +3249,39 @@ describe("manual visual pilot in the active detail flow", () => {
       },
       gallery: [],
     },
+  });
+
+  it("routes typed photos only through the current published action", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) => ({
+      ...photoDetail(id),
+      actions: {
+        ...canonicalDetail(id).actions,
+        secondaryActions: [
+          {
+            id: "photos",
+            label: "Ver fotos",
+            value: `place-action:photos:${id}`,
+            disabled: false,
+          },
+        ],
+      },
+    }));
+    await consumer.select(canonicalLocation("place-a"));
+    const before = consumer.snapshot();
+    const apply = (id: string) =>
+      consumer.execute({
+        type: "apply_option",
+        value: `place-action:photos:${id}`,
+      });
+    expect(await apply("place-b")).toBe(false);
+    expect(await apply("place-a")).toBe(true);
+    expect(consumer.detailOrder()).toContain(
+      "md-button md-button--secondary md-place-section-return",
+    );
+    expect(consumer.media()?.src).toBe("/images/place-a.jpg");
+    expect(consumer.snapshot()).toEqual(before);
+    consumer.returnFromSection();
+    expect(consumer.snapshot()).toEqual(before);
   });
 
   it("shows the selected place media and retains it on explicit details without changing the map", async () => {
@@ -3220,10 +3541,20 @@ describe("local place selection presents its available detail directly", () => {
   });
 
   it("preserves canonical geographic area rather than treating it as legacy metadata", async () => {
-    const consumer = actualPlaceDetailConsumer("pt", (id) =>
-      canonicalDetail(id),
-    );
-    await consumer.select({ ...canonicalLocation("place-a"), area: "praia" });
+    const consumer = actualPlaceDetailConsumer("pt", (id) => ({
+      ...canonicalDetail(id),
+      profile: {
+        ...canonicalDetail(id).profile,
+        location: {
+          ...canonicalDetail(id).profile.location,
+          area: id === "place-a" ? "praia" : "Morro de São Paulo",
+        },
+      },
+    }));
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      area: "old area",
+    });
     consumer.click("place-action:info:place-a");
     expect(consumer.detailTags()).toContain("praia");
     await consumer.select({

@@ -4,6 +4,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 
 import { describe, expect, it } from "vitest";
+import { uniqueExplorePlaceIdentities } from "../map/explore-canonical-identity.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -181,14 +182,16 @@ describe("Place + Search/Explore V2 contract", () => {
       const renderFlow=()=>undefined,selectLocation=()=>{},backToMenu=()=>{},emitStateChange=()=>{};
       const calls=[],renderLocationsOnMap=(...args)=>calls.push(args);
       const render=(${searchExpression});
-      const locations=[{name:"Restaurant",category:"restaurants"}];
+      const locations=[{name:"Restaurant",category:"restaurants",latitude:-13.38,longitude:-38.92,source:"local"}];
       const criteria=[{kind:"category",value:"restaurants"},{kind:"search",value:"food"}];
       render(locations,"Results","food","ready",undefined,criteria);
       return {calls,criteria,locations,placeReturnCriteria,activeStage,activeSearchQuery};
     `,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
-    const executeSearch = compileFunction(code, []) as () => {
+    const executeSearch = compileFunction(code, [
+      "uniqueExplorePlaceIdentities",
+    ]) as (resolveIdentity: typeof uniqueExplorePlaceIdentities) => {
       calls: unknown[][];
       criteria: object[];
       locations: object[];
@@ -196,7 +199,7 @@ describe("Place + Search/Explore V2 contract", () => {
       activeStage: string;
       activeSearchQuery: string;
     };
-    const searchProjection = executeSearch();
+    const searchProjection = executeSearch(uniqueExplorePlaceIdentities);
     expect(searchProjection.calls).toEqual([
       [
         searchProjection.locations,
@@ -277,17 +280,22 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(control).toContain("CANONICAL_MAP_DESTINATION_ID");
     expect(control).toContain("canonicalPlaceRuntimeAvailable");
     expect(control).toContain("VITE_PLACE_PLATFORM_AVAILABLE");
-    expect(control).toContain('source: "canonical" as const');
-    expect(control).toContain("placeId: String(item.id)");
+    expect(control).toContain("loadExplorePublishedPlaces");
+    expect(control).toContain("runtimeLocations");
+
     expect(control).toContain(
       "`explore:${location.category}:canonical:${canonicalPlaceId}`",
     );
     expect(control).toContain('"select_place_id"');
-    expect(control).toContain("visibleLocations.find");
+    expect(control).toContain("...visibleLocations,");
+    expect(control).toMatch(
+      /activeStage === "menu" && !visibleLocations.length\s*\? initialLocations/,
+    );
+    expect(control).toContain("...runtimeLocations(),");
     expect(marker).toContain("root.dataset.canonicalPlaceId");
     expect(entry).toContain("marker.dataset.canonicalPlaceId");
     expect(entry).toContain('type: "select_place_id"');
-    expect(control).toContain("legacyFallback");
+    expect(control).toContain("mergeExplorePlaceCatalog");
     expect(control).toContain("canonicalPlaceId");
     expect(control).toContain("detail.actions.secondaryActions");
     expect(control).toContain("detail.actions.primaryAction");
