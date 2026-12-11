@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-ASSISTANT-SEARCH-OWNERSHIP-20261211": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/acquire-map-assistant-search-ownership-20261211",
-      "baseSha": "f4c5653e07938e84148b59207a02798c549f3aeb",
-      "paths": [
-        ".morro/changesets/MD-MAP-ASSISTANT-SEARCH-OWNERSHIP-20261211.json",
-        ".morro/ownership.json",
-        "tooling/fabric/ownership-path.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-11T21:25:39.000Z"
-    }
-  }
+  "claims": {}
 }
