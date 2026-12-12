@@ -1685,17 +1685,17 @@ describe("canonical search response ownership", () => {
 });
 
 describe("canonical homonym selection", () => {
-  function withRows<T>(run: (document: Document) => T): T {
+  function withRows<T>(run: (document: Document) => T, name = "Mesmo nome"): T {
     const rows = [
       {
-        value: "Mesmo nome",
-        locationName: "Mesmo nome",
+        value: name,
+        locationName: name,
         locationCategory: "restaurants",
         canonicalPlaceId: "place-a",
       },
       {
-        value: "Mesmo nome",
-        locationName: "Mesmo nome",
+        value: name,
+        locationName: name,
         locationCategory: "restaurants",
         canonicalPlaceId: "place-b",
       },
@@ -1758,7 +1758,9 @@ describe("canonical homonym selection", () => {
         type: "select_place_id",
         placeId: "place-c",
       });
-      expect(resolveAssistantMenuCommand(document, "Mesmo nome")).toBeNull();
+      expect(resolveAssistantMenuCommand(document, "Mesmo nome")).toEqual({
+        type: "ambiguous_place",
+      });
       expect(resolveAssistantMenuCommand(document, "4")).toEqual({
         type: "select_place",
         place: "Praia local",
@@ -1766,6 +1768,45 @@ describe("canonical homonym selection", () => {
       });
     });
   });
+
+  it("blocks name fallback when a legacy-catalog name matches distinct published IDs", () => {
+    withRows((document) => {
+      expect(resolveAssistantMenuCommand(document, "Toca do Morcego")).toEqual({
+        type: "ambiguous_place",
+      });
+      expect(resolveAssistantMenuCommand(document, "1")).toEqual({
+        type: "select_place_id",
+        placeId: "place-a",
+      });
+      expect(resolveAssistantMenuCommand(document, "2")).toEqual({
+        type: "select_place_id",
+        placeId: "place-b",
+      });
+    }, "Toca do Morcego");
+  });
+
+  it.each(["programmatic", "voice"] as const)(
+    "asks for a numbered choice without executing a homonymous name through %s",
+    async (source) => {
+      const f = pendingAssistantFixture((_document, value) =>
+        value === "Toca do Morcego"
+          ? { type: "ambiguous_place" }
+          : value === "2"
+            ? { type: "select_place_id", placeId: "place-b" }
+            : null,
+      );
+      const response = await f.process("Toca do Morcego", source);
+      expect(response.metadata?.state).toBe("ambiguous_place");
+      expect(response.text).toContain("Escolha o número");
+      expect(f.execute).not.toHaveBeenCalled();
+      expect(f.handler).not.toHaveBeenCalled();
+      expect((await f.process("2", source)).metadata?.state).toBe("routed");
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
+        type: "select_place_id",
+        placeId: "place-b",
+      });
+    },
+  );
 
   it.each(["programmatic", "voice"] as const)(
     "preserves the visible numeric identity through the actual %s runtime turn",

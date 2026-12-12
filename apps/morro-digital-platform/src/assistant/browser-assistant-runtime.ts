@@ -1308,7 +1308,6 @@ export function installBrowserAssistantRuntime(
       : selectedNumericOption?.value.trim() || submittedValue;
 
     const generation = ++requestGeneration;
-
     const commerceUrl = commerceCheckoutUrl(value);
     if (commerceUrl) {
       clearAssistantDomOptions(options.document);
@@ -1358,6 +1357,27 @@ export function installBrowserAssistantRuntime(
       currentPresentation = snapshotPresentation(savedPlaceResponse.text, []);
       voice?.speak(savedPlaceResponse.text, voiceLanguage());
       return savedPlaceResponse;
+    }
+
+    const menuCommand =
+      numericPlaceCommand ??
+      resolveAssistantMenuCommand(options.document, value);
+    if (menuCommand?.type === "ambiguous_place") {
+      const copy = {
+        pt: "Há mais de um lugar com esse nome. Escolha o número do lugar na lista.",
+        en: "More than one place has this name. Choose its number in the list.",
+        es: "Hay más de un lugar con ese nombre. Elige su número en la lista.",
+        he: "יש יותר ממקום אחד בשם הזה. בחרו את מספר המקום ברשימה.",
+      } as const;
+      const text = copy[presentationLanguage()];
+      appendStandardMessage("user", submittedValue);
+      appendStandardMessage("assistant", text, submittedValue);
+      context.addToHistory({ input: submittedValue, response: text });
+      voice?.speak(text, voiceLanguage());
+      return {
+        text,
+        metadata: { domain: "menu_command", state: "ambiguous_place" },
+      };
     }
 
     const residualCommand = resolveAssistantV1ResidualCommand(value);
@@ -1503,9 +1523,6 @@ export function installBrowserAssistantRuntime(
       ? (currentPresentation ?? visiblePresentation)
       : (visiblePresentation ?? currentPresentation);
     const awaitingType = context.getContext().awaiting?.type;
-    const menuCommand =
-      numericPlaceCommand ??
-      resolveAssistantMenuCommand(options.document, value);
     const exploreStateBeforeMenuRouting = options.explore?.getState();
     const deferGlobalPlaceSelectionToSearch =
       menuCommand?.type === "select_place" &&

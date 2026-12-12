@@ -642,10 +642,13 @@ function globalExploreCommandForMessage(
   return null;
 }
 
+type AssistantMenuCommand =
+  ExploreLocationsCommand | Readonly<{ type: "ambiguous_place" }>;
+
 function commandForVisibleOption(
   document: Document,
   message: string,
-): ExploreLocationsCommand | null {
+): AssistantMenuCommand | null {
   const buttons = activeFlowButtons(document);
   if (buttons.length === 0) return null;
 
@@ -691,16 +694,16 @@ function commandForVisibleOption(
       if ((previousId || nextId) && previousId !== nextId) ambiguous = true;
     }
   }
-  return !ambiguous && bestButton && bestScore >= 70
-    ? commandForButton(bestButton)
-    : null;
+  if (!bestButton || bestScore < 70) return null;
+  if (ambiguous) return Object.freeze({ type: "ambiguous_place" });
+  return commandForButton(bestButton);
 }
 
 /** Resolves text, voice, or option input to one typed Explore product command. */
 export function resolveAssistantMenuCommand(
   document: Document,
   message: string,
-): ExploreLocationsCommand | null {
+): AssistantMenuCommand | null {
   const normalizedMessage = normalizeAssistantMenuCommand(message);
   if (
     (normalizedMessage === "voltar" ||
@@ -752,6 +755,8 @@ export function routeAssistantMenuCommand(
   document: Document,
   message: string,
 ): boolean {
+  if (commandForVisibleOption(document, message)?.type === "ambiguous_place")
+    return false;
   if (tryClickVisibleOption(document, message)) return true;
   if (tryOpenCategory(document, message)) return true;
   return false;
