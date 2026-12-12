@@ -1169,6 +1169,58 @@ export function installBrowserAssistantRuntime(
     }
   };
 
+  const presentExploreSelectionFeedback = (
+    text: string,
+    userAction: string,
+  ): void => {
+    const document = options.document;
+    const flow = document.querySelector<HTMLElement>(
+      "#assistant-category-results",
+    );
+    const message = document.querySelector<HTMLElement>(
+      "#assistant-category-results-message",
+    );
+    appendStandardMessage("user", userAction);
+    if (!flow || !message) {
+      appendStandardMessage("assistant", text, userAction);
+      return;
+    }
+
+    const turn = conversation.transition({
+      cause: "assistant_response",
+      messageKey: "assistant_response",
+      renderedText: text,
+      source: "explore",
+      userAction,
+      priority: "explicit",
+    });
+    flow.setAttribute("aria-label", turn.renderedText);
+    if (message.dataset.preserveContent === "true") {
+      let copy = message.querySelector<HTMLElement>(
+        ":scope > .md-assistant-contextual-copy",
+      );
+      if (!copy) {
+        copy = document.createElement("span");
+        copy.className = "md-assistant-contextual-copy";
+        message.appendChild(copy);
+      }
+      copy.textContent = turn.renderedText;
+    } else {
+      message.textContent = turn.renderedText;
+    }
+    message.dataset.conversationTurnId = turn.id;
+    if (turn.previousTurnId) {
+      message.dataset.previousConversationTurnId = turn.previousTurnId;
+    } else {
+      delete message.dataset.previousConversationTurnId;
+    }
+    message.dataset.conversationCause = turn.cause;
+    message.dataset.conversationMessageKey = turn.messageKey;
+    message.dataset.conversationPriority = turn.priority;
+    currentPresentation = readVisiblePresentation(document);
+    revealLatestAssistantContent(document, message);
+  };
+
   const voiceLanguage = () =>
     voice?.getPreferences().language ??
     normalizeAssistantVoiceLanguage(options.document.documentElement.lang);
@@ -1292,8 +1344,13 @@ export function installBrowserAssistantRuntime(
         : undefined;
     // A numbered Explore row carries the published place identity. Resolving
     // its display value first would collapse distinct places with the same name.
-    const numericCommand =
+    const exploreOwnsNumericSelection =
       numericIndex >= 0 &&
+      (conversation.snapshot().source === "explore" ||
+        (currentPresentation === null &&
+          conversation.snapshot().source === null));
+    const numericCommand =
+      exploreOwnsNumericSelection &&
       options.explore &&
       !CONTROLLER_OWNED_AWAITING_TYPES.has(
         context.getContext().awaiting?.type ?? "",
@@ -1305,7 +1362,9 @@ export function installBrowserAssistantRuntime(
       numericCommand?.type === "select_place_id" ? numericCommand : null;
     const value = numericPlaceCommand
       ? submittedValue
-      : selectedNumericOption?.value.trim() || submittedValue;
+      : (!selectedNumericOption?.disabled &&
+          selectedNumericOption?.value.trim()) ||
+        submittedValue;
 
     const generation = ++requestGeneration;
     const commerceUrl = commerceCheckoutUrl(value);
@@ -1361,7 +1420,11 @@ export function installBrowserAssistantRuntime(
 
     const menuCommand =
       numericPlaceCommand ??
-      resolveAssistantMenuCommand(options.document, value);
+      (numericIndex >= 0 &&
+      !exploreOwnsNumericSelection &&
+      (!selectedNumericOption || selectedNumericOption.disabled)
+        ? null
+        : resolveAssistantMenuCommand(options.document, value));
     if (menuCommand?.type === "ambiguous_place") {
       const copy = {
         pt: "Há mais de um lugar com esse nome. Escolha o número do lugar na lista.",
@@ -1370,8 +1433,7 @@ export function installBrowserAssistantRuntime(
         he: "יש יותר ממקום אחד בשם הזה. בחרו את מספר המקום ברשימה.",
       } as const;
       const text = copy[presentationLanguage()];
-      appendStandardMessage("user", submittedValue);
-      appendStandardMessage("assistant", text, submittedValue);
+      presentExploreSelectionFeedback(text, submittedValue);
       context.addToHistory({ input: submittedValue, response: text });
       voice?.speak(text, voiceLanguage());
       return {
@@ -1617,8 +1679,7 @@ export function installBrowserAssistantRuntime(
     ) {
       // A rejected ID must never be retried as a homonymous name.
       const response = assistantRecoveryResponse(presentationLanguage());
-      appendStandardMessage("user", submittedValue);
-      appendStandardMessage("assistant", response.text, submittedValue);
+      presentExploreSelectionFeedback(response.text, submittedValue);
       context.addToHistory({ input: submittedValue, response: response.text });
       voice?.speak(response.text, voiceLanguage());
       return response;

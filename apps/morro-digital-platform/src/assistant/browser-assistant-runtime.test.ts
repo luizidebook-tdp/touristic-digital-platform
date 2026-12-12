@@ -448,6 +448,7 @@ function deferredTurn() {
 
 function pendingAssistantFixture(
   resolveMenu?: typeof resolveAssistantMenuCommand,
+  retainFlow = false,
 ) {
   const pending = deferredTurn();
   const handler = vi.fn<AssistantDialogIntentHandler>(() => pending.promise);
@@ -458,10 +459,32 @@ function pendingAssistantFixture(
   const voice = { speak: vi.fn() };
   const events: unknown[] = [];
   let details: ConversationTurn | undefined;
+  const retainedMessage = {
+    textContent: "Escolha um local",
+    dataset: { messageType: "category-flow" } as Record<string, string>,
+  };
+  const retainedAttributes = new Map([
+    ["aria-label", retainedMessage.textContent],
+  ]);
+  const retainedOptions = [
+    { label: "Toca do Morcego", value: "Toca do Morcego" },
+    { label: "Toca do Morcego", value: "Toca do Morcego" },
+  ];
+  const retainedResults = {
+    setAttribute: (name: string, value: string) =>
+      retainedAttributes.set(name, value),
+  };
   const document = {
     documentElement: { lang: "pt" },
     querySelectorAll: () => assistantNodes,
-    querySelector: () => null,
+    querySelector: (selector: string) =>
+      !retainFlow
+        ? null
+        : selector === "#assistant-category-results"
+          ? retainedResults
+          : selector === "#assistant-category-results-message"
+            ? retainedMessage
+            : null,
     getElementById: () => ({
       textContent: "Selected place A",
       isConnected: true,
@@ -478,6 +501,7 @@ function pendingAssistantFixture(
       messageKey: "place_selected",
       renderedText: "Selected place A",
       place: "Praia A",
+      source: "explore",
     });
     return true;
   });
@@ -531,7 +555,13 @@ function pendingAssistantFixture(
     commerceCheckoutUrl: () => null,
     resolveAssistantV1ResidualCommand: () => null,
     resolveAssistantV1PlaceAction: () => null,
-    readVisiblePresentation: () => null,
+    readVisiblePresentation: () =>
+      retainFlow
+        ? {
+            text: retainedMessage.textContent,
+            options: retainedOptions,
+          }
+        : null,
     resolveAssistantMenuCommand:
       resolveMenu ??
       ((_document: Document, value: string) =>
@@ -591,6 +621,7 @@ function pendingAssistantFixture(
     "controller",
     "dropStaleResponse",
     "appendStandardMessage",
+    "presentExploreSelectionFeedback",
     "executeInputTurn",
     "processInputTurn",
     "processInput",
@@ -649,6 +680,9 @@ function pendingAssistantFixture(
     events,
     details: () => details,
     renderedOptions: dependencies.renderAssistantDomOptions,
+    retainedMessage,
+    retainedAttributes,
+    retainedOptions,
   };
 }
 
@@ -1788,23 +1822,112 @@ describe("canonical homonym selection", () => {
   it.each(["programmatic", "voice"] as const)(
     "asks for a numbered choice without executing a homonymous name through %s",
     async (source) => {
-      const f = pendingAssistantFixture((_document, value) =>
-        value === "Toca do Morcego"
-          ? { type: "ambiguous_place" }
-          : value === "2"
-            ? { type: "select_place_id", placeId: "place-b" }
-            : null,
+      const f = pendingAssistantFixture(
+        (_document, value) =>
+          value === "Toca do Morcego"
+            ? { type: "ambiguous_place" }
+            : value === "2"
+              ? { type: "select_place_id", placeId: "place-b" }
+              : null,
+        true,
       );
+      const previous = f.conversation.transition({
+        cause: "results_found",
+        messageKey: "results_found",
+        renderedText: "Escolha um local",
+        source: "explore",
+      });
       const response = await f.process("Toca do Morcego", source);
       expect(response.metadata?.state).toBe("ambiguous_place");
       expect(response.text).toContain("Escolha o número");
       expect(f.execute).not.toHaveBeenCalled();
       expect(f.handler).not.toHaveBeenCalled();
+      expect(f.retainedMessage.textContent).toBe(response.text);
+      expect(f.retainedAttributes.get("aria-label")).toBe(response.text);
+      const turn = f.conversation.recentTurns().at(-1);
+      expect(turn?.previousTurnId).toBe(previous.id);
+      expect(f.retainedMessage.dataset.conversationTurnId).toBe(turn?.id);
+      expect(f.retainedMessage.dataset.previousConversationTurnId).toBe(
+        previous.id,
+      );
+      expect(f.retainedOptions).toHaveLength(2);
+      expect(
+        f.messages.filter((message) => message.sender === "assistant"),
+      ).toHaveLength(0);
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
       expect(f.execute).toHaveBeenCalledExactlyOnceWith({
         type: "select_place_id",
         placeId: "place-b",
       });
+    },
+  );
+
+  it.each(["programmatic", "voice"] as const)(
+    "retains the rejected-ID recovery and permits a new numbered choice through %s",
+    async (source) => {
+      const f = pendingAssistantFixture(
+        (_document, value) =>
+          value === "1"
+            ? { type: "select_place_id", placeId: "place-a" }
+            : value === "2"
+              ? { type: "select_place_id", placeId: "place-b" }
+              : null,
+        true,
+      );
+      const previous = f.conversation.transition({
+        cause: "results_found",
+        messageKey: "results_found",
+        renderedText: "Escolha um local",
+        source: "explore",
+      });
+      f.execute.mockResolvedValueOnce(false);
+      const response = await f.process("1", source);
+      expect(response.text).toContain("Não consegui responder");
+      expect(f.retainedMessage.textContent).toBe(response.text);
+      expect(f.retainedAttributes.get("aria-label")).toBe(response.text);
+      expect(f.retainedMessage.dataset.previousConversationTurnId).toBe(
+        previous.id,
+      );
+      expect(f.retainedMessage.dataset.conversationTurnId).toBe(
+        f.conversation.recentTurns().at(-1)?.id,
+      );
+      expect(f.retainedOptions).toHaveLength(2);
+      expect(
+        f.messages.filter((message) => message.sender === "assistant"),
+      ).toHaveLength(0);
+      expect(f.handler).not.toHaveBeenCalled();
+      expect((await f.process("2", source)).metadata?.state).toBe("routed");
+      expect(f.execute.mock.calls).toEqual([
+        [{ type: "select_place_id", placeId: "place-a" }],
+        [{ type: "select_place_id", placeId: "place-b" }],
+      ]);
+    },
+  );
+
+  it.each(["programmatic", "voice"] as const)(
+    "prefers current Help options over stale Explore rows through %s",
+    async (source) => {
+      const f = pendingAssistantFixture((_document, value) =>
+        value === "2"
+          ? { type: "select_place_id", placeId: "stale-place-b" }
+          : value === "restaurants"
+            ? { type: "open_category", category: "restaurants" }
+            : null,
+      );
+      f.handler.mockResolvedValueOnce({
+        text: "Ajuda",
+        options: [
+          { label: "Praias", value: "beaches" },
+          { label: "Restaurantes", value: "restaurants" },
+        ],
+      });
+      await f.process("ajuda");
+      expect((await f.process("2", source)).metadata?.state).toBe("routed");
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
+        type: "open_category",
+        category: "restaurants",
+      });
+      expect(f.handler).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -1822,20 +1945,18 @@ describe("canonical homonym selection", () => {
               }
             : null,
       );
-      f.handler.mockResolvedValueOnce({
-        text: "Escolha",
-        options: [
-          { label: "Mesmo nome", value: "Mesmo nome" },
-          { label: "Mesmo nome", value: "Mesmo nome" },
-        ],
+      f.conversation.transition({
+        cause: "results_found",
+        messageKey: "results_found",
+        renderedText: "Escolha",
+        source: "explore",
       });
-      await f.process("ajuda");
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
       expect(f.execute).toHaveBeenCalledExactlyOnceWith({
         type: "select_place_id",
         placeId: "place-b",
       });
-      expect(f.handler).toHaveBeenCalledTimes(1);
+      expect(f.handler).not.toHaveBeenCalled();
     },
   );
 });
