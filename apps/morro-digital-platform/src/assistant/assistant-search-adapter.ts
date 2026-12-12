@@ -17,6 +17,9 @@ import {
   type SearchPresentationItem,
 } from "@touristic/search";
 
+import { uniqueExplorePlaceIdentities } from "../map/explore-canonical-identity.js";
+import type { ExploreSearchResult } from "../map/explore-locations-control.js";
+
 export interface AssistantSearchAdapterOptions {
   readonly fetch?: typeof globalThis.fetch;
   readonly mapboxAccessToken?: string;
@@ -215,7 +218,7 @@ export function createAssistantSearchHandler(
       isLikelyV1PlaceQuery(query) &&
       (!externalProvider || externalProviderFailed);
 
-    const items: readonly SearchPresentationItem[] =
+    const originalItems: readonly SearchPresentationItem[] =
       canonicalResults.length > 0
         ? canonicalResults.map((item) => ({
             name: item.name,
@@ -227,7 +230,7 @@ export function createAssistantSearchHandler(
             ? result.externalResults.map(externalPresentationItem)
             : [];
 
-    const exploreResults =
+    const originalResults: readonly ExploreSearchResult[] =
       canonicalResults.length > 0
         ? canonicalResults.map((item) => ({
             name: item.name,
@@ -259,6 +262,11 @@ export function createAssistantSearchHandler(
               }))
             : [];
 
+    // One ordered identity list owns rows, numbered options, count and markers.
+    const exploreResults = uniqueExplorePlaceIdentities(originalResults, false);
+    const items = exploreResults.map(
+      (row) => originalItems[originalResults.indexOf(row)]!,
+    );
     const exploreCommand = Object.freeze({
       type: "show_search_results" as const,
       query,

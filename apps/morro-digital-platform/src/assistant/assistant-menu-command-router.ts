@@ -583,8 +583,16 @@ function tryOpenPlace(document: Document, name: string): boolean {
 function commandForButton(
   button: HTMLButtonElement,
 ): ExploreLocationsCommand | null {
+  if (button.disabled) return null;
   const place = button.dataset.locationName?.trim();
-  if (place) return Object.freeze({ type: "select_place", place });
+  if (place) {
+    const placeId = button.dataset.canonicalPlaceId?.trim();
+    if (placeId) return Object.freeze({ type: "select_place_id", placeId });
+    const category = button.dataset.locationCategory?.trim();
+    return category
+      ? Object.freeze({ type: "select_place", place, category })
+      : Object.freeze({ type: "select_place", place });
+  }
 
   const action = button.dataset.exploreAction;
   if (action === "all") return Object.freeze({ type: "show_all" });
@@ -634,10 +642,13 @@ function globalExploreCommandForMessage(
   return null;
 }
 
+type AssistantMenuCommand =
+  ExploreLocationsCommand | Readonly<{ type: "ambiguous_place" }>;
+
 function commandForVisibleOption(
   document: Document,
   message: string,
-): ExploreLocationsCommand | null {
+): AssistantMenuCommand | null {
   const buttons = activeFlowButtons(document);
   if (buttons.length === 0) return null;
 
@@ -669,21 +680,30 @@ function commandForVisibleOption(
 
   let bestButton: HTMLButtonElement | null = null;
   let bestScore = 0;
+  let ambiguous = false;
   for (const button of buttons) {
+    if (button.disabled) continue;
     const score = semanticButtonScore(message, button);
     if (score > bestScore) {
       bestButton = button;
       bestScore = score;
+      ambiguous = false;
+    } else if (score === bestScore && bestButton) {
+      const previousId = bestButton.dataset.canonicalPlaceId?.trim();
+      const nextId = button.dataset.canonicalPlaceId?.trim();
+      if ((previousId || nextId) && previousId !== nextId) ambiguous = true;
     }
   }
-  return bestButton && bestScore >= 70 ? commandForButton(bestButton) : null;
+  if (!bestButton || bestScore < 70) return null;
+  if (ambiguous) return Object.freeze({ type: "ambiguous_place" });
+  return commandForButton(bestButton);
 }
 
 /** Resolves text, voice, or option input to one typed Explore product command. */
 export function resolveAssistantMenuCommand(
   document: Document,
   message: string,
-): ExploreLocationsCommand | null {
+): AssistantMenuCommand | null {
   const normalizedMessage = normalizeAssistantMenuCommand(message);
   if (
     (normalizedMessage === "voltar" ||
@@ -735,6 +755,8 @@ export function routeAssistantMenuCommand(
   document: Document,
   message: string,
 ): boolean {
+  if (commandForVisibleOption(document, message)?.type === "ambiguous_place")
+    return false;
   if (tryClickVisibleOption(document, message)) return true;
   if (tryOpenCategory(document, message)) return true;
   return false;
