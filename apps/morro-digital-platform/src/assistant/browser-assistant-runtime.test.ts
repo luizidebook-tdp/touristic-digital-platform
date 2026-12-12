@@ -18,6 +18,8 @@ import {
   type AssistantDialogIntentHandler,
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
+import { resolveAssistantMenuCommand } from "./assistant-menu-command-router.js";
 import ts from "typescript";
 import { resolveExploreLocationCount } from "./assistant-contextual-state.js";
 import { assistantUiStateStatus } from "./assistant-ui-state.js";
@@ -444,7 +446,9 @@ function deferredTurn() {
   return { promise, resolve, reject };
 }
 
-function pendingAssistantFixture() {
+function pendingAssistantFixture(
+  resolveMenu?: typeof resolveAssistantMenuCommand,
+) {
   const pending = deferredTurn();
   const handler = vi.fn<AssistantDialogIntentHandler>(() => pending.promise);
   const context = createAssistantContextManager();
@@ -528,10 +532,12 @@ function pendingAssistantFixture() {
     resolveAssistantV1ResidualCommand: () => null,
     resolveAssistantV1PlaceAction: () => null,
     readVisiblePresentation: () => null,
-    resolveAssistantMenuCommand: (_document: Document, value: string) =>
-      value === "beaches"
-        ? { type: "open_category", category: "beaches" }
-        : null,
+    resolveAssistantMenuCommand:
+      resolveMenu ??
+      ((_document: Document, value: string) =>
+        value === "beaches"
+          ? { type: "open_category", category: "beaches" }
+          : null),
     CONTROLLER_OWNED_AWAITING_TYPES: new Set(),
     clearAssistantDomOptions: vi.fn(),
     removePhotoPresentation: vi.fn(),
@@ -1646,4 +1652,149 @@ describe("canonical saved place action", () => {
       f.save("Toca do Morcego", f.state, f.profile, f.storage, "pt"),
     ).toBeNull();
   });
+});
+
+describe("canonical search response ownership", () => {
+  it("uses a single ordered identity list for text, options and map command", async () => {
+    const handler = createAssistantSearchHandler({
+      fetch: async () =>
+        new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    });
+    const response = await handler({
+      input: "Toca do Morcego",
+      intent: {
+        intent: "place_search",
+        normalized: "toca do morcego",
+        modifiers: [],
+        confidence: 1,
+        entities: { searchQuery: "Toca do Morcego", language: "pt" },
+        requiresLLM: false,
+        contextual: false,
+      },
+      context: createDefaultAssistantContext(),
+    });
+    expect(response?.metadata?.count).toBe(1);
+    expect(response?.options).toHaveLength(1);
+    expect(response?.metadata?.exploreCommands).toEqual([
+      expect.objectContaining({
+        results: [expect.objectContaining({ name: "Toca do Morcego" })],
+      }) as unknown,
+    ]);
+    expect(response?.text).not.toMatch(/2\. .*Toca do Morcego/);
+  });
+});
+
+describe("canonical homonym selection", () => {
+  function withRows<T>(run: (document: Document) => T): T {
+    const rows = [
+      {
+        value: "Mesmo nome",
+        locationName: "Mesmo nome",
+        locationCategory: "restaurants",
+        canonicalPlaceId: "place-a",
+      },
+      {
+        value: "Mesmo nome",
+        locationName: "Mesmo nome",
+        locationCategory: "restaurants",
+        canonicalPlaceId: "place-b",
+      },
+      {
+        value: "Local distinto",
+        locationName: "Local distinto",
+        locationCategory: "restaurants",
+        canonicalPlaceId: "place-c",
+      },
+      {
+        value: "Praia local",
+        locationName: "Praia local",
+        locationCategory: "beaches",
+      },
+    ];
+    class VisibleElement {
+      classList = { contains: () => false };
+      getAttribute() {
+        return null;
+      }
+      querySelectorAll() {
+        return rows.map((dataset) => ({
+          dataset,
+          textContent: dataset.value,
+          disabled: false,
+          getAttribute: () => null,
+        }));
+      }
+    }
+    const flow = new VisibleElement();
+    const document = {
+      getElementById: (id: string) =>
+        id === "assistant-category-results" ? flow : null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    } as unknown as Document;
+    vi.stubGlobal("HTMLElement", VisibleElement);
+    vi.stubGlobal("getComputedStyle", () => ({
+      display: "block",
+      visibility: "visible",
+    }));
+    try {
+      return run(document);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("routes each visible published homonym by its own ID and keeps local name routing", () => {
+    withRows((document) => {
+      expect(resolveAssistantMenuCommand(document, "1")).toEqual({
+        type: "select_place_id",
+        placeId: "place-a",
+      });
+      expect(resolveAssistantMenuCommand(document, "2")).toEqual({
+        type: "select_place_id",
+        placeId: "place-b",
+      });
+      expect(resolveAssistantMenuCommand(document, "Local distinto")).toEqual({
+        type: "select_place_id",
+        placeId: "place-c",
+      });
+      expect(resolveAssistantMenuCommand(document, "Mesmo nome")).toBeNull();
+      expect(resolveAssistantMenuCommand(document, "4")).toEqual({
+        type: "select_place",
+        place: "Praia local",
+        category: "beaches",
+      });
+    });
+  });
+
+  it.each(["programmatic", "voice"] as const)(
+    "preserves the visible numeric identity through the actual %s runtime turn",
+    async (source) => {
+      const f = pendingAssistantFixture((_document, value) =>
+        value === "2"
+          ? { type: "select_place_id", placeId: "place-b" }
+          : value === "Mesmo nome"
+            ? {
+                type: "select_place",
+                place: "Mesmo nome",
+                category: "restaurants",
+              }
+            : null,
+      );
+      f.handler.mockResolvedValueOnce({
+        text: "Escolha",
+        options: [
+          { label: "Mesmo nome", value: "Mesmo nome" },
+          { label: "Mesmo nome", value: "Mesmo nome" },
+        ],
+      });
+      await f.process("ajuda");
+      expect((await f.process("2", source)).metadata?.state).toBe("routed");
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
+        type: "select_place_id",
+        placeId: "place-b",
+      });
+      expect(f.handler).toHaveBeenCalledTimes(1);
+    },
+  );
 });
