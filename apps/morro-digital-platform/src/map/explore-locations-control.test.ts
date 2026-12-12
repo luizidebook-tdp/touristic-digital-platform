@@ -15,6 +15,8 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import {
   createAssistantContextManager,
+  analyzeAssistantIntent,
+  normalizeAssistantText,
   createAssistantDialogController,
   getAssistantMainMenu,
   normalizeAssistantVoiceLanguage,
@@ -1659,6 +1661,8 @@ function actualConversationRuntime(
     dispatchAssistantUiState: (_document: Document, state: string) =>
       uiStates.push(state),
     syncExploreContext: () => undefined,
+    analyzeAssistantIntent,
+    normalizeAssistantText,
     commerceCheckoutUrl: () => null,
     resolveAssistantV1ResidualCommand,
     executeAssistantV1ResidualCommand,

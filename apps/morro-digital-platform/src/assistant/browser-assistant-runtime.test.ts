@@ -9,6 +9,8 @@ import {
   sameAssistantProfilePlace,
   createAssistantUserProfileManager,
   createAssistantContextManager,
+  analyzeAssistantIntent,
+  normalizeAssistantText,
   createAssistantDialogController,
   createDefaultAssistantContext,
   getAssistantMainMenu,
@@ -529,6 +531,8 @@ function pendingAssistantFixture(
     voice,
     syncExploreContext: () => undefined,
     readExploreState: exploreState,
+    analyzeAssistantIntent,
+    normalizeAssistantText,
     commerceCheckoutUrl: () => null,
     resolveAssistantV1ResidualCommand: () => null,
     resolveAssistantV1PlaceAction: () => null,
@@ -1689,6 +1693,34 @@ describe("canonical search response ownership", () => {
 describe("contextual typed photo ownership", () => {
   it.each([
     ["fotos", "local", null, false, false],
+    ["fotos de Primeira Praia", "local", null, false, false],
+    ["photos of Primeira Praia", "local", null, false, false],
+    ["imagens de Primeira Praia", "canonical", "place-a", false, true],
+    ["ver fotos de Primeira Praia", "canonical", "place-a", true, true],
+    ["fotos de Segunda Praia", "local", null, false, false, false, true],
+    [
+      "fotos de Café das Artes",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "cafe das artes",
+    ],
+    [
+      "fotos de Primeira Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    ["fotos de Primeira Praia?", "canonical", "place-a", true, true],
+    ["fotos da Primeira Praia", "canonical", "place-a", true, true],
+    ["photos of the Primeira Praia", "canonical", "place-a", true, true],
     ["show photos", "local", null, false, false],
     ["📸", "local", null, false, false],
     ["imagem", "local", null, false, false],
@@ -1704,7 +1736,16 @@ describe("contextual typed photo ownership", () => {
     ["show photos", "canonical", "place-a", true, true, true],
   ] as const)(
     "consumes %s for %s identity %s",
-    async (input, source, placeId, allowed, called, superseded?) => {
+    async (
+      input,
+      source,
+      placeId,
+      allowed,
+      called,
+      superseded?,
+      different?,
+      unresolvedTarget?,
+    ) => {
       const document = new EventTarget();
       const conversation = getAssistantConversationOrchestrator(
         document as Document,
@@ -1742,7 +1783,9 @@ describe("contextual typed photo ownership", () => {
         },
       );
       const append = vi.fn(),
-        fallback = vi.fn(),
+        fallback = vi.fn(() => {
+          throw Error("photo request reached normal routing");
+        }),
         addToHistory = vi.fn(),
         speak = vi.fn(),
         removePhotoPresentation = vi.fn();
@@ -1774,6 +1817,8 @@ describe("contextual typed photo ownership", () => {
         appendStandardMessage: append,
         snapshotPresentation: (text: string) => ({ text, options: [] }),
         context: { addToHistory },
+        analyzeAssistantIntent,
+        normalizeAssistantText,
         photosCopy,
         resolveAssistantV1ResidualCommand: fallback,
         voice: { speak },
@@ -1785,11 +1830,20 @@ describe("contextual typed photo ownership", () => {
       const createProcess = compileFunction(javascript, Object.keys(deps)) as (
         ...args: unknown[]
       ) => (input: string) => Promise<AssistantDialogResponse>;
-      const response = await createProcess(...Object.values(deps))(input);
+      const process = createProcess(...Object.values(deps));
+      if (different) {
+        await expect(process(input)).rejects.toThrow(
+          "photo request reached normal routing",
+        );
+        expect(execute).not.toHaveBeenCalled();
+        expect(fallback).toHaveBeenCalledOnce();
+        return;
+      }
+      const response = await process(input);
       const opened = allowed && called;
       const expected = opened
         ? "Published gallery"
-        : "Não encontrei fotos disponíveis de Primeira Praia.";
+        : `Não encontrei fotos disponíveis de ${unresolvedTarget ?? "Primeira Praia"}.`;
       if (superseded) {
         expect(response.metadata?.state).toBe("superseded");
         expect(addToHistory).not.toHaveBeenCalled();

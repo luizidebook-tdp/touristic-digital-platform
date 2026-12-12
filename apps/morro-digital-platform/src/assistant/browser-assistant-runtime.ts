@@ -1,6 +1,8 @@
 import { ensureFeatureStyles } from "../map/feature-styles.js";
 import {
   ASSISTANT_PROFILE_STORAGE_KEY,
+  analyzeAssistantIntent,
+  normalizeAssistantText,
   sameAssistantProfilePlace,
   createAssistantContextManager,
   createAssistantDialogController,
@@ -1370,10 +1372,44 @@ export function installBrowserAssistantRuntime(
     // Contextual photo requests never fall through to the name-based catalog.
     const photoState = options.explore?.getState();
     const explicitPhoto = value.startsWith("place-action:photos:");
+    const selectedPhotoName =
+      photoState?.stage === "detail" && photoState.place
+        ? normalizeAssistantText(photoState.place)
+        : "";
+    const photoInput = selectedPhotoName ? normalizeAssistantText(value) : "";
+    // Do not infer that a missing entity means the user named the selected
+    // place. Keep the explicit target separate from the dialog's context.
+    const namedPhotoTarget = photoInput.match(
+      /(?:^|\s)(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))\s+(?:de|da|do|das|dos|del|of|של)\s+(?:(?:a|o|as|os|la|el|the)\s+)?(.+)$/u,
+    )?.[1];
+    const namedPhotoIntent =
+      photoInput &&
+      /(?:^|\s)(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?=\s|$)/u.test(
+        photoInput,
+      )
+        ? analyzeAssistantIntent(value, {
+            lastPlace: photoState?.place ?? null,
+            lastIntent: "detalhes",
+          })
+        : null;
+    const intentPhotoName = normalizeAssistantText(
+      namedPhotoIntent?.entities.place ?? "",
+    );
+    const matchesNamedPhoto =
+      !namedPhotoTarget || namedPhotoTarget === selectedPhotoName;
+    // Only an independently identified different target can use normal
+    // routing. Ambiguous targets must not resolve to a selected gallery.
+    const selectedPhotoRequest = namedPhotoTarget
+      ? matchesNamedPhoto ||
+        !intentPhotoName ||
+        intentPhotoName !== namedPhotoTarget
+      : namedPhotoIntent?.intent === "photos" &&
+        (!intentPhotoName || intentPhotoName === selectedPhotoName);
     if (
       photoState?.stage === "detail" &&
       photoState.place &&
       (explicitPhoto ||
+        selectedPhotoRequest ||
         /^(?:(?:ver |mostrar |show )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galer[ií]a|תמונ(?:ה|ות))|📸)$/iu.test(
           value.trim(),
         ))
@@ -1387,6 +1423,7 @@ export function installBrowserAssistantRuntime(
         opened =
           photoState.source === "canonical" &&
           Boolean(photoState.placeId) &&
+          matchesNamedPhoto &&
           (!explicitPhoto || value === action) &&
           (await options.explore?.execute({
             type: "apply_option",
@@ -1408,7 +1445,13 @@ export function installBrowserAssistantRuntime(
         opened && turn?.cause === "place_details" && turn.userAction === action;
       const text = accepted
         ? turn.renderedText
-        : photosCopy(presentationLanguage(), "unavailable", photoState.place);
+        : photosCopy(
+            presentationLanguage(),
+            "unavailable",
+            !matchesNamedPhoto && namedPhotoTarget
+              ? namedPhotoTarget
+              : photoState.place,
+          );
       if (!accepted) appendStandardMessage("assistant", text, submittedValue);
       currentPresentation = snapshotPresentation(text, []);
       context.addToHistory({ input: submittedValue, response: text });
