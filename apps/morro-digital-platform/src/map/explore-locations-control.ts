@@ -465,6 +465,7 @@ export interface ExploreActiveTourSnapshot {
 export interface ExploreLocationsStateSnapshot {
   readonly category: string | null;
   readonly place: string | null;
+  readonly publishedPlaceName?: string;
   readonly placeId?: string | null;
   readonly destinationId?: string | null;
   readonly source: "canonical" | "local" | "mapbox" | "legacy" | null;
@@ -1915,6 +1916,15 @@ export function installExploreLocationsControl({
           ? (activePlaceLocation?.category ?? null)
           : null),
       place: activeStage === "detail" ? (activePlace ?? null) : null,
+      ...(activeStage === "detail" &&
+      activePlaceDetail &&
+      activePlaceDetail.location === activePlaceLocation &&
+      activePlaceDetail.locale === currentLocale() &&
+      activePlaceDetail.publishedLocation?.placeId ===
+        activePlaceDetail.placeId &&
+      activePlaceDetail.publishedLocation.name.trim()
+        ? { publishedPlaceName: activePlaceDetail.publishedLocation.name }
+        : {}),
       placeId:
         activeStage === "detail" &&
         activePlaceLocation &&

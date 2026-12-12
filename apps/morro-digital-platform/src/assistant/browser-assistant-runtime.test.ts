@@ -1720,6 +1720,94 @@ describe("contextual typed photo ownership", () => {
     ],
     ["fotos de Primeira Praia?", "canonical", "place-a", true, true],
     ["fotos da Primeira Praia", "canonical", "place-a", true, true],
+    [
+      "fotos Toca do Morcego Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "toca do morcego nova",
+      "Toca do Morcego",
+    ],
+    [
+      "fotos de Toca publicada",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "Toca do Morcego",
+      "Toca publicada",
+    ],
+    [
+      "fotos de Toca do Morcego",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "Toca do Morcego",
+      "Toca publicada",
+    ],
+    [
+      "fotos de O Casarão restaurante",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "O Casarão restaurante",
+    ],
+    ["fotos Primeira Praia", "canonical", "place-a", true, true],
+    [
+      "fotos Primeira Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    [
+      "fotos de Primeira Praia Nova",
+      "local",
+      null,
+      false,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    [
+      "photos of the O Casarão restaurante",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "O Casarão restaurante",
+    ],
+    [
+      "fotos de Segunda Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "segunda praia nova",
+    ],
     ["photos of the Primeira Praia", "canonical", "place-a", true, true],
     ["show photos", "local", null, false, false],
     ["📸", "local", null, false, false],
@@ -1745,6 +1833,8 @@ describe("contextual typed photo ownership", () => {
       superseded?,
       different?,
       unresolvedTarget?,
+      discoveryName?,
+      publishedName?,
     ) => {
       const document = new EventTarget();
       const conversation = getAssistantConversationOrchestrator(
@@ -1799,7 +1889,8 @@ describe("contextual typed photo ownership", () => {
           explore: {
             getState: () => ({
               stage: "detail",
-              place: "Primeira Praia",
+              place: discoveryName ?? "Primeira Praia",
+              publishedPlaceName: publishedName,
               source,
               placeId,
             }),
@@ -1843,7 +1934,7 @@ describe("contextual typed photo ownership", () => {
       const opened = allowed && called;
       const expected = opened
         ? "Published gallery"
-        : `Não encontrei fotos disponíveis de ${unresolvedTarget ?? "Primeira Praia"}.`;
+        : `Não encontrei fotos disponíveis de ${unresolvedTarget ?? publishedName ?? discoveryName ?? "Primeira Praia"}.`;
       if (superseded) {
         expect(response.metadata?.state).toBe("superseded");
         expect(addToHistory).not.toHaveBeenCalled();

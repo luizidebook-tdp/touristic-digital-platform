@@ -2808,6 +2808,35 @@ describe("public place sharing URL boundary", () => {
 });
 
 describe("canonical saved/share action routing", () => {
+  it("exposes the published name only for the currently authorized selection", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) => {
+      const detail = canonicalDetail(id);
+      detail.profile.name =
+        id === "place-a" ? "Toca publicada" : "Outro publicado";
+      if (id === "place-c") detail.profile.id = "wrong-id";
+      return detail;
+    });
+    await consumer.select({
+      ...canonicalLocation("place-a"),
+      name: "Toca do Morcego",
+    });
+    expect(consumer.readState()).toMatchObject({
+      place: "Toca do Morcego",
+      publishedPlaceName: "Toca publicada",
+      placeId: "place-a",
+    });
+    await consumer.select({
+      ...canonicalLocation("place-b"),
+      name: "Outro local",
+    });
+    expect(consumer.readState()).toMatchObject({
+      place: "Outro local",
+      publishedPlaceName: "Outro publicado",
+      placeId: "place-b",
+    });
+    await consumer.select(canonicalLocation("place-c"));
+    expect(consumer.readState()).not.toHaveProperty("publishedPlaceName");
+  });
   it("binds the selected canonical place ID in the runtime snapshot", async () => {
     const consumer = actualPlaceDetailConsumer("pt", () =>
       canonicalDetail("place-a"),

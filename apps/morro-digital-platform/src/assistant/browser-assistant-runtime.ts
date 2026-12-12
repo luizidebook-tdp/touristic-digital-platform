@@ -1372,47 +1372,61 @@ export function installBrowserAssistantRuntime(
     // Contextual photo requests never fall through to the name-based catalog.
     const photoState = options.explore?.getState();
     const explicitPhoto = value.startsWith("place-action:photos:");
-    const selectedPhotoName =
+    const selectedPhotoNames =
       photoState?.stage === "detail" && photoState.place
-        ? normalizeAssistantText(photoState.place)
-        : "";
-    const photoInput = selectedPhotoName ? normalizeAssistantText(value) : "";
-    // Do not infer that a missing entity means the user named the selected
-    // place. Keep the explicit target separate from the dialog's context.
-    const namedPhotoTarget = photoInput.match(
-      /(?:^|\s)(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))\s+(?:de|da|do|das|dos|del|of|של)\s+(?:(?:a|o|as|os|la|el|the)\s+)?(.+)$/u,
-    )?.[1];
-    const namedPhotoIntent =
-      photoInput &&
-      /(?:^|\s)(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?=\s|$)/u.test(
-        photoInput,
-      )
-        ? analyzeAssistantIntent(value, {
-            lastPlace: photoState?.place ?? null,
-            lastIntent: "detalhes",
-          })
-        : null;
-    const intentPhotoName = normalizeAssistantText(
-      namedPhotoIntent?.entities.place ?? "",
+        ? [photoState.place, photoState.publishedPlaceName ?? ""]
+            .map(normalizeAssistantText)
+            .filter(Boolean)
+        : [];
+    const photoInput = selectedPhotoNames.length
+      ? normalizeAssistantText(value)
+      : "";
+    // Parse the entire suffix, including targets without a preposition.
+    // Compare the literal target before treating leading articles as grammar.
+    const photoCommand = photoInput.match(
+      /^(?:(?:quero ver|quiero ver|ver|mostrar|show|show me|see) )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?: (.+))?$/u,
     );
-    const matchesNamedPhoto =
-      !namedPhotoTarget || namedPhotoTarget === selectedPhotoName;
-    // Only an independently identified different target can use normal
-    // routing. Ambiguous targets must not resolve to a selected gallery.
-    const selectedPhotoRequest = namedPhotoTarget
-      ? matchesNamedPhoto ||
-        !intentPhotoName ||
-        intentPhotoName !== namedPhotoTarget
-      : namedPhotoIntent?.intent === "photos" &&
-        (!intentPhotoName || intentPhotoName === selectedPhotoName);
+    const rawPhotoTarget = photoCommand?.[1] ?? "";
+    const namedPhotoTarget = rawPhotoTarget.replace(
+      /^(?:de|da|do|das|dos|del|of|של) /u,
+      "",
+    );
+    const articleFreeTarget = namedPhotoTarget.replace(
+      /^(?:a|o|as|os|la|el|las|los|the) /u,
+      "",
+    );
+    const targetNames = [
+      rawPhotoTarget,
+      namedPhotoTarget,
+      articleFreeTarget,
+    ].filter(Boolean);
+    const matchesNamedPhoto = targetNames.some((name) =>
+      selectedPhotoNames.includes(name),
+    );
+    const barePhotoRequest =
+      Boolean(photoCommand && !rawPhotoTarget) || value.trim() === "📸";
+    // Different names may retain the ordinary dialog route only if the
+    // context-free intent parser identifies the complete explicit target.
+    const photoIntent = photoInput ? analyzeAssistantIntent(value) : null;
+    const intentPhotoName = normalizeAssistantText(
+      photoIntent?.entities.place ?? "",
+    );
+    const independentlyIdentifiedTarget =
+      photoIntent?.intent === "photos" &&
+      Boolean(intentPhotoName) &&
+      targetNames.includes(intentPhotoName) &&
+      !selectedPhotoNames.includes(intentPhotoName);
+    const selectedPhotoRequest =
+      (Boolean(photoCommand) ||
+        photoIntent?.intent === "photos" ||
+        barePhotoRequest) &&
+      (!independentlyIdentifiedTarget || matchesNamedPhoto);
+    const mayOpenSelectedPhotos =
+      explicitPhoto || barePhotoRequest || matchesNamedPhoto;
     if (
       photoState?.stage === "detail" &&
       photoState.place &&
-      (explicitPhoto ||
-        selectedPhotoRequest ||
-        /^(?:(?:ver |mostrar |show )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galer[ií]a|תמונ(?:ה|ות))|📸)$/iu.test(
-          value.trim(),
-        ))
+      (explicitPhoto || selectedPhotoRequest)
     ) {
       const action = `place-action:photos:${photoState.placeId ?? ""}`;
       const token = {};
@@ -1423,7 +1437,7 @@ export function installBrowserAssistantRuntime(
         opened =
           photoState.source === "canonical" &&
           Boolean(photoState.placeId) &&
-          matchesNamedPhoto &&
+          mayOpenSelectedPhotos &&
           (!explicitPhoto || value === action) &&
           (await options.explore?.execute({
             type: "apply_option",
@@ -1448,9 +1462,9 @@ export function installBrowserAssistantRuntime(
         : photosCopy(
             presentationLanguage(),
             "unavailable",
-            !matchesNamedPhoto && namedPhotoTarget
+            !mayOpenSelectedPhotos && namedPhotoTarget
               ? namedPhotoTarget
-              : photoState.place,
+              : (photoState.publishedPlaceName ?? photoState.place),
           );
       if (!accepted) appendStandardMessage("assistant", text, submittedValue);
       currentPresentation = snapshotPresentation(text, []);
