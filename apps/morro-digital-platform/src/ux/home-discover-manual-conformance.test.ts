@@ -18,6 +18,16 @@ async function readRepository(path: string): Promise<string> {
 }
 
 describe("Home / Discover UX V2 manual conformance", () => {
+  it("observes the complete dock box used for map inset measurement", async () => {
+    const shell = await readRepository(
+      "apps/morro-digital-platform/src/layouts/app-shell.ts",
+    );
+    expect(shell).toContain("dock.getBoundingClientRect().height");
+    expect(shell).toContain(
+      'resizeObserver?.observe(dock, { box: "border-box" })',
+    );
+  });
+
   it("separates destination identity from Assistant welcome copy", async () => {
     const [shell, i18n] = await Promise.all([
       readRepository("apps/morro-digital-platform/src/layouts/app-shell.ts"),

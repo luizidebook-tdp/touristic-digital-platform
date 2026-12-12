@@ -635,7 +635,8 @@ function synchronizeUnifiedAssistantDockInset(
   const resizeObserver = ResizeObserverConstructor
     ? new ResizeObserverConstructor(update)
     : undefined;
-  resizeObserver?.observe(dock);
+  // Observe the same border box measured by getBoundingClientRect().
+  resizeObserver?.observe(dock, { box: "border-box" });
   document.defaultView?.addEventListener("resize", update);
   document.defaultView?.visualViewport?.addEventListener("resize", update);
 }
