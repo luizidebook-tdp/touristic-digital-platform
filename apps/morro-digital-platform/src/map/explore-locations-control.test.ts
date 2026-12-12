@@ -3292,6 +3292,128 @@ describe("manual visual pilot in the active detail flow", () => {
     },
   );
 
+  const allDetailActions = (id: string) => ({
+    ...photoDetail(id),
+    actions: {
+      ...canonicalDetail(id).actions,
+      secondaryActions: ["info", "photos", "menu", "products", "offers"].map(
+        (kind) => ({
+          id: kind,
+          label: kind,
+          value: `place-action:${kind}:${id}`,
+          disabled: false,
+        }),
+      ),
+    },
+  });
+
+  it.each(["info", "photos", "menu", "products", "offers"])(
+    "keeps newer published %s over a pending catalog command",
+    async (kind) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        allDetailActions,
+        undefined,
+        false,
+        true,
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      const value = `place-action:${kind}:place-a`;
+      expect(consumer.rails.at(-1)?.some((row) => row.value === value)).toBe(
+        true,
+      );
+      const release = consumer.holdCatalog();
+      const pending = consumer.execute({ type: "show_all_locations" });
+      consumer.clickRail(value);
+      expect(consumer.snapshot().stage).toBe("detail");
+      const before = consumer.snapshot();
+      const message = consumer.messages.at(-1);
+      release([canonicalLocation("other")]);
+      expect(await pending).toBe(false);
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.messages.at(-1)).toEqual(message);
+    },
+  );
+
+  it.each(["info", "photos", "menu", "products", "offers"])(
+    "keeps newer published %s over a pending category filter",
+    async (kind) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        allDetailActions,
+        undefined,
+        false,
+        true,
+      );
+      expect(
+        await consumer.execute({ type: "open_category", category: "beaches" }),
+      ).toBe(true);
+      await consumer.select(canonicalLocation("place-a"));
+      const value = `place-action:${kind}:place-a`;
+      expect(consumer.rails.at(-1)?.some((row) => row.value === value)).toBe(
+        true,
+      );
+      const release = consumer.holdCatalog();
+      const filter = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+        (row) => row.action === "all",
+      )!;
+      const pending = consumer.applyFilter(filter);
+      // The filter invalidates the old rail; exercise the accepted detail
+      // action itself (photos also has the native typed command route).
+      if (kind === "photos") {
+        expect(await consumer.execute({ type: "apply_option", value })).toBe(
+          true,
+        );
+      } else {
+        consumer.click(value);
+      }
+      expect(consumer.snapshot().stage).toBe("detail");
+      const before = consumer.snapshot();
+      const message = consumer.messages.at(-1);
+      release([canonicalLocation("other")]);
+      await pending;
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.messages.at(-1)).toEqual(message);
+    },
+  );
+
+  it("keeps a newer section return over a pending catalog command", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      allDetailActions,
+      undefined,
+      false,
+      true,
+    );
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.clickRail("place-action:photos:place-a");
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({ type: "show_all_locations" });
+    consumer.returnFromSection();
+    const before = consumer.snapshot();
+    const message = consumer.messages.at(-1);
+    release([canonicalLocation("other")]);
+    expect(await pending).toBe(false);
+    expect(consumer.snapshot()).toEqual(before);
+    expect(consumer.messages.at(-1)).toEqual(message);
+  });
+
+  it("does not cancel a valid pending catalog command for a stale place action", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      allDetailActions,
+      undefined,
+      false,
+      true,
+    );
+    await consumer.select(canonicalLocation("place-a"));
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({ type: "show_all_locations" });
+    consumer.click("place-action:info:place-b");
+    release([canonicalLocation("other")]);
+    expect(await pending).toBe(true);
+  });
+
   it("routes typed photos only through the current published action", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) => ({
       ...photoDetail(id),

@@ -2918,8 +2918,9 @@ export function installExploreLocationsControl({
       const detail = readActivePlaceDetail(value);
       if (detail && activePlaceActionValues.includes(value)) {
         const kind = value.split(":")[1];
-        if (kind === "photos") catalogCommandGeneration += 1;
         if (kind === "info" && !detail.description.trim()) return;
+        // All accepted detail views supersede a pending catalog command.
+        catalogCommandGeneration += 1;
         const photoCount =
           kind === "photos"
             ? resolvePlaceDetailGallery(
@@ -3148,6 +3149,8 @@ export function installExploreLocationsControl({
                 !conversation.isCurrentSequence(sequence)
               )
                 return;
+              // Returning to the selected place is a newer presentation intent.
+              catalogCommandGeneration += 1;
               placeDetailStyles.run(() => {
                 if (
                   consumed ||
@@ -4249,6 +4252,7 @@ export function installExploreLocationsControl({
   const applyFlowOption = async (option: V1ExploreOption): Promise<void> => {
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
+    const request = ++catalogCommandGeneration;
     const clusterEpoch = clusterSheetEpoch;
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
@@ -4266,6 +4270,7 @@ export function installExploreLocationsControl({
       if (
         destroyed ||
         clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       )
@@ -4285,6 +4290,7 @@ export function installExploreLocationsControl({
     if (option.action === "nearby") {
       const position = await getCurrentPosition(document);
       if (
+        request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       ) {

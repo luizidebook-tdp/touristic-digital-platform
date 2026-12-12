@@ -615,6 +615,7 @@ function pendingAssistantFixture(
     let destroyed=false, requestGeneration=0, assistantUiGeneration=0, currentPresentation=null, legacyMenuRouting=false;
     let detailLifecycle, lifecycleTicket;
     const interactionGeneration=1, sectionOrigins=new WeakMap();
+    let catalogCommandGeneration=0;
     const activeStage="detail", activePlaceLocation={name:"Praia A",category:"beaches"};
     const activePlaceActionValues=Object.freeze(["place-action:info:place-a"]);
     const activePlaceDetail={placeId:"place-a",location:activePlaceLocation,categoryLabel:"Praias",description:"Confirmed place A details",locale:"pt"};
