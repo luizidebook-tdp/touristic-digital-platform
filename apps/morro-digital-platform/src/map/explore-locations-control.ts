@@ -1,4 +1,10 @@
 import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
+import {
+  loadExplorePublishedPlaces,
+  mergeExplorePlaceCatalog,
+  resolveExplorePlaceIdentity,
+  uniqueExplorePlaceIdentities,
+} from "./explore-canonical-identity.js";
 import { createDetailViewportRestorer } from "./detail-viewport-restorer.js";
 import {
   capturePlaceSectionOrigin,
@@ -80,6 +86,14 @@ const UNREGISTERED_COMMERCIAL_ACTION_IDS = new Set([
   "transport.ticket",
   "shop.products",
   "place.whatsapp",
+  "place.photos",
+  "nightlife.schedule",
+  "tour.schedule",
+  "tour.meeting_point",
+  "transport.stop",
+  "transport.schedule",
+  "shop.schedule",
+  "emergency.schedule",
 ]);
 
 function projectLegacyMapActions(category: string, locale: AssistantLocale) {
@@ -123,10 +137,6 @@ function projectLegacyMapActions(category: string, locale: AssistantLocale) {
 }
 
 const CANONICAL_MAP_DESTINATION_ID = "morro-de-sao-paulo";
-const CANONICAL_MAP_BBOX = Object.freeze([
-  -39.05, -13.5, -38.89, -13.35,
-] as const);
-const CANONICAL_MAP_ZOOM = 13;
 
 interface PlaceRuntimeEnvironmentGlobal {
   readonly __MORRO_RUNTIME_ENV__?: Readonly<{
@@ -422,7 +432,7 @@ export interface ExploreLocationsCategory {
 export type ExploreLocationsCommand =
   | Readonly<{ type: "select_marker"; markerId: string }>
   | Readonly<{ type: "open_category"; category: string }>
-  | Readonly<{ type: "apply_option"; value: string }>
+  | Readonly<{ type: "apply_option"; value: string; inputPhotoAction?: object }>
   | Readonly<{ type: "show_all" }>
   | Readonly<{ type: "show_nearby" }>
   | Readonly<{
@@ -455,6 +465,7 @@ export interface ExploreActiveTourSnapshot {
 export interface ExploreLocationsStateSnapshot {
   readonly category: string | null;
   readonly place: string | null;
+  readonly publishedPlaceName?: string;
   readonly placeId?: string | null;
   readonly destinationId?: string | null;
   readonly source: "canonical" | "local" | "mapbox" | "legacy" | null;
@@ -564,8 +575,10 @@ export function getExploreLocationsCategories(
 export function getExploreLocationsForCategory(
   category: string,
 ): readonly MorroV1SearchCatalogItem[] {
-  return morroV1SearchCatalog.filter(
-    (location) => location.category === category,
+  return Object.freeze(
+    morroV1SearchCatalog
+      .filter((location) => location.category === category)
+      .map((location) => resolveExplorePlaceIdentity(location)),
   );
 }
 
@@ -575,12 +588,28 @@ export function resolveExploreLocationByName(
 ): MorroV1SearchCatalogItem | undefined {
   const normalizedPlace = normalizeSearchText(place);
   const normalizedCategory = category ? normalizeSearchText(category) : null;
-  return morroV1SearchCatalog.find(
+  const matches = morroV1SearchCatalog.filter(
     (candidate) =>
-      normalizeSearchText(candidate.name) === normalizedPlace &&
+      [candidate.name, ...(candidate.aliases ?? [])].some(
+        (name) => normalizeSearchText(name) === normalizedPlace,
+      ) &&
       (normalizedCategory === null ||
         normalizeSearchText(candidate.category) === normalizedCategory),
   );
+  const identities = new Map<unknown, MorroV1SearchCatalogItem>();
+  for (const candidate of matches) {
+    const resolved = resolveExplorePlaceIdentity(candidate);
+    const key =
+      "placeId" in resolved ? resolved.placeId : legacyLocationKey(resolved);
+    // Preserve discovery membership for the same identity, not a first-match
+    // choice between distinct identities. Published detail owns its category.
+    if (!identities.has(key)) identities.set(key, resolved);
+  }
+  return identities.size === 1 ? [...identities.values()][0] : undefined;
+}
+
+function legacyLocationKey(location: MorroV1SearchCatalogItem): string {
+  return `${location.category}:${location.name}:${location.latitude}:${location.longitude}`;
 }
 
 export function createExploreLocationDetailsCommand(name: string): string {
@@ -1237,6 +1266,7 @@ export function installExploreLocationsControl({
     | Readonly<{
         placeId: string;
         location: ExploreMapLocation;
+        publishedLocation?: ExploreSearchResult;
         categoryLabel: string;
         description: string;
         commerce?: PublicPlaceCommerceProjection | null;
@@ -1257,6 +1287,33 @@ export function installExploreLocationsControl({
   let nativeMap: MapboxGlMapLike | undefined;
   let detachNativeMap: (() => void) | undefined;
   let destroyed = false;
+  let publishedLocations: readonly ExploreSearchResult[] = Object.freeze([]);
+  let publishedPlacesRequest: Promise<void> | undefined;
+  let catalogCommandGeneration = 0;
+  const loadPublishedLocations = (): Promise<void> => {
+    if (publishedPlacesRequest) return publishedPlacesRequest;
+    const browserFetch = document.defaultView?.fetch?.bind(
+      document.defaultView,
+    );
+    if (!canonicalPlaceRuntimeAvailable() || !browserFetch)
+      return Promise.resolve();
+    publishedPlacesRequest = loadExplorePublishedPlaces(
+      createPublicPlaceMapClient(browserFetch),
+    )
+      .then((locations) => {
+        if (!destroyed) publishedLocations = locations;
+      })
+      .catch(() => {
+        publishedPlacesRequest = undefined;
+      });
+    return publishedPlacesRequest;
+  };
+  const runtimeLocations = (category?: string): readonly ExploreMapLocation[] =>
+    mergeExplorePlaceCatalog(
+      publishedLocations,
+      morroV1SearchCatalog,
+      category,
+    );
   let datasetGeneration = 0;
   let renderGeneration = 0;
   let markerQueue: Promise<void> = Promise.resolve();
@@ -1320,6 +1377,7 @@ export function installExploreLocationsControl({
   const markerRegistry = new Map<string, readonly ExploreMapLocation[]>();
   const initialRegistry = new Map<string, readonly ExploreMapLocation[]>();
   let initialLocations: readonly ExploreMapLocation[] = [];
+  let initialSourceLocations: readonly ExploreMapLocation[] | undefined;
   let initialGeneration = 0;
   let restoreCurrentFlow: (() => void) | undefined;
   let closeMarkerList: (() => void) | undefined;
@@ -1453,7 +1511,10 @@ export function installExploreLocationsControl({
   const currentLocale = (): AssistantLocale =>
     normalizeAssistantVoiceLanguage(document.documentElement.lang);
   const currentCategories = (): readonly ExploreLocationsCategory[] =>
-    getExploreLocationsCategories(currentLocale());
+    getExploreLocationsCategories(currentLocale()).map((category) => ({
+      ...category,
+      count: runtimeLocations(category.value).length,
+    }));
 
   const contextualRail = document.getElementById("assistant-category-rail");
   const contextualRailBack =
@@ -1855,6 +1916,15 @@ export function installExploreLocationsControl({
           ? (activePlaceLocation?.category ?? null)
           : null),
       place: activeStage === "detail" ? (activePlace ?? null) : null,
+      ...(activeStage === "detail" &&
+      activePlaceDetail &&
+      activePlaceDetail.location === activePlaceLocation &&
+      activePlaceDetail.locale === currentLocale() &&
+      activePlaceDetail.publishedLocation?.placeId ===
+        activePlaceDetail.placeId &&
+      activePlaceDetail.publishedLocation.name.trim()
+        ? { publishedPlaceName: activePlaceDetail.publishedLocation.name }
+        : {}),
       placeId:
         activeStage === "detail" &&
         activePlaceLocation &&
@@ -2135,74 +2205,18 @@ export function installExploreLocationsControl({
       !canonicalPlaceRuntimeAvailable() ||
       activeStage !== "menu" ||
       visibleLocations.length > 0
-    ) {
+    )
       return;
-    }
-
-    const browserFetch = document.defaultView?.fetch?.bind(
-      document.defaultView,
-    );
-    if (!browserFetch) return;
-
     const generation = interactionGeneration;
-    try {
-      const client = createPublicPlaceMapClient(browserFetch);
-      const canonicalLocations: ExploreSearchResult[] = [];
-      let cursor: string | null = null;
-      let pageCount = 0;
-
-      do {
-        const page = await client.listMap({
-          destinationId: CANONICAL_MAP_DESTINATION_ID,
-          bbox: CANONICAL_MAP_BBOX,
-          zoom: CANONICAL_MAP_ZOOM,
-          ...(cursor ? { cursor } : {}),
-        });
-        canonicalLocations.push(
-          ...page.items.map((item) =>
-            Object.freeze({
-              name: item.name,
-              category: String(item.category),
-              latitude: item.lat,
-              longitude: item.lng,
-              source: "canonical" as const,
-              placeId: String(item.id),
-            }),
-          ),
-        );
-        cursor = page.nextCursor;
-        pageCount += 1;
-      } while (cursor && pageCount < 20);
-
-      if (
-        generation !== interactionGeneration ||
-        activeStage !== "menu" ||
-        visibleLocations.length > 0
-      ) {
-        return;
-      }
-
-      const canonicalKeys = new Set(
-        canonicalLocations.map(
-          (location) =>
-            `${normalizeSearchText(location.category)}:${normalizeSearchText(location.name)}`,
-        ),
-      );
-      const legacyFallback = morroV1SearchCatalog.filter(
-        (location) =>
-          !canonicalKeys.has(
-            `${normalizeSearchText(location.category)}:${normalizeSearchText(location.name)}`,
-          ),
-      );
-
-      await renderLocationsOnMap(
-        Object.freeze([...canonicalLocations, ...legacyFallback]),
-        "places",
-      );
-    } catch {
-      // Hybrid fail-open for discovery only: preserve the provider/legacy map
-      // when the canonical public projection is temporarily unavailable.
-    }
+    await loadPublishedLocations();
+    if (
+      destroyed ||
+      generation !== interactionGeneration ||
+      activeStage !== "menu" ||
+      visibleLocations.length > 0
+    )
+      return;
+    await renderLocationsOnMap(runtimeLocations(), "places");
   };
 
   const hideMainMenu = (): void => {
@@ -2232,6 +2246,14 @@ export function installExploreLocationsControl({
   ): void => {
     const area = assistantMessagesArea(document);
     if (!area) return;
+
+    const displayLocation =
+      activePlaceDetail?.location === location
+        ? (activePlaceDetail.publishedLocation ?? location)
+        : location;
+    const displayCategory =
+      currentCategories().find((row) => row.value === displayLocation.category)
+        ?.label ?? categoryLabel;
 
     document.getElementById(ASSISTANT_FLOW_RESULTS_ID)?.remove();
     hideMainMenu();
@@ -2327,11 +2349,11 @@ export function installExploreLocationsControl({
     }
     const title = document.createElement("strong");
     title.className = "md-assistant-place-detail-title";
-    title.textContent = location.name;
+    title.textContent = displayLocation.name;
 
     const meta = document.createElement("span");
     meta.className = "md-assistant-place-detail-meta";
-    const tags = [categoryLabel, location.area]
+    const tags = [displayCategory, displayLocation.area]
       .filter((label): label is string => typeof label === "string")
       .map((label) => label.trim())
       .filter(Boolean);
@@ -2452,9 +2474,9 @@ export function installExploreLocationsControl({
           document,
           visual.media ?? null,
           visual.placeId ?? "",
-          location.name,
+          displayLocation.name,
           currentLocale(),
-          categoryLabel,
+          displayCategory,
         ),
       );
     } else {
@@ -2471,8 +2493,8 @@ export function installExploreLocationsControl({
       overviewDetail.location === location &&
       overviewDetail.locale === currentLocale() &&
       activeStage === "detail" &&
-      (location.category === "nightlife" ||
-        location.category === "restaurants") &&
+      (displayLocation.category === "nightlife" ||
+        displayLocation.category === "restaurants") &&
       overviewDetail.commerce
     ) {
       const locale = overviewDetail.locale;
@@ -2835,8 +2857,12 @@ export function installExploreLocationsControl({
     return activePlaceDetail;
   };
 
-  const handlePlaceAction = (value: string): void => {
-    if (destroyed || activeStage !== "detail") return;
+  const handlePlaceAction = (
+    value: string,
+    inputPhotoAction?: object,
+    onPhotoPresented?: (presented: boolean) => void,
+  ): void => {
+    if (destroyed || activeStage !== "detail") return onPhotoPresented?.(false);
     if (!ownsVisiblePresentation()) {
       // An explicit request for the currently authorized public information
       // may open the closed panel; a stale rail, commercial action or callback
@@ -2903,6 +2929,8 @@ export function installExploreLocationsControl({
       if (detail && activePlaceActionValues.includes(value)) {
         const kind = value.split(":")[1];
         if (kind === "info" && !detail.description.trim()) return;
+        // All accepted detail views supersede a pending catalog command.
+        catalogCommandGeneration += 1;
         const photoCount =
           kind === "photos"
             ? resolvePlaceDetailGallery(
@@ -2941,7 +2969,7 @@ export function installExploreLocationsControl({
                 .getElementById("assistant-messages")
                 ?.getAttribute("aria-hidden") === "true")
           )
-            return;
+            return onPhotoPresented?.(false);
           const area = assistantMessagesArea(document);
           const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
           const generation = interactionGeneration;
@@ -3131,6 +3159,8 @@ export function installExploreLocationsControl({
                 !conversation.isCurrentSequence(sequence)
               )
                 return;
+              // Returning to the selected place is a newer presentation intent.
+              catalogCommandGeneration += 1;
               placeDetailStyles.run(() => {
                 if (
                   consumed ||
@@ -3148,18 +3178,33 @@ export function installExploreLocationsControl({
           }
           document.dispatchEvent(
             new CustomEvent("morro:assistant-place-details-presented", {
-              detail: { turnId: turn.id },
+              detail: { turnId: turn.id, inputPhotoAction },
             }),
           );
+          onPhotoPresented?.(true);
         };
         if (kind === "info" || kind === "photos")
-          placeDetailStyles.run(present);
+          placeDetailStyles.run(present, () => onPhotoPresented?.(false));
         else present();
       }
       return;
     }
     const normalized = normalizeSearchText(value);
-    const location = activePlaceLocation;
+    const canonicalDirections = value.startsWith("place-action:directions:");
+    const directionDetail = activePlaceDetail;
+    if (
+      canonicalDirections &&
+      (!directionDetail ||
+        directionDetail.location !== activePlaceLocation ||
+        directionDetail.locale !== currentLocale() ||
+        value !== `place-action:directions:${directionDetail.placeId}` ||
+        !activePlaceActionValues.includes(value) ||
+        !directionDetail.publishedLocation)
+    )
+      return;
+    const location = canonicalDirections
+      ? directionDetail?.publishedLocation
+      : activePlaceLocation;
     if (normalized === "compartilhar" || normalized === "share") {
       if (!activePlaceActionValues.includes(value)) return;
       shareActivePlace();
@@ -3167,9 +3212,10 @@ export function installExploreLocationsControl({
     }
     if (
       location &&
-      ["como chegar", "directions", "localizacao", "location"].includes(
-        normalized,
-      )
+      (canonicalDirections ||
+        ["como chegar", "directions", "localizacao", "location"].includes(
+          normalized,
+        ))
     ) {
       // Routing to an explicitly selected public coordinate is not a
       // commercial action. The rail still validates its own current epoch.
@@ -3416,10 +3462,11 @@ export function installExploreLocationsControl({
   };
 
   const selectLocation = async (
-    location: ExploreMapLocation,
+    selectedLocation: ExploreMapLocation,
     reason: "selection" | "locale" | "restore" = "selection",
   ): Promise<void> => {
     if (destroyed || (reason === "locale" && !isDetailSurfaceVisible())) return;
+    const location = resolveExplorePlaceIdentity(selectedLocation);
     ensureDetailLifecycle();
     lifecycleTicket = detailLifecycle?.begin();
     const selectionTicket = lifecycleTicket;
@@ -3436,8 +3483,11 @@ export function installExploreLocationsControl({
       detailSheetEpoch += 1;
       viewportRestorer.cancel();
       returnToMarkerList = undefined;
-      if (visibleLocations.length === 0)
-        installDataset([location], location.category, datasetCriteria);
+      if (visibleLocations.length === 0) {
+        if (activeStage === "menu" && initialLocations.length)
+          installDataset(initialLocations, "places", []);
+        else installDataset([location], location.category, datasetCriteria);
+      }
       placeCamera.select(activeStage === "detail");
     }
     const generation = ++interactionGeneration;
@@ -3699,7 +3749,15 @@ export function installExploreLocationsControl({
         if (
           detail &&
           detail.profile.id === canonicalPlaceId &&
-          detail.actions.placeId === canonicalPlaceId
+          detail.actions.placeId === canonicalPlaceId &&
+          detail.profile.destinationId === CANONICAL_MAP_DESTINATION_ID &&
+          detail.actions.destinationId === CANONICAL_MAP_DESTINATION_ID &&
+          (!("businessId" in location) ||
+            !location.businessId ||
+            detail.actions.businessId === location.businessId) &&
+          Number.isInteger(detail.revision.number) &&
+          detail.revision.number > 0 &&
+          Boolean(detail.revision.id.trim())
         ) {
           setDetailLoadState("ready");
           const detailDescription = [
@@ -3724,10 +3782,22 @@ export function installExploreLocationsControl({
             ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
+            publishedLocation: Object.freeze({
+              name: detail.profile.name,
+              category: detail.profile.categoryId,
+              latitude: detail.profile.location.latitude,
+              longitude: detail.profile.location.longitude,
+              area: detail.profile.location.area,
+              placeId: canonicalPlaceId,
+              source: "canonical",
+              destinationId: detail.profile.destinationId,
+              businessId: detail.actions.businessId,
+            }),
             categoryLabel,
             description: detailDescription?.trim() ?? "",
             commerce: detail.commerce,
-            media: detail.media,
+            media:
+              detail.media?.placeId === canonicalPlaceId ? detail.media : null,
             ...(typeof detail.revision.id === "string" &&
             detail.revision.id.trim() &&
             Number.isInteger(detail.revision.number) &&
@@ -3742,6 +3812,15 @@ export function installExploreLocationsControl({
             locale,
           });
           const canonicalActions = detail.actions.secondaryActions
+            .filter(
+              (action) =>
+                action.id !== "photos" ||
+                resolvePlaceDetailGallery(
+                  activePlaceDetail?.media,
+                  canonicalPlaceId,
+                  presentationLocation.name,
+                ).length > 0,
+            )
             .map((action) =>
               projectMapContactAction(
                 action,
@@ -3984,6 +4063,7 @@ export function installExploreLocationsControl({
     criteria: readonly AppliedExploreCriterion[] = placeReturnCriteria,
     preserveCamera = false,
   ): void => {
+    locations = uniqueExplorePlaceIdentities(locations);
     resetCategoryTriggerState();
     activeCategory = undefined;
     activeCategoryButton = undefined;
@@ -4095,7 +4175,7 @@ export function installExploreLocationsControl({
     const locations =
       placeReturnLocations.length > 0
         ? placeReturnLocations
-        : getExploreLocationsForCategory(activeCategory.value);
+        : runtimeLocations(activeCategory.value);
     const message =
       placeReturnMessage ||
       getV1ExploreUiCopy(currentLocale()).chooseOther(activeCategory.label);
@@ -4182,9 +4262,10 @@ export function installExploreLocationsControl({
   const applyFlowOption = async (option: V1ExploreOption): Promise<void> => {
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
+    const request = ++catalogCommandGeneration;
+    const clusterEpoch = clusterSheetEpoch;
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
-    const allLocations = getExploreLocationsForCategory(categoryValue);
 
     if (option.action === "back-menu") {
       backToMenu();
@@ -4194,6 +4275,18 @@ export function installExploreLocationsControl({
       startImmersiveTour(option.tourId);
       return;
     }
+    if (canonicalPlaceRuntimeAvailable()) {
+      await loadPublishedLocations();
+      if (
+        destroyed ||
+        clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
+        generation !== interactionGeneration ||
+        activeCategory?.value !== categoryValue
+      )
+        return;
+    }
+    const allLocations = runtimeLocations(categoryValue);
     if (option.action === "all") {
       renderPlaces(
         allLocations,
@@ -4207,6 +4300,7 @@ export function installExploreLocationsControl({
     if (option.action === "nearby") {
       const position = await getCurrentPosition(document);
       if (
+        request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       ) {
@@ -4262,7 +4356,7 @@ export function installExploreLocationsControl({
     activePlace = undefined;
     activeStage = "filters";
     clearExploreRuntimeStatus();
-    const allLocations = getExploreLocationsForCategory(activeCategory.value);
+    const allLocations = runtimeLocations(activeCategory.value);
     const filters = getV1ExploreSubcategoryOptions(
       activeCategory.value,
       currentLocale(),
@@ -4302,6 +4396,18 @@ export function installExploreLocationsControl({
     trigger.setAttribute("aria-expanded", "true");
     trigger.setAttribute("aria-pressed", "true");
     renderFilters();
+    const generation = interactionGeneration;
+    const previousPublishedLocations = publishedLocations;
+    void loadPublishedLocations().then(() => {
+      if (
+        !destroyed &&
+        previousPublishedLocations !== publishedLocations &&
+        generation === interactionGeneration &&
+        activeStage === "filters" &&
+        activeCategory?.value === category.value
+      )
+        renderFilters();
+    });
   };
 
   const openCategoryByValue = (categoryValue: string): boolean => {
@@ -4526,7 +4632,7 @@ export function installExploreLocationsControl({
             void renderLocationsOnMap(returnLocations, category, false, true);
             openMarkerMembers(members, returnToDataset);
           };
-          const selectedLocation = option.location;
+          const selectedLocation = resolveExplorePlaceIdentity(option.location);
           void selectLocation(selectedLocation);
           const selectedEpoch = detailSheetEpoch;
           if (
@@ -4571,6 +4677,65 @@ export function installExploreLocationsControl({
     command: ExploreLocationsCommand,
   ): Promise<boolean> => {
     if (destroyed) return false;
+    if (
+      command.type === "apply_option" &&
+      command.value.startsWith("place-action:photos:")
+    ) {
+      if (
+        !ownsVisiblePresentation() ||
+        !readActivePlaceDetail(command.value) ||
+        !activePlaceActionValues.includes(command.value)
+      )
+        return false;
+      return new Promise<boolean>((resolve) => {
+        handlePlaceAction(command.value, command.inputPhotoAction, resolve);
+      });
+    }
+    const findCanonicalLocation = (placeId: string) =>
+      [
+        ...visibleLocations,
+        ...(activeStage === "menu" && !visibleLocations.length
+          ? initialLocations
+          : []),
+        ...runtimeLocations(),
+      ].find(
+        (candidate) =>
+          "source" in candidate &&
+          candidate.source === "canonical" &&
+          "placeId" in candidate &&
+          candidate.placeId?.trim() === placeId.trim(),
+      );
+    if (command.type === "select_place_id") {
+      const known = findCanonicalLocation(command.placeId);
+      if (known) {
+        catalogCommandGeneration += 1;
+        await selectLocation(known);
+        return true;
+      }
+    }
+    if (
+      canonicalPlaceRuntimeAvailable() &&
+      [
+        "open_category",
+        "map_filter_category",
+        "show_all_locations",
+        "show_all",
+        "select_place_id",
+        "select_place",
+      ].includes(command.type)
+    ) {
+      const generation = interactionGeneration;
+      const request = ++catalogCommandGeneration;
+      const clusterEpoch = clusterSheetEpoch;
+      await loadPublishedLocations();
+      if (
+        destroyed ||
+        clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
+        generation !== interactionGeneration
+      )
+        return false;
+    }
     if (command.type === "select_marker") {
       let members = markerRegistry.get(command.markerId);
       if (!members && visibleLocations.length === 0 && activeStage === "menu") {
@@ -4592,8 +4757,8 @@ export function installExploreLocationsControl({
 
     if (command.type === "show_search_results") {
       interactionGeneration += 1;
-      const results = command.results
-        .filter(
+      const results = uniqueExplorePlaceIdentities(
+        command.results.filter(
           (result) =>
             result.name.trim().length > 0 &&
             result.category.trim().length > 0 &&
@@ -4603,8 +4768,8 @@ export function installExploreLocationsControl({
             result.latitude <= 90 &&
             result.longitude >= -180 &&
             result.longitude <= 180,
-        )
-        .slice(0, 20);
+        ),
+      ).slice(0, 20);
       renderSearchPlaces(
         results,
         getV1ExploreUiCopy(currentLocale()).searchResults(
@@ -4645,33 +4810,33 @@ export function installExploreLocationsControl({
     }
 
     if (command.type === "map_filter_category") {
-      const locations = getExploreLocationsForCategory(command.category);
+      const locations = runtimeLocations(command.category);
       if (locations.length === 0) return false;
       return renderMapOnlyLocations(locations, command.category);
     }
 
     if (command.type === "show_all_locations") {
-      return renderMapOnlyLocations(morroV1SearchCatalog);
+      return renderMapOnlyLocations(runtimeLocations());
     }
 
     if (command.type === "select_place_id") {
-      const location = visibleLocations.find(
-        (candidate) =>
-          "source" in candidate &&
-          candidate.source === "canonical" &&
-          "placeId" in candidate &&
-          candidate.placeId?.trim() === command.placeId.trim(),
-      );
+      const location = findCanonicalLocation(command.placeId);
       if (!location) return false;
       await selectLocation(location);
       return true;
     }
 
     if (command.type === "select_place") {
-      const location = resolveExploreLocationByName(
-        command.place,
-        command.category,
+      const matches = runtimeLocations(command.category).filter((candidate) =>
+        [
+          candidate.name,
+          ...("aliases" in candidate ? (candidate.aliases ?? []) : []),
+        ].some(
+          (name) =>
+            normalizeSearchText(name) === normalizeSearchText(command.place),
+        ),
       );
+      const location = matches.length === 1 ? matches[0] : undefined;
       if (!location) return false;
       if (activeCategory?.value !== location.category) {
         if (!openCategoryByValue(location.category)) return false;
@@ -4681,7 +4846,7 @@ export function installExploreLocationsControl({
     }
 
     if (!activeCategory) return false;
-    const allLocations = getExploreLocationsForCategory(activeCategory.value);
+    const allLocations = runtimeLocations(activeCategory.value);
 
     if (command.type === "show_all") {
       interactionGeneration += 1;
@@ -4848,7 +5013,7 @@ export function installExploreLocationsControl({
       openCategoryByValue("tours");
     },
     onExploreMap() {
-      void renderMapOnlyLocations(morroV1SearchCatalog);
+      void renderMapOnlyLocations(runtimeLocations());
     },
     onMainMenu() {
       backToMenu();
@@ -5008,7 +5173,7 @@ export function installExploreLocationsControl({
       const locations =
         placeReturnLocations.length > 0
           ? placeReturnLocations
-          : getExploreLocationsForCategory(activeCategory.value);
+          : runtimeLocations(activeCategory.value);
       renderPlaces(
         locations,
         placeReturnMessage ||
@@ -5172,12 +5337,13 @@ export function installExploreLocationsControl({
       void loadHybridGlobalMarkers();
     },
     createInitialDiscoveryMarkers(locations: readonly ExploreMapLocation[]) {
-      if (locations !== initialLocations) {
+      if (locations !== initialSourceLocations) {
         initialGeneration += 1;
-        initialLocations = locations;
+        initialSourceLocations = locations;
+        initialLocations = uniqueExplorePlaceIdentities(locations);
       }
       return groupedMarkers(
-        locations,
+        initialLocations,
         initialRegistry,
         `initial:${initialGeneration}`,
       );
