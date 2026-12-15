@@ -3741,7 +3741,8 @@ export function installExploreLocationsControl({
         false,
         visibleLocations.length > 0,
         datasetCriteria,
-        Boolean(canonicalPlaceId),
+        // Selection owns publication, including when marker rendering fails.
+        false,
       );
     }
 
@@ -4291,7 +4292,7 @@ export function installExploreLocationsControl({
     const request = ++catalogCommandGeneration;
     const clusterEpoch = clusterSheetEpoch;
     const conversation = getAssistantConversationOrchestrator(document);
-    const sequence = conversation.observability().asyncSequence;
+    const sequence = conversation.issueSequence();
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
 
@@ -4432,11 +4433,14 @@ export function installExploreLocationsControl({
     trigger.setAttribute("aria-pressed", "true");
     renderFilters();
     const generation = interactionGeneration;
+    const conversation = getAssistantConversationOrchestrator(document);
+    const sequence = conversation.observability().asyncSequence;
     const previousPublishedLocations = publishedLocations;
     void loadPublishedLocations().then(() => {
       if (
         !destroyed &&
         previousPublishedLocations !== publishedLocations &&
+        conversation.isCurrentSequence(sequence) &&
         generation === interactionGeneration &&
         activeStage === "filters" &&
         activeCategory?.value === category.value

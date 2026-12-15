@@ -479,6 +479,7 @@ interface PlaceDetailConsumer {
   mapFailureCount(): number;
   holdMarkers(): () => void;
   holdCatalog(): (rows: ExploreSearchResult[]) => void;
+  openCategory(value: string): boolean;
   applyFilter(option: V1ExploreOption): Promise<void>;
   holdPosition(): () => void;
   listenerCount(type: string): number;
@@ -729,7 +730,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
@@ -2008,6 +2009,69 @@ describe("camera return ownership", () => {
 });
 
 describe("explicit details across actual runtime async boundaries", () => {
+  it.each(["uninitialized", "replace"])(
+    "enriches canonical detail despite map failure: %s",
+    async (failure) => {
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        (id) => canonicalDetail(id),
+        undefined,
+        true,
+      );
+      if (failure === "uninitialized") c.setMapInitialized(false);
+      else c.failMarkers();
+      await c.select(canonicalLocation("place-a"));
+      expect(c.getRuntimeStatus()?.kind).toBe("map-error");
+      expect(c.presenter().placeDetailVisual).toBe("true");
+      expect(c.messages.at(-1)?.description).toBe("Full place details");
+    },
+  );
+  it("owns native filter admission before an older reply completes", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    await c.execute({ type: "open_category", category: "beaches" });
+    await settleDetailRefresh();
+    const runtime = actualConversationRuntime(c);
+    let reply!: (response: AssistantDialogResponse) => void;
+    runtime.handler.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+    const old = runtime.process("ajuda");
+    await vi.waitFor(() => expect(runtime.handler).toHaveBeenCalledOnce());
+    const release = c.holdCatalog();
+    c.clickFlow("ver todos");
+    reply({ text: "Old reply" });
+    expect((await old).metadata?.state).toBe("superseded");
+    release([canonicalLocation("new")]);
+    await settleDetailRefresh();
+    expect(c.readState().stage).toBe("places");
+  });
+  it("does not refresh a native category over a newer assistant answer", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    expect(c.openCategory("beaches")).toBe(true);
+    await runtime.process("ajuda");
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    await settleDetailRefresh();
+    expect(c.snapshot()).toEqual(before);
+  });
+
   it("lets canonical selection supersede an older reply before its detail resolves", async () => {
     let releaseDetail!: (detail: ReturnType<typeof canonicalDetail>) => void;
     const c = actualPlaceDetailConsumer(
