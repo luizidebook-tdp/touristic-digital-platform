@@ -494,7 +494,10 @@ export interface ExternalTourMapPreparation {
 
 export interface ExploreLocationsControl {
   prepareExternalTour(): Promise<ExternalTourMapPreparation | null>;
-  execute(command: ExploreLocationsCommand): Promise<boolean>;
+  execute(
+    command: ExploreLocationsCommand,
+    onSuperseded?: () => void,
+  ): Promise<boolean>;
   getState(): ExploreLocationsStateSnapshot;
   refreshSavedPlaceActions?(): void;
   close(): void;
@@ -2902,6 +2905,11 @@ export function installExploreLocationsControl({
       }
       return;
     }
+    if (
+      value.startsWith("place-action:") &&
+      !activePlaceActionValues.includes(value)
+    )
+      return onPhotoPresented?.(false);
     placeDetailStyles.cancel();
     // A newer action also cancels selection work still waiting for the map.
     getAssistantConversationOrchestrator(document).issueSequence();
@@ -3514,7 +3522,9 @@ export function installExploreLocationsControl({
         ?.label ?? category;
     const conversation = getAssistantConversationOrchestrator(document);
     const previousTurn = conversation.recentTurns().at(-1);
-    const initialSelectionSequence = conversation.observability().asyncSequence;
+    const initialSelectionSequence = refreshingLocale
+      ? conversation.observability().asyncSequence
+      : conversation.issueSequence();
     const refreshDetails =
       refreshingLocale &&
       activePlaceDetail?.location === presentationLocation &&
@@ -4272,11 +4282,16 @@ export function installExploreLocationsControl({
     emitStateChange();
   };
 
-  const applyFlowOption = async (option: V1ExploreOption): Promise<void> => {
+  const applyFlowOption = async (
+    option: V1ExploreOption,
+    onSuperseded?: () => void,
+  ): Promise<void> => {
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
     const request = ++catalogCommandGeneration;
     const clusterEpoch = clusterSheetEpoch;
+    const conversation = getAssistantConversationOrchestrator(document);
+    const sequence = conversation.observability().asyncSequence;
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
 
@@ -4292,12 +4307,15 @@ export function installExploreLocationsControl({
       await loadPublishedLocations();
       if (
         destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
-      )
+      ) {
+        onSuperseded?.();
         return;
+      }
     }
     const allLocations = runtimeLocations(categoryValue);
     if (option.action === "all") {
@@ -4314,11 +4332,13 @@ export function installExploreLocationsControl({
       const position = await getCurrentPosition(document);
       if (
         destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       ) {
+        onSuperseded?.();
         return;
       }
       const appliedResult = resolveV1ExploreAppliedResult(
@@ -4690,6 +4710,7 @@ export function installExploreLocationsControl({
 
   const execute = async (
     command: ExploreLocationsCommand,
+    onSuperseded?: () => void,
   ): Promise<boolean> => {
     if (destroyed) return false;
     if (
@@ -4742,14 +4763,19 @@ export function installExploreLocationsControl({
       const generation = interactionGeneration;
       const request = ++catalogCommandGeneration;
       const clusterEpoch = clusterSheetEpoch;
+      const conversation = getAssistantConversationOrchestrator(document);
+      const sequence = conversation.observability().asyncSequence;
       await loadPublishedLocations();
       if (
         destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
         generation !== interactionGeneration
-      )
+      ) {
+        onSuperseded?.();
         return false;
+      }
     }
     if (command.type === "select_marker") {
       let members = markerRegistry.get(command.markerId);
@@ -4882,7 +4908,7 @@ export function installExploreLocationsControl({
     if (command.type === "show_nearby") {
       const nearby = flowOptions.find((option) => option.action === "nearby");
       if (!nearby) return false;
-      await applyFlowOption(nearby);
+      await applyFlowOption(nearby, onSuperseded);
       return true;
     }
 
@@ -4893,7 +4919,7 @@ export function installExploreLocationsControl({
         normalizeSearchText(candidate.label) === normalized,
     );
     if (!option) return false;
-    await applyFlowOption(option);
+    await applyFlowOption(option, onSuperseded);
     return true;
   };
 

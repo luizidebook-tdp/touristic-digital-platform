@@ -1522,6 +1522,7 @@ describe("canonical saved place action", () => {
     const append = vi.fn();
     const refresh = vi.fn();
     const parameters = {
+      conversation: { issueSequence: vi.fn() },
       options: {
         document: {},
         explore: { getState: () => f.state, refreshSavedPlaceActions: refresh },
@@ -1856,10 +1857,13 @@ describe("canonical homonym selection", () => {
         f.messages.filter((message) => message.sender === "assistant"),
       ).toHaveLength(0);
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "select_place_id",
-        placeId: "place-b",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "select_place_id",
+          placeId: "place-b",
+        },
+        expect.any(Function),
+      );
     },
   );
 
@@ -1899,8 +1903,8 @@ describe("canonical homonym selection", () => {
       expect(f.handler).not.toHaveBeenCalled();
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
       expect(f.execute.mock.calls).toEqual([
-        [{ type: "select_place_id", placeId: "place-a" }],
-        [{ type: "select_place_id", placeId: "place-b" }],
+        [{ type: "select_place_id", placeId: "place-a" }, expect.any(Function)],
+        [{ type: "select_place_id", placeId: "place-b" }, expect.any(Function)],
       ]);
     },
   );
@@ -1924,10 +1928,13 @@ describe("canonical homonym selection", () => {
       });
       await f.process("ajuda");
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "open_category",
-        category: "restaurants",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "open_category",
+          category: "restaurants",
+        },
+        expect.any(Function),
+      );
       expect(f.handler).toHaveBeenCalledTimes(1);
     },
   );
@@ -1953,10 +1960,13 @@ describe("canonical homonym selection", () => {
         source: "explore",
       });
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "select_place_id",
-        placeId: "place-b",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "select_place_id",
+          placeId: "place-b",
+        },
+        expect.any(Function),
+      );
       expect(f.handler).not.toHaveBeenCalled();
     },
   );

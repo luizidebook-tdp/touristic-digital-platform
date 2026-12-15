@@ -469,7 +469,10 @@ interface PlaceDetailConsumer {
   returnFromSection(): void;
   select(location: ExploreMapLocation): Promise<void>;
   changeLocale(locale: string): void;
-  execute(command: ExploreLocationsCommand): Promise<boolean>;
+  execute(
+    command: ExploreLocationsCommand,
+    onSuperseded?: () => void,
+  ): Promise<boolean>;
   getRuntimeStatus(): { kind: string } | undefined;
   setMapInitialized(value: boolean): void;
   failMarkers(): void;
@@ -1648,12 +1651,14 @@ function actualConversationRuntime(
   const handler = vi.fn(
     async () => settings.response ?? { text: "Current intentional answer" },
   );
-  const execute = vi.fn(async (command: ExploreLocationsCommand) => {
-    const result = await consumer.execute(command);
-    if (settings.executionResult === "reject")
-      throw Error("Injected Explore boundary rejection");
-    return settings.executionResult === "false" ? false : result;
-  });
+  const execute = vi.fn(
+    async (command: ExploreLocationsCommand, onSuperseded?: () => void) => {
+      const result = await consumer.execute(command, onSuperseded);
+      if (settings.executionResult === "reject")
+        throw Error("Injected Explore boundary rejection");
+      return settings.executionResult === "false" ? false : result;
+    },
+  );
   const messages: Array<{ sender: string; html: string }> = [];
   const uiStates: string[] = [];
   const voice = { speak: vi.fn() };
@@ -2003,6 +2008,82 @@ describe("camera return ownership", () => {
 });
 
 describe("explicit details across actual runtime async boundaries", () => {
+  it("lets canonical selection supersede an older reply before its detail resolves", async () => {
+    let releaseDetail!: (detail: ReturnType<typeof canonicalDetail>) => void;
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      () =>
+        new Promise((resolve) => {
+          releaseDetail = resolve;
+        }),
+      undefined,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    let releaseReply!: (reply: AssistantDialogResponse) => void;
+    runtime.handler.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseReply = resolve;
+        }),
+    );
+    const old = runtime.process("ajuda");
+    await vi.waitFor(() => expect(runtime.handler).toHaveBeenCalledOnce());
+    const selected = c.select(canonicalLocation("place-a"));
+    await vi.waitFor(() => expect(c.snapshot().detailRequests).toBe(1));
+    releaseReply({ text: "Old reply" });
+    expect((await old).metadata?.state).toBe("superseded");
+    releaseDetail(canonicalDetail("place-a"));
+    await selected;
+    expect(c.presenter()).toMatchObject({
+      contextualState: "place_selected",
+      placeDetailVisual: "true",
+    });
+    expect(c.messages.at(-1)?.description).toBe("Full place details");
+    expect(runtime.voice.speak).not.toHaveBeenCalled();
+  });
+  it("does not apply a held category after a newer assistant input", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    const old = runtime.process("praias");
+    await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledOnce());
+    await runtime.process("ajuda");
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    expect((await old).metadata?.state).toBe("superseded");
+    expect(c.snapshot()).toEqual(before);
+  });
+  it("does not retry a cancelled show-all after a newer cluster", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    await c.execute({ type: "open_category", category: "beaches" });
+    await settleDetailRefresh();
+    const members = [canonicalLocation("a"), canonicalLocation("b")];
+    c.setLocations(members);
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    const old = runtime.process("ver todos");
+    await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledOnce());
+    c.openMembers(members);
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    expect((await old).metadata?.state).toBe("superseded");
+    expect(runtime.execute).toHaveBeenCalledOnce();
+    expect(c.snapshot()).toEqual(before);
+  });
+
   it("restores a direct selection's origin when returning to the menu without prior search results", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),
@@ -2372,10 +2453,13 @@ describe("explicit details across actual runtime async boundaries", () => {
         (error: unknown) => ({ error }),
       );
       await settleDetailRefresh();
-      expect(runtime.execute).toHaveBeenCalledWith({
-        type: "select_place",
-        place: "Primeira Praia",
-      });
+      expect(runtime.execute).toHaveBeenCalledWith(
+        {
+          type: "select_place",
+          place: "Primeira Praia",
+        },
+        expect.any(Function),
+      );
       const selected = consumer.select(canonicalLocation("place-b"));
       consumer.changeLocale("en");
       await settleDetailRefresh();
