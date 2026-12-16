@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-SECURITY-IMPACT-CLASSIFICATION-20261216",
+  "objective": "classify-exact-trivy-exception-policy-as-critical-security-impact-without-relaxing-fail-closed",
+  "baseSha": "64c50874077cffe9352e92cd88a98a95d70fb44c",
+  "branch": "fix/security-impact-classification-20261216",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/ci/test-impact-manifest.json",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      ".morro/changesets/MD-SECURITY-IMPACT-CLASSIFICATION-20261216.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 60
+    },
+    "commands": [
+      {
+        "id": "exact-security-impact-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs",
+          "tooling/ci/impact-analyzer.test.mjs"
+        ],
+        "timeoutSeconds": 60
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}

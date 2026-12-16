@@ -40,6 +40,21 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-17T05:45:00.000Z"
+    },
+    "MD-SECURITY-IMPACT-CLASSIFICATION-20261216": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/security-impact-classification-20261216",
+      "baseSha": "64c50874077cffe9352e92cd88a98a95d70fb44c",
+      "paths": [
+        "tooling/ci/test-impact-manifest.json",
+        "tooling/ci/impact-analyzer-exact-path.test.mjs",
+        ".morro/changesets/MD-SECURITY-IMPACT-CLASSIFICATION-20261216.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-17T06:45:00.000Z"
     }
   }
 }
