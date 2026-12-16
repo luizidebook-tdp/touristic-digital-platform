@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 const pinnedGo =
-  "golang:1.26.10-bookworm@sha256:632dff7351799a5a9954a48dc06670ade72ee44e8c351cdc0e5a57af2fea21af";
+  "golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff";
 const pinnedGosu = "6456aaa0f3c854d199d0f037f068eb97515b7513";
 const dockerfiles = [
   "tooling/render/mysql-staging/Dockerfile",
@@ -44,14 +44,14 @@ for (const path of dockerfiles) {
     }
   });
 
-  test(`${path}: runtime update includes the fixable Oracle pcre2, libbrotli and sqlite-libs packages`, () => {
+  test(`${path}: runtime update includes the fixable Oracle pcre2, libbrotli, sqlite-libs, libzstd and zstd packages`, () => {
     const active = readFileSync(path, "utf8")
       .split(/\r?\n/u)
       .filter((line) => !line.trimStart().startsWith("#"))
       .join("\n")
       .replace(/\\\r?\n/gu, " ");
     const updates = [...active.matchAll(/microdnf update -y ([^;\n]+)/gu)];
-    for (const pkg of ["pcre2", "libbrotli", "sqlite-libs"])
+    for (const pkg of ["pcre2", "libbrotli", "sqlite-libs", "libzstd", "zstd"])
       assert.ok(
         updates.some((match) => match[1].trim().split(/\s+/u).includes(pkg)),
         `${pkg} must be updated by an active command`,
@@ -123,4 +123,22 @@ test("canonical Fabric assigns all MySQL image writes exclusively to ci-release 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("MySQL bootstrap exception is limited to server images, never DR or CVEs", () => {
+  const policy = readFileSync(".trivyignore.yaml", "utf8");
+  const config = policy.split(/^vulnerabilities:/mu)[0];
+  assert.equal([...config.matchAll(/^  - id: AVD-DS-0002$/gmu)].length, 1);
+  assert.deepEqual(
+    [...config.matchAll(/^      - (tooling\/render\/[^\n]+)$/gmu)].map(
+      (match) => match[1],
+    ),
+    [
+      "tooling/render/mysql-staging/Dockerfile",
+      "tooling/render/mysql-production/Dockerfile",
+    ],
+  );
+  assert.match(config, /expired_at: \d{4}-\d{2}-\d{2}/u);
+  assert.match(config, /gosu mysql/u);
+  assert.match(config, /Source inspection is not runtime acceptance/u);
 });

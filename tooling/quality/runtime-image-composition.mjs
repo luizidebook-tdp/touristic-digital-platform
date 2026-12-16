@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { deflateSync, gunzipSync, gzipSync, inflateSync } from "node:zlib";
 
 // Captured signed Alpine v3.22 main/x86_64 APKINDEX, SHA256
-// f3a3658205ca5a44978131d3ef795b92c40218a65cd42ab2367afd4d9dfe0bc2.
+// 0f270327c9b6c35ba7d32bd109161f7930f600455ff6206ebcebb73e06485db5.
 // Values are [version, signed-index control checksum]. apk remains responsible
 // for signature verification. Copy real installer records without rewriting them.
 export const runtimePackages = Object.freeze({
@@ -38,10 +38,10 @@ export const runtimePackages = Object.freeze({
   "libstdc++": ["14.2.0-r6", "Q17fXKwemP/k+zYJ9I3tg7Nb7BTJ0="],
   musl: ["1.2.5-r13", "Q1Kd1D3m57UuRVKkGgKHd5yKqNj0s="],
   "nghttp2-libs": ["1.69.0-r0", "Q1fwuEkacafZMCRajgY76tWWnN+tk="],
-  nodejs: ["22.23.5-r0", "Q1/t/llHqRy6Nr5kGoGc7DYMBywyg="],
+  nodejs: ["22.24.0-r0", "Q1gQIW8h8a5aPjHhGHxGPn0S1HSpo="],
   simdjson: ["3.12.0-r0", "Q1y6Rnh6NjlUzx4cMD3lejQH3QJo0="],
   simdutf: ["7.2.1-r0", "Q1Ig81T8yb4WRRkLuf4OB8lD34UKo="],
-  "sqlite-libs": ["3.49.2-r1", "Q1yzGtJ1KT/55wX0HRyGJudxpYnkU="],
+  "sqlite-libs": ["3.49.2-r2", "Q1kS0Oxz/e8o5LOh7AcmORKmWun+k="],
   tzdata: ["2026f-r0", "Q1HExDU9K4MpYGTrOCH5ilOhHPt7A="],
   zlib: ["1.4-r0", "Q1EHjMEsJcFTsyYtFfIcswNU8ZoRA="],
   "zstd-libs": ["1.6.0-r1", "Q1CQ2ATWUH0YBxMat7Lj56FvF4buc="],
@@ -447,7 +447,7 @@ export function verifyRuntime() {
     "nonroot",
     "RUNTIME_NAMED_IDENTITY_MISSING",
   );
-  assert.equal(process.versions.node, "22.23.5", "RUNTIME_NODE_VERSION");
+  assert.equal(process.versions.node, "22.24.0", "RUNTIME_NODE_VERSION");
   assert.equal(process.arch, "x64", "RUNTIME_ARCH");
   const database = readFileSync("/" + installedPath, "utf8");
   const parsed = parseInstalledDatabase(database);

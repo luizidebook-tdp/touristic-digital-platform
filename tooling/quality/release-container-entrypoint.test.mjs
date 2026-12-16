@@ -81,7 +81,7 @@ for (const [label, from, to] of [
     "pnpm build",
   ],
   ["old zlib package", "zlib=1.4-r0", "zlib=1.3.2-r0"],
-  ["different Node package", "nodejs=22.23.5-r0", "nodejs=22.23.3-r0"],
+  ["different Node package", "nodejs=22.24.0-r0", "nodejs=22.23.3-r0"],
   ["unpinned dependency", "zstd-libs=1.6.0-r1", "zstd-libs"],
   [
     "installer shell injection",

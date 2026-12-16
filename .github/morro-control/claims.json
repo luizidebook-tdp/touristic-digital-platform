@@ -20,7 +20,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/security-container-remediation-20261216",
-      "baseSha": "c7e1760ef3e6ec9466255906688352769fd8e029",
+      "baseSha": "bccae72adda3d2640d28cdde52a4643c2109057f",
       "paths": [
         "Dockerfile",
         "tooling/quality/runtime-image-composition.mjs",

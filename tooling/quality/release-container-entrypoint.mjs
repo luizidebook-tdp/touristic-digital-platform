@@ -151,7 +151,7 @@ function validateComposedRuntime(dockerfile) {
   }
   assert.equal(
     packages.get("nodejs"),
-    "22.23.5-r0",
+    "22.24.0-r0",
     "RELEASE_COMPOSITION_NODE_VERSION_MISMATCH",
   );
   assert.equal(
