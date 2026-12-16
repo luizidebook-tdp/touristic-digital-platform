@@ -101,6 +101,21 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-23T20:30:00.000Z"
+    },
+    "MD-SECURITY-VITE-20261216": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/security-vite-7-3-8-20261216",
+      "baseSha": "b7d37f7e593598e916613dede13cca750c4af9f0",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        ".morro/changesets/MD-SECURITY-VITE-20261216.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-18T05:00:00.000Z"
     }
   }
 }
