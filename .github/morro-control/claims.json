@@ -70,6 +70,37 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-17T05:45:00.000Z"
+    },
+    "MD-LEAN-GOVERNANCE-V2-20261216": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/lean-governance-v2-20261216",
+      "baseSha": "5ac5b784d36fe48e4dc155092b50c573085ea411",
+      "paths": [
+        ".morro/changesets/MD-LEAN-GOVERNANCE-V2-20261216.json",
+        ".morro/risk-policy.json",
+        "tooling/fabric/ordinary-pr-policy.mjs",
+        "tooling/fabric/ordinary-pr-policy.test.mjs",
+        "tooling/mdctl/merge-gate.mjs",
+        "tooling/mdctl/native-pr-gate.mjs",
+        "tooling/mdctl/mdctl.mjs",
+        "tooling/mdctl/reconcile.mjs",
+        "tooling/mdctl/task-transfer.mjs",
+        "tooling/mdctl/task-reanchor.mjs",
+        "tooling/control-state/mdctl-scheduler.test.mjs",
+        "tooling/control-state/mdctl-merge-gate.test.mjs",
+        "tooling/control-state/mdctl-plan.test.mjs",
+        "tooling/control-state/native-pr-coordination.test.mjs",
+        "tooling/ci/local-fast-gate.mjs",
+        ".github/hooks/morro-pretool-guard.mjs",
+        ".github/hooks/morro-pretool-guard.test.mjs",
+        "AGENTS.md",
+        "docs/engineering/MORRO_ENGINEERING_FABRIC_V2.md"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-23T20:30:00.000Z"
     }
   }
 }
