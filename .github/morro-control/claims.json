@@ -15,20 +15,6 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-16T19:50:17.000Z"
-    },
-    "MD-MAP-CSP-PREDICATE-CONTRACT-20261216": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/map-csp-predicate-contract-20261216",
-      "baseSha": "28e080b4dbce3362b062a7e65378599ee92970e0",
-      "paths": [
-        "tooling/ci/explore-detail-browser-proof.test.mjs",
-        ".morro/changesets/MD-MAP-CSP-PREDICATE-CONTRACT-20261216.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-17T03:50:05.000Z"
     }
   }
 }
