@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-SECURITY-GOSU-BUILDER-AUTHORIZATION-20261216",
   "objective": "authorize-exact-patched-go-builder-image-for-gosu-without-relaxing-image-identity-or-security-scans",
-  "baseSha": "6ce3e2b63bf9a3595a4d90ccc6fef8eb9d543704",
+  "baseSha": "6ac3c39767ae566691ce738a0632f8b2e840fcc2",
   "branch": "fix/security-gosu-builder-authorization-20261216",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
