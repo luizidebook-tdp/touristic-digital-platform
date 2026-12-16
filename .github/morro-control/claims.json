@@ -20,7 +20,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/map-csp-predicate-contract-20261216",
-      "baseSha": "34b1fe441e3f684f9bcb8da00aba3662e17328cb",
+      "baseSha": "28e080b4dbce3362b062a7e65378599ee92970e0",
       "paths": [
         "tooling/ci/explore-detail-browser-proof.test.mjs",
         ".morro/changesets/MD-MAP-CSP-PREDICATE-CONTRACT-20261216.json"
