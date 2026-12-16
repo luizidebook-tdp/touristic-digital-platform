@@ -814,22 +814,35 @@ test("typed unavailable photo proof waits for fresh successful input processing"
     ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
     "utf8",
   );
-  const match = workflow.match(
-    /await page\.waitForFunction\((before => \{[\s\S]*?\}), beforePhotoStates,/u,
-  );
-  assert.ok(match, "TYPED_PHOTO_COMPLETION_PREDICATE_MISSING");
-  for (const [states, before, expected] of [
-    [["loading", "success"], 0, true],
-    [["loading", "success"], 2, false],
-    [["loading", "success", "loading"], 2, false],
-    [["loading", "success", "loading", "success"], 2, true],
-    [["loading", "error"], 0, false],
-    [["success"], 0, false],
-  ]) {
-    const complete = runInNewContext(match[1], {
-      __typedInputStates: states,
-    });
-    assert.equal(complete(before), expected);
+  const variants = new Set([
+    workflow,
+    workflow.replace(
+      "await page.waitForFunction(before => {",
+      "await waitForCspCondition(page, before => {",
+    ),
+    workflow.replace(
+      "await waitForCspCondition(page, before => {",
+      "await page.waitForFunction(before => {",
+    ),
+  ]);
+  for (const source of variants) {
+    const match = source.match(
+      /await (?:page\.waitForFunction\(|waitForCspCondition\(page, )(before => \{[\s\S]*?\}), beforePhotoStates,/u,
+    );
+    assert.ok(match, "TYPED_PHOTO_COMPLETION_PREDICATE_MISSING");
+    for (const [states, before, expected] of [
+      [["loading", "success"], 0, true],
+      [["loading", "success"], 2, false],
+      [["loading", "success", "loading"], 2, false],
+      [["loading", "success", "loading", "success"], 2, true],
+      [["loading", "error"], 0, false],
+      [["success"], 0, false],
+    ]) {
+      const complete = runInNewContext(match[1], {
+        __typedInputStates: states,
+      });
+      assert.equal(complete(before), expected);
+    }
   }
   assert.ok(
     workflow.includes("Não encontrei fotos disponíveis de Primeira Praia."),
