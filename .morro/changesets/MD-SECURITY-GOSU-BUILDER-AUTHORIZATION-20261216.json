@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-SECURITY-GOSU-BUILDER-AUTHORIZATION-20261216",
+  "objective": "authorize-exact-patched-go-builder-image-for-gosu-without-relaxing-image-identity-or-security-scans",
+  "baseSha": "6ce3e2b63bf9a3595a4d90ccc6fef8eb9d543704",
+  "branch": "fix/security-gosu-builder-authorization-20261216",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/quality/mysql-gosu-approved-builders.mjs",
+      "tooling/quality/render-production-mysql-blueprint.test.mjs",
+      ".morro/changesets/MD-SECURITY-GOSU-BUILDER-AUTHORIZATION-20261216.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 60
+    },
+    "commands": [
+      {
+        "id": "exact-gosu-builder-authorization",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/render-production-mysql-blueprint.test.mjs"
+        ],
+        "timeoutSeconds": 60
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
