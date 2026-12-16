@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/map-csp-browser-proof-20261215",
-      "baseSha": "d04c90c490a5ae19bb173467a659c81d023f59c7",
+      "baseSha": "34b1fe441e3f684f9bcb8da00aba3662e17328cb",
       "paths": [
         ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
         ".morro/changesets/MD-MAP-CSP-BROWSER-PROOF-20261215.json"
