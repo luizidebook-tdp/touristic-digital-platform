@@ -1,4 +1,137 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+
+export function activeCanonicalClaims(registry, now = Date.now()) {
+  assert.equal(
+    registry?.registryAuthority,
+    "ORCHESTRATOR",
+    "NATIVE_REGISTRY_AUTHORITY",
+  );
+  assert.ok(
+    registry.claims && typeof registry.claims === "object",
+    "NATIVE_REGISTRY_INVALID",
+  );
+  return Object.entries(registry.claims).filter(([, claim]) => {
+    const expiry = Date.parse(claim.expiresAt);
+    assert.ok(Number.isFinite(expiry), "NATIVE_CLAIM_EXPIRY_UNKNOWN");
+    assert.ok(
+      [
+        "CLAIMED",
+        "IMPLEMENTING",
+        "LOCAL_PROVEN",
+        "REMOTE_PROVEN",
+        "PROOF_ACCEPTED",
+        "INTEGRATION_READY",
+      ].includes(claim.status),
+      "NATIVE_CLAIM_STATUS_UNKNOWN",
+    );
+    return expiry > now;
+  });
+}
+export function assertNativeClaimCompatibility(
+  files,
+  risk,
+  ownership,
+  registry,
+  manifests,
+  now = Date.now(),
+) {
+  const contracts = new Set(
+    ownership.domains
+      .filter((d) =>
+        d.pathPrefixes.some((p) =>
+          files.some((f) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
+        ),
+      )
+      .flatMap((d) => d.contracts),
+  );
+  for (const [id, claim] of activeCanonicalClaims(registry, now)) {
+    const m = manifests[id];
+    assert.ok(
+      m &&
+        m.schemaVersion === 2 &&
+        m.id === id &&
+        m.branch === claim.branch &&
+        m.baseSha === claim.baseSha,
+      "NATIVE_CLAIM_MANIFEST_BINDING",
+    );
+    assert.ok(
+      Array.isArray(m.owns?.paths) &&
+        Array.isArray(m.owns.contracts) &&
+        Array.isArray(m.reads?.contracts),
+      "NATIVE_CLAIM_MANIFEST_LOCKS",
+    );
+    assert.ok(
+      [...m.owns.paths, ...m.owns.contracts, ...m.reads.contracts].every(
+        (value) => typeof value === "string" && value.length > 0,
+      ),
+      "NATIVE_CLAIM_LOCK_UNKNOWN",
+    );
+    assert.deepEqual(
+      [...m.owns.paths].sort(),
+      [...claim.paths].sort(),
+      "NATIVE_CLAIM_PATHS_DIVERGED",
+    );
+    for (const pattern of claim.paths) {
+      assert.ok(
+        typeof pattern === "string" &&
+          (!pattern.includes("*") ||
+            (pattern.endsWith("/**") && !pattern.slice(0, -3).includes("*"))),
+        "NATIVE_CLAIM_PATTERN",
+      );
+      assert.ok(
+        !files.some((f) =>
+          pattern.endsWith("/**")
+            ? f.startsWith(pattern.slice(0, -2))
+            : f === pattern,
+        ),
+        "NATIVE_ACTIVE_CLAIM_PATH_COLLISION:" + id,
+      );
+    }
+    assert.ok(
+      ![...m.owns.contracts, ...m.reads.contracts].some((c) =>
+        contracts.has(c),
+      ),
+      "NATIVE_ACTIVE_CLAIM_CONTRACT_COLLISION:" + id,
+    );
+  }
+}
+export function assertGitNativeClaimCompatibility(
+  dir,
+  base,
+  branch,
+  files,
+  risk,
+  ownership,
+  now = Date.now(),
+) {
+  const git = (...args) =>
+    execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+    }).trim();
+  const path = ".github/morro-control/claims.json";
+  if (!git("ls-tree", base, "--", path)) return;
+  const registry = JSON.parse(git("show", base + ":" + path));
+  assert.ok(
+    !Object.values(registry.claims).some((c) => c.branch === branch),
+    "NATIVE_REGISTERED_BRANCH",
+  );
+  const manifests = Object.fromEntries(
+    activeCanonicalClaims(registry, now).map(([id]) => [
+      id,
+      JSON.parse(git("show", base + ":.morro/changesets/" + id + ".json")),
+    ]),
+  );
+  assertNativeClaimCompatibility(
+    files,
+    risk,
+    ownership,
+    registry,
+    manifests,
+    now,
+  );
+}
 
 // No claim/lease for ordinary application work. Sensitive paths keep the existing
 // Fabric checks. Policies passed here MUST be read from the verified current base.
@@ -175,4 +308,43 @@ export function ordinaryPrScope(
       return false;
     return true;
   });
+}
+
+export function hasCanonicalBranchClaim(dir, base, branch) {
+  const path = ".github/morro-control/claims.json";
+  const git = (...args) =>
+    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  if (!git("ls-tree", base, "--", path)) return false;
+  const registry = JSON.parse(git("show", base + ":" + path));
+  assert.ok(
+    registry.claims && typeof registry.claims === "object",
+    "NATIVE_CANONICAL_REGISTRY",
+  );
+  return Object.values(registry.claims).some(
+    (claim) => claim.branch === branch,
+  );
+}
+export function gitNativeBlobPairs(dir, base, head, paths) {
+  const entry = (ref, path) => {
+    const row = execFileSync("git", ["-C", dir, "ls-tree", ref, "--", path], {
+      encoding: "utf8",
+    });
+    const match = /^(\d+) blob ([a-f0-9]{40})\t/u.exec(row);
+    return match ? { mode: match[1], blob: match[2] } : {};
+  };
+  return Object.fromEntries(
+    paths.map((path) => {
+      const a = entry(base, path),
+        b = entry(head, path);
+      return [
+        path,
+        {
+          baseMode: a.mode,
+          baseBlob: a.blob,
+          candidateMode: b.mode,
+          candidateBlob: b.blob,
+        },
+      ];
+    }),
+  );
 }

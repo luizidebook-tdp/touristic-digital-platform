@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import {
+  ordinaryPrScope,
   gitNativeBlobPairs,
   hasCanonicalBranchClaim,
-} from "../mdctl/native-pr-gate.mjs";
-import { ordinaryPrScope } from "../fabric/ordinary-pr-policy.mjs";
+  assertGitNativeClaimCompatibility,
+} from "../fabric/ordinary-pr-policy.mjs";
 import { matchesOwnershipPath } from "../fabric/ownership-path.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -332,6 +333,14 @@ export async function validateAdmission(
       ),
     })
   ) {
+    assertGitNativeClaimCompatibility(
+      process.cwd(),
+      baseSha,
+      branch,
+      scopeFiles,
+      baseRisk,
+      baseOwnership,
+    );
     const ownership = assertOwnershipCoverage(files, baseOwnership);
     return {
       mode: "NATIVE_PR",

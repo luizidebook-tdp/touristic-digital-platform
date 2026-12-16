@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ordinaryPrScope } from "../fabric/ordinary-pr-policy.mjs";
+import {
+  ordinaryPrScope,
+  gitNativeBlobPairs,
+  hasCanonicalBranchClaim,
+  activeCanonicalClaims,
+  assertNativeClaimCompatibility,
+} from "../fabric/ordinary-pr-policy.mjs";
 import { githubApi } from "../control-state/status.mjs";
 import { collectLivePullWork } from "./scheduler-live.mjs";
 import {
@@ -10,44 +16,6 @@ import {
   findSemanticCollisions,
 } from "./scheduler.mjs";
 const SHA = /^[a-f0-9]{40}$/;
-export function hasCanonicalBranchClaim(dir, base, branch) {
-  const path = ".github/morro-control/claims.json";
-  const git = (...args) =>
-    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-  if (!git("ls-tree", base, "--", path)) return false;
-  const registry = JSON.parse(git("show", base + ":" + path));
-  assert.ok(
-    registry.claims && typeof registry.claims === "object",
-    "NATIVE_CANONICAL_REGISTRY",
-  );
-  return Object.values(registry.claims).some(
-    (claim) => claim.branch === branch,
-  );
-}
-export function gitNativeBlobPairs(dir, base, head, paths) {
-  const entry = (ref, path) => {
-    const row = execFileSync("git", ["-C", dir, "ls-tree", ref, "--", path], {
-      encoding: "utf8",
-    });
-    const match = /^(\d+) blob ([a-f0-9]{40})\t/u.exec(row);
-    return match ? { mode: match[1], blob: match[2] } : {};
-  };
-  return Object.fromEntries(
-    paths.map((path) => {
-      const a = entry(base, path),
-        b = entry(head, path);
-      return [
-        path,
-        {
-          baseMode: a.mode,
-          baseBlob: a.blob,
-          candidateMode: b.mode,
-          candidateBlob: b.blob,
-        },
-      ];
-    }),
-  );
-}
 export function classifyNativeScope(trustedDir, candidateDir, base, head) {
   for (const sha of [base, head]) assert.match(sha, SHA, "NATIVE_SHA_INVALID");
   const git = (dir, ...args) =>
@@ -106,6 +74,7 @@ export function evaluateNativeFronts({
   policy,
   unresolvedReviewThreads,
   liveItems,
+  independentReview,
 }) {
   assert.equal(unresolvedReviewThreads, 0, "NATIVE_UNRESOLVED_THREADS");
   assert.ok(
@@ -163,6 +132,19 @@ export function evaluateNativeFronts({
     );
     const current = liveItems.find((item) => item.prNumber === prNumber);
     assert.equal(current?.mode, "NATIVE_PR", "NATIVE_AUTHORITY_REQUIRED");
+    assert.equal(
+      current.nativeRebaseRequired,
+      false,
+      "NATIVE_CANDIDATE_REBASE_REQUIRED",
+    );
+    if (current.changeSet.risk === "high" && !current.baseApprovedDelta) {
+      assert.equal(
+        independentReview?.authority,
+        "EXACT_HEAD_INDEPENDENT_APPROVAL",
+        "NATIVE_INDEPENDENT_REVIEW_REQUIRED",
+      );
+      assert.equal(independentReview.headSha, head, "NATIVE_REVIEW_HEAD");
+    }
     assert.deepEqual(
       [...own[0].paths].sort(),
       [...files].sort(),
@@ -192,6 +174,62 @@ export function evaluateNativeFronts({
     unresolvedReviewThreads,
     semanticDependenciesProven: false,
     semanticCollisionsProven: Boolean(liveItems),
+  };
+}
+export async function verifyNativeIndependentReview(pr, repository, api) {
+  assert.ok(
+    Number.isSafeInteger(pr.user?.id) &&
+      pr.user.id > 0 &&
+      typeof pr.user.login === "string",
+    "NATIVE_AUTHOR_UNKNOWN",
+  );
+  const pages = await api(
+    "repos/" + repository + "/pulls/" + pr.number + "/reviews?per_page=100",
+    { paginate: true },
+  );
+  assert.ok(
+    Array.isArray(pages) && pages.every(Array.isArray),
+    "NATIVE_REVIEW_PAGES",
+  );
+  const latest = new Map();
+  for (const review of pages.flat()) {
+    if (
+      !review.user ||
+      review.user.id === pr.user.id ||
+      review.user.login === pr.user.login ||
+      !["OWNER", "MEMBER", "COLLABORATOR"].includes(
+        review.author_association,
+      ) ||
+      !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)
+    )
+      continue;
+    assert.ok(
+      Number.isSafeInteger(review.id) &&
+        Number.isSafeInteger(review.user.id) &&
+        Number.isFinite(Date.parse(review.submitted_at)),
+      "NATIVE_REVIEW_IDENTITY",
+    );
+    const before = latest.get(review.user.id);
+    if (
+      !before ||
+      Date.parse(review.submitted_at) > Date.parse(before.submitted_at) ||
+      (review.submitted_at === before.submitted_at && review.id > before.id)
+    )
+      latest.set(review.user.id, review);
+  }
+  assert.ok(
+    ![...latest.values()].some((r) => r.state === "CHANGES_REQUESTED"),
+    "NATIVE_REVIEW_CHANGES_REQUESTED",
+  );
+  const approved = [...latest.values()]
+    .filter((r) => r.state === "APPROVED" && r.commit_id === pr.head.sha)
+    .sort((a, b) => a.id - b.id);
+  assert.ok(approved.length > 0, "NATIVE_INDEPENDENT_REVIEW_REQUIRED");
+  return {
+    authority: "EXACT_HEAD_INDEPENDENT_APPROVAL",
+    headSha: pr.head.sha,
+    reviewId: approved[0].id,
+    reviewerId: approved[0].user.id,
   };
 }
 export async function nativeFrontSnapshot(repository, api, limit = 2) {
@@ -295,12 +333,26 @@ export async function collectCoordinatedPullWork({
     assert.match(response.sha ?? "", SHA, "NATIVE_POLICY_BLOB");
     return JSON.parse(Buffer.from(response.content, "base64").toString("utf8"));
   };
-  const [risk, ownership, registry, fronts] = await Promise.all([
+  const registry = await json(".github/morro-control/claims.json");
+  if (
+    live.items.every((item) =>
+      Object.values(registry.claims).some((c) => c.branch === item.branch),
+    )
+  )
+    return live;
+  const [risk, ownership, fronts] = await Promise.all([
     json(".morro/risk-policy.json"),
     json(".morro/ownership.json"),
-    json(".github/morro-control/claims.json"),
     nativeFrontSnapshot(repository, api, policy.activePrLimit),
   ]);
+  const claimManifests = Object.fromEntries(
+    await Promise.all(
+      activeCanonicalClaims(registry, now).map(async ([id]) => [
+        id,
+        await json(".morro/changesets/" + id + ".json"),
+      ]),
+    ),
+  );
   assert.equal(live.items.length, fronts.length, "NATIVE_CAPTURE_SET_MOVED");
   const items = [];
   for (const item of live.items) {
@@ -362,14 +414,43 @@ export async function collectCoordinatedPullWork({
     const comparison = await api(
       root + "/compare/" + live.mainSha + "..." + pr.head.sha,
     );
+    const mergeBase = comparison.merge_base_commit?.sha;
+    assert.match(mergeBase ?? "", SHA, "NATIVE_MERGE_BASE_UNKNOWN");
     assert.equal(
-      comparison.merge_base_commit?.sha,
+      comparison.base_commit?.sha,
       live.mainSha,
-      "NATIVE_STALE_BASE",
+      "NATIVE_COMPARE_BASE",
     );
     assert.ok(
-      ["ahead", "identical"].includes(comparison.status),
+      ["ahead", "identical", "diverged", "behind"].includes(comparison.status),
       "NATIVE_ANCESTRY",
+    );
+    let sourceBehindBy = 0;
+    if (mergeBase !== live.mainSha) {
+      const drift = await api(
+        root + "/compare/" + mergeBase + "..." + live.mainSha,
+      );
+      assert.equal(drift.base_commit?.sha, mergeBase, "NATIVE_DRIFT_BASE");
+      assert.equal(
+        drift.merge_base_commit?.sha,
+        mergeBase,
+        "NATIVE_DRIFT_ANCESTRY",
+      );
+      assert.ok(
+        ["ahead", "identical"].includes(drift.status) &&
+          Number.isInteger(drift.ahead_by) &&
+          drift.ahead_by >= 0,
+        "NATIVE_DRIFT_UNKNOWN",
+      );
+      sourceBehindBy = drift.ahead_by;
+    }
+    assertNativeClaimCompatibility(
+      pr.paths,
+      risk,
+      ownership,
+      registry,
+      claimManifests,
+      now,
     );
     assert.ok(
       pr.fileEntries.every(
@@ -450,6 +531,12 @@ export async function collectCoordinatedPullWork({
     items.push({
       ...item,
       mode: "NATIVE_PR",
+      baseApprovedDelta: pr.paths.every((path) =>
+        deltaFiles.some((delta) => delta.path === path),
+      ),
+      sourceMergeBaseSha: mergeBase,
+      sourceBehindBy,
+      nativeRebaseRequired: mergeBase !== live.mainSha,
       changeSet: descriptor,
       claim: undefined,
       invalid: null,
@@ -462,6 +549,8 @@ export async function collectCoordinatedPullWork({
       ready: false,
       dependenciesSatisfied: true,
       unresolvedDependencies: [],
+      // This descriptor is projected on current-main policy; source drift is
+      // recorded separately and cannot satisfy the candidate's exact-base gate.
       behindBy: 0,
       baseIsAncestorOfMain: true,
       statsKnown: true,

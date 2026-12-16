@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   collectCoordinatedPullWork,
+  verifyNativeIndependentReview,
   classifyNativeScope,
   evaluateNativeFronts,
   nativeFrontSnapshot,
@@ -898,7 +899,13 @@ export async function runMergeGate({
     });
     const live = await liveCollector({ repository, api, policy });
     assert.equal(live.mainSha, baseSha, "NATIVE_LIVE_MAIN");
+    const native = live.items.find((item) => item.prNumber === prNumber);
+    const independentReview =
+      native?.changeSet?.risk === "high" && !native.baseApprovedDelta
+        ? await verifyNativeIndependentReview(pr, repository, api)
+        : null;
     const result = evaluateNativeFronts({
+      independentReview,
       liveItems: live.items,
       fronts,
       prNumber,
@@ -912,6 +919,12 @@ export async function runMergeGate({
       unresolvedReviewThreads,
     });
     await assertFrontsStable(fronts, repository, api, policy.activePrLimit);
+    if (independentReview)
+      assert.deepEqual(
+        await verifyNativeIndependentReview(pr, repository, api),
+        independentReview,
+        "NATIVE_REVIEW_MOVED",
+      );
     const finalMain = await api(root + "/commits/main");
     assert.equal(finalMain?.sha, baseSha, "MERGE_GATE_MAIN_MOVED_DURING_PROOF");
     return result;

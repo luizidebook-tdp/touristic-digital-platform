@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   collectCoordinatedPullWork,
   evaluateNativeFronts,
+  verifyNativeIndependentReview,
 } from "../mdctl/native-pr-gate.mjs";
 import { collectLivePullWork } from "../mdctl/scheduler-live.mjs";
 import {
@@ -11,6 +12,12 @@ import {
   buildSchedulerPlan,
 } from "../mdctl/scheduler.mjs";
 import { ordinaryPrScope } from "../fabric/ordinary-pr-policy.mjs";
+import { evaluatePreToolUse } from "../../.github/hooks/morro-pretool-guard.mjs";
+import { validateAdmission } from "../ci/local-fast-gate.mjs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 
 const MAIN = "a".repeat(40),
   REPO = "example/repo";
@@ -29,6 +36,9 @@ const encoded = (value) => ({
 });
 function fixture({
   protectedPr = false,
+  stalePeer = false,
+  noPrClaim = false,
+  semanticClaim = false,
   nativePeer = false,
   files = [mapPath],
   registered = false,
@@ -47,6 +57,7 @@ function fixture({
   const prs = [1, ...(protectedPr || nativePeer ? [2] : [])].map((number) => ({
     number,
     state: "open",
+    user: { id: 100, login: "author" },
     draft: false,
     head: {
       sha: String(number).repeat(40),
@@ -75,7 +86,17 @@ function fixture({
       baseSha: MAIN,
       branch: "feat/pr-" + number,
       state: "LOCAL_PROVEN",
-      owns: { paths: number === 1 ? files : [protectedPath], contracts: [] },
+      risk: "high",
+      owns: {
+        paths:
+          number === 1
+            ? files
+            : number === 3
+              ? [semanticClaim ? ".morro/independent.json" : mapPath]
+              : [protectedPath],
+        contracts:
+          number === 3 && semanticClaim ? ["commerce-offering-identity"] : [],
+      },
       dependencies: [],
     };
   };
@@ -83,6 +104,7 @@ function fixture({
   for (const number of [
     ...(registered ? [1] : []),
     ...(protectedPr ? [2] : []),
+    ...(noPrClaim || semanticClaim ? [3] : []),
   ]) {
     const m = manifest(number);
     claims[m.id] = {
@@ -130,6 +152,20 @@ function fixture({
       if (duplicate) entries.push(entries[0]);
       return [entries];
     }
+    if (stalePeer && endpoint.endsWith(MAIN + "..." + "1".repeat(40)))
+      return {
+        status: "diverged",
+        base_commit: { sha: MAIN },
+        merge_base_commit: { sha: "b".repeat(40) },
+        ahead_by: 1,
+      };
+    if (stalePeer && endpoint.endsWith("b".repeat(40) + "..." + MAIN))
+      return {
+        status: "ahead",
+        base_commit: { sha: "b".repeat(40) },
+        merge_base_commit: { sha: "b".repeat(40) },
+        ahead_by: 25,
+      };
     if (endpoint.includes("/compare/"))
       return {
         status: stale ? "diverged" : "ahead",
@@ -318,4 +354,184 @@ test("two independent native PRs use the native lifecycle without claims", async
     buildSchedulerPlan({ mainSha: MAIN, workItems: live.items }).violations,
     [],
   );
+});
+
+test("stale native peer keeps real source drift without blocking disjoint protected integration", async () => {
+  const live = await capture(fixture({ protectedPr: true, stalePeer: true }));
+  assert.equal(live.items[0].invalid, null);
+  assert.equal(live.items[0].sourceBehindBy, 25);
+  assert.equal(live.items[0].nativeRebaseRequired, true);
+  assert.equal(live.items[1].invalid, null);
+  assert.deepEqual(
+    buildSchedulerPlan({ mainSha: MAIN, workItems: live.items }).violations,
+    [],
+  );
+});
+test("canonical active claim without PR blocks overlapping native paths", async () =>
+  assert.rejects(
+    () => capture(fixture({ noPrClaim: true })),
+    /ACTIVE_CLAIM_PATH_COLLISION/u,
+  ));
+test("canonical active claim without PR blocks semantic ownership collision", async () =>
+  assert.rejects(
+    () =>
+      capture(
+        fixture({
+          semanticClaim: true,
+          files: ["packages/commerce/src/catalog.ts"],
+        }),
+      ),
+    /ACTIVE_CLAIM_CONTRACT_COLLISION/u,
+  ));
+test("high native engineering needs a positive exact-head independent approval", async () => {
+  const f = fixture({ files: ["packages/commerce/src/catalog.ts"] }),
+    live = await capture(f),
+    pr = f.prs[0];
+  const args = {
+    fronts: [{ ...pr, paths: live.items[0].actualFiles }],
+    liveItems: live.items,
+    prNumber: 1,
+    head: pr.head.sha,
+    base: MAIN,
+    repository: REPO,
+    files: live.items[0].actualFiles,
+    changedLines: 1,
+    changedFileCount: 1,
+    policy: DEFAULT_SCHEDULER_POLICY,
+    unresolvedReviewThreads: 0,
+  };
+  assert.throws(
+    () => evaluateNativeFronts(args),
+    /INDEPENDENT_REVIEW_REQUIRED/u,
+  );
+  const review = {
+    id: 4,
+    user: { id: 101, login: "reviewer" },
+    state: "APPROVED",
+    author_association: "COLLABORATOR",
+    commit_id: pr.head.sha,
+    submitted_at: "2026-12-16T18:00:00Z",
+  };
+  const evidence = await verifyNativeIndependentReview(pr, REPO, async () => [
+    [review],
+  ]);
+  assert.equal(
+    evaluateNativeFronts({ ...args, independentReview: evidence }).decision,
+    "POLICY_SATISFIED",
+  );
+  for (const mutation of [
+    { state: "COMMENTED" },
+    { state: "DISMISSED" },
+    { commit_id: MAIN },
+    { user: pr.user },
+    { author_association: "NONE" },
+  ])
+    await assert.rejects(() =>
+      verifyNativeIndependentReview(pr, REPO, async () => [
+        [{ ...review, ...mutation }],
+      ]),
+    );
+  await assert.rejects(
+    () =>
+      verifyNativeIndependentReview(pr, REPO, async () => [
+        [
+          review,
+          {
+            ...review,
+            id: 5,
+            state: "CHANGES_REQUESTED",
+            submitted_at: "2026-12-16T18:01:00Z",
+          },
+        ],
+      ]),
+    /CHANGES_REQUESTED/u,
+  );
+});
+
+test("real hook and ADMISSION respect a canonical active reservation without an open PR", async () => {
+  const root = mkdtempSync(join(tmpdir(), "native-protected-owner-"));
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const put = (path, value) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(
+      join(root, path),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  };
+  const previous = process.cwd();
+  try {
+    git("init", "-b", "main");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    put(".morro/risk-policy.json", risk);
+    put(".morro/ownership.json", ownership);
+    put(mapPath, "base");
+    git("add", ".");
+    git("commit", "-m", "source");
+    const source = git("rev-parse", "HEAD"),
+      id = "MD-OTHER-RESERVATION";
+    const manifest = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../.morro/changesets/MD-LEAN-GOVERNANCE-V2-20261216.json",
+          import.meta.url,
+        ),
+      ),
+    );
+    Object.assign(manifest, {
+      id,
+      baseSha: source,
+      branch: "feat/other",
+      owns: {
+        paths: [mapPath, ".morro/changesets/" + id + ".json"],
+        contracts: [],
+      },
+    });
+    const claim = {
+      owner: "OWNER",
+      reviewer: "AUTOMATED-INDEPENDENT-PROOF",
+      branch: manifest.branch,
+      baseSha: source,
+      paths: manifest.owns.paths,
+      domains: ["map"],
+      risk: "P0",
+      status: "IMPLEMENTING",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    };
+    put(".morro/changesets/" + id + ".json", manifest);
+    put(".github/morro-control/claims.json", {
+      registryAuthority: "ORCHESTRATOR",
+      claims: { [id]: claim },
+    });
+    git("add", ".");
+    git("commit", "-m", "canonical authority");
+    const base = git("rev-parse", "HEAD");
+    git("remote", "add", "origin", root);
+    git("update-ref", "refs/remotes/origin/main", base);
+    git("switch", "-c", "feat/native");
+    assert.throws(
+      () =>
+        evaluatePreToolUse({
+          cwd: root,
+          toolName: "edit",
+          toolArgs: { path: mapPath },
+        }),
+      /ACTIVE_CLAIM_PATH_COLLISION/u,
+    );
+    put(mapPath, "candidate");
+    git("add", ".");
+    git("commit", "-m", "candidate");
+    process.chdir(root);
+    await assert.rejects(
+      () => validateAdmission(base, git("rev-parse", "HEAD"), [mapPath]),
+      /ACTIVE_CLAIM_PATH_COLLISION/u,
+    );
+  } finally {
+    process.chdir(previous);
+    rmSync(root, { recursive: true, force: true });
+  }
 });

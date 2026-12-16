@@ -85,7 +85,8 @@ If claim overlap, stale base, ownership ambiguity, evidence identity mismatch or
 
 - Use current-main policies, complete PR snapshots, both sides of renames and terminal identity readback. Candidate policies never enlarge their own eligibility.
 - Native PRs participate in the existing scheduler through derived coordination descriptors; these are not persisted ChangeSets or editing/release authority.
-- All fronts count toward canonical WIP and PR budgets. Disjoint native and Fabric work may coexist. Paths and base-owned semantic contracts still detect conflicts.
+- All fronts count toward canonical WIP and PR budgets. Disjoint native and Fabric work may coexist. Paths and base-owned semantic contracts still detect conflicts, including active canonical claims without a PR. A native peer may need rebasing without blocking disjoint protected integration; its own merge still requires exact current main.
+- High native engineering requires a positive independent APPROVED review bound to the exact HEAD, excluding the author, with terminal readback. A frozen CI delta instead carries its exact base-reviewed blob authorization; zero unresolved threads alone is insufficient.
 - CI exceptions require an audited exact before/after blob pair in the base policy, with regular file modes. Changing permissions, secrets, triggers, assertions or publication behavior invalidates that pair. No directory-wide workflow or tooling exemption exists.
 - Claims/leases remain for shared protected authority or operations; use official acquisition, recovery/reanchor and retirement. Never extend expiry or reactivate expired authority unilaterally.
 - PREPARE, ADMISSION and CERTIFY use the existing impact-selected pipeline. Reuse valid proof only when its identity contract allows; SHA-sensitive proof stays exact. Build once and promote the same artifact.

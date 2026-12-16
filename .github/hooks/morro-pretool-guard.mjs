@@ -9,8 +9,11 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ordinaryPrScope } from "../../tooling/fabric/ordinary-pr-policy.mjs";
-import { hasCanonicalBranchClaim } from "../../tooling/mdctl/native-pr-gate.mjs";
+import {
+  ordinaryPrScope,
+  hasCanonicalBranchClaim,
+  assertGitNativeClaimCompatibility,
+} from "../../tooling/fabric/ordinary-pr-policy.mjs";
 import { validateClaimContext } from "../../tooling/fabric/claim-guard.mjs";
 
 const WRITE_TOOLS = new Set([
@@ -436,6 +439,14 @@ function validatePathsAgainstActiveClaim({
       { editing: true },
     )
   ) {
+    assertGitNativeClaimCompatibility(
+      root,
+      currentBaseSha,
+      branch,
+      changedFiles,
+      baseJson(".morro/risk-policy.json"),
+      baseJson(".morro/ownership.json"),
+    );
     return { mode: "NATIVE_PR", currentBaseSha, branchHeadSha };
   }
   const manifest = loadManifestForBranch(root, branch);
