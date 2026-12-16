@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CSP-PREDICATE-CONTRACT-20261216",
   "objective": "align-photo-completion-predicate-contract-with-strict-csp-node-polling",
-  "baseSha": "28e080b4dbce3362b062a7e65378599ee92970e0",
-  "branch": "fix/map-csp-predicate-contract-20261216",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "131c0da4cbae47896e2f39cd8c5d122b28304b31",
+  "branch": "chore/retire-map-csp-predicate-contract-20261216",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
