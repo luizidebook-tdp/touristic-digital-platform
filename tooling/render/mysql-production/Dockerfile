@@ -1,4 +1,4 @@
-FROM golang:1.26.10-bookworm@sha256:632dff7351799a5a9954a48dc06670ade72ee44e8c351cdc0e5a57af2fea21af AS gosu-builder
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS gosu-builder
 
 ARG GOSU_COMMIT=6456aaa0f3c854d199d0f037f068eb97515b7513
 RUN set -eux; \
@@ -20,7 +20,7 @@ RUN set -eux; \
     gosu --version; \
     gosu nobody true; \
     microdnf remove -y mysql-shell; \
-    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs; \
+    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd; \
     microdnf clean all
 
 COPY tooling/render/mysql-production/morro-memory.cnf /etc/mysql/conf.d/99-morro-memory.cnf

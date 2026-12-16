@@ -3,14 +3,20 @@ misconfigurations:
     paths:
       - tooling/render/mysql-staging/Dockerfile
       - tooling/render/mysql-production/Dockerfile
-    expired_at: 2026-12-14
+    expired_at: 2026-12-23
     statement: >-
-      The official MySQL 8.4 image entrypoint starts with root privileges only to
-      initialize and repair ownership of the persistent data directory, then
-      drops privileges to the mysql user through the upstream entrypoint. Adding
-      USER mysql to these derived MySQL Dockerfiles would bypass that supported
-      bootstrap path. Re-evaluate this narrowly scoped exception on any base-image
-      or entrypoint change and no later than the expiry date.
+      Re-evaluated 2026-12-16 against the verified amd64 image entrypoints:
+      production manifest sha256:f015b98a954d6bb92c370d93f354b85f4bcea15642d9fb2975f841a00d400b65
+      and staging manifest sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0.
+      Both have entrypoint SHA256 30f0e863cd9de49752045c01b2e4a4e3e065da48889d464a65ceeb4d69be4e5a.
+      The root bootstrap repairs persistent-directory ownership before exec
+      gosu mysql; initialization and server execution follow the privilege drop.
+      The production wrapper additionally prepares a mysql-owned mode-0400 init
+      file before delegating to the upstream entrypoint. USER mysql would bypass
+      the supported ownership repair. The DR image remains non-root and is not
+      exempt. Source inspection is not runtime acceptance: verify fresh and
+      existing volume bootstrap and the effective server UID before release;
+      re-evaluate on any base-image or entrypoint change and by expiry.
 vulnerabilities:
   - id: CVE-2026-76642
     expired_at: 2026-10-08

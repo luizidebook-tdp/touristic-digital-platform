@@ -17,10 +17,10 @@ RUN apk add --no-cache \
     libstdc++=14.2.0-r6 \
     musl=1.2.5-r13 \
     nghttp2-libs=1.69.0-r0 \
-    nodejs=22.23.5-r0 \
+    nodejs=22.24.0-r0 \
     simdjson=3.12.0-r0 \
     simdutf=7.2.1-r0 \
-    sqlite-libs=3.49.2-r1 \
+    sqlite-libs=3.49.2-r2 \
     tzdata=2026f-r0 \
     zlib=1.4-r0 \
     zstd-libs=1.6.0-r1

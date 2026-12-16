@@ -1128,3 +1128,18 @@ test("assistant search adapter has exact map ownership without widening authorit
   );
   assert.equal(risk.semanticRiskFloor["platform-authz"], "critical");
 });
+
+test("security scan exception policy has exact ci-release ownership", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const owners = (path) =>
+    registry.domains
+      .filter((domain) =>
+        domain.pathPrefixes.some((prefix) =>
+          prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
+        ),
+      )
+      .map((domain) => domain.id);
+  assert.deepEqual(owners(".trivyignore.yaml"), ["ci-release"]);
+  assert.deepEqual(owners(".trivyignore.yaml.backup"), []);
+  assert.deepEqual(owners(".trivyignore.yaml/child"), []);
+});

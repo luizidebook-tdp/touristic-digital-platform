@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-SECURITY-CONTAINER-REMEDIATION-20261216",
   "objective": "restore-container-security-and-build-reproducibility-without-weakening-scans-or-mysql-bootstrap",
-  "baseSha": "c7e1760ef3e6ec9466255906688352769fd8e029",
+  "baseSha": "bccae72adda3d2640d28cdde52a4643c2109057f",
   "branch": "fix/security-container-remediation-20261216",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

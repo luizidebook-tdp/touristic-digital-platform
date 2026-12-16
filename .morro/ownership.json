@@ -277,6 +277,7 @@
         "tooling/control-state/",
         ".gitignore",
         "Dockerfile",
+        ".trivyignore.yaml",
         "render.staging.yaml",
         "package.json",
         "pnpm-lock.yaml",
