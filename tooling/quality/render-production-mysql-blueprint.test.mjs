@@ -341,6 +341,7 @@ test("production readback must prove the exact Render git commit", (t) => {
 const approvedGosuBuilders = [
   "golang:1.26.9-bookworm@sha256:d9c68c2c51161e12fd77e4c6320687c9cd86e1af1e3ad6e6cd63ff970641453c",
   "golang:1.26.10-bookworm@sha256:632dff7351799a5a9954a48dc06670ade72ee44e8c351cdc0e5a57af2fea21af",
+  "golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff",
 ];
 
 function replaceBuilder(source, line) {
@@ -366,8 +367,16 @@ for (const image of approvedGosuBuilders) {
   });
 }
 
-const [legacyBuilder, patchedBuilder] = approvedGosuBuilders;
+const [legacyBuilder, patchedBuilder, currentBuilder] = approvedGosuBuilders;
 const invalidGosuBuilders = [
+  [
+    "unknown current digest",
+    `FROM ${currentBuilder.replace(/sha256:[0-9a-f]{64}/u, "sha256:" + "f".repeat(64))} AS gosu-builder`,
+  ],
+  [
+    "current tag with old digest",
+    `FROM ${patchedBuilder.replace("1.26.10", "1.26.12")} AS gosu-builder`,
+  ],
   ["unpinned image", "FROM golang:1.26.10-bookworm AS gosu-builder"],
   [
     "unknown tag",
