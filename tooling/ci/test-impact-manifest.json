@@ -162,7 +162,8 @@
         "tooling/ci/staging-node-",
         "tooling/ci/merged-retirement-",
         "turbo.json",
-        "tooling/ci/turbo-entry-css-cache.test.mjs"
+        "tooling/ci/turbo-entry-css-cache.test.mjs",
+        ".trivyignore.yaml"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["release-governance", "security"],

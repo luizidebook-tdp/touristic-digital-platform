@@ -427,6 +427,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     ),
   );
   const additions = {
+    cicd: [".trivyignore.yaml"],
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
     ],
@@ -695,5 +696,22 @@ test("contextual portal impact preserves critical proof floors and exact boundar
         ),
         alias,
       );
+  }
+});
+
+test("Trivy exception policy is exact-path critical security impact", () => {
+  const path = ".trivyignore.yaml";
+  const report = analyzeFiles([path]);
+  assert.equal(report.classificationBlocked, false);
+  assert.deepEqual(report.unknownFiles, []);
+  assert.ok(report.domains.includes("cicd"));
+  assert.equal(report.risk, "CRITICAL");
+  assert.equal(report.qualityProfile, "DEEP_PROOF");
+  assert.equal(report.needsFullSecurity, true);
+  assert.ok(report.suites.includes("security-scanning.yml"));
+  for (const alias of [path + ".backup", path + "/child", ".trivyignore.yml"]) {
+    const rejected = analyzeFiles([alias]);
+    assert.equal(rejected.classificationBlocked, true, alias);
+    assert.deepEqual(rejected.unknownFiles, [alias]);
   }
 });
