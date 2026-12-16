@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-CSP-PREDICATE-CONTRACT-20261216",
+  "objective": "align-photo-completion-predicate-contract-with-strict-csp-node-polling",
+  "baseSha": "34b1fe441e3f684f9bcb8da00aba3662e17328cb",
+  "branch": "fix/map-csp-predicate-contract-20261216",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/ci/explore-detail-browser-proof.test.mjs",
+      ".morro/changesets/MD-MAP-CSP-PREDICATE-CONTRACT-20261216.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 60
+    },
+    "commands": [
+      {
+        "id": "photo-completion-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/explore-detail-browser-proof.test.mjs"
+        ],
+        "timeoutSeconds": 60
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
