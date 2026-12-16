@@ -87,5 +87,17 @@
     "ticket-fulfillment": "critical",
     "platform-authz": "critical"
   },
-  "lowExtensions": [".md", ".txt"]
+  "lowExtensions": [".md", ".txt"],
+  "nativePrPolicy": {
+    "version": 2,
+    "engineeringDomains": ["business", "commerce"],
+    "frozenEngineeringDeltas": [
+      {
+        "path": ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
+        "baseBlob": "d63a2378f7ceef75097c72946db0cf4def5b2aea",
+        "candidateBlob": "88cfccb5a5d2509e74543a2fb69321cb433aea23",
+        "reason": "Reviewed strict-CSP Node polling; predicates, assertions, permissions, triggers, secrets and publication controls unchanged; preserved PR263 candidate."
+      }
+    ]
+  }
 }

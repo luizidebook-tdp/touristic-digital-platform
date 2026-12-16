@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-import { ordinaryPrScope } from "../fabric/ordinary-pr-policy.mjs";
+import {
+  ordinaryPrScope,
+  gitNativeBlobPairs,
+  hasCanonicalBranchClaim,
+  assertGitNativeClaimCompatibility,
+} from "../fabric/ordinary-pr-policy.mjs";
 import { matchesOwnershipPath } from "../fabric/ownership-path.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -317,7 +322,25 @@ export async function validateAdmission(
   )
     .split("\n")
     .filter(Boolean);
-  if (ordinaryPrScope(scopeFiles, baseRisk, baseOwnership)) {
+  if (
+    !hasCanonicalBranchClaim(process.cwd(), baseSha, branch) &&
+    ordinaryPrScope(scopeFiles, baseRisk, baseOwnership, {
+      blobPairs: gitNativeBlobPairs(
+        process.cwd(),
+        baseSha,
+        headSha,
+        scopeFiles,
+      ),
+    })
+  ) {
+    assertGitNativeClaimCompatibility(
+      process.cwd(),
+      baseSha,
+      branch,
+      scopeFiles,
+      baseRisk,
+      baseOwnership,
+    );
     const ownership = assertOwnershipCoverage(files, baseOwnership);
     return {
       mode: "NATIVE_PR",

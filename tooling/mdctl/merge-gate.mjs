@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import {
+  collectCoordinatedPullWork,
+  verifyNativeIndependentReview,
   classifyNativeScope,
   evaluateNativeFronts,
   nativeFrontSnapshot,
@@ -40,7 +42,6 @@ import {
 import {
   authorityDivergence,
   changeSetAuthorityEnvelope,
-  collectLivePullWork,
   evaluateDependenciesAtMain,
   resolveCanonicalClaimTransition,
   verifyTrustedClaimEvidence,
@@ -815,7 +816,7 @@ export async function runMergeGate({
   branch,
   api = githubApi,
   reviewThreadCounter = countUnresolvedReviewThreads,
-  liveCollector = collectLivePullWork,
+  liveCollector = collectCoordinatedPullWork,
   dependencyEvaluator = evaluateDependenciesAtMain,
   retirementProofBuilder = buildMergedRetirementProof,
   trustEvidenceVerifier = verifyTrustedClaimEvidence,
@@ -883,13 +884,29 @@ export async function runMergeGate({
     "MERGE_GATE_PR_DELETIONS_MISMATCH",
   );
 
-  if (classifyNativeScope(trustedDir, candidateDir, baseSha, headSha)) {
-    const fronts = await nativeFrontSnapshot(repository, api);
+  if (
+    !Object.values(canonicalRegistry.claims).some((c) => c.branch === branch) &&
+    classifyNativeScope(trustedDir, candidateDir, baseSha, headSha)
+  ) {
+    const fronts = await nativeFrontSnapshot(
+      repository,
+      api,
+      policy.activePrLimit,
+    );
     const unresolvedReviewThreads = await reviewThreadCounter({
       repository,
       prNumber,
     });
+    const live = await liveCollector({ repository, api, policy });
+    assert.equal(live.mainSha, baseSha, "NATIVE_LIVE_MAIN");
+    const native = live.items.find((item) => item.prNumber === prNumber);
+    const independentReview =
+      native?.changeSet?.risk === "high" && !native.baseApprovedDelta
+        ? await verifyNativeIndependentReview(pr, repository, api)
+        : null;
     const result = evaluateNativeFronts({
+      independentReview,
+      liveItems: live.items,
       fronts,
       prNumber,
       head: headSha,
@@ -901,7 +918,13 @@ export async function runMergeGate({
       policy,
       unresolvedReviewThreads,
     });
-    await assertFrontsStable(fronts, repository, api);
+    await assertFrontsStable(fronts, repository, api, policy.activePrLimit);
+    if (independentReview)
+      assert.deepEqual(
+        await verifyNativeIndependentReview(pr, repository, api),
+        independentReview,
+        "NATIVE_REVIEW_MOVED",
+      );
     const finalMain = await api(root + "/commits/main");
     assert.equal(finalMain?.sha, baseSha, "MERGE_GATE_MAIN_MOVED_DURING_PROOF");
     return result;

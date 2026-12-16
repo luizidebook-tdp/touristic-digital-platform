@@ -175,10 +175,22 @@ export async function evaluateReanchorScheduler(
     await import("./scheduler-live.mjs");
   check(manifest.baseSha === mainSha, "EXECUTION_EXACT_BASE");
   const policy = await (transport.loadPolicy ?? loadSchedulerPolicy)();
-  const live = await (transport.collectLive ?? collectLivePullWork)({
+  let live = await (transport.collectLive ?? collectLivePullWork)({
     repository: TRANSFER_REPOSITORY,
     policy,
   });
+  // Valid Fabric descriptors need no native-policy dependency. Reconcile an
+  // unclassified open PR through the canonical native/Fabric classifier.
+  if (
+    !transport.collectLive &&
+    live.items.some((item) => item.openPr && !item.changeSet)
+  ) {
+    const { collectCoordinatedPullWork } = await import("./native-pr-gate.mjs");
+    live = await collectCoordinatedPullWork({
+      repository: TRANSFER_REPOSITORY,
+      policy,
+    });
+  }
   check(
     live.mainSha === mainSha && live.authority === "TRUSTED_PR_EXACT_HEADS",
     "LIVE_SCHEDULER_IDENTITY",
