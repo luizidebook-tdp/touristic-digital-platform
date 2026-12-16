@@ -15,6 +15,31 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-16T19:50:17.000Z"
+    },
+    "MD-SECURITY-CONTAINER-REMEDIATION-20261216": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/security-container-remediation-20261216",
+      "baseSha": "c7e1760ef3e6ec9466255906688352769fd8e029",
+      "paths": [
+        "Dockerfile",
+        "tooling/quality/runtime-image-composition.mjs",
+        "tooling/quality/release-container-entrypoint.mjs",
+        "tooling/quality/release-container-entrypoint.test.mjs",
+        "tooling/quality/runtime-image-composition.test.mjs",
+        "tooling/render/mysql-production/Dockerfile",
+        "tooling/render/mysql-production-dr/Dockerfile",
+        "tooling/render/mysql-staging/Dockerfile",
+        "tooling/quality/mysql-gosu-go-builder-contract.test.mjs",
+        ".trivyignore.yaml",
+        ".morro/ownership.json",
+        "tooling/fabric/ownership-path.test.mjs",
+        ".morro/changesets/MD-SECURITY-CONTAINER-REMEDIATION-20261216.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-17T05:45:00.000Z"
     }
   }
 }
