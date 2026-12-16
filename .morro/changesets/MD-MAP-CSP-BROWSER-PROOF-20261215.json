@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CSP-BROWSER-PROOF-20261215",
   "objective": "repair-assistant-photo-and-detail-browser-proof-under-strict-csp-without-policy-relaxation",
-  "baseSha": "d04c90c490a5ae19bb173467a659c81d023f59c7",
+  "baseSha": "5ac5b784d36fe48e4dc155092b50c573085ea411",
   "branch": "fix/map-csp-browser-proof-20261215",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
