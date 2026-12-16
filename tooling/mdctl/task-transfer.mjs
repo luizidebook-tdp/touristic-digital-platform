@@ -1,4 +1,3 @@
-import { collectCoordinatedPullWork } from "./native-pr-gate.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -239,10 +238,22 @@ export async function evaluateTransferCapacity(
   );
   validateChangeSetV2(canonicalManifest);
   const policy = await (transport.loadPolicy ?? loadSchedulerPolicy)();
-  const live = await (transport.collectLive ?? collectCoordinatedPullWork)({
+  let live = await (transport.collectLive ?? liveApi.collectLivePullWork)({
     repository: TRANSFER_REPOSITORY,
     policy,
   });
+  // Valid Fabric descriptors need no native-policy dependency. Reconcile an
+  // unclassified open PR through the canonical native/Fabric classifier.
+  if (
+    !transport.collectLive &&
+    live.items.some((item) => item.openPr && !item.changeSet)
+  ) {
+    const { collectCoordinatedPullWork } = await import("./native-pr-gate.mjs");
+    live = await collectCoordinatedPullWork({
+      repository: TRANSFER_REPOSITORY,
+      policy,
+    });
+  }
   fail(
     live.mainSha === expectedMain &&
       live.authority === "TRUSTED_PR_EXACT_HEADS",
