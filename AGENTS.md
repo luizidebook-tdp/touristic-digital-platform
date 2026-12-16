@@ -14,7 +14,7 @@ Operate with PROOF-GRAPH, EXACT-HEAD, ZERO-ASSUMPTION, CAPABILITY-AWARE, SEMANTI
 
 ## Ownership
 
-Ordinary application changes use an isolated branch, PR, required quality checks and independent review; they do not require a ChangeSet, claim or lease. The base-controlled ordinary-pr-policy defines this narrow scope. Sensitive, governance, security, release and production paths retain the existing Fabric authority and claim requirements. Canonical domain ownership still applies; never create competing sources of truth.
+Eligible ordinary and protected engineering changes use an isolated branch, PR, impact-selected quality checks and independent review without a persisted ChangeSet, claim or lease. The current-main ordinary-pr-policy and risk-policy define eligibility; technical risk still determines proof. High risk is not automatic exclusivity. Security, authorization, payments, migrations, governance authority, release and production remain protected unless a canonical policy explicitly proves a bounded exception. Canonical domain ownership still applies; never create competing sources of truth.
 
 ## Authority
 
@@ -56,7 +56,7 @@ A capability closes only when implementation is complete, integration is complet
 ## Agent workflow
 
 1. Recapture current `main` and relevant runtime state.
-2. Resolve dependencies, ownership and risk; ordinary application work needs no claim or lease. Sensitive work follows the existing Fabric contract.
+2. Resolve dependencies, ownership and risk; eligible work needs no claim or lease. Existing registered work retains its Fabric authority, including expiry and retirement; never relabel an expired claim as native.
 3. Create an isolated exact-base workspace and prove its execution environment before worker execution.
 4. Reproduce the defect and confirm root cause before patching.
 5. Run PREPARE for deterministic fixes such as formatting, then commit the candidate.
@@ -80,3 +80,13 @@ Agent memory is contextual only. Never cite memory as canonical evidence and nev
 ## Conflict handling
 
 If claim overlap, stale base, ownership ambiguity, evidence identity mismatch or authority duplication is detected, stop writes, mark the node blocked and return control to the Control Tower.
+
+## Lean Governance V2
+
+- Use current-main policies, complete PR snapshots, both sides of renames and terminal identity readback. Candidate policies never enlarge their own eligibility.
+- Native PRs participate in the existing scheduler through derived coordination descriptors; these are not persisted ChangeSets or editing/release authority.
+- All fronts count toward canonical WIP and PR budgets. Disjoint native and Fabric work may coexist. Paths and base-owned semantic contracts still detect conflicts.
+- CI exceptions require an audited exact before/after blob pair in the base policy, with regular file modes. Changing permissions, secrets, triggers, assertions or publication behavior invalidates that pair. No directory-wide workflow or tooling exemption exists.
+- Claims/leases remain for shared protected authority or operations; use official acquisition, recovery/reanchor and retirement. Never extend expiry or reactivate expired authority unilaterally.
+- PREPARE, ADMISSION and CERTIFY use the existing impact-selected pipeline. Reuse valid proof only when its identity contract allows; SHA-sensitive proof stays exact. Build once and promote the same artifact.
+- ChatGPT, Codex and Copilot use these executable policies and this file. Do not use GitHub CLI. Production publication needs its separate authorization.

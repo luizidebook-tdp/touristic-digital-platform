@@ -4,7 +4,7 @@ V2 moves coordination state out of chat memory and into versioned repository con
 
 ## Core controls
 
-1. ChangeSet Registry under `.morro/changesets/`.
+1. Native PR by default for base-eligible work; persisted ChangeSets under `.morro/changesets/` only for remaining protected Fabric work.
 2. Exact-HEAD proof bundles with source and tree identity.
 3. Required evidence cannot be satisfied by skipped or missing checks.
 4. Semantic ownership includes contracts in addition to paths.
@@ -19,7 +19,7 @@ V2 moves coordination state out of chat memory and into versioned repository con
 
 Evidence is valid only when:
 
-- ChangeSet identity matches;
+- PR identity matches; registered work also matches its ChangeSet;
 - HEAD SHA matches;
 - tree SHA matches when reuse is claimed;
 - every required check reports success.
@@ -46,3 +46,19 @@ Hard stop: more than 30 files or 1500 changed lines unless the work is explicitl
 ## Recommended pipeline
 
 Local proof → Draft fast proof → Ready full required matrix → shadow/integration candidate → adversarial QA → exact-SHA release certification → promotion.
+
+## Lean Governance V2: risk and exclusivity
+
+The existing Control Plane V3.2 remains the single architecture. Native eligibility is computed from current-main risk and ownership policy. Risk continues to select quality, integration and review; it does not automatically create an exclusive reservation. Ordinary application work and eligible Business/Commerce engineering use native PRs. Auth, money, secrets, migrations, governance, release and production keep reinforced controls. Unknown ownership or risk fails closed.
+
+`native-pr-gate.mjs` reconciles the existing immutable Fabric collector with proven native scope. It captures complete paginated file lists, rename origins, repository, main, branch, HEAD and statistics, then checks terminal identities. Registered branches retain Fabric authority even when expired. The scheduler, plan, reconciliation and integration consumers use this shared classification. The immutable scheduler and trust workflows are unchanged.
+
+Derived native coordination descriptors reuse the scheduler data contract without creating files, claims or worker/release grants. Native fronts count in existing WIP/PR limits and path/contract collision checks. Integration is serial against current main. Missing/invalid protected evidence remains blocking; CLAIM_MISSING is never ignored as a generic exception.
+
+A CI proof fix may be native only through a frozen base-controlled before/after Git-blob pair and regular file modes. The first audited delta reuses PR #263's strict-CSP Node polling correction. Its predicates, assertions, triggers, permissions, secrets and deployment controls are preserved by exact blob identity. Any additional edit requires a newly reviewed canonical policy decision; candidate policy edits cannot authorize themselves.
+
+For eligible work the lifecycle is branch → implementation → relevant tests → Draft PR → independent review → exact-head remote proof → integration → readback. Acquisition, reanchor, administrative certification and retirement disappear from that lifecycle. Protected work retains existing official transitions and evidence; expiry never restarts or extends authority automatically. Existing claims and historical events are preserved until independently reconciled retirement.
+
+Validation includes native/Fabric coexistence, disjoint native fronts, files/ownership/contracts, WIP, renames, forks, stale identity, incomplete snapshots, statistics, policy self-modification, exact CI deltas and expired-claim refusal. Release still requires runtime, security, rollback and identical-artifact promotion. Staging and production remain separate.
+
+Rollback is a reviewed revert under the then-current base policy. Reverting this transition restores the former classifier/consumers; it never revives a retired/expired claim or cancels production authorization gates. Preserved map candidates remain separate from the governance release, and are reused only after renewed base and evidence validation.

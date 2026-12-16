@@ -1,3 +1,4 @@
+import { collectCoordinatedPullWork } from "./native-pr-gate.mjs";
 import assert from "node:assert/strict";
 import { githubApi } from "../control-state/status.mjs";
 import {
@@ -5,10 +6,7 @@ import {
   buildSchedulerPlan,
   loadSchedulerPolicy,
 } from "./scheduler.mjs";
-import {
-  collectLivePullWork,
-  evaluateDependenciesAtMain,
-} from "./scheduler-live.mjs";
+import { evaluateDependenciesAtMain } from "./scheduler-live.mjs";
 import {
   activeClaimIdleFinding,
   classifyClaimMissionState,
@@ -468,7 +466,11 @@ export async function collectLiveProjection({
   api = githubApi,
 } = {}) {
   const policy = await loadSchedulerPolicy();
-  const liveWork = await collectLivePullWork({ repository, api, policy });
+  const liveWork = await collectCoordinatedPullWork({
+    repository,
+    api,
+    policy,
+  });
   const root = "repos/" + repository + "/contents/";
   const read = async (path) =>
     decodeJsonContent(

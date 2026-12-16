@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { collectCoordinatedPullWork } from "./native-pr-gate.mjs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -26,10 +27,7 @@ import {
   buildSchedulerPlan,
   loadSchedulerPolicy,
 } from "./scheduler.mjs";
-import {
-  collectLivePullWork,
-  evaluateDependenciesAtMain,
-} from "./scheduler-live.mjs";
+import { evaluateDependenciesAtMain } from "./scheduler-live.mjs";
 import { canonicalJson, validateChangeSetV2 } from "./changeset-v2.mjs";
 import { runReconcileCli } from "./reconcile.mjs";
 import {
@@ -249,7 +247,7 @@ export async function snapshot(config = {}) {
           state: "NOT_REQUIRED",
           reason: "GITHUB_CONTROL_SELECTED",
         }),
-    collectLivePullWork({ repository, policy, api: workApi }),
+    collectCoordinatedPullWork({ repository, policy, api: workApi }),
   ]).then(
     (values) => ({ values }),
     (error) => ({ error }),
@@ -449,7 +447,7 @@ async function main(argv) {
       process.env.GITHUB_REPOSITORY ??
       "luizanunciostoca/touristic-digital-platform";
     const policy = await loadSchedulerPolicy();
-    const live = await collectLivePullWork({ repository, policy });
+    const live = await collectCoordinatedPullWork({ repository, policy });
     const workItems = [...live.items];
 
     if (argv[0] === "schedule") {

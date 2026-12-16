@@ -10,6 +10,7 @@ import {
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ordinaryPrScope } from "../../tooling/fabric/ordinary-pr-policy.mjs";
+import { hasCanonicalBranchClaim } from "../../tooling/mdctl/native-pr-gate.mjs";
 import { validateClaimContext } from "../../tooling/fabric/claim-guard.mjs";
 
 const WRITE_TOOLS = new Set([
@@ -427,10 +428,12 @@ function validatePathsAgainstActiveClaim({
   const baseJson = (path) =>
     JSON.parse(git(root, ["show", `${currentBaseSha}:${path}`]));
   if (
+    !hasCanonicalBranchClaim(root, currentBaseSha, branch) &&
     ordinaryPrScope(
       changedFiles,
       baseJson(".morro/risk-policy.json"),
       baseJson(".morro/ownership.json"),
+      { editing: true },
     )
   ) {
     return { mode: "NATIVE_PR", currentBaseSha, branchHeadSha };

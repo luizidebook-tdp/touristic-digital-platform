@@ -1,3 +1,4 @@
+import { collectCoordinatedPullWork } from "./native-pr-gate.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -171,11 +172,10 @@ export async function evaluateReanchorScheduler(
   const { buildScheduleCandidateItem } = await import("./mdctl.mjs");
   const { buildSchedulerPlan, loadSchedulerPolicy } =
     await import("./scheduler.mjs");
-  const { collectLivePullWork, evaluateDependenciesAtMain } =
-    await import("./scheduler-live.mjs");
+  const { evaluateDependenciesAtMain } = await import("./scheduler-live.mjs");
   check(manifest.baseSha === mainSha, "EXECUTION_EXACT_BASE");
   const policy = await (transport.loadPolicy ?? loadSchedulerPolicy)();
-  const live = await (transport.collectLive ?? collectLivePullWork)({
+  const live = await (transport.collectLive ?? collectCoordinatedPullWork)({
     repository: TRANSFER_REPOSITORY,
     policy,
   });

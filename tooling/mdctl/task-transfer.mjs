@@ -1,3 +1,4 @@
+import { collectCoordinatedPullWork } from "./native-pr-gate.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -238,7 +239,7 @@ export async function evaluateTransferCapacity(
   );
   validateChangeSetV2(canonicalManifest);
   const policy = await (transport.loadPolicy ?? loadSchedulerPolicy)();
-  const live = await (transport.collectLive ?? liveApi.collectLivePullWork)({
+  const live = await (transport.collectLive ?? collectCoordinatedPullWork)({
     repository: TRANSFER_REPOSITORY,
     policy,
   });
