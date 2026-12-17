@@ -1,6 +1,8 @@
 import { ensureFeatureStyles } from "../map/feature-styles.js";
 import {
   ASSISTANT_PROFILE_STORAGE_KEY,
+  analyzeAssistantIntent,
+  normalizeAssistantText,
   sameAssistantProfilePlace,
   createAssistantContextManager,
   createAssistantDialogController,
@@ -30,6 +32,7 @@ import {
   type AssistantV1MapCommandMap,
 } from "./assistant-v1-residual-command-adapter.js";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantMessageDom } from "./assistant-message-dom.js";
 import {
   installAssistantContextualMessaging,
@@ -1100,6 +1103,7 @@ export function installBrowserAssistantRuntime(
   let destroyed = false;
   let requestGeneration = 0;
   let assistantUiGeneration = 0;
+  let inputPhotoAction: object | undefined;
   let assistantVoiceUiGeneration = -1;
   let composerRevision = 0;
   let composerComposing = false;
@@ -1116,6 +1120,11 @@ export function installBrowserAssistantRuntime(
     ) {
       return;
     }
+    if (
+      inputPhotoAction &&
+      eventDetail(event)?.inputPhotoAction === inputPhotoAction
+    )
+      return;
     // The shared turn owns the presentation, including a deduplicated repeat.
     // Invalidate every pending runtime boundary without cancelling the
     // contextual turns created by the runtime's own Explore commands.
@@ -1367,6 +1376,7 @@ export function installBrowserAssistantRuntime(
         submittedValue;
 
     const generation = ++requestGeneration;
+    conversation.issueSequence();
     const commerceUrl = commerceCheckoutUrl(value);
     if (commerceUrl) {
       clearAssistantDomOptions(options.document);
@@ -1416,6 +1426,116 @@ export function installBrowserAssistantRuntime(
       currentPresentation = snapshotPresentation(savedPlaceResponse.text, []);
       voice?.speak(savedPlaceResponse.text, voiceLanguage());
       return savedPlaceResponse;
+    }
+
+    // Contextual photo requests never fall through to the name-based catalog.
+    const photoState = options.explore?.getState();
+    const explicitPhoto = value.startsWith("place-action:photos:");
+    const selectedPhotoNames =
+      photoState?.stage === "detail" && photoState.place
+        ? [photoState.place, photoState.publishedPlaceName ?? ""]
+            .map(normalizeAssistantText)
+            .filter(Boolean)
+        : [];
+    const photoInput = selectedPhotoNames.length
+      ? normalizeAssistantText(value)
+      : "";
+    // Parse the entire suffix, including targets without a preposition.
+    // Compare the literal target before treating leading articles as grammar.
+    const photoCommand = photoInput.match(
+      /^(?:(?:quero(?: ver)?|quiero(?: ver)?|ver|mostrar|mostre|show(?: me)?|see|i want(?: to see)?|can i see) )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?: (.+))?$/u,
+    );
+    const rawPhotoTarget = photoCommand?.[1] ?? "";
+    const namedPhotoTarget = rawPhotoTarget.replace(
+      /^(?:de|da|do|das|dos|del|of|של) /u,
+      "",
+    );
+    const articleFreeTarget = namedPhotoTarget.replace(
+      /^(?:a|o|as|os|la|el|las|los|the) /u,
+      "",
+    );
+    const targetNames = [
+      rawPhotoTarget,
+      namedPhotoTarget,
+      articleFreeTarget,
+    ].filter(Boolean);
+    const matchesNamedPhoto = targetNames.some((name) =>
+      selectedPhotoNames.includes(name),
+    );
+    const barePhotoRequest =
+      Boolean(photoCommand && !rawPhotoTarget) || value.trim() === "📸";
+    // Different names may retain the ordinary dialog route only if the
+    // context-free intent parser identifies the complete explicit target.
+    const photoIntent = photoInput ? analyzeAssistantIntent(value) : null;
+    const intentPhotoName = normalizeAssistantText(
+      photoIntent?.entities.place ?? "",
+    );
+    const independentlyIdentifiedTarget =
+      (Boolean(photoCommand) || photoIntent?.intent === "photos") &&
+      Boolean(intentPhotoName) &&
+      targetNames.includes(intentPhotoName) &&
+      !selectedPhotoNames.includes(intentPhotoName);
+    const selectedPhotoRequest =
+      (Boolean(photoCommand) ||
+        photoIntent?.intent === "photos" ||
+        barePhotoRequest) &&
+      (!independentlyIdentifiedTarget || matchesNamedPhoto);
+    const mayOpenSelectedPhotos =
+      explicitPhoto || barePhotoRequest || matchesNamedPhoto;
+    if (
+      photoState?.stage === "detail" &&
+      photoState.place &&
+      (explicitPhoto || selectedPhotoRequest)
+    ) {
+      const action = `place-action:photos:${photoState.placeId ?? ""}`;
+      const token = {};
+      const uiGeneration = assistantUiGeneration;
+      inputPhotoAction = token;
+      let opened = false;
+      try {
+        opened =
+          photoState.source === "canonical" &&
+          Boolean(photoState.placeId) &&
+          mayOpenSelectedPhotos &&
+          (!explicitPhoto || value === action) &&
+          (await options.explore?.execute({
+            type: "apply_option",
+            value: action,
+            inputPhotoAction: token,
+          })) === true;
+      } finally {
+        if (inputPhotoAction === token) inputPhotoAction = undefined;
+      }
+      if (
+        destroyed ||
+        generation !== requestGeneration ||
+        uiGeneration !== assistantUiGeneration
+      )
+        return dropStaleResponse();
+      removePhotoPresentation(options.document);
+      const turn = conversation.recentTurns().at(-1);
+      const accepted =
+        opened && turn?.cause === "place_details" && turn.userAction === action;
+      const text = accepted
+        ? turn.renderedText
+        : photosCopy(
+            presentationLanguage(),
+            "unavailable",
+            !mayOpenSelectedPhotos && namedPhotoTarget
+              ? namedPhotoTarget
+              : (photoState.publishedPlaceName ?? photoState.place),
+          );
+      if (!accepted) appendStandardMessage("assistant", text, submittedValue);
+      currentPresentation = snapshotPresentation(text, []);
+      context.addToHistory({ input: submittedValue, response: text });
+      if (text) voice?.speak(text, voiceLanguage());
+      return {
+        text,
+        metadata: {
+          domain: "photos",
+          state: accepted ? "contextual" : "unavailable",
+        },
+      };
     }
 
     const menuCommand =
