@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-DISCOVER-SPLASH-PROOF-20261217": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/map-discover-splash-proof-20261217",
-      "baseSha": "269d24536d7c6bee85b1ff8ae464a98482364daf",
-      "paths": [
-        ".morro/changesets/MD-MAP-DISCOVER-SPLASH-PROOF-20261217.json",
-        "apps/morro-digital-platform/tooling/wave-a-discover-convergence.mjs"
-      ],
-      "domains": ["map"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T04:00:00.000Z"
-    }
-  }
+  "claims": {}
 }

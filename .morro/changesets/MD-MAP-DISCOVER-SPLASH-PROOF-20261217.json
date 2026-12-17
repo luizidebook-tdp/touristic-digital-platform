@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-DISCOVER-SPLASH-PROOF-20261217",
   "objective": "discover-pan-proof-wait-for-splash-dismissal",
-  "baseSha": "269d24536d7c6bee85b1ff8ae464a98482364daf",
-  "branch": "fix/map-discover-splash-proof-20261217",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "a4740258c6e898b654924ddf02a2d7bd03c42ac2",
+  "branch": "chore/retire-map-discover-splash-20261217",
+  "state": "MERGED",
   "risk": "high",
   "scope": "DESTINATION:MORRO",
   "owns": {
