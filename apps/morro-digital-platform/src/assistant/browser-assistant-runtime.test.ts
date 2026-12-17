@@ -9,6 +9,8 @@ import {
   sameAssistantProfilePlace,
   createAssistantUserProfileManager,
   createAssistantContextManager,
+  analyzeAssistantIntent,
+  normalizeAssistantText,
   createAssistantDialogController,
   createDefaultAssistantContext,
   getAssistantMainMenu,
@@ -18,6 +20,7 @@ import {
   type AssistantDialogIntentHandler,
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
 import { resolveAssistantMenuCommand } from "./assistant-menu-command-router.js";
 import ts from "typescript";
@@ -552,6 +555,9 @@ function pendingAssistantFixture(
     voice,
     syncExploreContext: () => undefined,
     readExploreState: exploreState,
+    analyzeAssistantIntent,
+    normalizeAssistantText,
+    photosCopy,
     commerceCheckoutUrl: () => null,
     resolveAssistantV1ResidualCommand: () => null,
     resolveAssistantV1PlaceAction: () => null,
@@ -1718,6 +1724,314 @@ describe("canonical search response ownership", () => {
     ]);
     expect(response?.text).not.toMatch(/2\. .*Toca do Morcego/);
   });
+});
+
+describe("contextual typed photo ownership", () => {
+  it.each([
+    ["fotos", "local", null, false, false],
+    ["quero fotos", "canonical", "place-a", true, true],
+    ["fotos da Segunda Praia", "local", null, false, false, false, true],
+    ["pictures of Segunda Praia", "local", null, false, false, false, true],
+    ["I want to see photos", "canonical", "place-a", true, true],
+    ["quero fotos de Primeira Praia", "canonical", "place-a", true, true],
+    ["can I see photos of Primeira Praia?", "canonical", "place-a", true, true],
+    ["quero fotos de Segunda Praia", "local", null, false, false, false, true],
+    [
+      "can I see photos of Segunda Praia?",
+      "local",
+      null,
+      false,
+      false,
+      false,
+      true,
+    ],
+    ["quiero fotos", "canonical", "place-a", true, true],
+    [
+      "quero fotos de Primeira Praia Nova",
+      "local",
+      null,
+      false,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    ["fotos de Primeira Praia", "local", null, false, false],
+    ["photos of Primeira Praia", "local", null, false, false],
+    ["imagens de Primeira Praia", "canonical", "place-a", false, true],
+    ["ver fotos de Primeira Praia", "canonical", "place-a", true, true],
+    ["fotos de Segunda Praia", "local", null, false, false, false, true],
+    [
+      "fotos de Café das Artes",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "cafe das artes",
+    ],
+    [
+      "fotos de Primeira Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    ["fotos de Primeira Praia?", "canonical", "place-a", true, true],
+    ["fotos da Primeira Praia", "canonical", "place-a", true, true],
+    [
+      "fotos Toca do Morcego Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "toca do morcego nova",
+      "Toca do Morcego",
+    ],
+    [
+      "fotos de Toca publicada",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "Toca do Morcego",
+      "Toca publicada",
+    ],
+    [
+      "fotos de Toca do Morcego",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "Toca do Morcego",
+      "Toca publicada",
+    ],
+    [
+      "fotos de O Casarão restaurante",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "O Casarão restaurante",
+    ],
+    ["fotos Primeira Praia", "canonical", "place-a", true, true],
+    [
+      "fotos Primeira Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    [
+      "fotos de Primeira Praia Nova",
+      "local",
+      null,
+      false,
+      false,
+      false,
+      false,
+      "primeira praia nova",
+    ],
+    [
+      "photos of the O Casarão restaurante",
+      "canonical",
+      "place-a",
+      true,
+      true,
+      false,
+      false,
+      undefined,
+      "O Casarão restaurante",
+    ],
+    [
+      "fotos de Segunda Praia Nova",
+      "canonical",
+      "place-a",
+      true,
+      false,
+      false,
+      false,
+      "segunda praia nova",
+    ],
+    ["photos of the Primeira Praia", "canonical", "place-a", true, true],
+    ["show photos", "local", null, false, false],
+    ["📸", "local", null, false, false],
+    ["imagem", "local", null, false, false],
+    ["picture", "local", null, false, false],
+    ["תמונה", "local", null, false, false],
+    ["imagen", "canonical", "place-a", false, true],
+    ["תמונה", "canonical", "place-a", true, true],
+    ["fotos", "canonical", "place-a", false, true],
+    ["photos", "canonical", "place-a", true, true],
+    ["show photos", "canonical", "place-a", true, true],
+    ["📸", "canonical", "place-a", true, true],
+    ["place-action:photos:place-b", "canonical", "place-a", true, false],
+    ["show photos", "canonical", "place-a", true, true, true],
+  ] as const)(
+    "consumes %s for %s identity %s",
+    async (
+      input,
+      source,
+      placeId,
+      allowed,
+      called,
+      superseded?,
+      different?,
+      unresolvedTarget?,
+      discoveryName?,
+      publishedName?,
+    ) => {
+      const document = new EventTarget();
+      const conversation = getAssistantConversationOrchestrator(
+        document as Document,
+      );
+      const execute = vi.fn(
+        async ({
+          value,
+          inputPhotoAction,
+        }: {
+          value: string;
+          inputPhotoAction: object;
+        }) => {
+          if (allowed) {
+            const turn = conversation.transition({
+              cause: "place_details",
+              messageKey: "place_details",
+              source: "explore-place-details",
+              userAction: value,
+              renderedText: "Published gallery",
+              priority: "explicit",
+            });
+            document.dispatchEvent(
+              new CustomEvent("morro:assistant-place-details-presented", {
+                detail: { turnId: turn.id, inputPhotoAction },
+              }),
+            );
+            if (superseded)
+              document.dispatchEvent(
+                new CustomEvent("morro:assistant-place-details-presented", {
+                  detail: { turnId: turn.id },
+                }),
+              );
+          }
+          return allowed;
+        },
+      );
+      const append = vi.fn(),
+        fallback = vi.fn(() => {
+          throw Error("photo request reached normal routing");
+        }),
+        addToHistory = vi.fn(),
+        speak = vi.fn(),
+        removePhotoPresentation = vi.fn();
+      const deps = {
+        options: {
+          document: Object.assign(document, {
+            getElementById: () => ({
+              textContent: "Published gallery Foto não disponível",
+            }),
+          }),
+          explore: {
+            getState: () => ({
+              stage: "detail",
+              place: discoveryName ?? "Primeira Praia",
+              publishedPlaceName: publishedName,
+              source,
+              placeId,
+            }),
+            execute,
+          },
+        },
+        conversation,
+        eventDetail: (event: CustomEvent<unknown>) => event.detail,
+        dispatchAssistantUiState: vi.fn(),
+        syncExploreContext: () => {},
+        presentationLanguage: () => "pt",
+        voiceLanguage: () => "pt",
+        commerceCheckoutUrl: () => null,
+        removePhotoPresentation,
+        appendStandardMessage: append,
+        snapshotPresentation: (text: string) => ({ text, options: [] }),
+        context: { addToHistory },
+        analyzeAssistantIntent,
+        normalizeAssistantText,
+        photosCopy,
+        resolveAssistantMenuCommand: vi.fn(() => null),
+        resolveAssistantV1ResidualCommand: fallback,
+        voice: { speak },
+      };
+      const javascript = ts.transpileModule(
+        `let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null,inputPhotoAction;const dropStaleResponse=()=>({text:"",metadata:{state:"superseded"}});const onPlaceDetailsPresented=${runtimeClosure("onPlaceDetailsPresented")};options.document.addEventListener("morro:assistant-place-details-presented",onPlaceDetailsPresented);return ${runtimeClosure("executeInputTurn")};`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+      ).outputText;
+      const createProcess = compileFunction(javascript, Object.keys(deps)) as (
+        ...args: unknown[]
+      ) => (input: string) => Promise<AssistantDialogResponse>;
+      const process = createProcess(...Object.values(deps));
+      if (different) {
+        await expect(process(input)).rejects.toThrow(
+          "photo request reached normal routing",
+        );
+        expect(execute).not.toHaveBeenCalled();
+        expect(deps.resolveAssistantMenuCommand).toHaveBeenCalledOnce();
+        expect(fallback).toHaveBeenCalledOnce();
+        return;
+      }
+      const response = await process(input);
+      const opened = allowed && called;
+      const expected = opened
+        ? "Published gallery"
+        : `Não encontrei fotos disponíveis de ${unresolvedTarget ?? publishedName ?? discoveryName ?? "Primeira Praia"}.`;
+      if (superseded) {
+        expect(response.metadata?.state).toBe("superseded");
+        expect(addToHistory).not.toHaveBeenCalled();
+        expect(speak).not.toHaveBeenCalled();
+        expect(removePhotoPresentation).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.metadata?.state).toBe(
+        opened ? "contextual" : "unavailable",
+      );
+      expect(execute.mock.calls).toEqual(
+        called
+          ? [
+              [
+                {
+                  type: "apply_option",
+                  value: "place-action:photos:place-a",
+                  inputPhotoAction: expect.any(Object) as unknown,
+                },
+              ],
+            ]
+          : [],
+      );
+      expect(append.mock.calls).toEqual(
+        opened ? [] : [["assistant", expected, input]],
+      );
+      expect(addToHistory).toHaveBeenCalledWith({ input, response: expected });
+      expect(speak).toHaveBeenCalledWith(expected, "pt");
+      expect(removePhotoPresentation).toHaveBeenCalledOnce();
+      expect(fallback).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("canonical homonym selection", () => {

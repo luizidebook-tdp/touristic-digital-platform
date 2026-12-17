@@ -1672,6 +1672,7 @@ function actualConversationRuntime(
       explore: { execute, getState: () => consumer.snapshot() },
     },
     conversation: consumer.conversation,
+    photosCopy,
     context,
     createAssistantDialogController,
     profile: { recordInteraction: vi.fn() },
