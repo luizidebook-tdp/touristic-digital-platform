@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-DISCOVER-SPLASH-PROOF-20261217",
   "objective": "discover-pan-proof-wait-for-splash-dismissal",
-  "baseSha": "042cbad5441cb821e7f3221574424073cdd79657",
+  "baseSha": "269d24536d7c6bee85b1ff8ae464a98482364daf",
   "branch": "fix/map-discover-splash-proof-20261217",
   "state": "IMPLEMENTING",
   "risk": "high",
