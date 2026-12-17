@@ -81,7 +81,7 @@
       "minimatch": "11.0.10",
       "nanoid": "3.3.19",
       "source-map-js": "1.2.2",
-      "vite": "7.3.7",
+      "vite": "7.3.8",
       "vitest": "4.1.12",
       "picomatch": "file:tooling/quality/vendor/picomatch/tdp-picomatch-secure-4.0.7-tdp.1.tgz",
       "cross-spawn": "7.1.1"
@@ -97,7 +97,7 @@
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.39.0",
     "vitest": "4.1.12",
-    "vite": "7.3.7"
+    "vite": "7.3.8"
   },
   "dependencies": {
     "mysql2": "^3.14.5"
