@@ -2034,6 +2034,39 @@ describe("explicit details across actual runtime async boundaries", () => {
     expect(consumer.getLocations()).toEqual([first, second]);
     expect(consumer.getRenderedLocations()).toHaveLength(2);
   });
+  it("keeps a mapped local search identity unique and restores its cluster", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", (id) =>
+      canonicalDetail(id),
+    );
+    const toca: ExploreSearchResult = {
+      name: "Toca do Morcego",
+      category: "nightlife",
+      latitude: -13.3766787,
+      longitude: -38.9172057,
+      source: "local",
+    };
+    const peer = canonicalLocation("place-peer");
+    consumer.search([toca, { ...toca, category: "attractions" }, peer]);
+    await vi.waitFor(() =>
+      expect(consumer.getRenderedLocations()).toHaveLength(2),
+    );
+    await consumer.select(toca);
+    expect(consumer.getRenderedLocations()).toHaveLength(2);
+    expect(consumer.readState().placeId).toBe("place-toca-do-morcego");
+    consumer.back();
+    consumer.openMembers([toca, peer]);
+    consumer.clickFlow("member:0");
+    await vi.waitFor(() =>
+      expect(consumer.readState().placeId).toBe("place-toca-do-morcego"),
+    );
+    consumer.back();
+    expect(consumer.readState().stage).toBe("places");
+    expect(
+      consumer.document
+        .getElementById("assistant-category-results")
+        ?.getAttribute("aria-label"),
+    ).toBe("2 places");
+  });
   it("retains the visible search dataset when selecting one place", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),
