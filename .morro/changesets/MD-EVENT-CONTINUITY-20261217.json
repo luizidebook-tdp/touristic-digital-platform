@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-EVENT-CONTINUITY-20261217",
   "objective": "event-driven-trusted-reconciliation-and-authorized-continuity",
-  "baseSha": "1947ba58c09b2d605bfa63b1034850238259e09e",
+  "baseSha": "107784cda0a6f50d6943ffdda99404cebadb2f30",
   "branch": "feat/event-continuity-20261217",
   "state": "IMPLEMENTING",
   "risk": "high",

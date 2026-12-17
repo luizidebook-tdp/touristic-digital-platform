@@ -1,0 +1,60 @@
+name: Morro Event Continuity
+
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        closed,
+      ]
+  workflow_run:
+    workflows:
+      - Quality Gate
+      - Morro Merge Gate
+      - Trusted Claim Guard Bootstrap
+      - Security Lite
+      - Security Scanning
+      - Final Release Acceptance
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+  pull-requests: read
+
+# Events are signals, not queued mutations. Recompute from current main each time;
+# replacing a pending run is safe because it is not an execution receipt.
+concurrency:
+  group: morro-event-continuity-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Reconcile trusted event
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tooling/mdctl/event-continuity.mjs
