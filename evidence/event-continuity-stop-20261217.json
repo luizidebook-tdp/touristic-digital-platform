@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "CHATGPT-PRO-CONTROL",
+    "executorIdentity": "Remote-Desktop-Commander/SM-X820/Debian",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "commander-session-24295",
+    "jobId": null,
+    "commandIds": [
+      "24295"
+    ],
+    "branch": "feat/event-continuity-20261217",
+    "headSha": "dc36f65da37bbe15cb3d34610217ff930c721abd",
+    "treeSha": "46bbd128d82a8a6888d49d8d54daec7e89d1eff9"
+  },
+  "receipt": {
+    "writerId": "CHATGPT-PRO-CONTROL",
+    "requestedAt": "2026-12-17T03:55:25.000Z",
+    "acknowledgedAt": "2026-12-17T03:55:46.000Z",
+    "drainedAt": "2026-12-17T03:55:46.000Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
