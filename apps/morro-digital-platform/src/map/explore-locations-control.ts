@@ -2015,8 +2015,10 @@ export function installExploreLocationsControl({
       : category === undefined || ["places", "search"].includes(category)
         ? Object.freeze([])
         : Object.freeze([{ kind: "category" as const, value: category }]),
-    publishContext = true,
   ): Promise<void> => {
+    // Detail selection owns its conversational publication. Map rendering and
+    // provider recovery must not issue a competing selection turn.
+    const publishContext = activeStage !== "detail";
     const focusedMarker =
       document.activeElement instanceof HTMLElement &&
       document.activeElement.matches(".morro-explore-marker")
@@ -3741,8 +3743,6 @@ export function installExploreLocationsControl({
         false,
         visibleLocations.length > 0,
         datasetCriteria,
-        // Selection owns publication, including when marker rendering fails.
-        false,
       );
     }
 
