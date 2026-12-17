@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-EVENT-CONTINUITY-20261217",
+  "objective": "event-driven-trusted-reconciliation-and-authorized-continuity",
+  "baseSha": "1947ba58c09b2d605bfa63b1034850238259e09e",
+  "branch": "feat/event-continuity-20261217",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-EVENT-CONTINUITY-20261217.json",
+      ".github/workflows/morro-event-continuity.yml",
+      "tooling/mdctl/event-continuity.mjs",
+      "tooling/control-state/mdctl-reconcile.test.mjs",
+      "docs/engineering/MORRO_ENGINEERING_FABRIC_V2.md"
+    ],
+    "contracts": ["TDP-SCHEDULER-TRUST-VERIFICATION", "TDP-MERGE-GATE"]
+  },
+  "reads": {
+    "contracts": ["GITHUB-CURRENT-MAIN", "TDP-CONTROL-PLANE-V3.2-AUTHORITY"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 131072,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "event-continuity-adversarial",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/control-state/mdctl-reconcile.test.mjs",
+          "tooling/control-state/mdctl-scheduler.test.mjs",
+          "tooling/control-state/mdctl-merge-gate.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
