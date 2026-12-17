@@ -106,7 +106,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/security-vite-7-3-8-20261216",
-      "baseSha": "b7d37f7e593598e916613dede13cca750c4af9f0",
+      "baseSha": "0e345778d7890fc23e9d9396ca17bae20f499cd4",
       "paths": [
         "package.json",
         "pnpm-lock.yaml",
