@@ -2,21 +2,6 @@
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
   "claims": {
-    "MD-SECURITY-GOSU-BUILDER-AUTHORIZATION-20261216": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/security-gosu-builder-authorization-20261216",
-      "baseSha": "6ac3c39767ae566691ce738a0632f8b2e840fcc2",
-      "paths": [
-        "tooling/quality/mysql-gosu-approved-builders.mjs",
-        "tooling/quality/render-production-mysql-blueprint.test.mjs",
-        ".morro/changesets/MD-SECURITY-GOSU-BUILDER-AUTHORIZATION-20261216.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-17T05:45:00.000Z"
-    },
     "MD-LEAN-GOVERNANCE-V2-20261216": {
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
