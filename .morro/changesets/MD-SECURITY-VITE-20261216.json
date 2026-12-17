@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-SECURITY-VITE-20261216",
   "objective": "remediate-critical-vite-cve-2026-140097-with-patched-7-3-8",
-  "baseSha": "0e345778d7890fc23e9d9396ca17bae20f499cd4",
-  "branch": "fix/security-vite-7-3-8-20261216",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "14fd2d5d016c54344b05bd78a69dd9c20f01183a",
+  "branch": "chore/retire-security-vite-20261217",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

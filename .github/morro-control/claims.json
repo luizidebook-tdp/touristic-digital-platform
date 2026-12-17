@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-SECURITY-VITE-20261216": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/security-vite-7-3-8-20261216",
-      "baseSha": "0e345778d7890fc23e9d9396ca17bae20f499cd4",
-      "paths": [
-        "package.json",
-        "pnpm-lock.yaml",
-        ".morro/changesets/MD-SECURITY-VITE-20261216.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-18T05:00:00.000Z"
-    }
-  }
+  "claims": {}
 }
