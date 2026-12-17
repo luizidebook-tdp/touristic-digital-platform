@@ -1,23 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-EVENT-CONTINUITY-20261217": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/event-continuity-20261217",
-      "baseSha": "1947ba58c09b2d605bfa63b1034850238259e09e",
-      "paths": [
-        ".morro/changesets/MD-EVENT-CONTINUITY-20261217.json",
-        ".github/workflows/morro-event-continuity.yml",
-        "tooling/mdctl/event-continuity.mjs",
-        "tooling/control-state/mdctl-reconcile.test.mjs",
-        "docs/engineering/MORRO_ENGINEERING_FABRIC_V2.md"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T04:00:00.000Z"
-    }
-  }
+  "claims": {}
 }
