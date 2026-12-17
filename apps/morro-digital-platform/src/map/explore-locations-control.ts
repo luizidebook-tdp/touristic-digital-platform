@@ -80,6 +80,14 @@ const UNREGISTERED_COMMERCIAL_ACTION_IDS = new Set([
   "transport.ticket",
   "shop.products",
   "place.whatsapp",
+  "place.photos",
+  "nightlife.schedule",
+  "tour.schedule",
+  "tour.meeting_point",
+  "transport.stop",
+  "transport.schedule",
+  "shop.schedule",
+  "emergency.schedule",
 ]);
 
 function projectLegacyMapActions(category: string, locale: AssistantLocale) {
@@ -422,7 +430,7 @@ export interface ExploreLocationsCategory {
 export type ExploreLocationsCommand =
   | Readonly<{ type: "select_marker"; markerId: string }>
   | Readonly<{ type: "open_category"; category: string }>
-  | Readonly<{ type: "apply_option"; value: string }>
+  | Readonly<{ type: "apply_option"; value: string; inputPhotoAction?: object }>
   | Readonly<{ type: "show_all" }>
   | Readonly<{ type: "show_nearby" }>
   | Readonly<{
@@ -455,6 +463,7 @@ export interface ExploreActiveTourSnapshot {
 export interface ExploreLocationsStateSnapshot {
   readonly category: string | null;
   readonly place: string | null;
+  readonly publishedPlaceName?: string;
   readonly placeId?: string | null;
   readonly destinationId?: string | null;
   readonly source: "canonical" | "local" | "mapbox" | "legacy" | null;
@@ -1237,6 +1246,7 @@ export function installExploreLocationsControl({
     | Readonly<{
         placeId: string;
         location: ExploreMapLocation;
+        publishedLocation?: ExploreSearchResult;
         categoryLabel: string;
         description: string;
         commerce?: PublicPlaceCommerceProjection | null;
@@ -1855,6 +1865,15 @@ export function installExploreLocationsControl({
           ? (activePlaceLocation?.category ?? null)
           : null),
       place: activeStage === "detail" ? (activePlace ?? null) : null,
+      ...(activeStage === "detail" &&
+      activePlaceDetail &&
+      activePlaceDetail.location === activePlaceLocation &&
+      activePlaceDetail.locale === currentLocale() &&
+      activePlaceDetail.publishedLocation?.placeId ===
+        activePlaceDetail.placeId &&
+      activePlaceDetail.publishedLocation.name.trim()
+        ? { publishedPlaceName: activePlaceDetail.publishedLocation.name }
+        : {}),
       placeId:
         activeStage === "detail" &&
         activePlaceLocation &&
@@ -1942,8 +1961,10 @@ export function installExploreLocationsControl({
       : category === undefined || ["places", "search"].includes(category)
         ? Object.freeze([])
         : Object.freeze([{ kind: "category" as const, value: category }]),
-    publishContext = true,
   ): Promise<void> => {
+    // Detail selection owns its conversational publication. Map rendering and
+    // provider recovery must not issue a competing selection turn.
+    const publishContext = activeStage !== "detail";
     const focusedMarker =
       document.activeElement instanceof HTMLElement &&
       document.activeElement.matches(".morro-explore-marker")
@@ -2233,6 +2254,14 @@ export function installExploreLocationsControl({
     const area = assistantMessagesArea(document);
     if (!area) return;
 
+    const displayLocation =
+      activePlaceDetail?.location === location
+        ? (activePlaceDetail.publishedLocation ?? location)
+        : location;
+    const displayCategory =
+      currentCategories().find((row) => row.value === displayLocation.category)
+        ?.label ?? categoryLabel;
+
     document.getElementById(ASSISTANT_FLOW_RESULTS_ID)?.remove();
     hideMainMenu();
 
@@ -2327,11 +2356,11 @@ export function installExploreLocationsControl({
     }
     const title = document.createElement("strong");
     title.className = "md-assistant-place-detail-title";
-    title.textContent = location.name;
+    title.textContent = displayLocation.name;
 
     const meta = document.createElement("span");
     meta.className = "md-assistant-place-detail-meta";
-    const tags = [categoryLabel, location.area]
+    const tags = [displayCategory, displayLocation.area]
       .filter((label): label is string => typeof label === "string")
       .map((label) => label.trim())
       .filter(Boolean);
@@ -2452,9 +2481,9 @@ export function installExploreLocationsControl({
           document,
           visual.media ?? null,
           visual.placeId ?? "",
-          location.name,
+          displayLocation.name,
           currentLocale(),
-          categoryLabel,
+          displayCategory,
         ),
       );
     } else {
@@ -2471,8 +2500,8 @@ export function installExploreLocationsControl({
       overviewDetail.location === location &&
       overviewDetail.locale === currentLocale() &&
       activeStage === "detail" &&
-      (location.category === "nightlife" ||
-        location.category === "restaurants") &&
+      (displayLocation.category === "nightlife" ||
+        displayLocation.category === "restaurants") &&
       overviewDetail.commerce
     ) {
       const locale = overviewDetail.locale;
@@ -2835,8 +2864,12 @@ export function installExploreLocationsControl({
     return activePlaceDetail;
   };
 
-  const handlePlaceAction = (value: string): void => {
-    if (destroyed || activeStage !== "detail") return;
+  const handlePlaceAction = (
+    value: string,
+    inputPhotoAction?: object,
+    onPhotoPresented?: (presented: boolean) => void,
+  ): void => {
+    if (destroyed || activeStage !== "detail") return onPhotoPresented?.(false);
     if (!ownsVisiblePresentation()) {
       // An explicit request for the currently authorized public information
       // may open the closed panel; a stale rail, commercial action or callback
@@ -2876,6 +2909,11 @@ export function installExploreLocationsControl({
       }
       return;
     }
+    if (
+      value.startsWith("place-action:") &&
+      !activePlaceActionValues.includes(value)
+    )
+      return onPhotoPresented?.(false);
     placeDetailStyles.cancel();
     // A newer action also cancels selection work still waiting for the map.
     getAssistantConversationOrchestrator(document).issueSequence();
@@ -2941,7 +2979,7 @@ export function installExploreLocationsControl({
                 .getElementById("assistant-messages")
                 ?.getAttribute("aria-hidden") === "true")
           )
-            return;
+            return onPhotoPresented?.(false);
           const area = assistantMessagesArea(document);
           const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
           const generation = interactionGeneration;
@@ -3148,18 +3186,33 @@ export function installExploreLocationsControl({
           }
           document.dispatchEvent(
             new CustomEvent("morro:assistant-place-details-presented", {
-              detail: { turnId: turn.id },
+              detail: { turnId: turn.id, inputPhotoAction },
             }),
           );
+          onPhotoPresented?.(true);
         };
         if (kind === "info" || kind === "photos")
-          placeDetailStyles.run(present);
+          placeDetailStyles.run(present, () => onPhotoPresented?.(false));
         else present();
       }
       return;
     }
     const normalized = normalizeSearchText(value);
-    const location = activePlaceLocation;
+    const canonicalDirections = value.startsWith("place-action:directions:");
+    const directionDetail = activePlaceDetail;
+    if (
+      canonicalDirections &&
+      (!directionDetail ||
+        directionDetail.location !== activePlaceLocation ||
+        directionDetail.locale !== currentLocale() ||
+        value !== `place-action:directions:${directionDetail.placeId}` ||
+        !activePlaceActionValues.includes(value) ||
+        !directionDetail.publishedLocation)
+    )
+      return;
+    const location = canonicalDirections
+      ? directionDetail?.publishedLocation
+      : activePlaceLocation;
     if (normalized === "compartilhar" || normalized === "share") {
       if (!activePlaceActionValues.includes(value)) return;
       shareActivePlace();
@@ -3167,9 +3220,10 @@ export function installExploreLocationsControl({
     }
     if (
       location &&
-      ["como chegar", "directions", "localizacao", "location"].includes(
-        normalized,
-      )
+      (canonicalDirections ||
+        ["como chegar", "directions", "localizacao", "location"].includes(
+          normalized,
+        ))
     ) {
       // Routing to an explicitly selected public coordinate is not a
       // commercial action. The rail still validates its own current epoch.
@@ -3464,6 +3518,9 @@ export function installExploreLocationsControl({
         ?.label ?? category;
     const conversation = getAssistantConversationOrchestrator(document);
     const previousTurn = conversation.recentTurns().at(-1);
+    const initialSelectionSequence = refreshingLocale
+      ? conversation.observability().asyncSequence
+      : conversation.issueSequence();
     const refreshDetails =
       refreshingLocale &&
       activePlaceDetail?.location === presentationLocation &&
@@ -3680,7 +3737,6 @@ export function installExploreLocationsControl({
         false,
         visibleLocations.length > 0,
         datasetCriteria,
-        Boolean(canonicalPlaceId),
       );
     }
 
@@ -3699,7 +3755,15 @@ export function installExploreLocationsControl({
         if (
           detail &&
           detail.profile.id === canonicalPlaceId &&
-          detail.actions.placeId === canonicalPlaceId
+          detail.actions.placeId === canonicalPlaceId &&
+          detail.profile.destinationId === CANONICAL_MAP_DESTINATION_ID &&
+          detail.actions.destinationId === CANONICAL_MAP_DESTINATION_ID &&
+          (!("businessId" in location) ||
+            !location.businessId ||
+            detail.actions.businessId === location.businessId) &&
+          Number.isInteger(detail.revision.number) &&
+          detail.revision.number > 0 &&
+          Boolean(detail.revision.id.trim())
         ) {
           setDetailLoadState("ready");
           const detailDescription = [
@@ -3724,10 +3788,22 @@ export function installExploreLocationsControl({
             ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
+            publishedLocation: Object.freeze({
+              name: detail.profile.name,
+              category: detail.profile.categoryId,
+              latitude: detail.profile.location.latitude,
+              longitude: detail.profile.location.longitude,
+              area: detail.profile.location.area,
+              placeId: canonicalPlaceId,
+              source: "canonical",
+              destinationId: detail.profile.destinationId,
+              businessId: detail.actions.businessId,
+            }),
             categoryLabel,
             description: detailDescription?.trim() ?? "",
             commerce: detail.commerce,
-            media: detail.media,
+            media:
+              detail.media?.placeId === canonicalPlaceId ? detail.media : null,
             ...(typeof detail.revision.id === "string" &&
             detail.revision.id.trim() &&
             Number.isInteger(detail.revision.number) &&
@@ -3742,6 +3818,15 @@ export function installExploreLocationsControl({
             locale,
           });
           const canonicalActions = detail.actions.secondaryActions
+            .filter(
+              (action) =>
+                action.id !== "photos" ||
+                resolvePlaceDetailGallery(
+                  activePlaceDetail?.media,
+                  canonicalPlaceId,
+                  presentationLocation.name,
+                ).length > 0,
+            )
             .map((action) =>
               projectMapContactAction(
                 action,
@@ -3792,32 +3877,6 @@ export function installExploreLocationsControl({
             detail.profile.name,
             locale,
           );
-          if (!refreshingLocale && selectionMessage) {
-            const resolvedDetail = activePlaceDetail;
-            placeDetailStyles.run(() => {
-              if (
-                !isPresentationCurrent() ||
-                generation !== interactionGeneration ||
-                activeStage !== "detail" ||
-                activePlaceDetail !== resolvedDetail ||
-                document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !==
-                  selectionMessage ||
-                selectionMessage.dataset.placeId !== canonicalPlaceId ||
-                selectionMessage.dataset.conversationTurnId
-              )
-                return;
-              renderPlaceDetailMessage(
-                resolvedDetail.location,
-                resolvedDetail.categoryLabel,
-                resolvedDetail.description,
-                undefined,
-                {
-                  placeId: resolvedDetail.placeId,
-                  media: resolvedDetail.media ?? null,
-                },
-              );
-            });
-          }
           if (
             refreshSequence !== undefined &&
             conversation.isCurrentSequence(refreshSequence)
@@ -3914,7 +3973,45 @@ export function installExploreLocationsControl({
       return;
     }
 
-    if (canonicalPlaceId) publishSelection();
+    if (
+      canonicalPlaceId &&
+      conversation.isCurrentSequence(initialSelectionSequence)
+    ) {
+      publishSelection();
+      if (activePlaceDetail && selectionMessage) {
+        const resolvedDetail = activePlaceDetail;
+        const selectionSequence = conversation.observability().asyncSequence;
+        placeDetailStyles.run(() => {
+          if (
+            !isPresentationCurrent() ||
+            generation !== interactionGeneration ||
+            activeStage !== "detail" ||
+            activePlaceDetail !== resolvedDetail ||
+            document.getElementById(ASSISTANT_FLOW_MESSAGE_ID) !==
+              selectionMessage ||
+            selectionMessage.dataset.placeId !== canonicalPlaceId ||
+            !conversation.isCurrentSequence(selectionSequence) ||
+            (selectionMessage.dataset.conversationTurnId &&
+              (selectionMessage.dataset.conversationCause !==
+                "place_selected" ||
+                selectionMessage.dataset.conversationTurnId !==
+                  conversation.recentTurns().at(-1)?.id))
+          )
+            return;
+          renderPlaceDetailMessage(
+            resolvedDetail.location,
+            resolvedDetail.categoryLabel,
+            resolvedDetail.description,
+            undefined,
+            {
+              placeId: resolvedDetail.placeId,
+              media: resolvedDetail.media ?? null,
+              preserveSelectionContext: true,
+            },
+          );
+        });
+      }
+    }
   };
 
   const renderPlaces = (
@@ -4571,6 +4668,20 @@ export function installExploreLocationsControl({
     command: ExploreLocationsCommand,
   ): Promise<boolean> => {
     if (destroyed) return false;
+    if (
+      command.type === "apply_option" &&
+      command.value.startsWith("place-action:photos:")
+    ) {
+      if (
+        !ownsVisiblePresentation() ||
+        !readActivePlaceDetail(command.value) ||
+        !activePlaceActionValues.includes(command.value)
+      )
+        return false;
+      return new Promise<boolean>((resolve) => {
+        handlePlaceAction(command.value, command.inputPhotoAction, resolve);
+      });
+    }
     if (command.type === "select_marker") {
       let members = markerRegistry.get(command.markerId);
       if (!members && visibleLocations.length === 0 && activeStage === "menu") {
