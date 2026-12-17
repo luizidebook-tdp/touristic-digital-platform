@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/map-discover-splash-proof-20261217",
-      "baseSha": "042cbad5441cb821e7f3221574424073cdd79657",
+      "baseSha": "269d24536d7c6bee85b1ff8ae464a98482364daf",
       "paths": [
         ".morro/changesets/MD-MAP-DISCOVER-SPLASH-PROOF-20261217.json",
         "apps/morro-digital-platform/tooling/wave-a-discover-convergence.mjs"
