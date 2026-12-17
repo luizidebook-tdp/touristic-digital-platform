@@ -494,7 +494,10 @@ export interface ExternalTourMapPreparation {
 
 export interface ExploreLocationsControl {
   prepareExternalTour(): Promise<ExternalTourMapPreparation | null>;
-  execute(command: ExploreLocationsCommand): Promise<boolean>;
+  execute(
+    command: ExploreLocationsCommand,
+    onSuperseded?: () => void,
+  ): Promise<boolean>;
   getState(): ExploreLocationsStateSnapshot;
   refreshSavedPlaceActions?(): void;
   close(): void;
@@ -1289,6 +1292,7 @@ export function installExploreLocationsControl({
   let destroyed = false;
   let publishedLocations: readonly ExploreSearchResult[] = Object.freeze([]);
   let publishedPlacesRequest: Promise<void> | undefined;
+  let catalogCommandGeneration = 0;
   const loadPublishedLocations = (): Promise<void> => {
     if (publishedPlacesRequest) return publishedPlacesRequest;
     const browserFetch = document.defaultView?.fetch?.bind(
@@ -2935,6 +2939,8 @@ export function installExploreLocationsControl({
       if (detail && activePlaceActionValues.includes(value)) {
         const kind = value.split(":")[1];
         if (kind === "info" && !detail.description.trim()) return;
+        // All accepted detail views supersede a pending catalog command.
+        catalogCommandGeneration += 1;
         const photoCount =
           kind === "photos"
             ? resolvePlaceDetailGallery(
@@ -3163,6 +3169,8 @@ export function installExploreLocationsControl({
                 !conversation.isCurrentSequence(sequence)
               )
                 return;
+              // Returning to the selected place is a newer presentation intent.
+              catalogCommandGeneration += 1;
               placeDetailStyles.run(() => {
                 if (
                   consumed ||
@@ -4275,12 +4283,18 @@ export function installExploreLocationsControl({
     emitStateChange();
   };
 
-  const applyFlowOption = async (option: V1ExploreOption): Promise<void> => {
+  const applyFlowOption = async (
+    option: V1ExploreOption,
+    onSuperseded?: () => void,
+  ): Promise<void> => {
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
+    const request = ++catalogCommandGeneration;
+    const clusterEpoch = clusterSheetEpoch;
+    const conversation = getAssistantConversationOrchestrator(document);
+    const sequence = conversation.issueSequence();
     const categoryValue = activeCategory.value;
     const categoryLabel = activeCategory.label;
-    const allLocations = runtimeLocations(categoryValue);
 
     if (option.action === "back-menu") {
       backToMenu();
@@ -4290,6 +4304,21 @@ export function installExploreLocationsControl({
       startImmersiveTour(option.tourId);
       return;
     }
+    if (canonicalPlaceRuntimeAvailable()) {
+      await loadPublishedLocations();
+      if (
+        destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
+        clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
+        generation !== interactionGeneration ||
+        activeCategory?.value !== categoryValue
+      ) {
+        onSuperseded?.();
+        return;
+      }
+    }
+    const allLocations = runtimeLocations(categoryValue);
     if (option.action === "all") {
       renderPlaces(
         allLocations,
@@ -4303,9 +4332,14 @@ export function installExploreLocationsControl({
     if (option.action === "nearby") {
       const position = await getCurrentPosition(document);
       if (
+        destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
+        clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
         generation !== interactionGeneration ||
         activeCategory?.value !== categoryValue
       ) {
+        onSuperseded?.();
         return;
       }
       const appliedResult = resolveV1ExploreAppliedResult(
@@ -4353,8 +4387,15 @@ export function installExploreLocationsControl({
     );
   };
 
-  function renderFilters(): void {
+  function renderFilters(focusFirst = true): void {
     if (!activeCategory) return;
+    const focused = document.activeElement;
+    const focusedValue =
+      !focusFirst &&
+      focused instanceof HTMLElement &&
+      contextualRail?.contains(focused)
+        ? focused.dataset.value
+        : undefined;
     activePlace = undefined;
     activeStage = "filters";
     clearExploreRuntimeStatus();
@@ -4372,7 +4413,16 @@ export function installExploreLocationsControl({
       filters,
       (option) => void applyFlowOption(option),
     );
-    first?.focus();
+    if (focusFirst) first?.focus();
+    else if (focusedValue) {
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "#assistant-category-rail [data-value]",
+        ),
+      )
+        .find((element) => element.dataset.value === focusedValue)
+        ?.focus({ preventScroll: true });
+    }
     void renderLocationsOnMap(allLocations, activeCategory.value);
     emitStateChange();
   }
@@ -4398,6 +4448,21 @@ export function installExploreLocationsControl({
     trigger.setAttribute("aria-expanded", "true");
     trigger.setAttribute("aria-pressed", "true");
     renderFilters();
+    const generation = interactionGeneration;
+    const conversation = getAssistantConversationOrchestrator(document);
+    const sequence = conversation.observability().asyncSequence;
+    const previousPublishedLocations = publishedLocations;
+    void loadPublishedLocations().then(() => {
+      if (
+        !destroyed &&
+        previousPublishedLocations !== publishedLocations &&
+        conversation.isCurrentSequence(sequence) &&
+        generation === interactionGeneration &&
+        activeStage === "filters" &&
+        activeCategory?.value === category.value
+      )
+        renderFilters(false);
+    });
   };
 
   const openCategoryByValue = (categoryValue: string): boolean => {
@@ -4665,6 +4730,7 @@ export function installExploreLocationsControl({
 
   const execute = async (
     command: ExploreLocationsCommand,
+    onSuperseded?: () => void,
   ): Promise<boolean> => {
     if (destroyed) return false;
     if (
@@ -4695,6 +4761,53 @@ export function installExploreLocationsControl({
           "placeId" in candidate &&
           candidate.placeId?.trim() === placeId.trim(),
       );
+    if (command.type === "select_place_id") {
+      const known = findCanonicalLocation(command.placeId);
+      if (known) {
+        catalogCommandGeneration += 1;
+        await selectLocation(known);
+        return true;
+      }
+    }
+    if (command.type === "open_category") {
+      const normalized = normalizeSearchText(command.category);
+      if (
+        !currentCategories().some(
+          (category) => normalizeSearchText(category.value) === normalized,
+        )
+      )
+        return false;
+      // Discover chips enter here without an Assistant input turn.
+      getAssistantConversationOrchestrator(document).issueSequence();
+    }
+    if (
+      canonicalPlaceRuntimeAvailable() &&
+      [
+        "open_category",
+        "map_filter_category",
+        "show_all_locations",
+        "show_all",
+        "select_place_id",
+        "select_place",
+      ].includes(command.type)
+    ) {
+      const generation = interactionGeneration;
+      const request = ++catalogCommandGeneration;
+      const clusterEpoch = clusterSheetEpoch;
+      const conversation = getAssistantConversationOrchestrator(document);
+      const sequence = conversation.observability().asyncSequence;
+      await loadPublishedLocations();
+      if (
+        destroyed ||
+        !conversation.isCurrentSequence(sequence) ||
+        clusterEpoch !== clusterSheetEpoch ||
+        request !== catalogCommandGeneration ||
+        generation !== interactionGeneration
+      ) {
+        onSuperseded?.();
+        return false;
+      }
+    }
     if (command.type === "select_marker") {
       let members = markerRegistry.get(command.markerId);
       if (!members && visibleLocations.length === 0 && activeStage === "menu") {
@@ -4826,7 +4939,7 @@ export function installExploreLocationsControl({
     if (command.type === "show_nearby") {
       const nearby = flowOptions.find((option) => option.action === "nearby");
       if (!nearby) return false;
-      await applyFlowOption(nearby);
+      await applyFlowOption(nearby, onSuperseded);
       return true;
     }
 
@@ -4837,7 +4950,7 @@ export function installExploreLocationsControl({
         normalizeSearchText(candidate.label) === normalized,
     );
     if (!option) return false;
-    await applyFlowOption(option);
+    await applyFlowOption(option, onSuperseded);
     return true;
   };
 
