@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-SECURITY-IMPACT-CLASSIFICATION-20261216",
   "objective": "classify-exact-trivy-exception-policy-as-critical-security-impact-without-relaxing-fail-closed",
-  "baseSha": "e625a8aa6a1dd304d14a330445f15492b2e9cfe6",
-  "branch": "fix/security-impact-classification-20261216",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "11a23ffd505514a3412b79f1a9ff56e1d3f18afc",
+  "branch": "chore/retire-security-impact-20261217",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
