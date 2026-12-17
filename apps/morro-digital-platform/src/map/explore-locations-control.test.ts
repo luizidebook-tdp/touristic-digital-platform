@@ -646,7 +646,8 @@ function actualPlaceDetailConsumer(
         get childNodes(){return this.children;}
         contains(node){return node===this||this.children.some(child=>child===node||child.contains?.(node));}
         closest(){return null;}
-        focus(){}
+        matches(selector){return selector.startsWith(".") && (this.className??"").split(/\\s+/).includes(selector.slice(1));}
+        focus(){document.activeElement=this;}
         get parentElement(){return this.parentNode??null;}
         appendChild(node){this.children.push(node);node.parentNode=this;node.isConnected=true;if(node.id)elements.set(node.id,node);}
         prepend(node){this.children.unshift(node);}
@@ -684,7 +685,7 @@ function actualPlaceDetailConsumer(
       let mapMarkerElements=[];
       const document={body:{dataset:{mdMode:"explore"}},documentElement:{lang:locale},activeElement:null,
         defaultView:{open:(url,target,features)=>{opened.push({url,target,features});return null;},localStorage:{getItem:()=>JSON.stringify({favoritePlaces:storedFavorites})},fetch() { throw Error("Unexpected direct network access"); },navigator:{geolocation:{getCurrentPosition(resolve){positionRequests+=1;if(holdPosition)resolvePosition=resolve;else resolve({coords:{latitude:-13.38,longitude:-38.91}});}}}},
-        querySelector:()=>null,querySelectorAll:selector=>selector.includes("morro-explore-marker")?mapMarkerElements:[],
+        querySelector:()=>null,querySelectorAll:selector=>selector.includes("morro-explore-marker")?mapMarkerElements:selector==="#assistant-category-rail [data-value]"?contextualRail.children:[],
         getElementById:id=>elements.get(id)??null,
         createElement:(tag)=>Object.assign(new HTMLElement(),{tagName:tag}),
         createTextNode:text=>({textContent:text}),
@@ -718,7 +719,7 @@ function actualPlaceDetailConsumer(
       const frameLocationsOnMap=(_document,locations)=>{framedLocations=locations;framingCalls.push(locations);if(locations[0])camera={...camera,center:[locations[0].longitude,locations[0].latitude],zoom:16};},clearTourPresentation=()=>{},resetCategoryTriggerState=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{};
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
-      let flowOptions=[],flowCallback;const renderFlow=(text,options,onSelect)=>{flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}return null;};
+      let flowOptions=[],flowCallback;const renderFlow=(text,options,onSelect)=>{flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
       let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
@@ -2055,6 +2056,82 @@ describe("explicit details across actual runtime async boundaries", () => {
     await settleDetailRefresh();
     expect(c.readState().stage).toBe("places");
   });
+  it("admits a Discover category click before an older reply completes", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    let reply!: (response: AssistantDialogResponse) => void;
+    runtime.handler.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+    const old = runtime.process("ajuda");
+    await vi.waitFor(() => expect(runtime.handler).toHaveBeenCalledOnce());
+    const release = c.holdCatalog();
+    const pending = c.execute({ type: "open_category", category: "beaches" });
+    reply({ text: "Old reply" });
+    expect((await old).metadata?.state).toBe("superseded");
+    release([canonicalLocation("new")]);
+    expect(await pending).toBe(true);
+    expect(c.readState().stage).toBe("filters");
+  });
+  it("rejects an unknown category without cancelling an older reply", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    const sequence = c.conversation.issueSequence();
+    const release = c.holdCatalog();
+    const pending = c.execute({ type: "open_category", category: "unknown" });
+    release([]);
+    expect(await pending).toBe(false);
+    expect(c.conversation.isCurrentSequence(sequence)).toBe(true);
+  });
+  it.each(["composer", "filter"] as const)(
+    "preserves %s focus during background category refresh",
+    async (kind) => {
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        (id) => canonicalDetail(id),
+        undefined,
+        true,
+        true,
+      );
+      const release = c.holdCatalog();
+      expect(c.openCategory("beaches")).toBe(true);
+      const filters = Array.from(
+        c.document.querySelectorAll<HTMLElement>(
+          "#assistant-category-rail [data-value]",
+        ),
+      );
+      const focused =
+        kind === "composer" ? c.document.createElement("input") : filters[1]!;
+      expect(focused).toBeDefined();
+      focused.focus();
+      const oldValue = focused.dataset.value;
+      release([canonicalLocation("new")]);
+      await settleDetailRefresh();
+      expect(c.document.activeElement).not.toBeNull();
+      if (kind === "composer") expect(c.document.activeElement).toBe(focused);
+      else {
+        expect(c.document.activeElement).not.toBe(focused);
+        expect((c.document.activeElement as HTMLElement).dataset.value).toBe(
+          oldValue,
+        );
+      }
+    },
+  );
+
   it("does not refresh a native category over a newer assistant answer", async () => {
     const c = actualPlaceDetailConsumer(
       "pt",

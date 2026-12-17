@@ -4387,8 +4387,15 @@ export function installExploreLocationsControl({
     );
   };
 
-  function renderFilters(): void {
+  function renderFilters(focusFirst = true): void {
     if (!activeCategory) return;
+    const focused = document.activeElement;
+    const focusedValue =
+      !focusFirst &&
+      focused instanceof HTMLElement &&
+      contextualRail?.contains(focused)
+        ? focused.dataset.value
+        : undefined;
     activePlace = undefined;
     activeStage = "filters";
     clearExploreRuntimeStatus();
@@ -4406,7 +4413,16 @@ export function installExploreLocationsControl({
       filters,
       (option) => void applyFlowOption(option),
     );
-    first?.focus();
+    if (focusFirst) first?.focus();
+    else if (focusedValue) {
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "#assistant-category-rail [data-value]",
+        ),
+      )
+        .find((element) => element.dataset.value === focusedValue)
+        ?.focus({ preventScroll: true });
+    }
     void renderLocationsOnMap(allLocations, activeCategory.value);
     emitStateChange();
   }
@@ -4445,7 +4461,7 @@ export function installExploreLocationsControl({
         activeStage === "filters" &&
         activeCategory?.value === category.value
       )
-        renderFilters();
+        renderFilters(false);
     });
   };
 
@@ -4752,6 +4768,17 @@ export function installExploreLocationsControl({
         await selectLocation(known);
         return true;
       }
+    }
+    if (command.type === "open_category") {
+      const normalized = normalizeSearchText(command.category);
+      if (
+        !currentCategories().some(
+          (category) => normalizeSearchText(category.value) === normalized,
+        )
+      )
+        return false;
+      // Discover chips enter here without an Assistant input turn.
+      getAssistantConversationOrchestrator(document).issueSequence();
     }
     if (
       canonicalPlaceRuntimeAvailable() &&
