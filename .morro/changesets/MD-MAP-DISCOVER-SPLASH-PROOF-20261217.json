@@ -4,7 +4,7 @@
   "objective": "discover-pan-proof-wait-for-splash-dismissal",
   "baseSha": "269d24536d7c6bee85b1ff8ae464a98482364daf",
   "branch": "fix/map-discover-splash-proof-20261217",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "DESTINATION:MORRO",
   "owns": {
