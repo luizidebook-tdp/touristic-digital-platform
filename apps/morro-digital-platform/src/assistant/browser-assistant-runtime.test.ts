@@ -651,6 +651,7 @@ function pendingAssistantFixture(
     let destroyed=false, requestGeneration=0, assistantUiGeneration=0, currentPresentation=null, legacyMenuRouting=false;
     let detailLifecycle, lifecycleTicket;
     const interactionGeneration=1, sectionOrigins=new WeakMap();
+    let catalogCommandGeneration=0;
     const activeStage="detail", activePlaceLocation={name:"Praia A",category:"beaches"};
     const activePlaceActionValues=Object.freeze(["place-action:info:place-a"]);
     const activePlaceDetail={placeId:"place-a",location:activePlaceLocation,categoryLabel:"Praias",description:"Confirmed place A details",locale:"pt"};
@@ -2191,10 +2192,13 @@ describe("canonical homonym selection", () => {
         f.messages.filter((message) => message.sender === "assistant"),
       ).toHaveLength(0);
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "select_place_id",
-        placeId: "place-b",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "select_place_id",
+          placeId: "place-b",
+        },
+        expect.any(Function),
+      );
     },
   );
 
@@ -2234,8 +2238,8 @@ describe("canonical homonym selection", () => {
       expect(f.handler).not.toHaveBeenCalled();
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
       expect(f.execute.mock.calls).toEqual([
-        [{ type: "select_place_id", placeId: "place-a" }],
-        [{ type: "select_place_id", placeId: "place-b" }],
+        [{ type: "select_place_id", placeId: "place-a" }, expect.any(Function)],
+        [{ type: "select_place_id", placeId: "place-b" }, expect.any(Function)],
       ]);
     },
   );
@@ -2259,10 +2263,13 @@ describe("canonical homonym selection", () => {
       });
       await f.process("ajuda");
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "open_category",
-        category: "restaurants",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "open_category",
+          category: "restaurants",
+        },
+        expect.any(Function),
+      );
       expect(f.handler).toHaveBeenCalledTimes(1);
     },
   );
@@ -2288,10 +2295,13 @@ describe("canonical homonym selection", () => {
         source: "explore",
       });
       expect((await f.process("2", source)).metadata?.state).toBe("routed");
-      expect(f.execute).toHaveBeenCalledExactlyOnceWith({
-        type: "select_place_id",
-        placeId: "place-b",
-      });
+      expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+        {
+          type: "select_place_id",
+          placeId: "place-b",
+        },
+        expect.any(Function),
+      );
       expect(f.handler).not.toHaveBeenCalled();
     },
   );

@@ -860,6 +860,153 @@ function canonicalDetail(placeId: string, description = "Full place details") {
   };
 }
 
+describe("canonical command lookup causality", () => {
+  const catalogConsumer = (
+    getDetail: Parameters<typeof actualPlaceDetailConsumer>[1] = (id) =>
+      canonicalDetail(id),
+  ) => actualPlaceDetailConsumer("pt", getDetail, undefined, false, true);
+  it.each(["command", "filter"])(
+    "preserves a newer cluster over a pending catalog %s",
+    async (kind) => {
+      const c = catalogConsumer();
+      await c.execute({ type: "open_category", category: "beaches" });
+      await vi.waitFor(() => expect(c.snapshot().mapCalls).toBeGreaterThan(0));
+      const members = [canonicalLocation("a"), canonicalLocation("b")];
+      c.setLocations(members);
+      const release = c.holdCatalog();
+      const pending =
+        kind === "command"
+          ? c.execute({ type: "show_all_locations" })
+          : c.applyFilter(
+              getV1ExploreSubcategoryOptions("beaches", "pt").find(
+                (row) => row.action === "all",
+              )!,
+            );
+      c.openMembers(members);
+      const before = c.snapshot();
+      release([canonicalLocation("new")]);
+      await pending;
+      expect(c.snapshot()).toEqual(before);
+      expect(
+        c.document
+          .getElementById("assistant-category-results")
+          ?.getAttribute("aria-label"),
+      ).toBe("2 places");
+    },
+  );
+  it("preserves a newer cluster over pending nearby geolocation", async () => {
+    const c = catalogConsumer();
+    await c.execute({ type: "open_category", category: "beaches" });
+    const members = [canonicalLocation("a"), canonicalLocation("b")];
+    c.setLocations(members);
+    const release = c.holdPosition();
+    const pending = c.applyFilter(
+      getV1ExploreSubcategoryOptions("beaches", "pt").find(
+        (row) => row.action === "nearby",
+      )!,
+    );
+    await vi.waitFor(() => expect(c.snapshot().positionRequests).toBe(1));
+    c.openMembers(members);
+    const before = c.snapshot();
+    release();
+    await pending;
+    expect(c.snapshot()).toEqual(before);
+    expect(
+      c.document
+        .getElementById("assistant-category-results")
+        ?.getAttribute("aria-label"),
+    ).toBe("2 places");
+  });
+  it.each([false, true])(
+    "preserves discovery for exact ID (initial=%s)",
+    async (initial) => {
+      const consumer = catalogConsumer();
+      const release = consumer.holdCatalog();
+      const location = canonicalLocation("place-a");
+      consumer.setLocations([location, canonicalLocation("peer")], initial);
+      const pending = consumer.execute({
+        type: "select_place_id",
+        placeId: "place-a",
+      });
+      expect(consumer.snapshot().detailRequests).toBe(1);
+      expect(await pending).toBe(true);
+      expect(consumer.getLocations()).toHaveLength(2);
+      release([]);
+    },
+  );
+  it("waits for the catalog only when the requested canonical ID is unknown", async () => {
+    const consumer = catalogConsumer();
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({
+      type: "select_place_id",
+      placeId: "place-new",
+    });
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    release([canonicalLocation("place-new")]);
+    expect(await pending).toBe(true);
+    expect(consumer.snapshot().detailRequests).toBe(1);
+  });
+  it("applies the native all filter to the completed published catalog", async () => {
+    const consumer = catalogConsumer();
+    expect(
+      await consumer.execute({ type: "open_category", category: "beaches" }),
+    ).toBe(true);
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    expect(consumer.snapshot().stage).toBe("filters");
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("places");
+    expect(consumer.getLocations()).toContainEqual(
+      expect.objectContaining({ placeId: "place-new" }),
+    );
+  });
+  it("does not install delayed filter results after a newer menu intent", async () => {
+    const consumer = catalogConsumer();
+    await consumer.execute({ type: "open_category", category: "beaches" });
+    const release = consumer.holdCatalog();
+    const option = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+      (row) => row.action === "all",
+    )!;
+    const pending = consumer.applyFilter(option);
+    await consumer.execute({ type: "back_to_menu" });
+    release([canonicalLocation("place-new")]);
+    await pending;
+    expect(consumer.snapshot().stage).toBe("menu");
+  });
+  it("does not cancel pending detail when an unknown canonical command cannot apply", async () => {
+    let finish!: (value: ReturnType<typeof canonicalDetail>) => void;
+    const detail = new Promise<ReturnType<typeof canonicalDetail>>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    const consumer = catalogConsumer(() => detail);
+    const pending = consumer.select(canonicalLocation("place-a"));
+    expect(
+      await consumer.execute({ type: "select_place_id", placeId: "missing" }),
+    ).toBe(false);
+    finish(canonicalDetail("place-a", "Still current"));
+    await pending;
+    expect(consumer.messages.at(-1)?.description).toBe("Still current");
+  });
+  it.each(["profile", "actions"] as const)(
+    "rejects another destination in %s",
+    async (field) => {
+      const detail = canonicalDetail("place-a");
+      detail[field].destinationId = "itacare";
+      const consumer = actualPlaceDetailConsumer("pt", () => detail);
+      await consumer.select(canonicalLocation("place-a"));
+      expect(consumer.rails.at(-1)?.map((row) => row.value)).toEqual([
+        "__back_to_places__",
+      ]);
+    },
+  );
+});
+
 describe("canonical place action projection fails closed", () => {
   it("hides inferred actions while the projection is pending and when it is absent", async () => {
     let resolveDetail: (value: unknown) => void = () => {};
@@ -1880,6 +2027,128 @@ describe("explicit details across actual runtime async boundaries", () => {
       expect(c.messages.at(-1)?.description).toBe("Full place details");
     },
   );
+  it("owns native filter admission before an older reply completes", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    await c.execute({ type: "open_category", category: "beaches" });
+    await settleDetailRefresh();
+    const runtime = actualConversationRuntime(c);
+    let reply!: (response: AssistantDialogResponse) => void;
+    runtime.handler.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+    const old = runtime.process("ajuda");
+    await vi.waitFor(() => expect(runtime.handler).toHaveBeenCalledOnce());
+    const release = c.holdCatalog();
+    c.clickFlow("ver todos");
+    reply({ text: "Old reply" });
+    expect((await old).metadata?.state).toBe("superseded");
+    release([canonicalLocation("new")]);
+    await settleDetailRefresh();
+    expect(c.readState().stage).toBe("places");
+  });
+  it("does not refresh a native category over a newer assistant answer", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      true,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    expect(c.openCategory("beaches")).toBe(true);
+    await runtime.process("ajuda");
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    await settleDetailRefresh();
+    expect(c.snapshot()).toEqual(before);
+  });
+
+  it("lets canonical selection supersede an older reply before its detail resolves", async () => {
+    let releaseDetail!: (detail: ReturnType<typeof canonicalDetail>) => void;
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      () =>
+        new Promise((resolve) => {
+          releaseDetail = resolve;
+        }),
+      undefined,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    let releaseReply!: (reply: AssistantDialogResponse) => void;
+    runtime.handler.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseReply = resolve;
+        }),
+    );
+    const old = runtime.process("ajuda");
+    await vi.waitFor(() => expect(runtime.handler).toHaveBeenCalledOnce());
+    const selected = c.select(canonicalLocation("place-a"));
+    await vi.waitFor(() => expect(c.snapshot().detailRequests).toBe(1));
+    releaseReply({ text: "Old reply" });
+    expect((await old).metadata?.state).toBe("superseded");
+    releaseDetail(canonicalDetail("place-a"));
+    await selected;
+    expect(c.presenter()).toMatchObject({
+      contextualState: "place_selected",
+      placeDetailVisual: "true",
+    });
+    expect(c.messages.at(-1)?.description).toBe("Full place details");
+    expect(runtime.voice.speak).not.toHaveBeenCalled();
+  });
+  it("does not apply a held category after a newer assistant input", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    const old = runtime.process("praias");
+    await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledOnce());
+    await runtime.process("ajuda");
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    expect((await old).metadata?.state).toBe("superseded");
+    expect(c.snapshot()).toEqual(before);
+  });
+  it("does not retry a cancelled show-all after a newer cluster", async () => {
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      (id) => canonicalDetail(id),
+      undefined,
+      false,
+      true,
+    );
+    await c.execute({ type: "open_category", category: "beaches" });
+    await settleDetailRefresh();
+    const members = [canonicalLocation("a"), canonicalLocation("b")];
+    c.setLocations(members);
+    const runtime = actualConversationRuntime(c);
+    const release = c.holdCatalog();
+    const old = runtime.process("ver todos");
+    await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledOnce());
+    c.openMembers(members);
+    const before = c.snapshot();
+    release([canonicalLocation("new")]);
+    expect((await old).metadata?.state).toBe("superseded");
+    expect(runtime.execute).toHaveBeenCalledOnce();
+    expect(c.snapshot()).toEqual(before);
+  });
+
   it("restores a direct selection's origin when returning to the menu without prior search results", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),
@@ -2249,10 +2518,13 @@ describe("explicit details across actual runtime async boundaries", () => {
         (error: unknown) => ({ error }),
       );
       await settleDetailRefresh();
-      expect(runtime.execute).toHaveBeenCalledWith({
-        type: "select_place",
-        place: "Primeira Praia",
-      });
+      expect(runtime.execute).toHaveBeenCalledWith(
+        {
+          type: "select_place",
+          place: "Primeira Praia",
+        },
+        expect.any(Function),
+      );
       const selected = consumer.select(canonicalLocation("place-b"));
       consumer.changeLocale("en");
       await settleDetailRefresh();
@@ -3182,6 +3454,169 @@ describe("manual visual pilot in the active detail flow", () => {
       },
       gallery: [],
     },
+  });
+
+  it.each(["typed", "rail"])(
+    "keeps newer %s photos over a pending catalog command",
+    async (channel) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        (id) => ({
+          ...photoDetail(id),
+          actions: {
+            ...canonicalDetail(id).actions,
+            secondaryActions: [
+              {
+                id: "photos",
+                label: "Ver fotos",
+                value: `place-action:photos:${id}`,
+                disabled: false,
+              },
+            ],
+          },
+        }),
+        undefined,
+        false,
+        true,
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      const release = consumer.holdCatalog();
+      const pending = consumer.execute({ type: "show_all_locations" });
+      const value = "place-action:photos:place-a";
+      if (channel === "typed")
+        expect(await consumer.execute({ type: "apply_option", value })).toBe(
+          true,
+        );
+      else consumer.clickRail(value);
+      expect(consumer.media()?.src).toBe("/images/place-a.jpg");
+      const before = consumer.snapshot();
+      release([canonicalLocation("other")]);
+      expect(await pending).toBe(false);
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.media()?.src).toBe("/images/place-a.jpg");
+    },
+  );
+
+  const allDetailActions = (id: string) => ({
+    ...photoDetail(id),
+    actions: {
+      ...canonicalDetail(id).actions,
+      secondaryActions: ["info", "photos", "menu", "products", "offers"].map(
+        (kind) => ({
+          id: kind,
+          label: kind,
+          value: `place-action:${kind}:${id}`,
+          disabled: false,
+        }),
+      ),
+    },
+  });
+
+  it.each(["info", "photos", "menu", "products", "offers"])(
+    "keeps newer published %s over a pending catalog command",
+    async (kind) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        allDetailActions,
+        undefined,
+        false,
+        true,
+      );
+      await consumer.select(canonicalLocation("place-a"));
+      const value = `place-action:${kind}:place-a`;
+      expect(consumer.rails.at(-1)?.some((row) => row.value === value)).toBe(
+        true,
+      );
+      const release = consumer.holdCatalog();
+      const pending = consumer.execute({ type: "show_all_locations" });
+      consumer.clickRail(value);
+      expect(consumer.snapshot().stage).toBe("detail");
+      const before = consumer.snapshot();
+      const message = consumer.messages.at(-1);
+      release([canonicalLocation("other")]);
+      expect(await pending).toBe(false);
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.messages.at(-1)).toEqual(message);
+    },
+  );
+
+  it.each(["info", "photos", "menu", "products", "offers"])(
+    "keeps newer published %s over a pending category filter",
+    async (kind) => {
+      const consumer = actualPlaceDetailConsumer(
+        "pt",
+        allDetailActions,
+        undefined,
+        false,
+        true,
+      );
+      expect(
+        await consumer.execute({ type: "open_category", category: "beaches" }),
+      ).toBe(true);
+      await consumer.select(canonicalLocation("place-a"));
+      const value = `place-action:${kind}:place-a`;
+      expect(consumer.rails.at(-1)?.some((row) => row.value === value)).toBe(
+        true,
+      );
+      const release = consumer.holdCatalog();
+      const filter = getV1ExploreSubcategoryOptions("beaches", "pt").find(
+        (row) => row.action === "all",
+      )!;
+      const pending = consumer.applyFilter(filter);
+      // The filter invalidates the old rail; exercise the accepted detail
+      // action itself (photos also has the native typed command route).
+      if (kind === "photos") {
+        expect(await consumer.execute({ type: "apply_option", value })).toBe(
+          true,
+        );
+      } else {
+        consumer.click(value);
+      }
+      expect(consumer.snapshot().stage).toBe("detail");
+      const before = consumer.snapshot();
+      const message = consumer.messages.at(-1);
+      release([canonicalLocation("other")]);
+      await pending;
+      expect(consumer.snapshot()).toEqual(before);
+      expect(consumer.messages.at(-1)).toEqual(message);
+    },
+  );
+
+  it("keeps a newer section return over a pending catalog command", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      allDetailActions,
+      undefined,
+      false,
+      true,
+    );
+    await consumer.select(canonicalLocation("place-a"));
+    consumer.clickRail("place-action:photos:place-a");
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({ type: "show_all_locations" });
+    consumer.returnFromSection();
+    const before = consumer.snapshot();
+    const message = consumer.messages.at(-1);
+    release([canonicalLocation("other")]);
+    expect(await pending).toBe(false);
+    expect(consumer.snapshot()).toEqual(before);
+    expect(consumer.messages.at(-1)).toEqual(message);
+  });
+
+  it("does not cancel a valid pending catalog command for a stale place action", async () => {
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      allDetailActions,
+      undefined,
+      false,
+      true,
+    );
+    await consumer.select(canonicalLocation("place-a"));
+    const release = consumer.holdCatalog();
+    const pending = consumer.execute({ type: "show_all_locations" });
+    consumer.click("place-action:info:place-b");
+    release([canonicalLocation("other")]);
+    expect(await pending).toBe(true);
   });
 
   it("routes typed photos only through the current published action", async () => {

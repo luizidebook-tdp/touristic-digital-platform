@@ -1377,6 +1377,13 @@ export function installBrowserAssistantRuntime(
 
     const generation = ++requestGeneration;
     conversation.issueSequence();
+    let exploreSuperseded = false;
+    const executeExplore = async (
+      command: ExploreLocationsCommand,
+    ): Promise<boolean> =>
+      (await options.explore?.execute(command, () => {
+        exploreSuperseded = true;
+      })) ?? false;
     const commerceUrl = commerceCheckoutUrl(value);
     if (commerceUrl) {
       clearAssistantDomOptions(options.document);
@@ -1576,11 +1583,11 @@ export function installBrowserAssistantRuntime(
         ...(runtimeGlobal.mapboxPrimaryInstance
           ? { map: runtimeGlobal.mapboxPrimaryInstance }
           : {}),
-        ...(options.explore ? { explore: options.explore } : {}),
+        ...(options.explore ? { explore: { execute: executeExplore } } : {}),
         ...(defaultMapStyle ? { defaultMapStyle } : {}),
         navigationActive,
       });
-      if (destroyed || generation !== requestGeneration) {
+      if (destroyed || generation !== requestGeneration || exploreSuperseded) {
         return dropStaleResponse();
       }
 
@@ -1628,7 +1635,7 @@ export function installBrowserAssistantRuntime(
     });
 
     if (placeAction) {
-      if (destroyed || generation !== requestGeneration) {
+      if (destroyed || generation !== requestGeneration || exploreSuperseded) {
         return dropStaleResponse();
       }
 
@@ -1724,10 +1731,12 @@ export function installBrowserAssistantRuntime(
     let menuRouted = false;
     if (!controllerOwnsTurn) {
       if (options.explore) {
-        menuRouted = menuCommand
-          ? await options.explore.execute(menuCommand)
-          : false;
-        if (destroyed || generation !== requestGeneration) {
+        menuRouted = menuCommand ? await executeExplore(menuCommand) : false;
+        if (
+          destroyed ||
+          generation !== requestGeneration ||
+          exploreSuperseded
+        ) {
           return dropStaleResponse();
         }
         if (
@@ -1738,16 +1747,18 @@ export function installBrowserAssistantRuntime(
         ) {
           const lastCategory = context.getContext().lastCategory;
           if (lastCategory) {
-            const opened = await options.explore.execute({
+            const opened = await executeExplore({
               type: "open_category",
               category: lastCategory,
             });
-            if (destroyed || generation !== requestGeneration) {
+            if (
+              destroyed ||
+              generation !== requestGeneration ||
+              exploreSuperseded
+            ) {
               return dropStaleResponse();
             }
-            menuRouted = opened
-              ? await options.explore.execute(menuCommand)
-              : false;
+            menuRouted = opened ? await executeExplore(menuCommand) : false;
           }
         }
       } else {
@@ -1760,7 +1771,7 @@ export function installBrowserAssistantRuntime(
       }
     }
 
-    if (destroyed || generation !== requestGeneration) {
+    if (destroyed || generation !== requestGeneration || exploreSuperseded) {
       return dropStaleResponse();
     }
 
@@ -1878,8 +1889,12 @@ export function installBrowserAssistantRuntime(
     if (deterministicCommands.length > 0 && options.explore) {
       actionExecuted = true;
       for (const command of deterministicCommands) {
-        const executed = await options.explore.execute(command);
-        if (destroyed || generation !== requestGeneration) {
+        const executed = await executeExplore(command);
+        if (
+          destroyed ||
+          generation !== requestGeneration ||
+          exploreSuperseded
+        ) {
           return dropStaleResponse();
         }
         if (!executed) {
@@ -1890,9 +1905,7 @@ export function installBrowserAssistantRuntime(
     } else if (runtimeAction) {
       if (options.explore) {
         const command = resolveAssistantRuntimeAction(runtimeAction);
-        actionExecuted = command
-          ? await options.explore.execute(command)
-          : false;
+        actionExecuted = command ? await executeExplore(command) : false;
       } else {
         actionExecuted = executeAssistantRuntimeAction(
           options.document,
@@ -1918,7 +1931,7 @@ export function installBrowserAssistantRuntime(
       );
     }
 
-    if (destroyed || generation !== requestGeneration) {
+    if (destroyed || generation !== requestGeneration || exploreSuperseded) {
       return dropStaleResponse();
     }
     voice?.speak(response.text, voiceLanguage());
