@@ -72,6 +72,14 @@ async function waitReady(page) {
   await page
     .locator("#recenter-map-control")
     .waitFor({ state: "visible", timeout: 10000 });
+  // Map readiness precedes the splash dismissal; visibility of map controls
+  // alone does not mean they can receive pointer input.
+  await page
+    .locator("#loading-overlay.fade-out")
+    .waitFor({ state: "attached", timeout: 5000 });
+  await page
+    .locator("#loading-overlay")
+    .waitFor({ state: "hidden", timeout: 5000 });
 }
 
 async function inspect(page) {
