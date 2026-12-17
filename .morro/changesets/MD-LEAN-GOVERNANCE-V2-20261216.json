@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-GOVERNANCE-V2-20261216",
   "objective": "native-pr-default-risk-proportional-exclusive-authority",
-  "baseSha": "580dbd7760e7b56eb606594d7e0f3c4c59ab4c4d",
-  "branch": "chore/lean-governance-v2-20261216",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "65c68965093662c2e71bc03904bafc13b6f42d6f",
+  "branch": "chore/retire-lean-governance-20261217",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
