@@ -69,6 +69,17 @@ jobs:
           node <<'NODE'
           const { chromium } = require('/tmp/pw/node_modules/playwright');
           const detailProof = import('./tooling/ci/explore-detail-browser-proof.mjs');
+          // Poll from Node so strict page CSP never needs unsafe-eval.
+          async function waitForCspCondition(page, predicate, argument, timeout, message) {
+            const deadline = Date.now() + timeout;
+            do {
+              if (await page.evaluate(predicate, argument)) return;
+              const remaining = deadline - Date.now();
+              if (remaining <= 0) break;
+              await page.waitForTimeout(Math.min(50, remaining));
+            } while (Date.now() < deadline);
+            throw new Error(message);
+          }
           async function assertCatalogMarkerMembership(page, category, legacyCount, selectedName = null, filterTags = null) {
             const catalog = (await import(require('node:url').pathToFileURL(
               require('node:path').resolve('packages/search/dist/index.js')).href)).morroV1SearchCatalog;
@@ -442,10 +453,10 @@ jobs:
                 if (await unavailable.count()) throw new Error('Unavailable photo response was already present');
                 const beforePhotoStates = await page.evaluate(() => globalThis.__typedInputStates.length);
                 await submit('fotos', true);
-                await page.waitForFunction(before => {
+                await waitForCspCondition(page, before => {
                   const states = globalThis.__typedInputStates.slice(before);
                   return states[0] === 'loading' && states[1] === 'success';
-                }, beforePhotoStates, { timeout: 8000 });
+                }, beforePhotoStates, 8000, 'Typed unavailable photo state did not settle');
                 await unavailable.last().waitFor({ state: 'visible', timeout: 8000 });
                 if (await beachDetail.locator('img').count() || await page.locator('.assistant-photo-carousel').count()) {
                   throw new Error('Unavailable contextual photo command exposed legacy media');
@@ -479,10 +490,10 @@ jobs:
                   for (const [index, expectedPath] of publishedFixture.imagePaths.entries()) {
                     if (index > 0) await gallery.locator('.md-place-detail-gallery-next').click();
                     await gallery.locator('img').scrollIntoViewIfNeeded();
-                    await page.waitForFunction(expected => {
+                    await waitForCspCondition(page, expected => {
                       const image = document.querySelector('#assistant-category-results-message .md-place-detail-media img');
                       return image instanceof HTMLImageElement && new URL(image.src).pathname === expected && image.complete && image.naturalWidth > 0;
-                    }, expectedPath, { timeout: 10000 });
+                    }, expectedPath, 10000, 'Typed canonical gallery image did not load');
                     if (await gallery.locator('.md-place-detail-gallery-counter').textContent() !== `${index + 1} de 3`) {
                       throw new Error('Typed canonical gallery counter drifted');
                     }
