@@ -1443,7 +1443,7 @@ export function installBrowserAssistantRuntime(
     // Parse the entire suffix, including targets without a preposition.
     // Compare the literal target before treating leading articles as grammar.
     const photoCommand = photoInput.match(
-      /^(?:(?:quero(?: ver)?|quiero(?: ver)?|ver|mostrar|show(?: me)?|see|i want(?: to see)?|can i see) )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?: (.+))?$/u,
+      /^(?:(?:quero(?: ver)?|quiero(?: ver)?|ver|mostrar|mostre|show(?: me)?|see|i want(?: to see)?|can i see) )?(?:fotos?|photos?|imagem|imagens|imagen(?:es)?|pictures?|galeria|תמונ(?:ה|ות))(?: (.+))?$/u,
     );
     const rawPhotoTarget = photoCommand?.[1] ?? "";
     const namedPhotoTarget = rawPhotoTarget.replace(
