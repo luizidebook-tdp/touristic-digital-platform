@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-ITACARE-DISCOVERY-AUTHZ-20261218",
+  "objective": "validate-itacare-server-side-discovery-edit-authorization-without-business",
+  "baseSha": "51f6f43c5cb8856b30109952b759d639a668843c",
+  "branch": "feat/itacare-discovery-authz-20261218",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "DESTINATION:ITACARE",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-ITACARE-DISCOVERY-AUTHZ-20261218.json",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "admin-adapter-authz-ownership-and-risk",
+        "argv": ["node", "--test", "tooling/fabric/ownership-path.test.mjs"],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}

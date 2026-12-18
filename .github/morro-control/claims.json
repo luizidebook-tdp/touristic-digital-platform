@@ -15,6 +15,21 @@
       "risk": "P1",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-19T19:44:14.000Z"
+    },
+    "MD-ITACARE-DISCOVERY-AUTHZ-20261218": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/itacare-discovery-authz-20261218",
+      "baseSha": "51f6f43c5cb8856b30109952b759d639a668843c",
+      "paths": [
+        ".morro/changesets/MD-ITACARE-DISCOVERY-AUTHZ-20261218.json",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs"
+      ],
+      "domains": ["auth"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-19T23:16:22.000Z"
     }
   }
 }
