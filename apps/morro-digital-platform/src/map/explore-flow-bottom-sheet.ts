@@ -21,6 +21,8 @@ export interface ExploreFlowBottomSheetContextualControls {
   readonly contextKey: string;
   readonly accessibleLabel: string;
   readonly initialState: ExploreFlowBottomSheetState;
+  readonly categoryLabel?: string;
+  readonly onDismiss?: () => void;
   readonly isCurrent: () => boolean;
   readonly onBound?: () => void;
   readonly onCancel?: () => void;
@@ -208,7 +210,10 @@ export function installExploreFlowBottomSheet({
   close.className = "md-icon-button explore-flow-sheet-close";
   close.textContent = "×";
 
-  toolbar.append(handle, stateControls, close);
+  const category = document.createElement("span");
+  category.className = "md-place-detail-header-category";
+  category.hidden = true;
+  toolbar.append(handle, stateControls, category, close);
 
   const content = document.createElement("div");
   content.className = "md-bottom-sheet-content explore-flow-sheet-content";
@@ -381,6 +386,8 @@ export function installExploreFlowBottomSheet({
     boundContext = undefined;
     sheet.prepend(toolbar);
     close.hidden = false;
+    category.hidden = true;
+    category.textContent = "";
   };
   const dragStep = (direction: "up" | "down"): void => {
     const order: readonly ExploreFlowBottomSheetState[] = [
@@ -493,7 +500,18 @@ export function installExploreFlowBottomSheet({
     if (opening) heading.focus({ preventScroll: true });
   };
 
-  close.addEventListener("click", () => dismissHandler?.());
+  close.addEventListener("click", () => {
+    if (boundDock) {
+      if (
+        requestedContext === boundContext &&
+        boundContext?.isCurrent() &&
+        !close.hidden
+      )
+        boundContext.onDismiss?.();
+      return;
+    }
+    dismissHandler?.();
+  });
 
   return Object.freeze({
     showContextualControls(
@@ -543,7 +561,9 @@ export function installExploreFlowBottomSheet({
           boundDock.dataset.exploreSheetKind = "explore";
           boundDock.dataset.exploreSheetLabel = presentation.accessibleLabel;
           if (toolbar.parentElement !== boundDock) boundDock.prepend(toolbar);
-          close.hidden = true;
+          close.hidden = !presentation.onDismiss;
+          category.textContent = presentation.categoryLabel ?? "";
+          category.hidden = !category.textContent;
           if (!sameContext) setState(presentation.initialState, false);
           rebuildStateControls("explore");
           if (sameContext && focusState) {

@@ -576,6 +576,7 @@ jobs:
                 );
                 await detailMessage.waitFor({ state: 'visible', timeout: 10000 });
 
+                const premiumPortrait = viewport.width < 768 && viewport.height > viewport.width;
                 const detailState = await page.evaluate(() => {
                   const legacySheet = document.getElementById('place-bottom-sheet');
                   const message = document.querySelector(
@@ -585,7 +586,7 @@ jobs:
                     '#assistant-category-rail[data-rail-stage="detail"]',
                   );
                   const actions = Array.from(
-                    rail?.querySelectorAll('[data-context-rail-option="true"]') ?? [],
+                    document.querySelectorAll('#assistant-category-rail[data-rail-stage="detail"] [data-context-rail-option="true"], #assistant-category-results-message [data-context-rail-option="true"]'),
                   );
                   const voiceCta = document.getElementById('voiceButton');
                   const compatInput = document.getElementById('assistantInput');
@@ -620,6 +621,9 @@ jobs:
                       : null;
                   return {
                     legacySheetExists: Boolean(legacySheet),
+                    closeWidth: document.querySelector('.explore-flow-sheet-close')?.getBoundingClientRect().width ?? 0,
+                    closeHeight: document.querySelector('.explore-flow-sheet-close')?.getBoundingClientRect().height ?? 0,
+                    category: document.querySelector('.md-place-detail-header-category')?.textContent?.trim(),
                     title:
                       message?.querySelector('.md-assistant-place-detail-title')?.textContent?.trim() ??
                       null,
@@ -640,7 +644,7 @@ jobs:
                       if (!(node instanceof HTMLElement)) return null;
                       const rect = node.getBoundingClientRect();
                       const style = getComputedStyle(node);
-                      return { width: rect.width, height: rect.height, visible: style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
+                      return { width: rect.width, height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: rect.width > 0 && rect.height > 0 && style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
                     }),
                     compatInputOpacity:
                       compatInput instanceof HTMLElement
@@ -745,7 +749,14 @@ jobs:
                     );
                   }) ||
                   detailState.selectedMarkerLabel !== 'Primeira Praia' ||
-                  detailState.voiceLabel !== 'Fale comigo' ||
+                  (premiumPortrait ? (
+                    detailState.voiceVisible || detailState.bottomNavVisible ||
+                    detailState.textControls.some(control => !control || control.visible || control.interactive) ||
+                    detailState.mapControls.some(control => control.visible) ||
+                    !detailState.category || detailState.closeWidth < 44 || detailState.closeHeight < 44 ||
+                    !detailState.dockRect || Math.abs(detailState.dockRect.width - viewport.width) > 1 ||
+                    Math.abs(detailState.dockRect.height - viewport.height) > 1
+                  ) : (detailState.voiceLabel !== 'Fale comigo' ||
                   !detailState.voiceVisible ||
                   detailState.textControls.some(control => !control || !control.visible || !control.interactive || control.width < 48 || control.height < 48) ||
                   detailState.voiceWidth < 48 ||
@@ -772,7 +783,7 @@ jobs:
                       rect.right > viewport.width + 1 ||
                       rect.bottom > viewport.height + 1;
                     return overlapsDock || escapedViewport;
-                  })
+                  })))
                 ) {
                   throw new Error(
                     `Assistant-driven Place contract drift on ${viewport.id}: ${JSON.stringify(detailState)}`,
