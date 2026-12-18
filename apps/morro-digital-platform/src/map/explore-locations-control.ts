@@ -360,6 +360,8 @@ export function createPlaceDetailMedia(
       photo.addEventListener("error", () => dialog.close());
       figure.appendChild(dialog);
       viewer = dialog;
+      // Establish the native dialog return target for touch activation too.
+      enlargeButton.focus({ preventScroll: true });
       dialog.showModal();
       close.focus({ preventScroll: true });
     });
