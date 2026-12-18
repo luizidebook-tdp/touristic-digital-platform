@@ -757,7 +757,8 @@ jobs:
                   (premiumPortrait ? (
                     detailState.voiceVisible || detailState.bottomNavVisible ||
                     detailState.textControls.some(control => !control || control.visible || control.interactive) ||
-                    detailState.mapControls.some(control => control.visible || control.interactive) ||
+                    detailState.mapControls.some(control => control.visible) ||
+                    detailState.mapControls.some(control => control.interactive) ||
                     !detailState.category || detailState.closeWidth < 44 || detailState.closeHeight < 44 ||
                     !detailState.dockRect || Math.abs(detailState.dockRect.width - viewport.width) > 1 ||
                     Math.abs(detailState.dockRect.height - viewport.height) > 1
