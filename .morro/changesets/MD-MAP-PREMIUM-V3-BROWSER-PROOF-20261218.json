@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218",
+  "objective": "align-premium-v3-browser-proof-with-fullscreen-and-relocated-published-actions",
+  "baseSha": "eadffd9c2dbfee86d634f8ed4be0955fca775fb4",
+  "branch": "fix/map-premium-v3-browser-proof-20261218",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218.json",
+      ".github/workflows/assistant-photo-browser-contract.yml",
+      ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
+      ".github/workflows/v1-explore-locations-browser-regression.yml"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "explore-browser-proof-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/explore-detail-browser-proof.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
