@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-PREMIUM-V3-20261217",
   "objective": "converge-map-expanded-place-detail-premium-mobile-and-visual-evidence",
-  "baseSha": "b61dc9da512931898ce101744952881dd33d3ae3",
+  "baseSha": "467a1bb570047d5f8487cac265552f1c7d90c7aa",
   "branch": "fix/map-mobile-ux-premium-20261217",
   "state": "IMPLEMENTING",
   "risk": "high",
