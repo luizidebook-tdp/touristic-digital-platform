@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MYSQL-PROOF-20261218",
+  "objective": "verify-disposable-mysql-volume-reopen-effective-uid-and-synthetic-dr-restore-for-pr-297",
+  "baseSha": "6027043d92c431c799aee55e37d07de26c3c4b7c",
+  "branch": "proof/mysql-297-1d790cd",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MYSQL-PROOF-20261218.json",
+      ".github/workflows/mysql-297-isolated-proof.yml"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "workflow-coverage-and-concurrency",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/workflow-coverage.test.mjs",
+          "tooling/quality/check-workflow-concurrency.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
