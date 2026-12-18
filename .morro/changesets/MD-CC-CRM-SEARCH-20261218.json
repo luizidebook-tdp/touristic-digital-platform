@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CRM-SEARCH-20261218",
   "objective": "open-canonical-crm-lead-from-control-center-universal-search",
-  "baseSha": "b2d394f910c61f9ff4483294a624cc75d00f1b2a",
-  "branch": "fix/cc-crm-search-20261218",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "95a8e8940e3f6a5585a07bc484b03b66e610aa52",
+  "branch": "chore/cc-crm-search-retirement-20261218",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
