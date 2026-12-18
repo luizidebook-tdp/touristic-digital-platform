@@ -2,28 +2,6 @@
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
   "claims": {
-    "MD-MAP-PREMIUM-V3-20261217": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/map-mobile-ux-premium-20261217",
-      "baseSha": "467a1bb570047d5f8487cac265552f1c7d90c7aa",
-      "paths": [
-        ".morro/changesets/MD-MAP-PREMIUM-V3-20261217.json",
-        "apps/morro-digital-platform/public/explore-locations.css",
-        "apps/morro-digital-platform/public/tourist-shell-v2.css",
-        "apps/morro-digital-platform/src/map/explore-flow-bottom-sheet.test.ts",
-        "apps/morro-digital-platform/src/map/explore-flow-bottom-sheet.ts",
-        "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
-        "apps/morro-digital-platform/src/map/explore-locations-control.ts",
-        "apps/morro-digital-platform/src/ux/manual-visual-conformance-authority.test.ts",
-        "tooling/ci/entry-css-manifest.json",
-        ".github/workflows/place-explore-v2-visual-regression.yml"
-      ],
-      "domains": ["map", "ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T04:00:00.000Z"
-    },
     "MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218": {
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
