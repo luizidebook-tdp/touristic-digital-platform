@@ -1,0 +1,228 @@
+name: Isolated MySQL proof for PR 297
+on:
+  push:
+    branches: ["proof/mysql-297-1d790cd"]
+    paths: [".github/workflows/mysql-297-isolated-proof.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: mysql-297-isolated-3ed0ae3
+  cancel-in-progress: false
+jobs:
+  proof:
+    if: github.repository == 'luizidebook-tdp/touristic-digital-platform' && github.event.repository.private == false && github.run_attempt == '1' && github.event.before == 'd67a70cf3dfd8cd924b4c7b0b5ba35cc0c4bd856' && github.event.forced == false && github.actor == 'luizidebook-tdp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3ed0ae357ef0504013e9a3ffa2cc483bc9d4cc5e
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact source, boot twice and restore locally
+        shell: python
+        run: |
+          import hashlib, os, pathlib, re, secrets, shutil, subprocess, time
+
+          head = "3ed0ae357ef0504013e9a3ffa2cc483bc9d4cc5e"
+          parent = "1d790cd53e9416c22c11fcbee66e4ab490127acd"
+          tree = "d5b0e2869fb6226f8d9504c99c8a15c22e3ac217"
+          staging = "2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac"
+          pinned = "0744ee5ef89ce6ccfa13de3e579fe6b9e27f93dd70da9c06d2c908b1b193fb8d"
+          blobs = {
+              "staging": "b967345b4c2cc6a3019f2b793f744bcad73402b0",
+              "production": "7a09c58de4079a71657cfc851b752c4e110b63b1",
+              "production-dr": "4a133caae1485fed727cf9ff5734c5a807aaa943",
+          }
+          prefix = "mysql297-" + secrets.token_hex(8)
+          containers, volumes, images = set(), set(), {}
+          options = ["--network=none", "--pull=never", "--memory=1g", "--cpus=2",
+                     "--pids-limit=384", "--log-opt=max-size=2m", "--log-opt=max-file=1"]
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+
+          def require(condition, label):
+              if not condition:
+                  raise RuntimeError(label)
+
+          def report(text):
+              print(text, flush=True)
+              with summary.open("a") as stream:
+                  print("- " + text, file=stream)
+
+          def call(*argv, payload=b"", timeout=60, allow=False):
+              try:
+                  result = subprocess.run(argv, input=payload, capture_output=True, timeout=timeout)
+              except subprocess.TimeoutExpired:
+                  raise RuntimeError(f"{argv[0]} {argv[1]} timed out") from None
+              if result.returncode and not allow:
+                  raise RuntimeError(f"{argv[0]} {argv[1]} failed ({result.returncode})")
+              return result.stdout if result.returncode == 0 else b""
+
+          def docker(*args, **kw):
+              return call("docker", *args, **kw).decode().strip()
+
+          def git(*args):
+              return call("git", *args).decode().strip()
+
+          def fixture(role):
+              init = pathlib.Path(f"tooling/render/mysql-{role}/01-init-databases.sh").read_text()
+              keys = re.search(r'^required_keys="([^"]+)"', init, re.M).group(1).split()
+              values = {}
+              for key in keys:
+                  domain = key.split("_")[0].lower()
+                  if key.endswith("_PASSWORD"):
+                      values[key] = secrets.token_hex(24)
+                  elif key.endswith("_DATABASE_NAME"):
+                      values[key] = "proof_" + domain
+                  elif key.endswith("_RUNTIME_DATABASE_USER"):
+                      values[key] = "proof_" + domain + "_runtime"
+                  elif key.endswith("_DATABASE_USER"):
+                      values[key] = "proof_" + domain + "_owner"
+                  else:
+                      raise RuntimeError("Unexpected bootstrap variable")
+              require(sum(k.endswith("_DATABASE_NAME") for k in keys) ==
+                      (10 if role == "staging" else 13), "Schema inventory changed")
+              return values
+
+          def launch(name, image, args, command):
+              containers.add(name)
+              docker("run", "-d", "--name", name, *options, *args, image, *command)
+              require(docker("inspect", "-f", "{{.Image}} {{.HostConfig.NetworkMode}}", name)
+                      == image + " none", "Container identity or isolation mismatch")
+
+          def stop(name):
+              docker("stop", "--time", "40", name)
+              require(docker("inspect", "-f", "{{.State.ExitCode}}", name) == "0",
+                      "Server did not stop cleanly")
+              docker("rm", "-v", name)
+              containers.remove(name)
+
+          def sql(name, password, statement, allow=False):
+              socket = ["--no-defaults", "--socket=/tmp/restore.sock"] if not password else []
+              return docker("exec", "-i", "-e", "MYSQL_PWD=" + password, name,
+                            "mysql", *socket, "--protocol=socket",
+                            "-uroot", "-N", "-B", payload=statement, allow=allow, timeout=12)
+
+          def ready(name, password, role, phase):
+              for _ in range(90):
+                  require(docker("inspect", "-f", "{{.State.Running}}", name) == "true",
+                          f"{role} {phase} stopped")
+                  # Ignore the entrypoint's temporary initialization server.
+                  proc = docker("exec", name, "cat", "/proc/1/comm", allow=True)
+                  if proc == "mysqld" and sql(name, password, b"SELECT 1;", True) == "1":
+                      uid = docker("exec", name, "id", "-u", "mysql")
+                      status = docker("exec", name, "cat", "/proc/1/status")
+                      effective = re.search(r"^Uid:\s+\d+\s+(\d+)", status, re.M).group(1)
+                      require(effective == uid and int(uid) > 0, "Unexpected server UID")
+                      report(f"{role} {phase} mysqld PID 1 effective UID {uid}, socket OK")
+                      return
+                  time.sleep(1)
+              raise RuntimeError(f"{role} {phase} startup timeout")
+
+          def build(role):
+              path = f"tooling/render/mysql-{role}/Dockerfile"
+              require(git("rev-parse", "HEAD:" + path) == blobs[role] ==
+                      git("rev-parse", "HEAD^:" + path), "Dockerfile identity changed")
+              require(shutil.disk_usage(".").free > 6 * 1024**3, "Insufficient temporary disk")
+              args = ["docker", "build", "--platform=linux/amd64", "--progress=plain"]
+              if role == "staging":
+                  args.append("--pull")
+              # Keep the GitHub workspace, tokens and metadata outside the build context.
+              context = call("git", "archive", "--format=tar", head, "tooling/render/mysql-" + role,
+                             "tooling/render/mysql-production/readback.sh")
+              result = subprocess.run(args +
+                                      ["--iidfile", os.path.join(os.environ["RUNNER_TEMP"], prefix + role),
+                                       "-f", path, "-"], input=context, capture_output=True, timeout=420)
+              require(result.returncode == 0, f"{role} build failed")
+              logs = result.stderr + result.stdout
+              expected = staging if role == "staging" else pinned
+              require(("mysql:8.4@sha256:" + expected).encode() in logs, "Base image drift")
+              iid = pathlib.Path(os.environ["RUNNER_TEMP"], prefix + role).read_text().strip()
+              require(re.fullmatch(r"sha256:[0-9a-f]{64}", iid), "Invalid image ID")
+              packages = docker("run", "--rm", *options, "--entrypoint", "rpm", iid,
+                                "-q", "--qf", "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n",
+                                "glibc", "glibc-common", "glibc-minimal-langpack").splitlines()
+              require(sorted(packages) == sorted(pkg + " 2.34-290.0.1.el9_9.3 x86_64" for pkg in
+                      ("glibc", "glibc-common", "glibc-minimal-langpack")), "RPM drift from scan")
+              report(f"{role} image {iid}, base {expected}, glibc 2.34-290.0.1.el9_9.3")
+              images[role] = iid
+
+          query = b"SELECT COUNT(*), SHA2(MAX(token),256) FROM proof_auth.sentinel;"
+
+          def boot_twice(role):
+              name = prefix + "-" + role
+              vol = name + "-data"
+              env = fixture(role)
+              password = env["MYSQL_ROOT_PASSWORD"]
+              args = ["--mount", f"type=volume,source={vol},target=/var/lib/mysql"]
+              for key, value in env.items():
+                  args.extend(["-e", key + "=" + value])
+              require(not docker("volume", "ls", "-q", "--filter", "name=" + vol), "Volume exists")
+              require(docker("volume", "create", vol) == vol, "Could not create clean volume")
+              volumes.add(vol)
+              token = secrets.token_hex(16)
+              expected = "1\t" + hashlib.sha256(token.encode()).hexdigest()
+              for phase in ("fresh", "reopened"):
+                  launch(name, images[role], args, ["mysqld", "--skip-networking"])
+                  ready(name, password, role, phase)
+                  if phase == "fresh":
+                      sql(name, password, ("CREATE TABLE proof_auth.sentinel "
+                          "(id INT PRIMARY KEY, token CHAR(32) NOT NULL); "
+                          f"INSERT INTO proof_auth.sentinel VALUES(1,'{token}');").encode())
+                  require(sql(name, password, query) == expected, "Sentinel mismatch")
+                  report(f"{role} {phase} one synthetic row, SHA256 {expected[2:]}")
+                  if phase == "reopened" and role == "production":
+                      dump = call("docker", "exec", "-e", "MYSQL_PWD=" + password, name,
+                                  "mysqldump", "--protocol=socket", "-uroot", "--single-transaction",
+                                  "--no-tablespaces", "--set-gtid-purged=OFF", "--skip-comments",
+                                  "proof_auth", "sentinel")
+                      require(0 < len(dump) < 1048576, "Unexpected synthetic dump size")
+                  stop(name)
+              docker("volume", "rm", vol)
+              volumes.remove(vol)
+              if role == "production":
+                  return dump, expected
+
+          def restore(dump, expected):
+              name = prefix + "-dr"
+              image = images["production-dr"]
+              require(docker("image", "inspect", "-f", "{{.Config.User}}", image) == "mysql",
+                      "DR must run as mysql")
+              setup = ("set -eu; umask 077; mkdir /tmp/data; "
+                       "mysqld --no-defaults --initialize-insecure --datadir=/tmp/data; "
+                       "exec mysqld --no-defaults --datadir=/tmp/data --socket=/tmp/restore.sock "
+                       "--pid-file=/tmp/restore.pid --skip-networking --mysqlx=OFF "
+                       "--skip-log-bin --performance-schema=OFF --innodb-buffer-pool-size=96M")
+              launch(name, image, ["--tmpfs", "/tmp:rw,nosuid,nodev,size=512m,mode=1777"],
+                     ["sh", "-c", setup])
+              ready(name, "", "DR", "fresh")
+              sql(name, "", b"CREATE DATABASE proof_auth; USE proof_auth;\n" + dump)
+              require(sql(name, "", query) == expected, "Restore sentinel mismatch")
+              report(f"DR restored one synthetic row, SHA256 {expected[2:]}")
+              stop(name)
+
+          def main():
+              require(time.time() + 1500 < 1797709454, "Insufficient remaining reservation")
+              require(git("rev-parse", "HEAD") == head and git("rev-parse", "HEAD^") == parent and
+                      git("rev-parse", "HEAD^{tree}") == tree, "Unexpected revision")
+              require(not git("status", "--porcelain"), "Dirty checkout")
+              report(f"Source {head}, parent {parent}, tree {tree}, workflow {os.environ['GITHUB_SHA']}")
+              try:
+                  for role in blobs:
+                      build(role)
+                  boot_twice("staging")
+                  restore(*boot_twice("production"))
+              finally:
+                  for name in containers:
+                      docker("rm", "-f", "-v", name, allow=True)
+                  for vol in volumes:
+                      docker("volume", "rm", vol, allow=True)
+                  for role in blobs:
+                      pathlib.Path(os.environ["RUNNER_TEMP"], prefix + role).unlink(missing_ok=True)
+                  require(not docker("ps", "-aq", "--filter", "name=" + prefix) and
+                          not docker("volume", "ls", "-q", "--filter", "name=" + prefix),
+                          "Cleanup incomplete")
+              report("PASS — synthetic data only. No publication or deployment.")
+
+          if __name__ == "__main__":
+              main()
