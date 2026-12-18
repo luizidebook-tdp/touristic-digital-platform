@@ -3602,19 +3602,27 @@ html
  * Leaving the detail stage automatically restores the normal assistant shell. */
 @media (max-width: 47.99rem) and (orientation: portrait) {
   body:has(
-      #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-state="full"]:has(
-          > #assistant-category-rail[data-rail-stage="detail"]
-        ):has(
-          #assistant-category-results-message[data-place-detail-visual="true"]:not(
-              .hidden,
-              [hidden],
-              [aria-hidden="true"]
-            )
-        ):not(:has(#voiceButton.is-navigation-stop))
-    )
-    :is(#map, #globe-map-control) {
+      #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-state="full"]
+        > #assistant-category-rail[data-rail-stage="detail"]
+    ):has(
+      #unified-assistant-dock
+        #assistant-category-results-message[data-place-detail-visual="true"]:not(
+          .hidden,
+          [hidden],
+          [aria-hidden="true"]
+        )
+    ):not(:has(#unified-assistant-dock #voiceButton.is-navigation-stop))
+    :is(
+      #map,
+      #globe-map-control,
+      #toggle-3d-mode,
+      #toggle-map-layer,
+      #toggle-globe-view,
+      #recenter-map-control
+    ) {
     visibility: hidden;
     pointer-events: none;
+    transition: none;
   }
 
   #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-state="full"]:has(

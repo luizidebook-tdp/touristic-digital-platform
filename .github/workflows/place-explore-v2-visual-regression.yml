@@ -705,6 +705,11 @@ jobs:
                           style.display !== 'none' &&
                           style.visibility !== 'hidden' &&
                           style.opacity !== '0' &&
+                          rect.width > 0 &&
+                          rect.height > 0,
+                        interactive:
+                          style.display !== 'none' &&
+                          style.visibility !== 'hidden' &&
                           style.pointerEvents !== 'none' &&
                           rect.width > 0 &&
                           rect.height > 0,
@@ -752,7 +757,7 @@ jobs:
                   (premiumPortrait ? (
                     detailState.voiceVisible || detailState.bottomNavVisible ||
                     detailState.textControls.some(control => !control || control.visible || control.interactive) ||
-                    detailState.mapControls.some(control => control.visible) ||
+                    detailState.mapControls.some(control => control.visible || control.interactive) ||
                     !detailState.category || detailState.closeWidth < 44 || detailState.closeHeight < 44 ||
                     !detailState.dockRect || Math.abs(detailState.dockRect.width - viewport.width) > 1 ||
                     Math.abs(detailState.dockRect.height - viewport.height) > 1
@@ -766,7 +771,7 @@ jobs:
                   detailState.compatSendOpacity !== '1' ||
                   !detailState.bottomNavVisible ||
                   detailState.mapControls.some(control =>
-                    !control.visible || control.width < 44 || control.height < 44
+                    !control.visible || !control.interactive || control.width < 44 || control.height < 44
                   ) ||
                   !detailState.dockRect ||
                   detailState.mapControls.some(control => {

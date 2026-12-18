@@ -1785,7 +1785,12 @@ export function installExploreLocationsControl({
       ...(stage === "detail"
         ? {
             categoryLabel:
-              activePlaceDetail?.categoryLabel ?? activeCategory?.label ?? "",
+              activePlaceDetail?.categoryLabel?.trim() ||
+              currentCategories().find(
+                (category) => category.value === location?.category,
+              )?.label ||
+              activeCategory?.label ||
+              "",
             onDismiss: () => {
               if (isCurrent()) returnFromPlaceDetail();
             },
