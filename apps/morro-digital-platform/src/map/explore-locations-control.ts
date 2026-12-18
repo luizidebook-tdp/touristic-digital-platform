@@ -244,6 +244,8 @@ const galleryCopy = Object.freeze({
     of: "de",
     gallery: "Fotos de",
     failed: "Uma foto não pôde ser carregada.",
+    enlarge: "Ampliar foto",
+    close: "Fechar foto",
   },
   en: {
     previous: "Previous photo",
@@ -251,6 +253,8 @@ const galleryCopy = Object.freeze({
     of: "of",
     gallery: "Photos of",
     failed: "A photo could not be loaded.",
+    enlarge: "Enlarge photo",
+    close: "Close photo",
   },
   es: {
     previous: "Foto anterior",
@@ -258,6 +262,8 @@ const galleryCopy = Object.freeze({
     of: "de",
     gallery: "Fotos de",
     failed: "No se pudo cargar una foto.",
+    enlarge: "Ampliar foto",
+    close: "Cerrar foto",
   },
   he: {
     previous: "התמונה הקודמת",
@@ -265,6 +271,8 @@ const galleryCopy = Object.freeze({
     of: "מתוך",
     gallery: "תמונות של",
     failed: "לא ניתן לטעון תמונה.",
+    enlarge: "הגדלת תמונה",
+    close: "סגירת תמונה",
   },
 } satisfies Record<
   AssistantLocale,
@@ -274,10 +282,12 @@ const galleryCopy = Object.freeze({
     of: string;
     gallery: string;
     failed: string;
+    enlarge: string;
+    close: string;
   }
 >);
 
-/** Adds one media region to the existing detail, not another panel or modal. */
+/** Adds the published gallery and an optional native image viewer. */
 export function createPlaceDetailMedia(
   document: Document,
   media: PublicPlaceMediaProjection | null | undefined,
@@ -305,8 +315,54 @@ export function createPlaceDetailMedia(
     caption.textContent = [name, captionLabel].filter(Boolean).join(" · ");
     caption.hidden = gallery.length > 0;
   }
+  let enlarge: HTMLButtonElement | undefined;
   if (gallery.length) {
     let image: HTMLImageElement | undefined;
+    let viewer: HTMLDialogElement | undefined;
+    figure.tabIndex = -1;
+    enlarge = document.createElement("button");
+    enlarge.type = "button";
+    enlarge.className = "md-place-detail-gallery-enlarge";
+    enlarge.textContent = "⤢";
+    enlarge.setAttribute("aria-label", galleryCopy[locale].enlarge);
+    const enlargeButton = enlarge;
+    enlargeButton.addEventListener("click", () => {
+      if (!image || !figure.isConnected || viewer?.open) return;
+      const dialog = document.createElement("dialog");
+      if (typeof dialog.showModal !== "function") return;
+      dialog.className = "md-place-photo-viewer";
+      dialog.setAttribute(
+        "aria-label",
+        `${galleryCopy[locale].gallery} ${name}`,
+      );
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "md-place-photo-viewer-close";
+      close.textContent = "×";
+      close.setAttribute("aria-label", galleryCopy[locale].close);
+      const photo = document.createElement("img");
+      photo.alt = image.alt;
+      photo.src = image.src;
+      photo.decoding = "async";
+      dialog.appendChild(close);
+      dialog.appendChild(photo);
+      close.addEventListener("click", () => dialog.close());
+      // Let the native dialog handle Escape; do not close the parent place.
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") event.stopPropagation();
+      });
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        if (viewer === dialog) viewer = undefined;
+        if (enlargeButton.isConnected && !enlargeButton.hidden)
+          enlargeButton.focus({ preventScroll: true });
+      });
+      photo.addEventListener("error", () => dialog.close());
+      figure.appendChild(dialog);
+      viewer = dialog;
+      dialog.showModal();
+      close.focus({ preventScroll: true });
+    });
     let index = 0;
     const failed = new Set<number>();
     let previous: HTMLButtonElement | undefined;
@@ -318,7 +374,9 @@ export function createPlaceDetailMedia(
       const requestedIndex = index;
       const requestedImage = document.createElement("img");
       requestedImage.className = "md-place-detail-image";
-      requestedImage.loading = "lazy";
+      // Only one published slide is mounted; load the visible image immediately.
+      requestedImage.loading = "eager";
+      requestedImage.fetchPriority = index === 0 ? "high" : "auto";
       requestedImage.decoding = "async";
       requestedImage.alt = item.alt;
       requestedImage.addEventListener("error", () => {
@@ -326,7 +384,8 @@ export function createPlaceDetailMedia(
         if (image !== requestedImage || failed.has(requestedIndex)) return;
         const restoreFocus =
           document.activeElement === previous ||
-          document.activeElement === next;
+          document.activeElement === next ||
+          document.activeElement === enlarge;
         failed.add(requestedIndex);
         if (status) status.textContent = galleryCopy[locale].failed;
         if (failed.size === gallery.length) {
@@ -335,6 +394,9 @@ export function createPlaceDetailMedia(
           if (previous) previous.hidden = true;
           if (next) next.hidden = true;
           if (counter) counter.hidden = true;
+          enlargeButton.hidden = true;
+          enlargeButton.remove();
+          if (viewer?.open) viewer.close();
           fallback.hidden = false;
           if (caption) caption.hidden = false;
           figure.dataset.mediaState = "missing";
@@ -367,6 +429,42 @@ export function createPlaceDetailMedia(
       }
     };
     if (gallery.length > 1) {
+      let touchOrigin: { x: number; y: number } | undefined;
+      figure.addEventListener(
+        "touchstart",
+        (event) => {
+          const touch =
+            !viewer?.open && event.touches.length === 1
+              ? event.touches[0]
+              : undefined;
+          touchOrigin = touch
+            ? { x: touch.clientX, y: touch.clientY }
+            : undefined;
+        },
+        { passive: true },
+      );
+      figure.addEventListener(
+        "touchcancel",
+        () => {
+          touchOrigin = undefined;
+        },
+        { passive: true },
+      );
+      figure.addEventListener(
+        "touchend",
+        (event) => {
+          const origin = touchOrigin;
+          touchOrigin = undefined;
+          const touch = event.changedTouches[0];
+          if (viewer?.open || !origin || !touch || event.touches.length !== 0)
+            return;
+          const dx = touch.clientX - origin.x;
+          const dy = touch.clientY - origin.y;
+          if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+          move((dx < 0 ? 1 : -1) * (locale === "he" ? -1 : 1));
+        },
+        { passive: true },
+      );
       figure.tabIndex = -1;
       figure.setAttribute(
         "aria-label",
@@ -398,6 +496,7 @@ export function createPlaceDetailMedia(
     display();
   }
   figure.appendChild(fallback);
+  if (enlarge && !enlarge.hidden) figure.appendChild(enlarge);
   if (caption) figure.appendChild(caption);
   return figure;
 }
@@ -1681,6 +1780,15 @@ export function installExploreLocationsControl({
       contextKey,
       accessibleLabel: label,
       initialState: stage === "detail" ? "full" : "half",
+      ...(stage === "detail"
+        ? {
+            categoryLabel:
+              activePlaceDetail?.categoryLabel ?? activeCategory?.label ?? "",
+            onDismiss: () => {
+              if (isCurrent()) returnFromPlaceDetail();
+            },
+          }
+        : {}),
       isCurrent,
       onBound: () => {
         if (stage === "detail" && isCurrent()) viewportRestorer.apply();
@@ -1703,6 +1811,7 @@ export function installExploreLocationsControl({
       ),
     );
     contextualRail.dataset.railStage = "menu";
+    delete contextualRail.dataset.contextPlaceId;
     contextualRail.removeAttribute("data-context-category");
     contextualRail.removeAttribute("data-context-place");
     contextualRail.setAttribute("aria-label", "Categorias do assistente");
@@ -1730,6 +1839,56 @@ export function installExploreLocationsControl({
     );
   };
 
+  // The rail remains the sole owner of the action handlers. Move the actual
+  // buttons, never clone them or establish a second action dispatcher.
+  const returnPremiumDetailActions = (): void => {
+    if (!contextualRailScroll) return;
+    const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+    for (const button of Array.from(
+      message?.querySelectorAll<HTMLButtonElement>(
+        ".md-place-detail-title-favorite > button, .md-place-detail-secondary-actions > button",
+      ) ?? [],
+    )) {
+      contextualRailScroll.appendChild(button);
+    }
+  };
+
+  const layoutPremiumDetailActions = (): void => {
+    if (!contextualRailScroll || activeStage !== "detail") return;
+    const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+    if (
+      !message ||
+      message.dataset.placeDetailVisual !== "true" ||
+      !activePlaceDetail ||
+      message.dataset.placeId !== activePlaceDetail.placeId ||
+      contextualRail?.dataset.contextPlaceId !== activePlaceDetail.placeId
+    )
+      return;
+    const favorite = message.querySelector<HTMLElement>(
+      ".md-place-detail-title-favorite",
+    );
+    const secondary = message.querySelector<HTMLElement>(
+      ".md-place-detail-secondary-actions",
+    );
+    if (!favorite || !secondary) return;
+    const buttons = Array.from(
+      contextualRailScroll.querySelectorAll<HTMLButtonElement>(
+        '[data-context-rail-option="true"]',
+      ),
+    );
+    for (const button of buttons) {
+      const value = button.dataset.value ?? "";
+      if (value.startsWith("place-action:save:")) {
+        favorite.appendChild(button);
+      } else if (
+        button.dataset.railVariant !== "primary" &&
+        !value.startsWith("place-action:directions:")
+      ) {
+        secondary.appendChild(button);
+      }
+    }
+  };
+
   const renderContextualRail = <
     T extends Readonly<{
       label: string;
@@ -1754,7 +1913,11 @@ export function installExploreLocationsControl({
       contextualRailEpoch === railEpoch &&
       currentLocale() === railLocale;
 
+    returnPremiumDetailActions();
     contextualRail.dataset.railStage = stage;
+    if (stage === "detail" && activePlaceDetail)
+      contextualRail.dataset.contextPlaceId = activePlaceDetail.placeId;
+    else delete contextualRail.dataset.contextPlaceId;
     if (activeCategory?.value) {
       contextualRail.dataset.contextCategory = activeCategory.value;
     } else {
@@ -1827,6 +1990,13 @@ export function installExploreLocationsControl({
       button.dataset.railVariant = railVariant;
       button.dataset.value = option.value;
       button.dataset.exploreAction = action;
+      if (stage === "detail" && option.value.startsWith("place-action:save:")) {
+        button.setAttribute(
+          "aria-pressed",
+          String(option.value.endsWith(":remove")),
+        );
+        button.setAttribute("aria-label", option.label);
+      }
       if (option.location) {
         button.dataset.locationName = option.location.name;
         button.dataset.locationCategory = option.location.category;
@@ -1857,6 +2027,7 @@ export function installExploreLocationsControl({
     if (contextualRailBack && !contextualRailBack.hidden) {
       contextualRail.append(contextualRailBack);
     }
+    layoutPremiumDetailActions();
     bindContextualSheet(stage, accessibleLabel, railEpoch);
     return buttons[0] ?? null;
   };
@@ -2343,12 +2514,14 @@ export function installExploreLocationsControl({
       message.dataset.conversationPriority = turn.priority;
     }
 
+    returnPremiumDetailActions();
     if (restored) {
       message.dataset.placeDetailVisual = "true";
       message.replaceChildren(...restored.nodes);
       message.classList.remove("hidden");
       message.setAttribute("aria-hidden", "false");
       requestAssistantOpen(document);
+      layoutPremiumDetailActions();
       area.scrollTop = restored.scrollTop;
       return;
     }
@@ -2390,6 +2563,11 @@ export function installExploreLocationsControl({
     }
 
     const content: Node[] = [title];
+    if (visual) {
+      const favorite = document.createElement("div");
+      favorite.className = "md-place-detail-title-favorite";
+      content.push(favorite);
+    }
     if (uniqueTags.length) content.push(meta);
     if (description) {
       const body = document.createElement("span");
@@ -2473,7 +2651,7 @@ export function installExploreLocationsControl({
     if (visual) {
       message.dataset.placeDetailVisual = "true";
       content.splice(
-        1,
+        uniqueTags.length ? 3 : 2,
         0,
         createPlaceDetailMedia(
           document,
@@ -2486,6 +2664,11 @@ export function installExploreLocationsControl({
       );
     } else {
       delete message.dataset.placeDetailVisual;
+    }
+    if (visual) {
+      const secondary = document.createElement("div");
+      secondary.className = "md-place-detail-secondary-actions";
+      content.push(secondary);
     }
     // The pilot overview displays only the selected place's published catalog.
     // A card is read-only: existing authorized actions remain the only way
@@ -2553,6 +2736,7 @@ export function installExploreLocationsControl({
     message.replaceChildren(...content);
     message.classList.remove("hidden");
     message.setAttribute("aria-hidden", "false");
+    layoutPremiumDetailActions();
     // The shell anchors a new rich detail once and preserves subsequent reading.
     if (!visual) area.scrollTop = area.scrollHeight;
     requestAssistantOpen(document);
@@ -3460,13 +3644,25 @@ export function installExploreLocationsControl({
       },
     );
     if (previousValue) {
-      Array.from(
-        contextualRailScroll?.querySelectorAll<HTMLButtonElement>(
-          '[data-context-rail-option="true"]',
-        ) ?? [],
-      )
-        .find((button) => button.dataset.value === previousValue)
-        ?.focus();
+      const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+      const buttons = [
+        ...Array.from(
+          contextualRailScroll?.querySelectorAll<HTMLButtonElement>(
+            '[data-context-rail-option="true"]',
+          ) ?? [],
+        ),
+        ...Array.from(
+          message?.querySelectorAll<HTMLButtonElement>(
+            '[data-context-rail-option="true"]',
+          ) ?? [],
+        ),
+      ];
+      const sameAction = (value: string | undefined): boolean =>
+        value === previousValue ||
+        (previousValue.startsWith("place-action:save:") &&
+          value?.replace(/:(add|remove)$/u, "") ===
+            previousValue.replace(/:(add|remove)$/u, ""));
+      buttons.find((button) => sameAction(button.dataset.value))?.focus();
     }
     return first;
   };

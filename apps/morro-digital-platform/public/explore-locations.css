@@ -1589,3 +1589,80 @@ body:has(#map[data-tour-flow-stage="stop"])
 .explore-flow-sheet-close[hidden] {
   display: none;
 }
+
+/* The existing contextual toolbar provides the detail heading and dismiss
+ * action; filters, tours and compact panel states keep their normal controls. */
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category:not([hidden])
+  ) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--md-space-2);
+  padding-inline: 1rem;
+}
+
+#unified-assistant-dock
+  > [data-explore-sheet-toolbar="true"]
+  .md-place-detail-header-category {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--md-color-text-secondary);
+  font-size: 0.875rem;
+  font-weight: var(--md-font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+#unified-assistant-dock
+  > [data-explore-sheet-toolbar="true"]
+  .md-place-detail-header-category[hidden] {
+  display: none;
+}
+
+#unified-assistant-dock
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category:not([hidden])
+  )
+  .explore-flow-sheet-close:not([hidden]) {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category:not([hidden])
+  )
+  .explore-flow-sheet-state-controls {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+@media (max-width: 47.99rem) and (orientation: portrait) {
+  #unified-assistant-dock[data-explore-sheet-state="full"]:has(
+      #assistant-category-results-message[data-place-detail-visual="true"]:not(
+          .hidden,
+          [hidden],
+          [aria-hidden="true"]
+        )
+    ):not(:has(#voiceButton.is-navigation-stop))
+    > [data-explore-sheet-toolbar="true"]:has(
+      .md-place-detail-header-category:not([hidden])
+    ) {
+    min-height: 3.5rem;
+  }
+
+  #unified-assistant-dock[data-explore-sheet-state="full"]:has(
+      #assistant-category-results-message[data-place-detail-visual="true"]:not(
+          .hidden,
+          [hidden],
+          [aria-hidden="true"]
+        )
+    ):not(:has(#voiceButton.is-navigation-stop))
+    > [data-explore-sheet-toolbar="true"]:has(
+      .md-place-detail-header-category:not([hidden])
+    )
+    :is(.explore-flow-sheet-state-controls, .explore-flow-sheet-drag-handle) {
+    display: none;
+  }
+}
