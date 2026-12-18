@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-CRM-SEARCH-20261218": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/cc-crm-search-20261218",
-      "baseSha": "b2d394f910c61f9ff4483294a624cc75d00f1b2a",
-      "paths": [
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
-        ".morro/changesets/MD-CC-CRM-SEARCH-20261218.json"
-      ],
-      "domains": ["auth", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T13:36:27.000Z"
-    }
-  }
+  "claims": {}
 }
