@@ -542,6 +542,8 @@ function actualPlaceDetailConsumer(
     "setExploreRuntimeStatus",
     "stateSnapshot",
     "renderPlaceDetailMessage",
+    "returnPremiumDetailActions",
+    "layoutPremiumDetailActions",
     "readActivePlaceDetail",
     "handlePlaceAction",
     "renderPlaceActionsRail",
@@ -661,6 +663,13 @@ function actualPlaceDetailConsumer(
           }
         }
         querySelector(selector){return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
+        querySelectorAll(selector){
+          const nodes=this.children.flatMap(child=>[child,...(child.querySelectorAll?.("*")??[])]);
+          if(selector==="*")return nodes;
+          if(selector==='[data-context-rail-option="true"]')return nodes.filter(node=>node.dataset?.contextRailOption==="true");
+          if(selector===".md-place-detail-title-favorite > button, .md-place-detail-secondary-actions > button")return this.children.filter(node=>["md-place-detail-title-favorite","md-place-detail-secondary-actions"].includes(node.className)).flatMap(node=>node.children.filter(child=>child.tagName==="button"));
+          return [];
+        }
         addEventListener(type,listener){this.listeners.set(type,listener);}
         remove(){if(elements.get(this.id)===this)elements.delete(this.id);if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(node=>node!==this);this.isConnected=false;}
         replaceWith(node){const parent=this.parentNode;if(parent){parent.children=parent.children.map(child=>child===this?node:child);node.parentNode=parent;node.isConnected=true;}this.isConnected=false;if(node.id)elements.set(node.id,node);}
@@ -3787,9 +3796,11 @@ describe("manual visual pilot in the active detail flow", () => {
     expect(consumer.presenter().placeDetailVisual).toBe("true");
     expect(consumer.detailOrder()).toEqual([
       "md-assistant-place-detail-title",
-      "md-place-detail-media",
+      "md-place-detail-title-favorite",
       "md-assistant-place-detail-meta",
+      "md-place-detail-media",
       "md-assistant-place-detail-description",
+      "md-place-detail-secondary-actions",
     ]);
     expect(consumer.snapshot()).toEqual(before);
     await consumer.select(canonicalLocation("place-b"));
@@ -3847,9 +3858,11 @@ describe("manual visual pilot in the active detail flow", () => {
       consumer.click("place-action:info:place-a");
       expect(consumer.detailOrder()).toEqual([
         "md-assistant-place-detail-title",
-        "md-place-detail-media",
+        "md-place-detail-title-favorite",
         "md-assistant-place-detail-meta",
+        "md-place-detail-media",
         "md-assistant-place-detail-description",
+        "md-place-detail-secondary-actions",
       ]);
       expect(
         consumer.rails
@@ -4072,9 +4085,11 @@ describe("local place selection presents its available detail directly", () => {
       expect(consumer.media()).toEqual({ state: "missing", src: undefined });
       expect(consumer.detailOrder()).toEqual([
         "md-assistant-place-detail-title",
-        "md-place-detail-media",
+        "md-place-detail-title-favorite",
         "md-assistant-place-detail-meta",
+        "md-place-detail-media",
         "md-assistant-place-detail-description",
+        "md-place-detail-secondary-actions",
       ]);
     },
   );
@@ -4540,6 +4555,59 @@ describe("canonical detail media presentation", () => {
       expect(figure.dataset.mediaState).toBe("ready");
     });
 
+    it.each(["pt", "he"] as const)(
+      "supports horizontal photo gestures without intercepting vertical scrolling (%s)",
+      (locale) => {
+        const fixture = dom();
+        const input = media();
+        const figure = createPlaceDetailMedia(
+          fixture.document,
+          {
+            ...input,
+            gallery: [
+              {
+                ...input.coverImage!,
+                mediaId: "next",
+                providerReference: "/images/next.jpg",
+              },
+              {
+                ...input.coverImage!,
+                mediaId: "last",
+                providerReference: "/images/last.jpg",
+              },
+            ],
+          },
+          "place-toca",
+          "Toca",
+          locale,
+        ) as unknown as ElementFixture;
+        const imageSource = () =>
+          figure.children.find((node) => node.tagName === "img")?.src;
+        const fire = (type: string, event: object) =>
+          (figure.listeners.get(type) as unknown as (e: object) => void)(event);
+        const start = () =>
+          fire("touchstart", { touches: [{ clientX: 160, clientY: 100 }] });
+        const end = (clientX: number, clientY: number) =>
+          fire("touchend", {
+            touches: [],
+            changedTouches: [{ clientX, clientY }],
+          });
+        const initial = imageSource();
+        start();
+        end(145, 210);
+        expect(imageSource()).toBe(initial);
+        start();
+        fire("touchcancel", {});
+        end(60, 100);
+        expect(imageSource()).toBe(initial);
+        start();
+        end(60, 100);
+        expect(imageSource()).toBe(
+          locale === "he" ? "/images/last.jpg" : "/images/next.jpg",
+        );
+      },
+    );
+
     it("points previous and next controls in the Hebrew reading direction", () => {
       const fixture = dom();
       const input = media();
@@ -4734,7 +4802,7 @@ describe("canonical detail media presentation", () => {
       const fallback = figure.children[1]!;
       expect(image.src).toBe("/images/toca.jpg");
       expect(image.alt).toBe("Toca do Morcego");
-      expect(image.loading).toBe("lazy");
+      expect(image.loading).toBe("eager");
       expect(fallback.hidden).toBe(true);
       image.listeners.get("error")!();
       expect(figure.children).toEqual([fallback]);
@@ -4742,7 +4810,7 @@ describe("canonical detail media presentation", () => {
       expect(figure.dataset.mediaState).toBe("missing");
     });
 
-    it("does not insert strings as HTML or create actions", () => {
+    it("does not insert strings as HTML or create unauthorized place actions", () => {
       const fixture = dom();
       fixture.parent.appendChild(
         createPlaceDetailMedia(
@@ -4756,7 +4824,10 @@ describe("canonical detail media presentation", () => {
       expect(fixture.parent.children).toHaveLength(1);
       expect(
         fixture.parent.children[0]!.children.map((node) => node.tagName),
-      ).toEqual(["img", "span"]);
+      ).toEqual(["img", "span", "button"]);
+      const enlarge = fixture.parent.children[0]!.children[2]!;
+      expect(enlarge.attributes["aria-label"]).toBe("Ampliar foto");
+      expect(enlarge.dataset.value).toBeUndefined();
     });
   });
 });

@@ -511,6 +511,44 @@ describe("explore flow bottom sheet states", () => {
     controller.destroy();
   });
 
+  it("shows the contextual category and delegates close only to the current place", () => {
+    const document = createDocument();
+    const controller = installSheet(document);
+    const dock = document.createElement("div") as unknown as FixtureElement;
+    document.body.appendChild(dock);
+    let current = true;
+    const dismiss = vi.fn();
+    controller.showContextualControls({
+      dock: dock as unknown as HTMLElement,
+      contextKey: "detail:1",
+      accessibleLabel: "Ações do local",
+      categoryLabel: "Vida noturna",
+      initialState: "full",
+      isCurrent: () => current,
+      onDismiss: dismiss,
+    });
+    const close = elementWithClass(
+      dock.descendants(),
+      "explore-flow-sheet-close",
+    )!;
+    const category = elementWithClass(
+      dock.descendants(),
+      "md-place-detail-header-category",
+    )!;
+    expect(close.hidden).toBe(false);
+    expect(category.hidden).toBe(false);
+    expect(category.textContent).toBe("Vida noturna");
+    close.listeners.get("click")!();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    current = false;
+    close.listeners.get("click")!();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    controller.hideContextualControls();
+    expect(category.hidden).toBe(true);
+    expect(category.textContent).toBe("");
+    controller.destroy();
+  });
+
   it("restores focus when the close button invokes a consumer that hides the panel", () => {
     const document = createDocument();
     const origin = document.createElement("button") as unknown as FixtureButton;

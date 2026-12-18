@@ -140,6 +140,11 @@ describe("UX V2 manual visual conformance authority", () => {
     );
     expect(workflow).toContain("detailState.voiceLabel !== 'Fale comigo'");
     expect(workflow).toContain("detailState.voiceHeight < 48");
+    expect(workflow).toContain("premiumPortrait ? (");
+    expect(workflow).toContain("detailState.closeWidth < 44");
+    expect(workflow).toContain(
+      "detailState.mapControls.some(control => control.visible)",
+    );
     expect(workflow).toContain("detailState.textControls.some");
     expect(workflow).toContain("!control.interactive");
     expect(workflow).toContain("detailState.compatInputOpacity !== '1'");

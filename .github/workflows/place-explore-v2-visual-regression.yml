@@ -576,6 +576,7 @@ jobs:
                 );
                 await detailMessage.waitFor({ state: 'visible', timeout: 10000 });
 
+                const premiumPortrait = viewport.width < 768 && viewport.height > viewport.width;
                 const detailState = await page.evaluate(() => {
                   const legacySheet = document.getElementById('place-bottom-sheet');
                   const message = document.querySelector(
@@ -585,7 +586,7 @@ jobs:
                     '#assistant-category-rail[data-rail-stage="detail"]',
                   );
                   const actions = Array.from(
-                    rail?.querySelectorAll('[data-context-rail-option="true"]') ?? [],
+                    document.querySelectorAll('#assistant-category-rail[data-rail-stage="detail"] [data-context-rail-option="true"], #assistant-category-results-message [data-context-rail-option="true"]'),
                   );
                   const voiceCta = document.getElementById('voiceButton');
                   const compatInput = document.getElementById('assistantInput');
@@ -620,6 +621,9 @@ jobs:
                       : null;
                   return {
                     legacySheetExists: Boolean(legacySheet),
+                    closeWidth: document.querySelector('.explore-flow-sheet-close')?.getBoundingClientRect().width ?? 0,
+                    closeHeight: document.querySelector('.explore-flow-sheet-close')?.getBoundingClientRect().height ?? 0,
+                    category: document.querySelector('.md-place-detail-header-category')?.textContent?.trim(),
                     title:
                       message?.querySelector('.md-assistant-place-detail-title')?.textContent?.trim() ??
                       null,
@@ -640,7 +644,7 @@ jobs:
                       if (!(node instanceof HTMLElement)) return null;
                       const rect = node.getBoundingClientRect();
                       const style = getComputedStyle(node);
-                      return { width: rect.width, height: rect.height, visible: style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
+                      return { width: rect.width, height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: rect.width > 0 && rect.height > 0 && style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
                     }),
                     compatInputOpacity:
                       compatInput instanceof HTMLElement
@@ -701,6 +705,11 @@ jobs:
                           style.display !== 'none' &&
                           style.visibility !== 'hidden' &&
                           style.opacity !== '0' &&
+                          rect.width > 0 &&
+                          rect.height > 0,
+                        interactive:
+                          style.display !== 'none' &&
+                          style.visibility !== 'hidden' &&
                           style.pointerEvents !== 'none' &&
                           rect.width > 0 &&
                           rect.height > 0,
@@ -745,7 +754,15 @@ jobs:
                     );
                   }) ||
                   detailState.selectedMarkerLabel !== 'Primeira Praia' ||
-                  detailState.voiceLabel !== 'Fale comigo' ||
+                  (premiumPortrait ? (
+                    detailState.voiceVisible || detailState.bottomNavVisible ||
+                    detailState.textControls.some(control => !control || control.visible || control.interactive) ||
+                    detailState.mapControls.some(control => control.visible) ||
+                    detailState.mapControls.some(control => control.interactive) ||
+                    !detailState.category || detailState.closeWidth < 44 || detailState.closeHeight < 44 ||
+                    !detailState.dockRect || Math.abs(detailState.dockRect.width - viewport.width) > 1 ||
+                    Math.abs(detailState.dockRect.height - viewport.height) > 1
+                  ) : (detailState.voiceLabel !== 'Fale comigo' ||
                   !detailState.voiceVisible ||
                   detailState.textControls.some(control => !control || !control.visible || !control.interactive || control.width < 48 || control.height < 48) ||
                   detailState.voiceWidth < 48 ||
@@ -755,7 +772,7 @@ jobs:
                   detailState.compatSendOpacity !== '1' ||
                   !detailState.bottomNavVisible ||
                   detailState.mapControls.some(control =>
-                    !control.visible || control.width < 44 || control.height < 44
+                    !control.visible || !control.interactive || control.width < 44 || control.height < 44
                   ) ||
                   !detailState.dockRect ||
                   detailState.mapControls.some(control => {
@@ -772,7 +789,7 @@ jobs:
                       rect.right > viewport.width + 1 ||
                       rect.bottom > viewport.height + 1;
                     return overlapsDock || escapedViewport;
-                  })
+                  })))
                 ) {
                   throw new Error(
                     `Assistant-driven Place contract drift on ${viewport.id}: ${JSON.stringify(detailState)}`,
@@ -1044,6 +1061,76 @@ jobs:
                   };
                 }
 
+                let premiumViewer = null;
+                if (viewport.id === 'w390') {
+                  await page.evaluate(async () => {
+                    const { createPlaceDetailMedia } = await import('/apps/morro-digital-platform/dist/map/explore-locations-control.js');
+                    const figure = createPlaceDetailMedia(document, {
+                      placeId: 'place-premium-viewer-proof',
+                      coverImage: {
+                        mediaId: 'published-proof-photo', provider: 'legacy-static',
+                        providerReference: '/images/fotos/toca_do_morcego1.jpg',
+                        mimeType: 'image/jpeg', width: 768, height: 506, alt: 'Foto publicada de teste',
+                      },
+                      gallery: [], logo: null,
+                    }, 'place-premium-viewer-proof', 'Galeria de teste', 'pt');
+                    figure.dataset.premiumViewerProof = 'true';
+                    document.querySelector('.messages-area').appendChild(figure);
+                    const probe = { escapeLeaks: 0 };
+                    probe.listener = event => { if (event.key === 'Escape') probe.escapeLeaks += 1; };
+                    document.addEventListener('keydown', probe.listener);
+                    globalThis.__premiumViewerProof = probe;
+                  });
+                  const fixture = page.locator('[data-premium-viewer-proof="true"]');
+                  const enlarge = fixture.locator('.md-place-detail-gallery-enlarge');
+                  const dialog = fixture.locator('dialog');
+                  // Programmatic activation reproduces touch paths that do not focus the trigger.
+                  await enlarge.evaluate(button => button.click());
+                  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+                  if (!(await dialog.evaluate(node => node.contains(document.activeElement)))) {
+                    throw new Error('Premium photo viewer did not receive focus');
+                  }
+                  await page.keyboard.press('Escape');
+                  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+                  const focusDeadline = Date.now() + 5000;
+                  while (!(await enlarge.evaluate(button => document.activeElement === button))) {
+                    if (Date.now() > focusDeadline) throw new Error('Premium photo viewer lost return focus');
+                    await page.waitForTimeout(50);
+                  }
+                  if (await page.evaluate(() => globalThis.__premiumViewerProof.escapeLeaks !== 0)) {
+                    throw new Error('Premium photo Escape leaked to the parent flow');
+                  }
+                  await page.emulateMedia({ forcedColors: 'active' });
+                  await enlarge.evaluate(button => button.click());
+                  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+                  const close = dialog.locator('.md-place-photo-viewer-close');
+                  const contrast = await close.evaluate(button => {
+                    const style = getComputedStyle(button), rect = button.getBoundingClientRect();
+                    return { border: style.borderTopStyle, width: rect.width, height: rect.height };
+                  });
+                  if (contrast.border === 'none' || contrast.width < 44 || contrast.height < 44) {
+                    throw new Error('Premium photo viewer high-contrast close target drift');
+                  }
+                  await page.screenshot({
+                    path: '/tmp/place-explore-v2/premium-photo-viewer-forced-colors.png',
+                    fullPage: false, animations: 'disabled',
+                  });
+                  await close.click();
+                  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+                  const closeDeadline = Date.now() + 5000;
+                  while (!(await enlarge.evaluate(button => document.activeElement === button))) {
+                    if (Date.now() > closeDeadline) throw new Error('Premium photo close lost return focus');
+                    await page.waitForTimeout(50);
+                  }
+                  premiumViewer = { escapeIsolated: true, focusReturned: true, contrast };
+                  await page.emulateMedia({ forcedColors: 'none' });
+                  await page.evaluate(() => {
+                    document.removeEventListener('keydown', globalThis.__premiumViewerProof.listener);
+                    delete globalThis.__premiumViewerProof;
+                    document.querySelector('[data-premium-viewer-proof="true"]').remove();
+                  });
+                }
+
                 const perf = await page.evaluate(() => {
                   const navigation = performance.getEntriesByType('navigation')[0];
                   return {
@@ -1068,6 +1155,7 @@ jobs:
                 }
 
                 evidence.push({
+                  premiumViewer,
                   viewport,
                   exploreGeometry,
                   mapGeometry,
