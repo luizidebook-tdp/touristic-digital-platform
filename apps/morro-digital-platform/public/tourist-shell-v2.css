@@ -3886,8 +3886,8 @@ html
     max(0.75rem, env(safe-area-inset-bottom, 0px));
   border: 0;
   border-radius: 0;
-  background: #101010;
-  color: #fff;
+  background: var(--md-color-surface-card);
+  color: var(--md-color-text-primary);
   overflow: auto;
 }
 
@@ -3897,7 +3897,7 @@ html
 }
 
 #unified-assistant-dock .md-place-photo-viewer::backdrop {
-  background: rgb(0 0 0 / 88%);
+  background: var(--md-color-overlay);
 }
 
 #unified-assistant-dock .md-place-photo-viewer > img {
@@ -3916,8 +3916,8 @@ html
   min-height: 44px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  background: #101010;
-  color: #fff;
+  background: var(--md-color-surface-card);
+  color: var(--md-color-text-primary);
   font-size: 1.75rem;
 }
 
