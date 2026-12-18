@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/mysql-glibc-20261218",
-      "baseSha": "2d63a4420f7cab3628e89bdbc11060735483995b",
+      "baseSha": "56509d2f7e28dc056d0e044176f4636c65c6102a",
       "paths": [
         ".morro/changesets/MD-MYSQL-GLIBC-20261218.json",
         "tooling/render/mysql-staging/Dockerfile",

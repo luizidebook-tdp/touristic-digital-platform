@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MYSQL-GLIBC-20261218",
   "objective": "remediate-oracle-linux-glibc-cve-2026-146838-in-three-ci-mysql-images",
-  "baseSha": "2d63a4420f7cab3628e89bdbc11060735483995b",
+  "baseSha": "56509d2f7e28dc056d0e044176f4636c65c6102a",
   "branch": "fix/mysql-glibc-20261218",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
