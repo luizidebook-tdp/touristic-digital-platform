@@ -497,7 +497,7 @@ export function createCrmAdminAdapter(crmApi, authApi) {
               [lead.contactName, lead.email, lead.stage, lead.status]
                 .filter(Boolean)
                 .join(" · ") || "CRM",
-            href: "#crm",
+            href: `#crm:${encodeURIComponent(String(lead.id))}`,
           }),
         ),
       );
