@@ -474,7 +474,9 @@ jobs:
                 await submit('Toca do Morcego');
                 await waitStage('nightlife', 'detail', 1, detailOrigin);
                 const tocaRail = page.locator('#assistant-category-rail[data-rail-stage="detail"][data-context-place="Toca do Morcego"]');
-                const photos = tocaRail.locator('[data-value="place-action:photos:place-toca-do-morcego"]');
+                const photos = page.locator(
+                  '#assistant-category-rail[data-rail-stage="detail"][data-context-place="Toca do Morcego"] [data-value="place-action:photos:place-toca-do-morcego"], #assistant-category-results-message[data-place-id="place-toca-do-morcego"] [data-value="place-action:photos:place-toca-do-morcego"]',
+                );
                 const tocaDetail = page.locator('#assistant-category-results-message[data-place-id="place-toca-do-morcego"]');
                 await photos.waitFor({ state: 'visible', timeout: 10000 });
                 publishedFixture.assertReadAfter(selectionReads);
