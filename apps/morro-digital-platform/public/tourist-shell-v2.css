@@ -3648,10 +3648,11 @@ html
           [aria-hidden="true"]
         )
     ):not(:has(#voiceButton.is-navigation-stop))
-    > :is(
+    :is(
       #assistant-input-area,
       #home-bottom-navigation,
-      .md-unified-dock-grabber
+      .md-unified-dock-grabber,
+      #assistant-messages > .minimize-button
     ) {
     display: none;
   }
@@ -3788,23 +3789,41 @@ html
   :is(
     .md-place-detail-title-favorite,
     .md-place-detail-secondary-actions
-  ):empty {
+  ):empty,
+#unified-assistant-dock
+  .md-place-detail-secondary-actions
+  > button[data-value^="place-action:info:"] {
   display: none;
 }
 
-#unified-assistant-dock .md-place-detail-title-favorite > button {
+html
+  #unified-assistant-dock
+  .md-place-detail-title-favorite
+  > button.md-context-rail-button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0;
   border-radius: 50%;
   color: var(--md-color-brand-strong);
 }
 
-#unified-assistant-dock .md-place-detail-title-favorite > button::before {
+html
+  #unified-assistant-dock
+  .md-place-detail-title-favorite
+  > button.md-context-rail-button::before {
+  position: static;
+  inset: auto;
+  display: block;
+  width: auto;
+  height: auto;
+  transform: none;
+  animation: none;
+  background: none;
+  opacity: 1;
   content: "♡";
   font-size: 1.625rem;
   line-height: 1;
@@ -3812,7 +3831,7 @@ html
 
 #unified-assistant-dock
   .md-place-detail-title-favorite
-  > button[aria-pressed="true"]::before {
+  > button.md-context-rail-button[aria-pressed="true"]::before {
   content: "♥";
 }
 
@@ -3839,7 +3858,7 @@ html
   min-width: 0;
   max-width: none;
   height: auto;
-  min-height: 44px;
+  min-height: 2.75rem;
   padding: 0.625rem;
   white-space: normal;
 }
@@ -3847,6 +3866,8 @@ html
 #unified-assistant-dock
   .md-place-detail-secondary-actions
   .md-assistant-context-label {
+  font-size: 0.875rem;
+  line-height: 1.4;
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -3862,8 +3883,8 @@ html
   inset-inline-end: 0.5rem;
   display: grid;
   place-items: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0;
   border: 1px solid var(--md-color-border);
   border-radius: 50%;
@@ -3912,8 +3933,8 @@ html
   position: absolute;
   inset-block-start: max(0.5rem, env(safe-area-inset-top, 0px));
   inset-inline-end: 0.75rem;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   border: 1px solid currentColor;
   border-radius: 50%;
   background: var(--md-color-surface-card);
