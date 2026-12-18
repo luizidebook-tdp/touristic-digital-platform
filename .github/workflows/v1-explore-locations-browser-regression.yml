@@ -371,9 +371,14 @@ jobs:
               // The Premium header identifies the expanded presentation. Keep
               // proving the selected map hit after closing it, then reopen and
               // independently verify the full-screen presentation below.
+              await page.locator('#assistant-category-results-message.md-assistant-place-detail-message[data-place="Primeira Praia"]').waitFor({ state: 'visible', timeout: 8000 });
+              const premiumHeaderCount = await page.locator('.md-place-detail-header-category').count();
+              if (premiumHeaderCount > 1) throw new Error('Duplicate Premium detail headers');
               const premiumPortrait = viewport.width < 768 &&
-                viewport.height > viewport.width &&
-                await page.locator('.md-place-detail-header-category').count() === 1;
+                viewport.height > viewport.width && premiumHeaderCount === 1;
+              if (premiumPortrait) {
+                await page.locator('#unified-assistant-dock .md-place-detail-header-category').waitFor({ state: 'visible', timeout: 8000 });
+              }
               let restoredMapVisibility;
               if (premiumPortrait && detailOrigin.contract.mode === 'RETAINED_FILTER') {
                 await page.locator('#unified-assistant-dock .explore-flow-sheet-close').click();
@@ -432,7 +437,7 @@ jobs:
                   premiumClose: (() => {
                     const node = document.querySelector('#unified-assistant-dock .explore-flow-sheet-close');
                     const rect = node?.getBoundingClientRect();
-                    return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
+                    return { left: rect?.left ?? 0, top: rect?.top ?? 0, right: rect?.right ?? 0, bottom: rect?.bottom ?? 0, width: rect?.width ?? 0, height: rect?.height ?? 0 };
                   })(),
                   premiumDock: (() => {
                     const rect = document.getElementById('unified-assistant-dock')?.getBoundingClientRect();
@@ -487,6 +492,8 @@ jobs:
                   placeState.textControls.some(control => !control || control.visible || control.interactive) ||
                   !placeState.premiumHeaderCategory ||
                   placeState.premiumClose.width < 44 || placeState.premiumClose.height < 44 ||
+                  placeState.premiumClose.left < -1 || placeState.premiumClose.top < -1 ||
+                  placeState.premiumClose.right > viewport.width + 1 || placeState.premiumClose.bottom > viewport.height + 1 ||
                   !placeState.premiumDock ||
                   Math.abs(placeState.premiumDock.left) > 1 || Math.abs(placeState.premiumDock.top) > 1 ||
                   Math.abs(placeState.premiumDock.width - viewport.width) > 1 ||
