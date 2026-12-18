@@ -1055,6 +1055,76 @@ jobs:
                   };
                 }
 
+                let premiumViewer = null;
+                if (viewport.id === 'w390') {
+                  await page.evaluate(async () => {
+                    const { createPlaceDetailMedia } = await import('/apps/morro-digital-platform/dist/map/explore-locations-control.js');
+                    const figure = createPlaceDetailMedia(document, {
+                      placeId: 'place-premium-viewer-proof',
+                      coverImage: {
+                        mediaId: 'published-proof-photo', provider: 'legacy-static',
+                        providerReference: '/images/fotos/toca_do_morcego1.jpg',
+                        mimeType: 'image/jpeg', width: 768, height: 506, alt: 'Foto publicada de teste',
+                      },
+                      gallery: [], logo: null,
+                    }, 'place-premium-viewer-proof', 'Galeria de teste', 'pt');
+                    figure.dataset.premiumViewerProof = 'true';
+                    document.querySelector('.messages-area').appendChild(figure);
+                    const probe = { escapeLeaks: 0 };
+                    probe.listener = event => { if (event.key === 'Escape') probe.escapeLeaks += 1; };
+                    document.addEventListener('keydown', probe.listener);
+                    globalThis.__premiumViewerProof = probe;
+                  });
+                  const fixture = page.locator('[data-premium-viewer-proof="true"]');
+                  const enlarge = fixture.locator('.md-place-detail-gallery-enlarge');
+                  const dialog = fixture.locator('dialog');
+                  // Programmatic activation reproduces touch paths that do not focus the trigger.
+                  await enlarge.evaluate(button => button.click());
+                  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+                  if (!(await dialog.evaluate(node => node.contains(document.activeElement)))) {
+                    throw new Error('Premium photo viewer did not receive focus');
+                  }
+                  await page.keyboard.press('Escape');
+                  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+                  const focusDeadline = Date.now() + 5000;
+                  while (!(await enlarge.evaluate(button => document.activeElement === button))) {
+                    if (Date.now() > focusDeadline) throw new Error('Premium photo viewer lost return focus');
+                    await page.waitForTimeout(50);
+                  }
+                  if (await page.evaluate(() => globalThis.__premiumViewerProof.escapeLeaks !== 0)) {
+                    throw new Error('Premium photo Escape leaked to the parent flow');
+                  }
+                  await page.emulateMedia({ forcedColors: 'active' });
+                  await enlarge.evaluate(button => button.click());
+                  await dialog.waitFor({ state: 'visible', timeout: 5000 });
+                  const close = dialog.locator('.md-place-photo-viewer-close');
+                  const contrast = await close.evaluate(button => {
+                    const style = getComputedStyle(button), rect = button.getBoundingClientRect();
+                    return { border: style.borderTopStyle, width: rect.width, height: rect.height };
+                  });
+                  if (contrast.border === 'none' || contrast.width < 44 || contrast.height < 44) {
+                    throw new Error('Premium photo viewer high-contrast close target drift');
+                  }
+                  await page.screenshot({
+                    path: '/tmp/place-explore-v2/premium-photo-viewer-forced-colors.png',
+                    fullPage: false, animations: 'disabled',
+                  });
+                  await close.click();
+                  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+                  const closeDeadline = Date.now() + 5000;
+                  while (!(await enlarge.evaluate(button => document.activeElement === button))) {
+                    if (Date.now() > closeDeadline) throw new Error('Premium photo close lost return focus');
+                    await page.waitForTimeout(50);
+                  }
+                  premiumViewer = { escapeIsolated: true, focusReturned: true, contrast };
+                  await page.emulateMedia({ forcedColors: 'none' });
+                  await page.evaluate(() => {
+                    document.removeEventListener('keydown', globalThis.__premiumViewerProof.listener);
+                    delete globalThis.__premiumViewerProof;
+                    document.querySelector('[data-premium-viewer-proof="true"]').remove();
+                  });
+                }
+
                 const perf = await page.evaluate(() => {
                   const navigation = performance.getEntriesByType('navigation')[0];
                   return {
@@ -1079,6 +1149,7 @@ jobs:
                 }
 
                 evidence.push({
+                  premiumViewer,
                   viewport,
                   exploreGeometry,
                   mapGeometry,
