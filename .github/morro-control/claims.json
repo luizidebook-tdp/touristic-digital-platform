@@ -28,7 +28,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/map-premium-v3-browser-proof-20261218",
-      "baseSha": "eadffd9c2dbfee86d634f8ed4be0955fca775fb4",
+      "baseSha": "ad914134147dcfea7084836f62941f30e8927a16",
       "paths": [
         ".morro/changesets/MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218.json",
         ".github/workflows/assistant-photo-browser-contract.yml",

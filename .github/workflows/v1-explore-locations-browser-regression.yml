@@ -368,9 +368,27 @@ jobs:
               const detailOrigin = await (await detailProof).captureDetailSelectionOrigin(page, 'beaches', 'Primeira Praia');
               await page.locator('#assistant-category-rail[data-rail-stage="places"] [data-location-name="Primeira Praia"]').click();
               await waitMap(page, 'beaches', 1, 'detail', detailOrigin);
+              // The Premium header identifies the expanded presentation. Keep
+              // proving the selected map hit after closing it, then reopen and
+              // independently verify the full-screen presentation below.
+              const premiumPortrait = viewport.width < 768 &&
+                viewport.height > viewport.width &&
+                await page.locator('.md-place-detail-header-category').count() === 1;
+              let restoredMapVisibility;
+              if (premiumPortrait && detailOrigin.contract.mode === 'RETAINED_FILTER') {
+                await page.locator('#unified-assistant-dock .explore-flow-sheet-close').click();
+                await page.locator('#assistant-category-rail[data-rail-stage="places"] [data-location-name="Primeira Praia"]').waitFor({ state: 'visible', timeout: 8000 });
+                await (await detailProof).verifyDetailReturn(page, detailOrigin);
+                restoredMapVisibility = {
+                  ...await (await detailProof).verifySelectedVisibility(page, detailOrigin),
+                  phase: 'after-premium-close-before-reopen',
+                };
+                await page.locator('#assistant-category-rail[data-rail-stage="places"] [data-location-name="Primeira Praia"]').click();
+                await waitMap(page, 'beaches', 1, 'detail', detailOrigin);
+              }
               const center = detailOrigin.contract.mode === 'LEGACY_SINGLE'
                 ? await waitForSelectedMapCamera(page, -38.9142193, -13.3776181)
-                : await (await detailProof).verifySelectedVisibility(page, detailOrigin);
+                : (restoredMapVisibility ?? await (await detailProof).verifySelectedVisibility(page, detailOrigin));
               await page.locator(
                 '#assistant-category-rail[data-rail-stage="detail"][data-context-place="Primeira Praia"]',
               ).waitFor({ state: 'visible', timeout: 8000 });
@@ -410,6 +428,16 @@ jobs:
                         rect.height > 0,
                     };
                   }),
+                  premiumHeaderCategory: document.querySelector('.md-place-detail-header-category')?.textContent?.trim() ?? '',
+                  premiumClose: (() => {
+                    const node = document.querySelector('#unified-assistant-dock .explore-flow-sheet-close');
+                    const rect = node?.getBoundingClientRect();
+                    return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
+                  })(),
+                  premiumDock: (() => {
+                    const rect = document.getElementById('unified-assistant-dock')?.getBoundingClientRect();
+                    return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null;
+                  })(),
                   voiceLabel: voice?.textContent?.trim() ?? null,
                   voiceWidth: voiceRect?.width ?? 0,
                   voiceHeight: voiceRect?.height ?? 0,
@@ -418,7 +446,7 @@ jobs:
                       if (!(node instanceof HTMLElement)) return null;
                       const rect = node.getBoundingClientRect();
                       const style = getComputedStyle(node);
-                      return { width: rect.width, height: rect.height, visible: style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
+                      return { width: rect.width, height: rect.height, visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity === '1', interactive: rect.width > 0 && rect.height > 0 && style.pointerEvents !== 'none' && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' };
                     }),
                   voiceVisible: (() => {
                     if (!(voice instanceof HTMLElement)) return false;
@@ -454,12 +482,23 @@ jobs:
                 placeState.touchTargets.some(
                   ({ width, height, visible }) => !visible || width < 44 || height < 44,
                 ) ||
+                (premiumPortrait ? (
+                  placeState.voiceVisible || placeState.bottomNavVisible ||
+                  placeState.textControls.some(control => !control || control.visible || control.interactive) ||
+                  !placeState.premiumHeaderCategory ||
+                  placeState.premiumClose.width < 44 || placeState.premiumClose.height < 44 ||
+                  !placeState.premiumDock ||
+                  Math.abs(placeState.premiumDock.left) > 1 || Math.abs(placeState.premiumDock.top) > 1 ||
+                  Math.abs(placeState.premiumDock.width - viewport.width) > 1 ||
+                  Math.abs(placeState.premiumDock.height - viewport.height) > 1
+                ) : (
                 placeState.voiceLabel !== 'Fale comigo' ||
                 !placeState.voiceVisible ||
                 !placeState.bottomNavVisible ||
                 placeState.textControls.some(control => !control || !control.visible || !control.interactive || control.width < 48 || control.height < 48) ||
                   placeState.voiceWidth < 48 ||
                 placeState.voiceHeight < 48
+                ))
               ) {
                 throw new Error(
                   `Assistant Place detail diverged in ${viewport.id}: ${JSON.stringify(placeState)}`,
