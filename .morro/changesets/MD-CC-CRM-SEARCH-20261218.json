@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-CRM-SEARCH-20261218",
   "objective": "open-canonical-crm-lead-from-control-center-universal-search",
-  "baseSha": "6ba0151b60c80675d6540ce3f5ef06a63535adec",
+  "baseSha": "b2d394f910c61f9ff4483294a624cc75d00f1b2a",
   "branch": "fix/cc-crm-search-20261218",
   "state": "IMPLEMENTING",
   "risk": "critical",
