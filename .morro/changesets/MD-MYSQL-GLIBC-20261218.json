@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MYSQL-GLIBC-20261218",
   "objective": "remediate-oracle-linux-glibc-cve-2026-146838-in-three-ci-mysql-images",
-  "baseSha": "56509d2f7e28dc056d0e044176f4636c65c6102a",
-  "branch": "fix/mysql-glibc-20261218",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "d15915706b597cde713e70efdc2fed80b72c1879",
+  "branch": "chore/mysql-glibc-retirement-20261218",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
@@ -16,10 +16,19 @@
     ],
     "contracts": []
   },
-  "reads": { "contracts": [] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": [] },
-  "auth": { "capabilities": [] },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
   "dependencies": [],
   "requiredEvidence": [
     "full-quality",
@@ -41,7 +50,10 @@
     "include": ["changeset", "git-identity", "ownership", "proof-plan"]
   },
   "proof": {
-    "budget": { "maxCommands": 1, "maxSeconds": 300 },
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
     "commands": [
       {
         "id": "mysql-image-security-and-compatibility-contracts",
