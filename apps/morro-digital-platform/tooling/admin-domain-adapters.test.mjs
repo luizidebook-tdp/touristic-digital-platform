@@ -286,7 +286,7 @@ describe("Control Center domain support delegation", () => {
         type: "crm-lead",
         id: "42",
         title: "Toca do Morcego",
-        href: "#crm",
+        href: "#crm:42",
       }),
     ]);
     expect(calls).toEqual([
