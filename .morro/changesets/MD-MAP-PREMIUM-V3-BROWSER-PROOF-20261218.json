@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218",
   "objective": "align-premium-v3-browser-proof-with-fullscreen-and-relocated-published-actions",
-  "baseSha": "ad914134147dcfea7084836f62941f30e8927a16",
-  "branch": "fix/map-premium-v3-browser-proof-20261218",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "fe5e218f4dce3b5b1265400a21e8e7631769f49a",
+  "branch": "chore/map-premium-v3-browser-proof-retirement-20261218",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

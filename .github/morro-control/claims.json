@@ -1,22 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/map-premium-v3-browser-proof-20261218",
-      "baseSha": "ad914134147dcfea7084836f62941f30e8927a16",
-      "paths": [
-        ".morro/changesets/MD-MAP-PREMIUM-V3-BROWSER-PROOF-20261218.json",
-        ".github/workflows/assistant-photo-browser-contract.yml",
-        ".github/workflows/assistant-input-menu-flow-v1-parity.yml",
-        ".github/workflows/v1-explore-locations-browser-regression.yml"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T04:00:00.000Z"
-    }
-  }
+  "claims": {}
 }
