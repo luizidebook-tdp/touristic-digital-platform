@@ -3175,6 +3175,11 @@ export function installExploreLocationsControl({
           const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
           const generation = interactionGeneration;
           const isSection = kind !== "info";
+          const focused = document.activeElement;
+          const openedFromAction =
+            focused instanceof HTMLElement &&
+            focused.dataset.contextRailOption === "true" &&
+            focused.dataset.value === value;
           const current = (): PlaceSectionContext | null => {
             if (
               destroyed ||
@@ -3275,6 +3280,10 @@ export function installExploreLocationsControl({
               he: "חזרה למקום",
             }[detail.locale];
             message.appendChild(button);
+            if (openedFromAction) {
+              message.tabIndex = -1;
+              message.focus({ preventScroll: true });
+            }
             const sequence = conversation.observability().asyncSequence;
             const section = { turnId: turn.id, sequence, button };
             const overview = (

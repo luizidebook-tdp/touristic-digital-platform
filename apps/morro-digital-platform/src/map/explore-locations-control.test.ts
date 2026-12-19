@@ -3272,7 +3272,14 @@ describe("published catalog actions on the selected place", () => {
     ]);
     expect(consumer.overviewCards()[0]?.text).toContain("45,00");
     const before = consumer.snapshot();
+    const action = consumer.document.createElement("button");
+    action.dataset.value = "place-action:offers:place-a";
+    action.dataset.contextRailOption = "true";
+    action.focus();
     consumer.click("place-action:offers:place-a");
+    expect(consumer.document.activeElement).toBe(
+      consumer.document.getElementById("assistant-category-results-message"),
+    );
     expect(consumer.overviewCards()).toEqual([]);
     consumer.returnFromSection();
     expect(consumer.overviewCards().map((card) => card.id)).toEqual([
