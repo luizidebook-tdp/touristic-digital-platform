@@ -3684,6 +3684,8 @@ export function installExploreLocationsControl({
     return first;
   };
 
+  let placeRailOffset = 0;
+
   const selectLocation = async (
     selectedLocation: ExploreMapLocation,
     reason: "selection" | "locale" | "restore" = "selection",
@@ -3750,6 +3752,8 @@ export function installExploreLocationsControl({
     const refreshSequence = refreshDetails
       ? conversation.issueSequence()
       : undefined;
+    if (activeStage === "places")
+      placeRailOffset = contextualRailScroll?.scrollLeft ?? 0;
     activePlace = presentationLocation.name;
     activePlaceLocation = presentationLocation;
     activeStage = "detail";
@@ -4241,6 +4245,43 @@ export function installExploreLocationsControl({
     }
   };
 
+  const returningPlaceId = () =>
+    activeStage === "detail" &&
+    activePlaceLocation &&
+    "source" in activePlaceLocation &&
+    activePlaceLocation.source === "canonical"
+      ? activePlaceLocation.placeId
+      : undefined;
+
+  const focusPlaceList = (
+    first: HTMLButtonElement | null,
+    id?: string | null,
+  ) => {
+    const rail = contextualRailScroll;
+    const target =
+      id && rail && first?.parentElement === rail
+        ? Array.from(
+            rail.querySelectorAll<HTMLButtonElement>(
+              "button[data-canonical-place-id]",
+            ),
+          ).find(
+            (button) =>
+              !button.disabled && button.dataset.canonicalPlaceId === id,
+          )
+        : undefined;
+    if (!rail || !target) {
+      first?.focus();
+      return;
+    }
+    rail.scrollLeft = placeRailOffset;
+    const bounds = rail.getBoundingClientRect();
+    const item = target.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right)
+      rail.scrollLeft +=
+        item.left + item.width / 2 - bounds.left - bounds.width / 2;
+    target.focus({ preventScroll: true });
+  };
+
   const renderPlaces = (
     locations: readonly ExploreMapLocation[],
     message: string,
@@ -4254,6 +4295,7 @@ export function installExploreLocationsControl({
     placeReturnCriteria = Object.freeze([...criteria]);
     placeReturnMessage = message;
     placeReturnIsSearch = false;
+    const returnId = preserveCamera ? returningPlaceId() : undefined;
     activePlace = undefined;
     activePlaceLocation = undefined;
     activePlaceActionValues = Object.freeze([]);
@@ -4286,7 +4328,7 @@ export function installExploreLocationsControl({
       }
       if (option.location) void selectLocation(option.location);
     });
-    first?.focus();
+    focusPlaceList(first, returnId);
     void renderLocationsOnMap(
       locations,
       activeCategory.value,
@@ -4317,6 +4359,7 @@ export function installExploreLocationsControl({
     placeReturnCriteria = Object.freeze([...criteria]);
     placeReturnMessage = message;
     placeReturnIsSearch = true;
+    const returnId = preserveCamera ? returningPlaceId() : undefined;
     activePlace = undefined;
     activePlaceLocation = undefined;
     activeStage = "places";
@@ -4358,7 +4401,7 @@ export function installExploreLocationsControl({
       status,
       statusText,
     );
-    first?.focus();
+    focusPlaceList(first, returnId);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),
