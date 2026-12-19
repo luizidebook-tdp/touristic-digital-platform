@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { matchesOwnershipPath } from "./ownership-path.mjs";
 import { buildChangeEnvelope } from "../mdctl/change-envelope.mjs";
 import { assertOwnershipCoverage } from "../ci/local-fast-gate.mjs";
 
@@ -1142,4 +1143,39 @@ test("security scan exception policy has exact ci-release ownership", () => {
   assert.deepEqual(owners(".trivyignore.yaml"), ["ci-release"]);
   assert.deepEqual(owners(".trivyignore.yaml.backup"), []);
   assert.deepEqual(owners(".trivyignore.yaml/child"), []);
+});
+
+test("editorial Content owns exactly five files without inheriting auth contracts", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const files = [
+    "packages/content/src/index.ts",
+    "packages/content/src/index.test.ts",
+    "services/content/src/content-admin-service.ts",
+    "services/content/src/mysql-content-repository.ts",
+    "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+  ];
+  const owners = (path) =>
+    registry.domains
+      .filter((domain) =>
+        domain.pathPrefixes.some((prefix) =>
+          matchesOwnershipPath(path, prefix),
+        ),
+      )
+      .map((domain) => domain.id);
+  assert.deepEqual(
+    registry.domains.filter((domain) => domain.id === "content"),
+    [{ id: "content", pathPrefixes: files, contracts: [] }],
+  );
+  for (const path of files) {
+    assert.deepEqual(owners(path), ["content"], path);
+    assert.deepEqual(assertOwnershipCoverage([path], registry), { covered: 1 });
+    for (const alias of [path + ".bak", path + "/nested.ts"])
+      assert.deepEqual(owners(alias), [], alias);
+  }
+  for (const file of ["admin-api.mjs", "admin-domain-adapters.mjs"])
+    assert.deepEqual(
+      owners("apps/morro-digital-platform/tooling/" + file),
+      ["auth"],
+      file,
+    );
 });

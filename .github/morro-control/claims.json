@@ -35,7 +35,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "infra/content-editorial-ownership",
-      "baseSha": "b54ac6e8432905fdf1dcb6cafeae8df77e0159ac",
+      "baseSha": "84652903d7cf7bf1710c411ddb239899694012b9",
       "paths": [
         ".morro/changesets/MD-CONTENT-EDITORIAL-OWNERSHIP.json",
         ".morro/ownership.json",

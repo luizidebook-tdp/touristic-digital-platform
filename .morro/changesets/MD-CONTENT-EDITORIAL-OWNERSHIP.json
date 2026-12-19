@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CONTENT-EDITORIAL-OWNERSHIP",
   "objective": "declare-exact-editorial-content-ownership-and-impact-coverage",
-  "baseSha": "b54ac6e8432905fdf1dcb6cafeae8df77e0159ac",
+  "baseSha": "84652903d7cf7bf1710c411ddb239899694012b9",
   "branch": "infra/content-editorial-ownership",
   "state": "IMPLEMENTING",
   "risk": "high",
