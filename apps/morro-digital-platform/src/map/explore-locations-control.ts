@@ -4477,6 +4477,10 @@ export function installExploreLocationsControl({
           const page = commitPage();
           if (page === null) return;
           if (page) {
+            // Camera-only rendering keeps the search origin but skips installDataset.
+            visibleLocations = Object.freeze([
+              ...uniqueExplorePlaceIdentities(page),
+            ]);
             locations = page;
             message = "";
           }
