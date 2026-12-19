@@ -163,35 +163,45 @@ describe("Place + Search/Explore V2 contract", () => {
       true,
     );
     let searchExpression = "";
+    let focusExpression = "";
     const findSearch = (node: ts.Node): void => {
       if (
         ts.isVariableDeclaration(node) &&
         node.name.getText(searchAst) === "renderSearchPlaces"
       )
         searchExpression = node.initializer?.getText(searchAst) ?? "";
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.name.getText(searchAst) === "focusPlaceList"
+      )
+        focusExpression = node.initializer?.getText(searchAst) ?? "";
       ts.forEachChild(node, findSearch);
     };
     findSearch(searchAst);
     expect(searchExpression).not.toBe("");
+    expect(focusExpression).not.toBe("");
     const code = ts.transpileModule(
       `
       let activeCategory,activeCategoryButton,activeSearchQuery="",placeReturnLocations=[],placeReturnCriteria=[],
         placeReturnMessage="",placeReturnIsSearch=false,activePlace,activePlaceLocation,activeStage;
       const resetCategoryTriggerState=()=>{},clearExploreRuntimeStatus=()=>{},currentLocale=()=>"pt";
       const createExploreLocationDetailsCommand=x=>x,getV1ExploreLabel=()=>"Back";
-      const renderFlow=()=>undefined,selectLocation=()=>{},backToMenu=()=>{},emitStateChange=()=>{};
+      const contextualRailScroll=null, focusPlaceList=(${focusExpression});
+      let focusCount=0;
+      const renderFlow=()=>({focus(){focusCount++}}),selectLocation=()=>{},backToMenu=()=>{},emitStateChange=()=>{};
       const calls=[],renderLocationsOnMap=(...args)=>calls.push(args);
       const render=(${searchExpression});
       const locations=[{name:"Restaurant",category:"restaurants",latitude:-13.38,longitude:-38.92,source:"local"}];
       const criteria=[{kind:"category",value:"restaurants"},{kind:"search",value:"food"}];
       render(locations,"Results","food","ready",undefined,criteria);
-      return {calls,criteria,locations,placeReturnCriteria,activeStage,activeSearchQuery};
+      return {calls,criteria,locations,placeReturnCriteria,activeStage,activeSearchQuery,focusCount};
     `,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
     const executeSearch = compileFunction(code, [
       "uniqueExplorePlaceIdentities",
     ]) as (resolveIdentity: typeof uniqueExplorePlaceIdentities) => {
+      focusCount: number;
       calls: unknown[][];
       criteria: object[];
       locations: object[];
@@ -200,6 +210,7 @@ describe("Place + Search/Explore V2 contract", () => {
       activeSearchQuery: string;
     };
     const searchProjection = executeSearch(uniqueExplorePlaceIdentities);
+    expect(searchProjection.focusCount).toBe(1);
     expect(searchProjection.calls).toEqual([
       [
         searchProjection.locations,
