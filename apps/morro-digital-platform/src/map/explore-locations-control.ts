@@ -548,7 +548,7 @@ export type ExploreLocationsCommand =
       type: "show_search_results";
       refreshOnReturn?: (
         signal: AbortSignal,
-      ) => Promise<readonly ExploreSearchResult[] | undefined>;
+      ) => Promise<() => readonly ExploreSearchResult[] | null | undefined>;
       query: string;
       category?: string;
       status?: "ready" | "empty" | "error";
@@ -4431,7 +4431,9 @@ export function installExploreLocationsControl({
     emitStateChange();
   };
 
+  let pendingSearchReturn: (() => boolean) | undefined;
   const returnFromPlaceDetail = async (): Promise<void> => {
+    if (pendingSearchReturn?.()) return;
     viewportRestorer.cancel();
     interactionGeneration += 1;
     if (returnToMarkerList) {
@@ -4454,10 +4456,26 @@ export function installExploreLocationsControl({
       let message = placeReturnMessage;
       if (refreshSearchPage && returningPlaceId()) {
         const generation = interactionGeneration;
+        const place = activePlaceLocation;
+        const destination = document.documentElement.dataset.destinationId;
+        const conversation = getAssistantConversationOrchestrator(document);
+        const sequence = conversation.observability().asyncSequence;
+        const isCurrent = () =>
+          !destroyed &&
+          generation === interactionGeneration &&
+          activeStage === "detail" &&
+          activePlaceLocation === place &&
+          document.documentElement.dataset.destinationId === destination &&
+          conversation.isCurrentSequence(sequence);
+        pendingSearchReturn = isCurrent;
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 2000);
         try {
-          const page = await refreshSearchPage(controller.signal);
+          const commitPage = await refreshSearchPage(controller.signal);
+          if (!isCurrent()) return;
+          // Commit the manual snapshot and rail in the same turn. Null means superseded.
+          const page = commitPage();
+          if (page === null) return;
           if (page) {
             locations = page;
             message = "";
@@ -4466,13 +4484,10 @@ export function installExploreLocationsControl({
           // A failed refresh is not evidence that a published place disappeared.
         } finally {
           clearTimeout(timeout);
+          if (pendingSearchReturn === isCurrent)
+            pendingSearchReturn = undefined;
         }
-        if (
-          destroyed ||
-          generation !== interactionGeneration ||
-          activeStage !== "detail"
-        )
-          return;
+        if (!isCurrent()) return;
       }
       renderSearchPlaces(
         locations,
