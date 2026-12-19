@@ -47,6 +47,21 @@
       "risk": "P1",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-19T23:57:52.000Z"
+    },
+    "MD-MAP-HISTORY-CENSUS-20261219": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/map-history-census-20261219",
+      "baseSha": "84652903d7cf7bf1710c411ddb239899694012b9",
+      "paths": [
+        "tooling/ci/itacare-activation-census.mjs",
+        "tooling/ci/itacare-activation-census.test.mjs",
+        ".morro/changesets/MD-MAP-HISTORY-CENSUS-20261219.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-19T15:41:16.000Z"
     }
   }
 }
