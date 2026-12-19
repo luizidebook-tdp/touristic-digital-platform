@@ -3177,6 +3177,7 @@ export function installExploreLocationsControl({
           const isSection = kind !== "info";
           const focused = document.activeElement;
           const openedFromAction =
+            isSection &&
             focused instanceof HTMLElement &&
             focused.dataset.contextRailOption === "true" &&
             focused.dataset.value === value;
