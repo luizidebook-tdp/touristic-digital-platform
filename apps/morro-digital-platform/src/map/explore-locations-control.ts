@@ -3860,7 +3860,15 @@ export function installExploreLocationsControl({
       presentationLocation.name,
       locale,
     );
-    if (!refreshingLocale) firstPlaceAction?.focus();
+    if (!refreshingLocale) {
+      if (firstPlaceAction) firstPlaceAction.focus();
+      else if (canonicalPlaceId && selectionMessage) {
+        // Published actions arrive asynchronously. Move focus before the map
+        // redraws the marker, without stealing it when the response arrives.
+        selectionMessage.tabIndex = -1;
+        selectionMessage.focus({ preventScroll: true });
+      }
+    }
 
     const publishSelection = (): void => {
       const mapFailed =

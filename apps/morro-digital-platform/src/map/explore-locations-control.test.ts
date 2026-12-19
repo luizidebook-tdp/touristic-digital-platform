@@ -870,6 +870,27 @@ function canonicalDetail(placeId: string, description = "Full place details") {
   };
 }
 
+describe("canonical detail keyboard navigation", () => {
+  it("moves focus off the marker while loading and respects subsequent navigation", async () => {
+    const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
+    const marker = c.document.createElement("button");
+    marker.className = "morro-explore-marker";
+    marker.dataset.markerId = "place-a";
+    marker.focus();
+    const pending = c.select(canonicalLocation("place-a"));
+    const message = c.document.getElementById(
+      "assistant-category-results-message",
+    );
+    expect(message).not.toBeNull();
+    expect(c.document.activeElement).toBe(message);
+    expect(message?.tabIndex).toBe(-1);
+    const close = c.document.createElement("button");
+    close.focus();
+    await pending;
+    expect(c.document.activeElement).toBe(close);
+  });
+});
+
 describe("canonical command lookup causality", () => {
   const catalogConsumer = (
     getDetail: Parameters<typeof actualPlaceDetailConsumer>[1] = (id) =>
