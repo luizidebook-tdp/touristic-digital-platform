@@ -2,20 +2,6 @@
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
   "claims": {
-    "MD-MYSQL-PROOF-20261218": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "proof/mysql-297-1d790cd",
-      "baseSha": "6027043d92c431c799aee55e37d07de26c3c4b7c",
-      "paths": [
-        ".morro/changesets/MD-MYSQL-PROOF-20261218.json",
-        ".github/workflows/mysql-297-isolated-proof.yml"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T19:44:14.000Z"
-    },
     "MD-ITACARE-DISCOVERY-AUTHZ-20261218": {
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
