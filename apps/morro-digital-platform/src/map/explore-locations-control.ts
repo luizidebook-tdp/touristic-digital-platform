@@ -3175,6 +3175,12 @@ export function installExploreLocationsControl({
           const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
           const generation = interactionGeneration;
           const isSection = kind !== "info";
+          const focused = document.activeElement;
+          const openedFromAction =
+            isSection &&
+            focused instanceof HTMLElement &&
+            focused.dataset.contextRailOption === "true" &&
+            focused.dataset.value === value;
           const current = (): PlaceSectionContext | null => {
             if (
               destroyed ||
@@ -3275,6 +3281,10 @@ export function installExploreLocationsControl({
               he: "חזרה למקום",
             }[detail.locale];
             message.appendChild(button);
+            if (openedFromAction) {
+              message.tabIndex = -1;
+              message.focus({ preventScroll: true });
+            }
             const sequence = conversation.observability().asyncSequence;
             const section = { turnId: turn.id, sequence, button };
             const overview = (
@@ -3860,7 +3870,15 @@ export function installExploreLocationsControl({
       presentationLocation.name,
       locale,
     );
-    if (!refreshingLocale) firstPlaceAction?.focus();
+    if (!refreshingLocale) {
+      if (firstPlaceAction) firstPlaceAction.focus();
+      else if (canonicalPlaceId && selectionMessage) {
+        // Published actions arrive asynchronously. Move focus before the map
+        // redraws the marker, without stealing it when the response arrives.
+        selectionMessage.tabIndex = -1;
+        selectionMessage.focus({ preventScroll: true });
+      }
+    }
 
     const publishSelection = (): void => {
       const mapFailed =
