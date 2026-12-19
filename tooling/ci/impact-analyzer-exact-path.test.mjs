@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { selectSuites } from "./suite-scheduler.mjs";
 import { analyzeFiles } from "./impact-analyzer.mjs";
 
 test("canonical place identity files retain Explore browser and visual proof", () => {
@@ -409,6 +410,44 @@ test("affiliate portal markup stays blocked until its browser proof is routed", 
   }
 });
 
+const editorialPaths = [
+  "packages/content/src/index.ts",
+  "packages/content/src/index.test.ts",
+  "services/content/src/content-admin-service.ts",
+  "services/content/src/mysql-content-repository.ts",
+  "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+];
+
+test("editorial Content selects the existing Control Center proof only for exact files", () => {
+  for (const path of editorialPaths) {
+    assert.ok(existsSync(new URL("../../" + path, import.meta.url)), path);
+    const report = analyzeFiles([path]);
+    assert.equal(report.classificationBlocked, false, path);
+    const mysql = path === "services/content/src/mysql-content-repository.ts";
+    assert.deepEqual(
+      report.domains,
+      mysql ? ["database", "control-center"] : ["control-center"],
+      path,
+    );
+    assert.equal(report.risk, mysql ? "CRITICAL" : "HIGH", path);
+    assert.equal(report.needsFullRegression, mysql, path);
+    assert.equal(report.needsFullSecurity, true, path);
+    assert.equal(report.needsDatabase, true, path);
+    assert.equal(report.needsBrowser, true, path);
+    assert.equal(report.needsVisual, true, path);
+    const suite = "control-center-browser-contract.yml";
+    assert.ok(report.suites.includes(suite), path);
+    assert.ok(selectSuites(report).includes(suite), path);
+    for (const alias of nearCollisions(path)) {
+      const nearby = analyzeFiles([alias]);
+      assert.ok(!nearby.domains.includes("control-center"), alias);
+      if (nearby.domains.includes("database"))
+        assert.equal(nearby.risk, "CRITICAL", alias);
+      else assert.equal(nearby.classificationBlocked, true, alias);
+    }
+  }
+});
+
 test("catalog and owner panel impact additions preserve all prior rules and coverage", () => {
   const before = JSON.parse(
     execFileSync(
@@ -427,6 +466,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     ),
   );
   const additions = {
+    "control-center": editorialPaths,
     cicd: [".trivyignore.yaml"],
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",

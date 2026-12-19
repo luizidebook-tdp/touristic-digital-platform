@@ -232,6 +232,17 @@
       "contracts": ["platform-authz"]
     },
     {
+      "id": "content",
+      "pathPrefixes": [
+        "packages/content/src/index.ts",
+        "packages/content/src/index.test.ts",
+        "services/content/src/content-admin-service.ts",
+        "services/content/src/mysql-content-repository.ts",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs"
+      ],
+      "contracts": []
+    },
+    {
       "id": "business",
       "pathPrefixes": [
         "packages/business/",
