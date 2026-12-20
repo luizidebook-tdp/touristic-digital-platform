@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MAP-SHARE-LINK-CENSUS-20261220": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/map-share-link-census-20261220",
+      "baseSha": "4bf277011fc5993d30bd4d487c64d073fa6c0415",
+      "paths": [
+        "tooling/ci/itacare-activation-census.mjs",
+        "tooling/ci/itacare-activation-census.test.mjs",
+        ".morro/changesets/MD-MAP-SHARE-LINK-CENSUS-20261220.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-20T21:13:50.323Z"
+    }
+  }
 }
