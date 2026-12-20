@@ -558,6 +558,11 @@ function actualPlaceDetailConsumer(
     "applyFlowOption",
     "openCategory",
     "openCategoryByValue",
+    "returningPlaceId",
+    "focusPlaceList",
+    "placeRailOffset",
+    "refreshSearchPage",
+    "pendingSearchReturn",
     "renderPlaces",
     "renderSearchPlaces",
     "returnFromPlaceDetail",
@@ -569,8 +574,15 @@ function actualPlaceDetailConsumer(
   const functions: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && names.has(node.name.getText(ast))) {
+      const keyword = [
+        "placeRailOffset",
+        "refreshSearchPage",
+        "pendingSearchReturn",
+      ].includes(node.name.getText(ast))
+        ? "let"
+        : "const";
       declarations.push(
-        `const ${node.getText(ast).replace(/^emitStateChange/u, "publishExploreState")};`,
+        `${keyword} ${node.getText(ast).replace(/^emitStateChange/u, "publishExploreState")};`,
       );
     }
     if (
@@ -692,7 +704,7 @@ function actualPlaceDetailConsumer(
       const nativeMap={project:()=>projectedPoint,getCenter:()=>({lng:camera.center[0],lat:camera.center[1]}),getZoom:()=>camera.zoom,getPitch:()=>camera.pitch,getBearing:()=>camera.bearing,stop(){},jumpTo:value=>{camera={...camera,...value};}},currentMap=()=>nativeMap;
       let storedFavorites=[];
       let mapMarkerElements=[];
-      const document={body:{dataset:{mdMode:"explore"}},documentElement:{lang:locale},activeElement:null,
+      const document={body:{dataset:{mdMode:"explore"}},documentElement:{lang:locale,dataset:{destinationId:"morro-de-sao-paulo"}},activeElement:null,
         defaultView:{open:(url,target,features)=>{opened.push({url,target,features});return null;},localStorage:{getItem:()=>JSON.stringify({favoritePlaces:storedFavorites})},fetch() { throw Error("Unexpected direct network access"); },navigator:{geolocation:{getCurrentPosition(resolve){positionRequests+=1;if(holdPosition)resolvePosition=resolve;else resolve({coords:{latitude:-13.38,longitude:-38.91}});}}}},
         querySelector:()=>null,querySelectorAll:selector=>selector.includes("morro-explore-marker")?mapMarkerElements:selector==="#assistant-category-rail [data-value]"?contextualRail.children:[],
         getElementById:id=>elements.get(id)??null,
@@ -2269,6 +2281,56 @@ describe("explicit details across actual runtime async boundaries", () => {
     await vi.waitFor(() => expect(consumer.camera()).toEqual(origin));
     expect(consumer.readState().stage).toBe("menu");
   });
+  it.each([false, true])(
+    "coalesces repeated returns and commits only for the current search (superseded: %s)",
+    async (superseded) => {
+      const consumer = actualPlaceDetailConsumer("pt", (id) =>
+        canonicalDetail(id),
+      );
+      const selected = canonicalLocation("removed");
+      const remaining = canonicalLocation("remaining");
+      const newer = canonicalLocation("newer");
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const commit = vi.fn(() => [remaining]);
+      const refreshOnReturn = vi.fn(async () => {
+        await pending;
+        return commit;
+      });
+      await consumer.execute({
+        type: "show_search_results",
+        query: "original",
+        results: [selected, remaining],
+        refreshOnReturn,
+      });
+      consumer.setCamera(-38.925, -13.39, 12);
+      const origin = consumer.camera();
+      consumer.setProjectedPoint(500, 100);
+      await consumer.select(selected);
+      const first = consumer.execute({ type: "back_from_place" });
+      const second = consumer.execute({ type: "back_from_place" });
+      if (superseded) {
+        await consumer.execute({
+          type: "show_search_results",
+          query: "new",
+          results: [newer],
+        });
+      }
+      release();
+      await Promise.all([first, second]);
+      expect(refreshOnReturn).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledTimes(superseded ? 0 : 1);
+      expect(consumer.getLocations()).toEqual([superseded ? newer : remaining]);
+      await vi.waitFor(() => {
+        expect(
+          consumer.getRenderedLocations().map((row) => row.placeId),
+        ).toEqual([superseded ? newer.placeId : remaining.placeId]);
+        if (!superseded) expect(consumer.camera()).toEqual(origin);
+      });
+    },
+  );
   it("restores the manual camera after returning to the original canonical search results", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),

@@ -546,6 +546,9 @@ export type ExploreLocationsCommand =
   | Readonly<{ type: "show_all_locations" }>
   | Readonly<{
       type: "show_search_results";
+      refreshOnReturn?: (
+        signal: AbortSignal,
+      ) => Promise<() => readonly ExploreSearchResult[] | null | undefined>;
       query: string;
       category?: string;
       status?: "ready" | "empty" | "error";
@@ -1611,6 +1614,10 @@ export function installExploreLocationsControl({
   let placeReturnLocations: readonly ExploreMapLocation[] = Object.freeze([]);
   let placeReturnMessage = "";
   let placeReturnIsSearch = false;
+  let refreshSearchPage: Extract<
+    ExploreLocationsCommand,
+    { type: "show_search_results" }
+  >["refreshOnReturn"];
   const categoryListeners = new Map<HTMLButtonElement, EventListener>();
   const currentLocale = (): AssistantLocale =>
     normalizeAssistantVoiceLanguage(document.documentElement.lang);
@@ -1792,7 +1799,7 @@ export function installExploreLocationsControl({
               activeCategory?.label ||
               "",
             onDismiss: () => {
-              if (isCurrent()) returnFromPlaceDetail();
+              if (isCurrent()) void returnFromPlaceDetail();
             },
           }
         : {}),
@@ -2968,6 +2975,7 @@ export function installExploreLocationsControl({
     placeReturnCriteria = Object.freeze([]);
     placeReturnMessage = "";
     placeReturnIsSearch = false;
+    refreshSearchPage = undefined;
     clearExploreRuntimeStatus();
     showMainMenu();
     updateMapState(
@@ -3654,7 +3662,7 @@ export function installExploreLocationsControl({
       (option) => {
         if (!railIsCurrent() || option.disabled === true) return;
         if (option.action === "back-places") {
-          returnFromPlaceDetail();
+          void returnFromPlaceDetail();
           return;
         }
         handlePlaceAction(option.value);
@@ -3683,6 +3691,8 @@ export function installExploreLocationsControl({
     }
     return first;
   };
+
+  let placeRailOffset = 0;
 
   const selectLocation = async (
     selectedLocation: ExploreMapLocation,
@@ -3750,6 +3760,8 @@ export function installExploreLocationsControl({
     const refreshSequence = refreshDetails
       ? conversation.issueSequence()
       : undefined;
+    if (activeStage === "places")
+      placeRailOffset = contextualRailScroll?.scrollLeft ?? 0;
     activePlace = presentationLocation.name;
     activePlaceLocation = presentationLocation;
     activeStage = "detail";
@@ -4241,6 +4253,43 @@ export function installExploreLocationsControl({
     }
   };
 
+  const returningPlaceId = () =>
+    activeStage === "detail" &&
+    activePlaceLocation &&
+    "source" in activePlaceLocation &&
+    activePlaceLocation.source === "canonical"
+      ? activePlaceLocation.placeId
+      : undefined;
+
+  const focusPlaceList = (
+    first: HTMLButtonElement | null,
+    id?: string | null,
+  ) => {
+    const rail = contextualRailScroll;
+    const target =
+      id && rail && first?.parentElement === rail
+        ? Array.from(
+            rail.querySelectorAll<HTMLButtonElement>(
+              "button[data-canonical-place-id]",
+            ),
+          ).find(
+            (button) =>
+              !button.disabled && button.dataset.canonicalPlaceId === id,
+          )
+        : undefined;
+    if (!rail || !target) {
+      first?.focus();
+      return;
+    }
+    rail.scrollLeft = placeRailOffset;
+    const bounds = rail.getBoundingClientRect();
+    const item = target.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right)
+      rail.scrollLeft +=
+        item.left + item.width / 2 - bounds.left - bounds.width / 2;
+    target.focus({ preventScroll: true });
+  };
+
   const renderPlaces = (
     locations: readonly ExploreMapLocation[],
     message: string,
@@ -4254,6 +4303,8 @@ export function installExploreLocationsControl({
     placeReturnCriteria = Object.freeze([...criteria]);
     placeReturnMessage = message;
     placeReturnIsSearch = false;
+    refreshSearchPage = undefined;
+    const returnId = preserveCamera ? returningPlaceId() : undefined;
     activePlace = undefined;
     activePlaceLocation = undefined;
     activePlaceActionValues = Object.freeze([]);
@@ -4286,7 +4337,7 @@ export function installExploreLocationsControl({
       }
       if (option.location) void selectLocation(option.location);
     });
-    first?.focus();
+    focusPlaceList(first, returnId);
     void renderLocationsOnMap(
       locations,
       activeCategory.value,
@@ -4317,6 +4368,7 @@ export function installExploreLocationsControl({
     placeReturnCriteria = Object.freeze([...criteria]);
     placeReturnMessage = message;
     placeReturnIsSearch = true;
+    const returnId = preserveCamera ? returningPlaceId() : undefined;
     activePlace = undefined;
     activePlaceLocation = undefined;
     activeStage = "places";
@@ -4358,7 +4410,7 @@ export function installExploreLocationsControl({
       status,
       statusText,
     );
-    first?.focus();
+    focusPlaceList(first, returnId);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),
@@ -4379,7 +4431,9 @@ export function installExploreLocationsControl({
     emitStateChange();
   };
 
-  const returnFromPlaceDetail = (): void => {
+  let pendingSearchReturn: (() => boolean) | undefined;
+  const returnFromPlaceDetail = async (): Promise<void> => {
+    if (pendingSearchReturn?.()) return;
     viewportRestorer.cancel();
     interactionGeneration += 1;
     if (returnToMarkerList) {
@@ -4391,18 +4445,60 @@ export function installExploreLocationsControl({
       }
     }
     if (placeReturnIsSearch) {
-      renderSearchPlaces(
+      let locations: readonly ExploreSearchResult[] =
         placeReturnLocations.filter(
           (location): location is ExploreSearchResult =>
             "source" in location &&
             (location.source === "canonical" ||
               location.source === "local" ||
               location.source === "mapbox"),
-        ),
-        placeReturnMessage ||
+        );
+      let message = placeReturnMessage;
+      if (refreshSearchPage && returningPlaceId()) {
+        const generation = interactionGeneration;
+        const place = activePlaceLocation;
+        const destination = document.documentElement.dataset.destinationId;
+        const conversation = getAssistantConversationOrchestrator(document);
+        const sequence = conversation.observability().asyncSequence;
+        const isCurrent = () =>
+          !destroyed &&
+          generation === interactionGeneration &&
+          activeStage === "detail" &&
+          activePlaceLocation === place &&
+          document.documentElement.dataset.destinationId === destination &&
+          conversation.isCurrentSequence(sequence);
+        pendingSearchReturn = isCurrent;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2000);
+        try {
+          const commitPage = await refreshSearchPage(controller.signal);
+          if (!isCurrent()) return;
+          // Commit the manual snapshot and rail in the same turn. Null means superseded.
+          const page = commitPage();
+          if (page === null) return;
+          if (page) {
+            // Camera-only rendering keeps the search origin but skips installDataset.
+            visibleLocations = Object.freeze([
+              ...uniqueExplorePlaceIdentities(page),
+            ]);
+            locations = page;
+            message = "";
+          }
+        } catch {
+          // A failed refresh is not evidence that a published place disappeared.
+        } finally {
+          clearTimeout(timeout);
+          if (pendingSearchReturn === isCurrent)
+            pendingSearchReturn = undefined;
+        }
+        if (!isCurrent()) return;
+      }
+      renderSearchPlaces(
+        locations,
+        message ||
           getV1ExploreUiCopy(currentLocale()).searchResults(
             activeSearchQuery,
-            placeReturnLocations.length,
+            locations.length,
           ),
         activeSearchQuery,
         undefined,
@@ -5049,6 +5145,7 @@ export function installExploreLocationsControl({
     }
 
     if (command.type === "show_search_results") {
+      refreshSearchPage = command.refreshOnReturn;
       interactionGeneration += 1;
       const results = uniqueExplorePlaceIdentities(
         command.results.filter(
@@ -5086,7 +5183,7 @@ export function installExploreLocationsControl({
 
     if (command.type === "back_from_place") {
       if (activeStage !== "detail" || !activePlace) return false;
-      returnFromPlaceDetail();
+      await returnFromPlaceDetail();
       return true;
     }
 
@@ -5425,7 +5522,7 @@ export function installExploreLocationsControl({
     if (activeStage === "detail") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      returnFromPlaceDetail();
+      void returnFromPlaceDetail();
       return;
     }
     if (!document.getElementById(ASSISTANT_FLOW_RESULTS_ID)) return;
@@ -5542,6 +5639,7 @@ export function installExploreLocationsControl({
         placeReturnLocations = Object.freeze([]);
         placeReturnMessage = "";
         placeReturnIsSearch = false;
+        refreshSearchPage = undefined;
         restoreCategoryRail();
         showMainMenu();
         clearExploreRuntimeStatus();
