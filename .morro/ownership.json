@@ -279,6 +279,8 @@
         "Dockerfile",
         ".trivyignore.yaml",
         "render.staging.yaml",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
         "package.json",
         "pnpm-lock.yaml",
         "packages/design-system/package.json",
