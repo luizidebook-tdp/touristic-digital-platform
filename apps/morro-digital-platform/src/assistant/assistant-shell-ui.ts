@@ -261,7 +261,13 @@ export function installAssistantShellUi(
     if (target?.id === "assistantInput" && !isVisible()) show();
   };
   const onAssistantOpenRequest = (event: Event): void => {
-    show(event instanceof CustomEvent && event.detail?.preserveFocus === true);
+    const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+    show(
+      typeof detail === "object" &&
+        detail !== null &&
+        "preserveFocus" in detail &&
+        detail.preserveFocus === true,
+    );
   };
   const onAssistantCloseRequest = (): void => {
     hide(false);
