@@ -39,6 +39,7 @@ export type AssistantIntent =
   | "unknown";
 
 export interface AssistantIntentEntities {
+  weatherTopic?: "tide";
   place?: string;
   searchQuery?: string;
   area?: string;
@@ -413,7 +414,7 @@ const INTENT_PATTERNS: ReadonlyArray<{
     intent: "weather",
     confidence: 1,
     patterns: [
-      /(clima|tempo|previsao|previsão|temperatura|chuva|vai chover|vai fazer sol|weather|forecast|como esta o tempo|como está o tempo|mare|maré|tide)/i,
+      /(clima|tempo|previsao|previsão|temperatura|chuva|vai chover|vai fazer sol|weather|forecast|como esta o tempo|como está o tempo|מזג האוויר)/i,
     ],
   },
   {
@@ -1015,6 +1016,32 @@ function isLikelyPlaceName(
   };
 }
 
+function tideQueryLanguage(text: string): AssistantIntentEntities["language"] {
+  if (
+    /^(?:como esta a |qual a |tabua de |horario da |previsao da )?mares?(?: (?:alta|baixa|agora|hoje|amanha))*$/.test(
+      text,
+    )
+  )
+    return "pt";
+  if (
+    /^(?:how is the |when is |what is the )?(?:high |low )?tides?(?: forecast)?(?: now| today| tomorrow)?$/.test(
+      text,
+    )
+  )
+    return "en";
+  if (
+    /^(?:como esta la |tabla de |horario de la |pronostico de )?mareas?(?: (?:alta|baja|ahora|hoy|manana))*$/.test(
+      text,
+    )
+  )
+    return "es";
+  if (
+    /^(?:מה מצב |מתי |תחזית )?ה?(?:גאות|שפל)(?: עכשיו| היום| מחר)?$/.test(text)
+  )
+    return "he";
+  return undefined;
+}
+
 export function analyzeAssistantIntent(
   input: string,
   context: AssistantIntentContext = {},
@@ -1051,6 +1078,17 @@ export function analyzeAssistantIntent(
         contextual: true,
       };
     }
+  }
+
+  const tideLanguage = tideQueryLanguage(normalized);
+  if (tideLanguage) {
+    return {
+      intent: "weather",
+      confidence: 1,
+      entities: { ...entities, weatherTopic: "tide", language: tideLanguage },
+      normalized,
+      modifiers,
+    };
   }
 
   for (const definition of INTENT_PATTERNS) {
