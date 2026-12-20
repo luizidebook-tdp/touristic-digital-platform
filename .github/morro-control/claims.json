@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-DATA-01-PLACE-RETENTION-20261219": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/data-01-place-retention-20261219",
-      "baseSha": "55edd5b3de49411b70c4ffe857170a1f975b6507",
-      "paths": [
-        ".morro/changesets/MD-DATA-01-PLACE-RETENTION-20261219.json",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs"
-      ],
-      "domains": ["business"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-20T03:04:56.000Z"
-    }
-  }
+  "claims": {}
 }
