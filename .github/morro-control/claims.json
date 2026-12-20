@@ -1,23 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CONTENT-EDITORIAL-OWNERSHIP": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "infra/content-editorial-ownership",
-      "baseSha": "b54ac6e8432905fdf1dcb6cafeae8df77e0159ac",
-      "paths": [
-        ".morro/changesets/MD-CONTENT-EDITORIAL-OWNERSHIP.json",
-        ".morro/ownership.json",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        "tooling/fabric/ownership-path.test.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-19T23:57:52.000Z"
-    }
-  }
+  "claims": {}
 }
