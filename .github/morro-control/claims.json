@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-AUTH-01-PREDEPLOY-OWNERSHIP-20261220": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/auth01-predeploy-ownership-20261220",
-      "baseSha": "f3bb6ca340fcd59ca434a8d23826feb28aaca9d9",
-      "paths": [
-        ".morro/ownership.json",
-        "tooling/fabric/ownership-path.test.mjs",
-        ".morro/changesets/MD-AUTH-01-PREDEPLOY-OWNERSHIP-20261220.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-20T23:53:45.000Z"
-    }
-  }
+  "claims": {}
 }

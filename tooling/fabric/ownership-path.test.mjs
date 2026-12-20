@@ -615,9 +615,13 @@ test("pending UX CRM affiliate and gesture ownership stays exact and preserves a
     assert.deepEqual(owners(file, canonical), owners(file, before), file);
 });
 
-test("service lint config and platform auth composition have distinct exact owners", () => {
+test("service lint, production predeploy and platform auth composition have distinct exact owners", () => {
   const additions = {
     "services/crm/eslint.config.mjs": "ci-release",
+    "apps/morro-digital-platform/tooling/production-database-predeploy.mjs":
+      "ci-release",
+    "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs":
+      "ci-release",
     "apps/morro-digital-platform/tooling/dev-server.mjs": "auth",
   };
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
