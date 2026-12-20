@@ -312,7 +312,17 @@ export function installHomeDiscoverNavigation({
     syncProfileExpansionCopy();
   };
 
+  let returnConversation: (() => void) | undefined;
+  const cancelReturn = (): void => {
+    returnConversation = undefined;
+  };
+  const restoreConversation = (): void => {
+    const restore = returnConversation;
+    cancelReturn();
+    restore?.();
+  };
   const closeProfile = (): void => {
+    cancelReturn();
     featureStyles.cancel();
     if (!profilePanel || !profileButton) return;
     setProfileExpanded(false);
@@ -322,9 +332,44 @@ export function installHomeDiscoverNavigation({
     setActive("explore");
   };
 
+  const dismissProfile = (): void => {
+    const restore = returnConversation;
+    closeProfile();
+    restore?.();
+  };
+
   const showProfile = (): void => {
     if (!profilePanel || !profileButton) return;
+    const conversation = document.getElementById("assistant-messages");
+    const route = document.defaultView?.location.href;
+    const destination = document.documentElement.dataset.destinationId;
+    const mode = document.body.dataset.mdMode;
+    const wasOpen =
+      conversation?.getAttribute("aria-hidden") === "false" &&
+      !conversation.classList.contains("hidden") &&
+      !conversation.hidden;
     dispatch(document, ASSISTANT_CLOSE_REQUEST_EVENT);
+    returnConversation = wasOpen
+      ? () => {
+          if (
+            destroyed ||
+            document.defaultView?.location.href !== route ||
+            document.documentElement.dataset.destinationId !== destination ||
+            document.body.dataset.mdMode !== mode ||
+            !manualPanel.hidden ||
+            !profilePanel.classList.contains("hidden") ||
+            document
+              .getElementById("assistantVoiceSettings")
+              ?.getAttribute("aria-hidden") === "false" ||
+            !conversation.isConnected ||
+            !conversation.classList.contains("hidden")
+          )
+            return;
+          dispatch(document, "morro:assistant-open-request", {
+            preserveFocus: true,
+          });
+        }
+      : undefined;
     profilePanel.classList.remove("hidden");
     profilePanel.setAttribute("aria-hidden", "false");
     profileButton.setAttribute("aria-expanded", "true");
@@ -340,7 +385,7 @@ export function installHomeDiscoverNavigation({
 
   const toggleProfile = (): void => {
     if (profilePanel?.classList.contains("hidden")) openProfile();
-    else closeProfile();
+    else dismissProfile();
   };
 
   const toggleProfileExpansion = (): void => {
@@ -737,6 +782,12 @@ export function installHomeDiscoverNavigation({
   };
 
   const onComposerFocusIn = (): void => {
+    if (
+      document
+        .getElementById("assistantVoiceSettings")
+        ?.getAttribute("aria-hidden") === "false"
+    )
+      return;
     if (blurTimer !== undefined) {
       document.defaultView?.clearTimeout(blurTimer);
       blurTimer = undefined;
@@ -794,7 +845,9 @@ export function installHomeDiscoverNavigation({
   };
 
   const onConfigClick = (): void => {
+    const restore = returnConversation;
     closeProfile();
+    returnConversation = restore;
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -809,7 +862,8 @@ export function installHomeDiscoverNavigation({
       return;
     }
     event.preventDefault();
-    closeProfile();
+    event.stopPropagation();
+    dismissProfile();
     profileButton?.focus();
   };
 
@@ -825,7 +879,9 @@ export function installHomeDiscoverNavigation({
   renderLocale();
   setActive("explore");
   nav?.addEventListener("click", onNavClick);
-  profileClose?.addEventListener("click", closeProfile);
+  profileClose?.addEventListener("click", dismissProfile);
+  document.addEventListener("morro:voice-settings-closed", restoreConversation);
+  document.addEventListener(ASSISTANT_CLOSE_REQUEST_EVENT, cancelReturn);
   profileExpand?.addEventListener("click", toggleProfileExpansion);
   profilePanel?.addEventListener("click", onProfileAction);
   privacyButton?.addEventListener("click", onPrivacyClick);
@@ -847,7 +903,12 @@ export function installHomeDiscoverNavigation({
       manualPanel.remove();
       localeObserver.disconnect();
       nav?.removeEventListener("click", onNavClick);
-      profileClose?.removeEventListener("click", closeProfile);
+      profileClose?.removeEventListener("click", dismissProfile);
+      document.removeEventListener(
+        "morro:voice-settings-closed",
+        restoreConversation,
+      );
+      document.removeEventListener(ASSISTANT_CLOSE_REQUEST_EVENT, cancelReturn);
       profileExpand?.removeEventListener("click", toggleProfileExpansion);
       profilePanel?.removeEventListener("click", onProfileAction);
       privacyButton?.removeEventListener("click", onPrivacyClick);

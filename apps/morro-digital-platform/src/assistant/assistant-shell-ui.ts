@@ -174,7 +174,7 @@ export function installAssistantShellUi(
     }
   };
 
-  const show = (): boolean => {
+  const show = (preserveFocus = false): boolean => {
     if (destroyed || !assistant) return false;
     const activeElement = options.document.activeElement;
     const openedFromComposer = Boolean(
@@ -189,7 +189,7 @@ export function installAssistantShellUi(
     options.document.body.classList.add("assistant-modal-open");
     input?.setAttribute("aria-expanded", "true");
     voiceButton?.setAttribute("aria-expanded", "true");
-    if (!wasVisible && !openedFromComposer) {
+    if (!wasVisible && !openedFromComposer && !preserveFocus) {
       cancelPendingFocus();
       const focusOrigin = activeElement;
       pendingFocusTimer = options.document.defaultView?.setTimeout(() => {
@@ -243,6 +243,12 @@ export function installAssistantShellUi(
   };
 
   const onComposerFocusIn = (event: FocusEvent): void => {
+    if (
+      options.document
+        .getElementById("assistantVoiceSettings")
+        ?.getAttribute("aria-hidden") === "false"
+    )
+      return;
     if (restoringFocus) return;
     cancelPendingFocus();
     const target = event.target as { id?: string } | null;
@@ -254,8 +260,14 @@ export function installAssistantShellUi(
     const target = event.target as { id?: string } | null;
     if (target?.id === "assistantInput" && !isVisible()) show();
   };
-  const onAssistantOpenRequest = (): void => {
-    show();
+  const onAssistantOpenRequest = (event: Event): void => {
+    const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+    show(
+      typeof detail === "object" &&
+        detail !== null &&
+        "preserveFocus" in detail &&
+        detail.preserveFocus === true,
+    );
   };
   const onAssistantCloseRequest = (): void => {
     hide(false);

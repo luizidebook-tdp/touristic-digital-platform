@@ -176,9 +176,11 @@ export function installAssistantVoiceSettings(
 
   const close = (): void => {
     featureStyles.cancel();
+    if (panel.classList.contains("hidden")) return;
     panel.classList.add("hidden");
     panel.setAttribute("aria-hidden", "true");
     configButton.setAttribute("aria-expanded", "false");
+    options.document.dispatchEvent(new Event("morro:voice-settings-closed"));
   };
 
   const onConfigClick = (): void => {
@@ -200,7 +202,10 @@ export function installAssistantVoiceSettings(
     update({ language: next, selectedVoice: null });
   };
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && !panel.classList.contains("hidden")) close();
+    if (event.key !== "Escape" || panel.classList.contains("hidden")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   };
 
   configButton.setAttribute("aria-controls", "assistantVoiceSettings");
@@ -211,7 +216,7 @@ export function installAssistantVoiceSettings(
   voiceSelect.addEventListener("change", onVoiceChange);
   speed.addEventListener("input", onSpeedInput);
   language.addEventListener("change", onLanguageChange);
-  options.document.addEventListener("keydown", onKeyDown);
+  options.document.addEventListener("keydown", onKeyDown, true);
   refresh();
 
   return Object.freeze({
@@ -226,7 +231,7 @@ export function installAssistantVoiceSettings(
       voiceSelect.removeEventListener("change", onVoiceChange);
       speed.removeEventListener("input", onSpeedInput);
       language.removeEventListener("change", onLanguageChange);
-      options.document.removeEventListener("keydown", onKeyDown);
+      options.document.removeEventListener("keydown", onKeyDown, true);
     },
   });
 }
