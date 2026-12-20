@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   ASSISTANT_PROFILE_STORAGE_KEY,
+  analyzeAssistantIntent,
   createDefaultAssistantContext,
   type AssistantDialogIntentHandlerContext,
 } from "@touristic/assistant";
@@ -577,5 +578,34 @@ describe("assistant browser domain adapter", () => {
         place: "Segunda Praia",
       },
     });
+  });
+});
+
+describe("weather and tides", () => {
+  it.each([
+    ["mare", "pt", "Não tenho dados locais verificados"],
+    ["previsão da maré", "pt", "Não tenho dados locais verificados"],
+    ["tide", "en", "I don’t have verified local tide data"],
+    ["tide forecast", "en", "I don’t have verified local tide data"],
+    ["marea", "es", "No tengo datos locales verificados"],
+    ["pronóstico de mareas", "es", "No tengo datos locales verificados"],
+    ["גאות", "he", "אין לי נתוני גאות ושפל מקומיים מאומתים"],
+    ["תחזית הגאות", "he", "אין לי נתוני גאות ושפל מקומיים מאומתים"],
+  ])("answers %s without a weather request", async (input, language, copy) => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const handlers = createAssistantBrowserDomainHandlers({ fetch });
+    const intent = analyzeAssistantIntent(input);
+    expect(intent.intent).toBe("weather");
+    const response = await handlers.weather?.({
+      ...request("weather"),
+      input,
+      intent,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(response?.text).toContain(copy);
+    expect(response).toMatchObject({
+      metadata: { state: "tide_unavailable", language },
+    });
+    expect(response?.options).toBeUndefined();
   });
 });

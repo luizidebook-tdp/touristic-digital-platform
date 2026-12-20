@@ -27,6 +27,7 @@ import { fetchAssistantPlaceDetails } from "./assistant-place-details-adapter.js
 import { resolveAssistantV1Photos } from "./assistant-v1-photo-catalog.js";
 import {
   assistantWeatherFallback,
+  unavailableTideCopy,
   formatAssistantWeather,
   type AssistantWeatherLanguage,
 } from "./assistant-weather-copy.js";
@@ -405,11 +406,20 @@ export function createAssistantBrowserDomainHandlers(
       }),
     },
     ports: {
-      weather: (request) =>
-        getWeather(
-          fetchImplementation,
-          request.intent.entities.language ?? "pt",
-        ),
+      weather: async (request) => {
+        const { language = "pt", weatherTopic } = request.intent.entities;
+        if (weatherTopic === "tide") {
+          return {
+            text: unavailableTideCopy[language],
+            metadata: {
+              domain: "weather",
+              state: "tide_unavailable",
+              language,
+            },
+          };
+        }
+        return getWeather(fetchImplementation, language);
+      },
       myLocation: (request) =>
         getCurrentLocation(
           request.intent.entities.language ?? "pt",

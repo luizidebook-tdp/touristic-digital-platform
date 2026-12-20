@@ -142,3 +142,12 @@ export function assistantWeatherFallback(
   };
   return { text: text[language], options: OPTIONS[language] };
 }
+
+export const unavailableTideCopy: Readonly<
+  Record<AssistantWeatherLanguage, string>
+> = {
+  pt: "Não tenho dados locais verificados sobre a maré em Morro de São Paulo.",
+  en: "I don’t have verified local tide data for Morro de São Paulo.",
+  es: "No tengo datos locales verificados sobre la marea en Morro de São Paulo.",
+  he: "אין לי נתוני גאות ושפל מקומיים מאומתים למורו דה סאו פאולו.",
+};
