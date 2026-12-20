@@ -2185,6 +2185,14 @@ export function createPlacePlatformRuntime({
     const row = rows[0];
     if (!row) throw new Error("PLACE_NOT_FOUND");
     const current = governedRecordFromRow(row);
+    const revision = current.editableRevision.data;
+    if (
+      revision.placeId !== current.placeId ||
+      revision.businessId !== current.businessId ||
+      revision.destinationId !== current.destinationId
+    ) {
+      throw new Error("PLACE_REPOSITORY_IDENTITY_DRIFT");
+    }
     const nextPlace = mergeLocation(
       placeFromRow(row, false),
       input,

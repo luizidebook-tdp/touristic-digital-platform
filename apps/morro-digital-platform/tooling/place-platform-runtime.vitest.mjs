@@ -1143,3 +1143,46 @@ describe("Contextual CMS owner bindings", () => {
     ).rejects.toThrow("INVALID_BUSINESS_PLACE_BINDING");
   });
 });
+
+describe("DATA-01 editable scope", () => {
+  const imported = {
+    source: "imported",
+    externalProvider: "morro-digital",
+    externalPlaceId: "fixture-source",
+    latitude: -13.38,
+    longitude: -38.91,
+  };
+
+  it.each(["placeId", "businessId", "destinationId"])(
+    "rejects divergent %s",
+    async (key) => {
+      const h = capabilityFixture();
+      await h.runtime.start();
+      onTestFinished(() => h.runtime.stop());
+      const revision = JSON.parse(h.row.editable_revision_json);
+      h.row.editable_revision_json = JSON.stringify({
+        ...revision,
+        [key]: "fixture-other",
+      });
+      const before = { ...h.row };
+      await expect(
+        h.runtime.updateLocation(h.actor, h.row.business_id, imported),
+      ).rejects.toThrow("PLACE_REPOSITORY_IDENTITY_DRIFT");
+      expect(h.row).toEqual(before);
+    },
+  );
+
+  it("keeps a consistent imported selection editable only", async () => {
+    const h = capabilityFixture();
+    await h.runtime.start();
+    onTestFinished(() => h.runtime.stop());
+    const published = h.row.published_place_json;
+    const previous = h.row.editable_revision;
+    await h.runtime.updateLocation(h.actor, h.row.business_id, imported);
+    expect(JSON.parse(h.row.editable_place_json).location).toMatchObject(
+      imported,
+    );
+    expect(h.row.editable_revision).toBe(previous + 1);
+    expect(h.row.published_place_json).toBe(published);
+  });
+});
