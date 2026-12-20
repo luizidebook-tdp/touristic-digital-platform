@@ -3030,7 +3030,7 @@ describe("public place sharing URL boundary", () => {
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const compiled = ts.transpileModule(
-      `${source.slice(start, end)}\nreturn shareActivePlace;`,
+      `const ASSISTANT_FLOW_MESSAGE_ID="fixture", activeStage="detail", currentLocale=()=>"pt";\n${source.slice(start, end)}\nreturn shareActivePlace;`,
       {
         compilerOptions: {
           module: ts.ModuleKind.None,
@@ -3056,7 +3056,22 @@ describe("public place sharing URL boundary", () => {
         },
       },
     };
+    let copy: { onclick?: () => Promise<void> } | undefined;
+    const host = {
+      isConnected: true,
+      replaceChildren: () => {},
+      appendChild: (button: typeof copy) => {
+        copy = button;
+      },
+    };
     const document = {
+      createElement: () => ({
+        isConnected: true,
+        setAttribute: () => {},
+        scrollIntoView: () => {},
+      }),
+      getElementById: () => ({ querySelector: () => host }),
+
       defaultView: options.missingView
         ? null
         : { location: { href }, navigator },
@@ -3071,7 +3086,7 @@ describe("public place sharing URL boundary", () => {
       "URL",
     ]) as (...args: unknown[]) => () => void;
     const share = createShare(document, location, DOMException, URL);
-    return { share, payloads, copied };
+    return { share, payloads, copied, clickCopy: () => copy?.onclick?.() };
   }
 
   it.each([
@@ -3093,14 +3108,17 @@ describe("public place sharing URL boundary", () => {
   it.each([
     "https://morro.example/?session=sentinel-test-only&return=%2Fprivate",
     "https://morro.example/#transient-state",
-  ])("copies only the public URL in the clipboard fallback: %s", (href) => {
-    const consumer = shareConsumer(href, { nativeShare: false });
-    consumer.share();
-    expect(consumer.copied).toEqual([
-      "Primeira Praia · Morro de São Paulo\nhttps://morro.example/",
-    ]);
-    expect(consumer.payloads).toEqual([]);
-  });
+  ])(
+    "copies only the public URL after an explicit gesture: %s",
+    async (href) => {
+      const consumer = shareConsumer(href, { nativeShare: false });
+      consumer.share();
+      expect(consumer.copied).toEqual([]);
+      await consumer.clickCopy();
+      expect(consumer.copied).toEqual(["https://morro.example/"]);
+      expect(consumer.payloads).toEqual([]);
+    },
+  );
 
   it("preserves the public origin, port, encoded path and current place copy", () => {
     const consumer = shareConsumer(

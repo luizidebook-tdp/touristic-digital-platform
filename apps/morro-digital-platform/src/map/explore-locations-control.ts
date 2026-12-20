@@ -3018,24 +3018,125 @@ export function installExploreLocationsControl({
       clipboard?: Clipboard;
     };
 
-    void (async () => {
-      try {
-        if (navigator.share) {
-          await navigator.share({
-            title: location.name,
-            text: shareText,
-            ...(shareUrl ? { url: shareUrl } : {}),
-          });
+    const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+    if (!message) return;
+    const host =
+      message.querySelector<HTMLElement>("[data-share-feedback]") ??
+      document.createElement("div");
+    if (!host.isConnected) {
+      host.dataset.shareFeedback = "true";
+      const actions = message.querySelector(
+        ".md-place-detail-secondary-actions",
+      );
+      if (actions) actions.after(host);
+      else message.appendChild(host);
+    }
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    host.replaceChildren(status);
+    const current = () =>
+      status.isConnected &&
+      activePlaceLocation === location &&
+      activeStage === "detail";
+    const [failed, copyLabel, copied, manual, select, unavailable] = (
+      {
+        pt: [
+          "Não foi possível compartilhar. Você pode copiar o link da página.",
+          "Copiar link",
+          "Link da página copiado.",
+          "Não foi possível copiar. Selecione o link e copie manualmente.",
+          "Selecionar link",
+          "Link público indisponível.",
+        ],
+        en: [
+          "Could not share. You can copy the page link.",
+          "Copy link",
+          "Page link copied.",
+          "Could not copy. Select the link and copy it manually.",
+          "Select link",
+          "Public link unavailable.",
+        ],
+        es: [
+          "No se pudo compartir. Puedes copiar el enlace de la página.",
+          "Copiar enlace",
+          "Enlace de la página copiado.",
+          "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
+          "Seleccionar enlace",
+          "Enlace público no disponible.",
+        ],
+        he: [
+          "לא ניתן לשתף. אפשר להעתיק את הקישור לדף.",
+          "העתקת קישור",
+          "הקישור לדף הועתק.",
+          "לא ניתן להעתיק. יש לבחור את הקישור ולהעתיק ידנית.",
+          "בחירת קישור",
+          "אין קישור ציבורי זמין.",
+        ],
+      } as const
+    )[currentLocale()];
+    const fallback = () => {
+      if (!current()) return;
+      if (!shareUrl) {
+        status.textContent = unavailable;
+        return;
+      }
+      status.textContent = failed;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.setAttribute(
+        "style",
+        "display:block;min-height:44px;margin-block:8px;font:inherit",
+      );
+      copy.textContent = copyLabel;
+      let field: HTMLInputElement | undefined;
+      let pending = false;
+      copy.onclick = async () => {
+        if (!current() || pending) return;
+        if (field) {
+          field.focus();
+          field.select();
           return;
         }
-        if (navigator.clipboard && shareUrl) {
-          await navigator.clipboard.writeText(
-            [shareText, shareUrl].filter(Boolean).join("\n"),
+        pending = true;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          if (current()) status.textContent = copied;
+        } catch {
+          if (!current()) return;
+          field = document.createElement("input");
+          field.readOnly = true;
+          field.dir = "ltr";
+          field.setAttribute(
+            "style",
+            "display:block;width:95%;min-height:44px;margin:8px auto;box-sizing:border-box;font-size:16px",
           );
+          field.value = shareUrl;
+          field.setAttribute("aria-label", select);
+          host.appendChild(field);
+          copy.textContent = select;
+          status.textContent = manual;
+        } finally {
+          pending = false;
         }
+      };
+      host.appendChild(copy);
+      copy.scrollIntoView({ block: "nearest" });
+    };
+    if (!navigator.share) {
+      fallback();
+      return;
+    }
+    void (async () => {
+      try {
+        await navigator.share({
+          title: location.name,
+          text: shareText,
+          ...(shareUrl ? { url: shareUrl } : {}),
+        });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError")
           return;
+        fallback();
       }
     })();
   };
