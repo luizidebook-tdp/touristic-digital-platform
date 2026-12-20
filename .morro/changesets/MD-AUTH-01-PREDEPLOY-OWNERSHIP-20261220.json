@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-AUTH-01-PREDEPLOY-OWNERSHIP-20261220",
   "objective": "assign-ci-release-exact-production-database-predeploy-script-and-test",
-  "baseSha": "5f798ab29bd5d5807984388fd55d7462f69a28b5",
-  "branch": "chore/auth01-predeploy-ownership-20261220",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c513d656c2d02497f004e090616ecb5c5b3bc7c5",
+  "branch": "chore/auth01-ownership-retirement-20261220",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
