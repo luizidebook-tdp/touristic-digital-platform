@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "test/com-m150",
-      "baseSha": "d973cbc630b23ad934f46d8deacf9de3a71af3da",
+      "baseSha": "0fe6f00a9c0eb71125fe55e94d675010f7b42d54",
       "paths": [
         "services/ticketing/src/commerce-public-http-transport.test.ts",
         ".morro/changesets/MD-COM-M150.json"

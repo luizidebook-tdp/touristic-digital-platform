@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-COM-M150",
   "objective": "commerce-hold-concurrency-and-rollback-tests",
-  "baseSha": "d973cbc630b23ad934f46d8deacf9de3a71af3da",
+  "baseSha": "0fe6f00a9c0eb71125fe55e94d675010f7b42d54",
   "branch": "test/com-m150",
   "state": "IMPLEMENTING",
   "risk": "critical",
