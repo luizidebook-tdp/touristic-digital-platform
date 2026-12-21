@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-CONTENT-PROJECTION-SUITE-349": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/ci-content-projection-suite-349",
+      "baseSha": "52b144e9d62dd9fee8c17e98cf4de552cefd5103",
+      "paths": [
+        "tooling/ci/scheduled-suites.json",
+        "tooling/ci/suite-scheduler.test.mjs",
+        ".morro/changesets/MD-CI-CONTENT-PROJECTION-SUITE-349.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-21T18:15:28.000Z"
+    }
+  }
 }
