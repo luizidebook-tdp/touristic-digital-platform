@@ -4417,12 +4417,13 @@ export function installExploreLocationsControl({
       status,
       statusText,
     );
-    const focused = document.activeElement;
+    const focused =
+      focusBeforeRefresh === undefined ? null : document.activeElement;
     const preserveFocus =
-      focusBeforeRefresh !== undefined &&
+      focused !== null &&
       focused !== focusBeforeRefresh &&
       focused !== document.body &&
-      focused?.isConnected === true;
+      focused.isConnected;
     focusPlaceList(first, returnId, !preserveFocus);
     if (status === "error") {
       updateMapState(
