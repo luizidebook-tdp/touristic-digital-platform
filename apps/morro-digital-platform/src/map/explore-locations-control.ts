@@ -2039,7 +2039,11 @@ export function installExploreLocationsControl({
 
     contextualRailScroll.replaceChildren(...buttons);
     contextualRailScroll.scrollLeft = 0;
-    if (contextualRailBack && !contextualRailBack.hidden) {
+    if (
+      contextualRailBack &&
+      !contextualRailBack.hidden &&
+      contextualRail.lastElementChild !== contextualRailBack
+    ) {
       contextualRail.append(contextualRailBack);
     }
     layoutPremiumDetailActions();
@@ -4265,6 +4269,7 @@ export function installExploreLocationsControl({
   const focusPlaceList = (
     first: HTMLButtonElement | null,
     id?: string | null,
+    restoreFocus = true,
   ) => {
     const rail = contextualRailScroll;
     const target =
@@ -4279,7 +4284,7 @@ export function installExploreLocationsControl({
           )
         : undefined;
     if (!rail || !target) {
-      first?.focus();
+      if (restoreFocus) first?.focus();
       return;
     }
     rail.scrollLeft = placeRailOffset;
@@ -4288,7 +4293,7 @@ export function installExploreLocationsControl({
     if (item.left < bounds.left || item.right > bounds.right)
       rail.scrollLeft +=
         item.left + item.width / 2 - bounds.left - bounds.width / 2;
-    target.focus({ preventScroll: true });
+    if (restoreFocus) target.focus({ preventScroll: true });
   };
 
   const renderPlaces = (
@@ -4359,6 +4364,7 @@ export function installExploreLocationsControl({
     statusText?: string,
     criteria: readonly AppliedExploreCriterion[] = placeReturnCriteria,
     preserveCamera = false,
+    focusBeforeRefresh?: Element | null,
   ): void => {
     locations = uniqueExplorePlaceIdentities(locations);
     resetCategoryTriggerState();
@@ -4411,7 +4417,13 @@ export function installExploreLocationsControl({
       status,
       statusText,
     );
-    focusPlaceList(first, returnId);
+    const focused = document.activeElement;
+    const preserveFocus =
+      focusBeforeRefresh !== undefined &&
+      focused !== focusBeforeRefresh &&
+      focused !== document.body &&
+      focused?.isConnected === true;
+    focusPlaceList(first, returnId, !preserveFocus);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),
@@ -4456,6 +4468,7 @@ export function installExploreLocationsControl({
         );
       let message = placeReturnMessage;
       const returnId = returningPlaceId();
+      const focusBeforeRefresh = document.activeElement;
       if (refreshSearchPage && returnId) {
         const generation = interactionGeneration;
         const place = activePlaceLocation;
@@ -4510,6 +4523,7 @@ export function installExploreLocationsControl({
         undefined,
         placeReturnCriteria,
         true,
+        focusBeforeRefresh,
       );
       void placeCamera.restore(markerQueue);
       return;
