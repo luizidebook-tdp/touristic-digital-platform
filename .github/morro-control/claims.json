@@ -23,7 +23,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/qa-read-pilot-20261221",
-      "baseSha": "e755c4db6b7a1b517b7ad6c8e746239c723d8ed7",
+      "baseSha": "0f0d44966dc0bc7ffe8a9181565db76b8d7173fb",
       "paths": [
         ".github/workflows/qa-read-pilot.yml",
         "tooling/ci/qa-read-pilot.test.mjs",

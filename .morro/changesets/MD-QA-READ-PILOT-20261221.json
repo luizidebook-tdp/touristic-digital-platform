@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-QA-READ-PILOT-20261221",
   "objective": "observe-pull-request-eligibility-read-only",
-  "baseSha": "e755c4db6b7a1b517b7ad6c8e746239c723d8ed7",
+  "baseSha": "0f0d44966dc0bc7ffe8a9181565db76b8d7173fb",
   "branch": "chore/qa-read-pilot-20261221",
   "state": "IMPLEMENTING",
   "risk": "high",
