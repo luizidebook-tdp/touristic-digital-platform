@@ -1,22 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-BANNER-FOCUS-20261221": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/map-banner-focus-20261221",
-      "baseSha": "d82312e9948d4e2f8158ee34c007b32f12cf1344",
-      "paths": [
-        "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.ts",
-        "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.test.ts",
-        "apps/morro-digital-platform/src/layouts/app-shell.ts",
-        ".morro/changesets/MD-MAP-BANNER-FOCUS-20261221.json"
-      ],
-      "domains": ["map"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-21T03:58:34.573Z"
-    }
-  }
+  "claims": {}
 }
