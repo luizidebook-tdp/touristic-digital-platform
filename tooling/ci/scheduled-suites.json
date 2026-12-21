@@ -151,7 +151,9 @@
         "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
         "packages/business/src/place-action-registry.ts",
         "packages/business/src/place-action-registry.test.ts",
-        "packages/business/src/public-place-projection.ts"
+        "packages/business/src/public-place-projection.ts",
+        "packages/content/src/public-projection.ts",
+        "packages/content/src/public-projection.test.ts"
       ]
     },
     {
