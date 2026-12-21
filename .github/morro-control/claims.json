@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/map-marker-origin-census-20261221",
-      "baseSha": "2ecc2950c6d7270d8882c2558b4ff9a51239be08",
+      "baseSha": "437e119a902b0b85418d7e57a42499803312680c",
       "paths": [
         "tooling/ci/itacare-activation-census.mjs",
         "tooling/ci/itacare-activation-census.test.mjs",

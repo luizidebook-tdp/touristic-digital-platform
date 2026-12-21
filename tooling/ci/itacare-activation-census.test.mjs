@@ -1117,3 +1117,51 @@ test("BASE validator extraction is create-only and preserves preexisting bytes o
     false,
   );
 });
+
+const markerDelta =
+  "d30891a573df5cc81a0f41778d71d13e5df5c9349e2ebb5c6e6c698877b9bfb7";
+const markerBefore = `  const markerId = marker.dataset.markerId;
+  if (
+    !markerId ||
+    marker.hidden ||
+    marker.getAttribute("aria-hidden") === "true"
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (canonicalPlaceId) {
+    void application.exploreLocations.execute({
+      type: "select_place_id",
+      placeId: canonicalPlaceId,
+    });
+    return;
+  }
+`;
+const markerAfter = markerBefore.replace(
+  "      placeId: canonicalPlaceId,",
+  '      placeId: canonicalPlaceId,\n      origin: "marker",',
+);
+
+test("Morro marker origin requires exact scope and reversible canonical selection", () => {
+  const snapshot = fixture();
+  const before = leafletAfter + markerBefore;
+  const after = leafletAfter + markerAfter;
+  put(snapshot, ENTRY, before, "baseFiles");
+  put(snapshot, ENTRY, after);
+  snapshot.rawDeltaSha256 = markerDelta;
+  const receipt = classifyNeutralMaintenance(snapshot);
+  assert.equal(receipt.classification, "NEUTRAL_MORRO_MARKER_ORIGIN_V1");
+  assert.equal(receipt.activated, false);
+  assert.equal(receipt.rawDeltaSha256, markerDelta);
+  assert.equal(receipt.reversedEntrySha256, sha256(before));
+  assert.throws(() =>
+    classifyNeutralMaintenance({
+      ...snapshot,
+      rawDeltaSha256: sharedDeltaSha256,
+    }),
+  );
+  for (const extra of [markerAfter, "extra();", "toCoreDestinationConfig()"]) {
+    put(snapshot, ENTRY, after + extra);
+    assert.throws(() => classifyNeutralMaintenance(snapshot));
+  }
+});
