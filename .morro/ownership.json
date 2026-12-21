@@ -236,6 +236,8 @@
       "pathPrefixes": [
         "packages/business/",
         "services/business/",
+        "packages/content/src/public-projection.ts",
+        "packages/content/src/public-projection.test.ts",
         "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
         "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
         "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",
