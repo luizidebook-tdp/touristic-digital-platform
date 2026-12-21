@@ -31,7 +31,7 @@ export const ACTIVATION_PATHS = Object.freeze([
 const VALIDATOR = "tooling/ci/itacare-activation-census.mjs";
 const RAW_GIT = ["--no-replace-objects", "-c", "core.commitGraph=false"];
 const markerDelta =
-  "d30891a573df5cc81a0f41778d71d13e5df5c9349e2ebb5c6e6c698877b9bfb7";
+  "0af5af421ebae5cae8e4581428e87f9245406de10d8c50cc51c47b765cdb2847";
 const markerBefore = `  const markerId = marker.dataset.markerId;
   if (
     !markerId ||
@@ -296,7 +296,7 @@ export function classifyNeutralMaintenance(snapshot) {
     reversed = Buffer.from(after.replace(markerAfter, markerBefore));
     classification = "NEUTRAL_MORRO_MARKER_ORIGIN_V1";
     limits =
-      "Exact three-file marker focus delta only. All activation and destination checks remain mandatory.";
+      "Exact four-file marker focus delta only. All activation and destination checks remain mandatory.";
   } else if (
     after.includes(MORRO_SHARED_IMPORT) &&
     !before.includes(MORRO_SHARED_IMPORT)
