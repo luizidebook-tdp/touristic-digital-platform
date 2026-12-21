@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-ITA-02-TITLE-OWNERSHIP-V2-20261221",
   "objective": "declare-exact-public-content-projection-business-ownership-and-impact",
-  "baseSha": "3b826cf3f09f7680661b3ed3553af236def352ba",
+  "baseSha": "6e8763efbc7fc494e6ed0a5ef38bb055dc057768",
   "branch": "chore/ita02-title-ownership-v2-20261221",
   "state": "IMPLEMENTING",
   "risk": "high",
