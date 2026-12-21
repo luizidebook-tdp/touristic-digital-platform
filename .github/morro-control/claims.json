@@ -15,6 +15,20 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-21T19:51:22.573Z"
+    },
+    "MD-CI-COMMERCE-BROWSER-OFFLINE-354": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/ci-commerce-browser-offline-354",
+      "baseSha": "0fe6f00a9c0eb71125fe55e94d675010f7b42d54",
+      "paths": [
+        ".github/workflows/commerce-browser-regression.yml",
+        ".morro/changesets/MD-CI-COMMERCE-BROWSER-OFFLINE-354.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-21T21:03:27.000Z"
     }
   }
 }
