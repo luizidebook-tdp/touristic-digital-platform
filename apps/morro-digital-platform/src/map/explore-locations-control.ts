@@ -548,6 +548,7 @@ export type ExploreLocationsCommand =
       type: "show_search_results";
       refreshOnReturn?: (
         signal: AbortSignal,
+        placeId: string,
       ) => Promise<() => readonly ExploreSearchResult[] | null | undefined>;
       query: string;
       category?: string;
@@ -4454,7 +4455,8 @@ export function installExploreLocationsControl({
               location.source === "mapbox"),
         );
       let message = placeReturnMessage;
-      if (refreshSearchPage && returningPlaceId()) {
+      const returnId = returningPlaceId();
+      if (refreshSearchPage && returnId) {
         const generation = interactionGeneration;
         const place = activePlaceLocation;
         const destination = document.documentElement.dataset.destinationId;
@@ -4471,7 +4473,10 @@ export function installExploreLocationsControl({
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 2000);
         try {
-          const commitPage = await refreshSearchPage(controller.signal);
+          const commitPage = await refreshSearchPage(
+            controller.signal,
+            returnId,
+          );
           if (!isCurrent()) return;
           // Commit the manual snapshot and rail in the same turn. Null means superseded.
           const page = commitPage();

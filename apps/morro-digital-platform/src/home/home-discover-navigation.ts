@@ -659,7 +659,7 @@ export function installHomeDiscoverNavigation({
             ...(state.category ? { category: state.category } : {}),
             results: displayed,
             ...(state.snapshot.source === "canonical" && {
-              refreshOnReturn: async (signal: AbortSignal) => {
+              refreshOnReturn: async (signal: AbortSignal, placeId: string) => {
                 const operation = manualOperationSequence;
                 const previous = state.snapshot;
                 const snapshot = await searchPlaces(
@@ -676,10 +676,21 @@ export function installHomeDiscoverNavigation({
                     return null;
                   if (snapshot.source !== "canonical" || signal.aborted) return;
                   state.snapshot = snapshot;
-                  state.page = Math.min(
-                    state.page,
-                    Math.max(0, Math.ceil(snapshot.results.length / 20) - 1),
+                  const index = snapshot.results.findIndex(
+                    (result) =>
+                      result.source === "canonical" &&
+                      result.placeId === placeId,
                   );
+                  state.page =
+                    index >= 0
+                      ? Math.floor(index / 20)
+                      : Math.min(
+                          state.page,
+                          Math.max(
+                            0,
+                            Math.ceil(snapshot.results.length / 20) - 1,
+                          ),
+                        );
                   return snapshot.results.slice(
                     state.page * 20,
                     state.page * 20 + 20,
