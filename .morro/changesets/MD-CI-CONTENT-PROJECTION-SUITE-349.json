@@ -4,7 +4,7 @@
   "objective": "map-exact-content-projection-paths-to-catalog-draft-suite",
   "baseSha": "2f9e1e3c7009ed1a78d77e753c44312c29436c89",
   "branch": "chore/ci-content-projection-suite-349",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
