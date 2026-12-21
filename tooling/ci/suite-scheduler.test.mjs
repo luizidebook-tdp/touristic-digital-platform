@@ -108,6 +108,8 @@ test("MySQL1 keeps the union of legacy triggers for Affiliates and Catalog draft
       "packages/business/src/place-action-registry.ts",
       "packages/business/src/place-action-registry.test.ts",
       "packages/business/src/public-place-projection.ts",
+      "packages/content/src/public-projection.ts",
+      "packages/content/src/public-projection.test.ts",
     ],
   };
   for (const [workflow, paths] of Object.entries(contracts)) {
