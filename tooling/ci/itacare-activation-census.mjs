@@ -30,6 +30,29 @@ export const ACTIVATION_PATHS = Object.freeze([
 ]);
 const VALIDATOR = "tooling/ci/itacare-activation-census.mjs";
 const RAW_GIT = ["--no-replace-objects", "-c", "core.commitGraph=false"];
+const markerDelta =
+  "d30891a573df5cc81a0f41778d71d13e5df5c9349e2ebb5c6e6c698877b9bfb7";
+const markerBefore = `  const markerId = marker.dataset.markerId;
+  if (
+    !markerId ||
+    marker.hidden ||
+    marker.getAttribute("aria-hidden") === "true"
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (canonicalPlaceId) {
+    void application.exploreLocations.execute({
+      type: "select_place_id",
+      placeId: canonicalPlaceId,
+    });
+    return;
+  }
+`;
+const markerAfter = markerBefore.replace(
+  "      placeId: canonicalPlaceId,",
+  '      placeId: canonicalPlaceId,\n      origin: "marker",',
+);
 const ENTRY = "apps/morro-digital-platform/src/browser-entry.ts";
 const UI_PATHS = [
   "apps/morro-digital-platform/public/destination.html",
@@ -262,7 +285,19 @@ export function classifyNeutralMaintenance(snapshot) {
     "ITACARE_ACTIVATION_BINDING_PRESENT",
   );
   let classification, reversed, limits;
-  if (
+  if (after.includes(markerAfter) && !before.includes(markerAfter)) {
+    requireThat(
+      snapshot.rawDeltaSha256 === markerDelta &&
+        occurrences(before, markerBefore) === 1 &&
+        occurrences(after, markerAfter) === 1 &&
+        occurrences(after, markerBefore) === 0,
+      "ITACARE_MARKER_ORIGIN_DELTA_INVALID",
+    );
+    reversed = Buffer.from(after.replace(markerAfter, markerBefore));
+    classification = "NEUTRAL_MORRO_MARKER_ORIGIN_V1";
+    limits =
+      "Exact three-file marker focus delta only. All activation and destination checks remain mandatory.";
+  } else if (
     after.includes(MORRO_SHARED_IMPORT) &&
     !before.includes(MORRO_SHARED_IMPORT)
   ) {
@@ -335,7 +370,8 @@ export function classifyNeutralMaintenance(snapshot) {
     headTreeSha: snapshot.headTreeSha,
     originalChangedActivationPaths: changed,
     reversedEntrySha256: hash(reversed),
-    ...(classification === "NEUTRAL_MORRO_SHARED_PLACE_STARTUP_V1"
+    ...(classification === "NEUTRAL_MORRO_MARKER_ORIGIN_V1" ||
+    classification === "NEUTRAL_MORRO_SHARED_PLACE_STARTUP_V1"
       ? { rawDeltaSha256: snapshot.rawDeltaSha256 }
       : {}),
     sources: Object.fromEntries(
