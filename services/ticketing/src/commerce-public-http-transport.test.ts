@@ -948,7 +948,9 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
       );
       expect(identity[0]?.v).toMatch(/^8\.4\./u);
       expect(identity[0]?.db).toBe("ticketing_m147_test");
-      const [engines] = await observer.query<RowDataPacket[]>(
+      const [engines] = await observer.query<
+        (RowDataPacket & { readonly engine: string | null })[]
+      >(
         "SELECT ENGINE AS engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('ticketing_inventory','ticketing_reservations','ticketing_reservation_events')",
       );
       expect(engines.map((r) => r.engine)).toEqual([
