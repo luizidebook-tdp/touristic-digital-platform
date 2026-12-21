@@ -15,7 +15,35 @@ permissions:
   pull-requests: read
 jobs:
   observe:
-    if: github.repository == 'luizidebook-tdp/touristic-digital-platform' && github.event.repository.fork == false && vars.QA_READ_PIN != '' && ((github.event_name == 'pull_request_review' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'qa-read-pilot')) || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: >-
+      github.repository == 'luizidebook-tdp/touristic-digital-platform' &&
+      github.event.repository.fork == false && vars.QA_READ_PIN != '' &&
+      (
+        (github.event_name == 'pull_request_review' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.event.pull_request.base.ref == 'main' &&
+         github.event.pull_request.number > 0 &&
+         github.event.pull_request.head.ref && github.event.pull_request.head.sha && github.event.pull_request.base.sha &&
+         github.event.pull_request.head.ref != 'main' &&
+         github.event.pull_request.head.sha == github.event.review.commit_id &&
+         contains(github.event.pull_request.labels.*.name, 'qa-read-pilot') &&
+         vars.QA_READ_PIN == format('{{"number":{0},"head":{1},"base":{2},"branch":{3},"kind":"native-high"}}',
+           github.event.pull_request.number, toJSON(github.event.pull_request.head.sha),
+           toJSON(github.event.pull_request.base.sha), toJSON(github.event.pull_request.head.ref))) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.pull_requests[0].number > 0 &&
+         !github.event.workflow_run.pull_requests[1] &&
+         github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+         github.event.workflow_run.head_branch && github.event.workflow_run.head_sha && github.event.workflow_run.pull_requests[0].base.sha &&
+         github.event.workflow_run.head_branch != 'main' &&
+         github.event.workflow_run.head_branch == github.event.workflow_run.pull_requests[0].head.ref &&
+         github.event.workflow_run.head_sha == github.event.workflow_run.pull_requests[0].head.sha &&
+         vars.QA_READ_PIN == format('{{"number":{0},"head":{1},"base":{2},"branch":{3},"kind":"native-high"}}',
+           github.event.workflow_run.pull_requests[0].number, toJSON(github.event.workflow_run.head_sha),
+           toJSON(github.event.workflow_run.pull_requests[0].base.sha), toJSON(github.event.workflow_run.head_branch)))
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

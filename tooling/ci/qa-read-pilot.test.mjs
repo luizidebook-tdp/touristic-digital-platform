@@ -203,3 +203,70 @@ for (const event of [
     },
   );
 }
+
+// Exercise the job predicate offline with synthetic webhook fields only.
+test("runner filter binds both events to the single compact pin", () => {
+  const expression = yaml
+    .split("    if: >-\n")[1]
+    .split("\n    runs-on:")[0]
+    .replace("labels.*.name", "labels.map(item => item.name)");
+  const run = {
+    event: "pull_request",
+    head_repository: r,
+    head_branch: pin.branch,
+    head_sha: h,
+    pull_requests: [ref],
+  };
+  const review = { pull_request: pr, review: reviews[0] };
+  const enabled = (event, raw = JSON.stringify(pin)) =>
+    runInNewContext(
+      expression,
+      {
+        github: {
+          repository: repo,
+          event_name: event.workflow_run
+            ? "workflow_run"
+            : "pull_request_review",
+          event: { repository: { fork: false }, ...event },
+        },
+        vars: { QA_READ_PIN: raw },
+        contains: (a, x) => a.includes(x),
+        toJSON: JSON.stringify,
+        format: (s, ...v) =>
+          s
+            .replace(/\{(\d)\}/g, (_, n) => v[n])
+            .replace("{{", "{")
+            .replace("}}", "}"),
+      },
+      { timeout: 500, contextCodeGeneration: { strings: false, wasm: false } },
+    );
+  for (const event of [review, { workflow_run: run }]) {
+    assert.equal(enabled(event), true);
+    for (const invalid of [
+      "",
+      "{",
+      "null",
+      JSON.stringify([pin]),
+      ...Object.entries({
+        number: 8,
+        head: b,
+        base: h,
+        branch: "another",
+        kind: "other",
+      }).map(([k, v]) => JSON.stringify({ ...pin, [k]: v })),
+    ])
+      assert.equal(enabled(event, invalid), false);
+  }
+  assert.equal(enabled({ ...review, review: { commit_id: b } }), false);
+  assert.equal(
+    enabled({ ...review, pull_request: { ...pr, labels: [] } }),
+    false,
+  );
+  for (const delta of [
+    { head_sha: b },
+    { head_branch: "other" },
+    { pull_requests: [ref, ref] },
+    { pull_requests: [{ ...ref, number: 8 }] },
+  ])
+    assert.equal(enabled({ workflow_run: { ...run, ...delta } }), false);
+});
