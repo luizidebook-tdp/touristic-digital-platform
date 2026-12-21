@@ -1,0 +1,158 @@
+name: QA read pilot
+on:
+  pull_request_review:
+    types: [submitted]
+  workflow_run:
+    workflows: ["Quality Gate", "Security Lite", "Morro Merge Gate"]
+    types: [completed]
+concurrency:
+  group: qa-read-pilot-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: false
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+jobs:
+  observe:
+    if: >-
+      github.repository == 'luizidebook-tdp/touristic-digital-platform' &&
+      github.event.repository.fork == false && vars.QA_READ_PIN != '' &&
+      (
+        (github.event_name == 'pull_request_review' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.event.pull_request.base.ref == 'main' &&
+         github.event.pull_request.number > 0 &&
+         github.event.pull_request.head.ref && github.event.pull_request.head.sha && github.event.pull_request.base.sha &&
+         github.event.pull_request.head.ref != 'main' &&
+         github.event.pull_request.head.sha == github.event.review.commit_id &&
+         contains(github.event.pull_request.labels.*.name, 'qa-read-pilot') &&
+         vars.QA_READ_PIN == format('{{"number":{0},"head":{1},"base":{2},"branch":{3},"kind":"native-high"}}',
+           github.event.pull_request.number, toJSON(github.event.pull_request.head.sha),
+           toJSON(github.event.pull_request.base.sha), toJSON(github.event.pull_request.head.ref))) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.pull_requests[0].number > 0 &&
+         !github.event.workflow_run.pull_requests[1] &&
+         github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+         github.event.workflow_run.head_branch && github.event.workflow_run.head_sha && github.event.workflow_run.pull_requests[0].base.sha &&
+         github.event.workflow_run.head_branch != 'main' &&
+         github.event.workflow_run.head_branch == github.event.workflow_run.pull_requests[0].head.ref &&
+         github.event.workflow_run.head_sha == github.event.workflow_run.pull_requests[0].head.sha &&
+         vars.QA_READ_PIN == format('{{"number":{0},"head":{1},"base":{2},"branch":{3},"kind":"native-high"}}',
+           github.event.workflow_run.pull_requests[0].number, toJSON(github.event.workflow_run.head_sha),
+           toJSON(github.event.workflow_run.pull_requests[0].base.sha), toJSON(github.event.workflow_run.head_branch)))
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Observe only
+        env:
+          PILOT_PIN: ${{ vars.QA_READ_PIN }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          node <<'PILOT'
+          function parsePin(raw){
+           try{
+            const p=JSON.parse(raw);
+            return p.kind==='native-high' && Number.isSafeInteger(p.number) && p.number>0 &&
+              typeof p.branch==='string' && p.branch && p.branch!=='main' &&
+              [p.head,p.base].every(x=>typeof x==='string' && /^[a-f0-9]{40}$/.test(x)) ? p : null;
+           }catch{return null}
+          }
+          const repo='luizidebook-tdp/touristic-digital-platform';
+          const checks=[['Quality Gate','quality','quality'],['Security Lite','security-lite','lite'],
+           ['Morro Merge Gate','morro-merge-gate','morro/merge-gate']];
+          const ok=(v,msg)=>{if(!v) throw new Error(msg)};
+          async function observe(event,get,p){
+           try {
+            if(!p || p.kind!=='native-high') return 'UNKNOWN:unconfigured-class';
+            const {number:n,head:h,base:b,branch}=p;
+            ok(Number.isSafeInteger(n)&&n>0&&branch&&branch!=='main'&&[h,b].every(x=>/^[a-f0-9]{40}$/.test(x)),'pin');
+            ok(event.repository.full_name===repo,'repo');
+            const same=x=>x.number===n&&x.head.sha===h&&x.base.sha===b&&x.head.ref===branch&&x.base.ref==='main';
+            const run=event.workflow_run;
+            if(run) ok(event.action==='completed'&&run.event==='pull_request'&&run.head_sha===h&&
+              run.head_repository.full_name===repo&&run.pull_requests.length===1&&same(run.pull_requests[0])&&
+              checks.some(([name,file])=>run.name===name&&run.path==='.github/workflows/'+file+'.yml'),'trigger');
+            else ok(event.action==='submitted'&&event.pull_request.head.repo.full_name===repo&&event.review.commit_id===h&&same(event.pull_request),'review-event');
+            const read=async()=>{
+              const pr=await get('/pulls/'+n);
+              ok(same(pr)&&pr.state==='open'&&pr.draft===false&&pr.merged===false&&
+                pr.head.repo.full_name===repo&&pr.base.repo.full_name===repo&&
+                pr.labels.some(x=>x.name==='qa-read-pilot'),'scope');
+              ok((await get('/branches/main')).commit.sha===b,'base');
+              return pr;
+            };
+            const pr=await read();
+            const claims=JSON.parse(Buffer.from((await get('/contents/.github/morro-control/claims.json?ref='+b)).content,'base64'));
+            if(claims.schemaVersion!==1||!claims.claims||Array.isArray(claims.claims)||typeof claims.claims!=='object')return 'UNKNOWN:registry';
+            for(const c of Object.values(claims.claims)){
+              if(c.branch===branch&&Date.parse(c.expiresAt)<=Date.now())return 'BLOCKED:expired';
+              // Even overlap with a different branch requires the canonical scheduler.
+              if(c.branch===branch)return 'UNKNOWN:claim-proof';
+            }
+            if(Object.keys(claims.claims).length)return 'UNKNOWN:collision-check';
+            const reviews=await get('/pulls/'+n+'/reviews?per_page=100');
+            if(!Array.isArray(reviews)||reviews.length>=100)return 'UNKNOWN:reviews';
+            const latest=new Map();
+            for(const r of reviews){
+              if(['APPROVED','DISMISSED','CHANGES_REQUESTED'].includes(r.state))latest.set(r.user.id,r);
+            }
+            const decisions=[...latest.values()];
+            ok(!decisions.some(r=>r.state==='CHANGES_REQUESTED'),'changes');
+            ok(decisions.some(r=>r.state==='APPROVED'&&r.commit_id===h&&r.user.type==='User'&&
+              r.user.id&&pr.user.id&&r.user.id!==pr.user.id&&['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)),'approval');
+            const result=await get('/commits/'+h+'/check-runs?filter=latest&per_page=100');
+            if(result.total_count!==result.check_runs.length)return 'UNKNOWN:checks';
+            for(const [name,file,job] of checks){
+              const matches=result.check_runs.filter(c=>c.name===job);
+              if(matches.length!==1)return 'UNKNOWN:missing-or-ambiguous';
+              const c=matches[0];
+              ok(c.head_sha===h&&c.app.slug==='github-actions'&&c.app.id===15368&&
+                 c.status==='completed'&&c.conclusion==='success','check');
+              const url='https://github.com/'+repo+'/actions/runs/';
+              ok(c.details_url.startsWith(url),'origin');
+              const pair=c.details_url.slice(url.length).match(/^(\d+)\/job\/(\d+)$/);
+              ok(pair&&pair[2]===String(c.id),'job');
+              const a=await get('/actions/runs/'+pair[1]);
+              ok(a.id===Number(pair[1])&&a.check_suite_id===c.check_suite.id&&a.name===name&&
+                a.path==='.github/workflows/'+file+'.yml'&&a.event==='pull_request'&&a.head_sha===h&&
+                a.head_repository.full_name===repo&&a.repository.full_name===repo&&a.status==='completed'&&
+                a.conclusion==='success'&&a.pull_requests.length===1&&same(a.pull_requests[0]),'workflow');
+              ok(Number.isSafeInteger(a.run_attempt)&&a.run_attempt>0&&Number.isSafeInteger(c.id)&&
+                Number.isSafeInteger(a.check_suite_id)&&Number.isSafeInteger(a.workflow_id),'ids');
+              const detail=await get('/actions/jobs/'+c.id);
+              ok(detail.id===c.id&&detail.run_id===a.id&&detail.run_attempt===a.run_attempt&&
+                detail.name===job&&detail.head_sha===h&&detail.status==='completed'&&detail.conclusion==='success','job-link');
+              if(job==='morro/merge-gate'){
+                const steps=detail.steps.filter(x=>x.name==='Run trusted merge-gate policy');
+                ok(steps.length===1&&steps[0].status==='completed'&&steps[0].conclusion==='success','policy-step');
+                const blob=async sha=>(await get('/contents/'+a.path+'?ref='+sha)).sha;
+                const trusted=await blob(b);
+                ok(/^[0-9a-f]{40}$/.test(trusted)&&trusted===await blob(h),'workflow-drift');
+              }
+              if(run&&run.name===name)ok(run.id===a.id&&run.workflow_id===a.workflow_id&&run.check_suite_id===a.check_suite_id&&run.run_attempt===a.run_attempt,'stale-run');
+            }
+            ok((await read()).updated_at===pr.updated_at,'drift');
+            return 'UNKNOWN:signals-match-terminal-policy-unverified';
+           }catch(e){return e.remote?'UNKNOWN:api':'UNKNOWN:invalid-or-incomplete'}
+          }
+          // Read-only entry point
+          {
+           const pin=parsePin(process.env.PILOT_PIN);
+           if (!pin) { console.log('ADVISORY ONLY UNKNOWN:unconfigured-class'); process.exit(0); }
+           const event=JSON.parse(require('node:fs').readFileSync(process.env.GITHUB_EVENT_PATH));
+           const get=async path=>{
+            try{
+             const res=await fetch('https://api.github.com/repos/'+repo+path,{
+              redirect:'error',signal:AbortSignal.timeout(6000),
+              headers:{Authorization:'Bearer '+process.env.READ_TOKEN,Accept:'application/vnd.github+json'}});
+             if(!res.ok||res.headers.get('link')?.includes('rel="next"'))throw Error();
+             return await res.json();
+            }catch{throw {remote:true}}
+           };
+           observe(event,get,pin).then(x=>console.log('ADVISORY ONLY',x));
+          }
+          PILOT

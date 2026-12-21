@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-QA-READ-PILOT-R2-20261221",
   "objective": "observe-pull-request-eligibility-read-only",
-  "baseSha": "e400e341b2312add57057199aaf7c90d3be45de0",
+  "baseSha": "6cd12e3bdd1474c3a617a1219b1e2e850e749284",
   "branch": "chore/qa-read-pilot-r2-20261221",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
