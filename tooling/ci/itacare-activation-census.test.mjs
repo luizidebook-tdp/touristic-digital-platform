@@ -1119,7 +1119,7 @@ test("BASE validator extraction is create-only and preserves preexisting bytes o
 });
 
 const markerDelta =
-  "d30891a573df5cc81a0f41778d71d13e5df5c9349e2ebb5c6e6c698877b9bfb7";
+  "0af5af421ebae5cae8e4581428e87f9245406de10d8c50cc51c47b765cdb2847";
 const markerBefore = `  const markerId = marker.dataset.markerId;
   if (
     !markerId ||
@@ -1159,6 +1159,16 @@ test("Morro marker origin requires exact scope and reversible canonical selectio
       ...snapshot,
       rawDeltaSha256: sharedDeltaSha256,
     }),
+  );
+  // The superseded three-file delta must no longer qualify.
+  assert.throws(
+    () =>
+      classifyNeutralMaintenance({
+        ...snapshot,
+        rawDeltaSha256:
+          "d30891a573df5cc81a0f41778d71d13e5df5c9349e2ebb5c6e6c698877b9bfb7",
+      }),
+    /ITACARE_MARKER_ORIGIN_DELTA_INVALID/,
   );
   for (const extra of [markerAfter, "extra();", "toCoreDestinationConfig()"]) {
     put(snapshot, ENTRY, after + extra);
