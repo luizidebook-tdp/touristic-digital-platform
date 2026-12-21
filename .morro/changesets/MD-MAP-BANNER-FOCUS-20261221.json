@@ -4,7 +4,7 @@
   "objective": "restore-keyboard-focus-on-navigation-banner-close",
   "baseSha": "d82312e9948d4e2f8158ee34c007b32f12cf1344",
   "branch": "chore/map-banner-focus-20261221",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
