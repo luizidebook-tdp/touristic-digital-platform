@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-COMMERCE-BROWSER-OFFLINE-354",
   "objective": "isolate-commerce-browser-regression-from-external-providers",
-  "baseSha": "0fe6f00a9c0eb71125fe55e94d675010f7b42d54",
+  "baseSha": "29f354230d85ef7022e4ef0de850404fba8d0e32",
   "branch": "chore/ci-commerce-browser-offline-354",
   "state": "IMPLEMENTING",
   "risk": "critical",
