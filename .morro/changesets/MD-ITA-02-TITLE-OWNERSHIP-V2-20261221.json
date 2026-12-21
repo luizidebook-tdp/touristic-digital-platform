@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-ITA-02-TITLE-OWNERSHIP-V2-20261221",
   "objective": "declare-exact-public-content-projection-business-ownership-and-impact",
-  "baseSha": "6e8763efbc7fc494e6ed0a5ef38bb055dc057768",
-  "branch": "chore/ita02-title-ownership-v2-20261221",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "fef9f50e3ce513cbcc3afc22aa2e7e9d496b21be",
+  "branch": "chore/ita02-title-ownership-v2-retirement-20261221",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
