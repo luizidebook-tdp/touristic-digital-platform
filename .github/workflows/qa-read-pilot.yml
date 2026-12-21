@@ -5,6 +5,9 @@ on:
   workflow_run:
     workflows: ["Quality Gate", "Security Lite", "Morro Merge Gate"]
     types: [completed]
+concurrency:
+  group: qa-read-pilot-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: false
 permissions:
   actions: read
   checks: read
