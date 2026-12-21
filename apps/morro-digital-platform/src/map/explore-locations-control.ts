@@ -548,6 +548,7 @@ export type ExploreLocationsCommand =
       type: "show_search_results";
       refreshOnReturn?: (
         signal: AbortSignal,
+        placeId: string,
       ) => Promise<() => readonly ExploreSearchResult[] | null | undefined>;
       query: string;
       category?: string;
@@ -2038,7 +2039,11 @@ export function installExploreLocationsControl({
 
     contextualRailScroll.replaceChildren(...buttons);
     contextualRailScroll.scrollLeft = 0;
-    if (contextualRailBack && !contextualRailBack.hidden) {
+    if (
+      contextualRailBack &&
+      !contextualRailBack.hidden &&
+      contextualRail.lastElementChild !== contextualRailBack
+    ) {
       contextualRail.append(contextualRailBack);
     }
     layoutPremiumDetailActions();
@@ -4264,6 +4269,7 @@ export function installExploreLocationsControl({
   const focusPlaceList = (
     first: HTMLButtonElement | null,
     id?: string | null,
+    restoreFocus = true,
   ) => {
     const rail = contextualRailScroll;
     const target =
@@ -4278,7 +4284,7 @@ export function installExploreLocationsControl({
           )
         : undefined;
     if (!rail || !target) {
-      first?.focus();
+      if (restoreFocus) first?.focus();
       return;
     }
     rail.scrollLeft = placeRailOffset;
@@ -4287,7 +4293,7 @@ export function installExploreLocationsControl({
     if (item.left < bounds.left || item.right > bounds.right)
       rail.scrollLeft +=
         item.left + item.width / 2 - bounds.left - bounds.width / 2;
-    target.focus({ preventScroll: true });
+    if (restoreFocus) target.focus({ preventScroll: true });
   };
 
   const renderPlaces = (
@@ -4358,6 +4364,7 @@ export function installExploreLocationsControl({
     statusText?: string,
     criteria: readonly AppliedExploreCriterion[] = placeReturnCriteria,
     preserveCamera = false,
+    focusBeforeRefresh?: Element | null,
   ): void => {
     locations = uniqueExplorePlaceIdentities(locations);
     resetCategoryTriggerState();
@@ -4410,7 +4417,14 @@ export function installExploreLocationsControl({
       status,
       statusText,
     );
-    focusPlaceList(first, returnId);
+    const focused =
+      focusBeforeRefresh === undefined ? null : document.activeElement;
+    const preserveFocus =
+      focused !== null &&
+      focused !== focusBeforeRefresh &&
+      focused !== document.body &&
+      focused.isConnected;
+    focusPlaceList(first, returnId, !preserveFocus);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),
@@ -4454,7 +4468,9 @@ export function installExploreLocationsControl({
               location.source === "mapbox"),
         );
       let message = placeReturnMessage;
-      if (refreshSearchPage && returningPlaceId()) {
+      const returnId = returningPlaceId();
+      const focusBeforeRefresh = document.activeElement;
+      if (refreshSearchPage && returnId) {
         const generation = interactionGeneration;
         const place = activePlaceLocation;
         const destination = document.documentElement.dataset.destinationId;
@@ -4471,7 +4487,10 @@ export function installExploreLocationsControl({
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 2000);
         try {
-          const commitPage = await refreshSearchPage(controller.signal);
+          const commitPage = await refreshSearchPage(
+            controller.signal,
+            returnId,
+          );
           if (!isCurrent()) return;
           // Commit the manual snapshot and rail in the same turn. Null means superseded.
           const page = commitPage();
@@ -4505,6 +4524,7 @@ export function installExploreLocationsControl({
         undefined,
         placeReturnCriteria,
         true,
+        focusBeforeRefresh,
       );
       void placeCamera.restore(markerQueue);
       return;
