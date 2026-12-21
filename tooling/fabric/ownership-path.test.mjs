@@ -899,6 +899,7 @@ test("catalog runtime ownership is exact without broadening business or weakenin
   const paths = [
     "packages/content/src/public-projection.ts",
     "packages/content/src/public-projection.test.ts",
+    "services/content/src/mysql-content-repository.ts",
     "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
     "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
   ];
