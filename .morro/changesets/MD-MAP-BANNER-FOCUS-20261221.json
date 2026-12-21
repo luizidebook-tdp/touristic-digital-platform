@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-BANNER-FOCUS-20261221",
   "objective": "restore-keyboard-focus-on-navigation-banner-close",
-  "baseSha": "e2c5e7755918c39b7eef95666a59b7013b8f8fcc",
+  "baseSha": "d82312e9948d4e2f8158ee34c007b32f12cf1344",
   "branch": "chore/map-banner-focus-20261221",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

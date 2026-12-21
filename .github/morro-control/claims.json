@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/map-banner-focus-20261221",
-      "baseSha": "e2c5e7755918c39b7eef95666a59b7013b8f8fcc",
+      "baseSha": "d82312e9948d4e2f8158ee34c007b32f12cf1344",
       "paths": [
         "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.ts",
         "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.test.ts",
