@@ -202,6 +202,7 @@ document.addEventListener("click", (event) => {
     void application.exploreLocations.execute({
       type: "select_place_id",
       placeId: canonicalPlaceId,
+      origin: "marker",
     });
     return;
   }

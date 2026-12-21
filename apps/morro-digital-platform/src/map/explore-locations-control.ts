@@ -541,7 +541,7 @@ export type ExploreLocationsCommand =
       place: string;
       category?: string;
     }>
-  | Readonly<{ type: "select_place_id"; placeId: string }>
+  | Readonly<{ type: "select_place_id"; placeId: string; origin?: "marker" }>
   | Readonly<{ type: "map_filter_category"; category: string }>
   | Readonly<{ type: "show_all_locations" }>
   | Readonly<{
@@ -1490,6 +1490,8 @@ export function installExploreLocationsControl({
   let restoreCurrentFlow: (() => void) | undefined;
   let closeMarkerList: (() => void) | undefined;
   let refreshMarkerList: (() => void) | undefined;
+  let markerReturn:
+    { placeId: string; destination: string | undefined } | undefined;
   let returnToMarkerList: (() => boolean) | undefined;
 
   const replaceMarkersSerial = (
@@ -2205,6 +2207,7 @@ export function installExploreLocationsControl({
       : category === undefined || ["places", "search"].includes(category)
         ? Object.freeze([])
         : Object.freeze([{ kind: "category" as const, value: category }]),
+    returnMarker?: typeof markerReturn,
   ): Promise<void> => {
     // Detail selection owns its conversational publication. Map rendering and
     // provider recovery must not issue a competing selection turn.
@@ -2312,7 +2315,29 @@ export function installExploreLocationsControl({
         return;
       }
       updateMapState(renderedMarkers.length, category, "ready");
-      if (focusedMarker) {
+      if (
+        returnMarker &&
+        (activeStage === "menu" || activeStage === "places") &&
+        document.activeElement === document.body &&
+        document.documentElement.dataset.destinationId ===
+          returnMarker.destination
+      ) {
+        const same = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            ".morro-explore-marker[data-canonical-place-id]",
+          ),
+        ).find(
+          (button) =>
+            button.dataset.canonicalPlaceId === returnMarker.placeId &&
+            !button.hidden &&
+            !button.disabled &&
+            button.getAttribute("aria-hidden") !== "true",
+        );
+        const target = same ?? document.getElementById("map");
+        if (target && !same && !target.hasAttribute("tabindex"))
+          target.setAttribute("tabindex", "-1");
+        target?.focus({ preventScroll: true });
+      } else if (focusedMarker) {
         const same = Array.from(
           document.querySelectorAll<HTMLElement>(".morro-explore-marker"),
         ).find((element) => element.dataset.markerId === focusedMarker);
@@ -2970,11 +2995,14 @@ export function installExploreLocationsControl({
         retainedCategory,
         false,
         true,
+        datasetCriteria,
+        returningFromDetail ? markerReturn : undefined,
       );
     } else {
       void replaceMarkersSerial([]).catch(() => undefined);
       updateMapState(0);
     }
+    markerReturn = undefined;
     if (returningFromDetail) void placeCamera.restore(markerQueue);
     placeReturnLocations = Object.freeze([]);
     placeReturnCriteria = Object.freeze([]);
@@ -3702,6 +3730,7 @@ export function installExploreLocationsControl({
   const selectLocation = async (
     selectedLocation: ExploreMapLocation,
     reason: "selection" | "locale" | "restore" = "selection",
+    origin?: "marker",
   ): Promise<void> => {
     if (destroyed || (reason === "locale" && !isDetailSurfaceVisible())) return;
     const location = resolveExplorePlaceIdentity(selectedLocation);
@@ -3718,6 +3747,18 @@ export function installExploreLocationsControl({
       activeStage === "detail" &&
       activePlaceLocation === location;
     if (!refreshingLocale && !restoringDetail) {
+      markerReturn =
+        origin === "marker" &&
+        (activeStage === "menu" || activeStage === "places") &&
+        "source" in location &&
+        location.source === "canonical" &&
+        "placeId" in location &&
+        location.placeId
+          ? {
+              placeId: location.placeId,
+              destination: document.documentElement.dataset.destinationId,
+            }
+          : undefined;
       detailSheetEpoch += 1;
       viewportRestorer.cancel();
       returnToMarkerList = undefined;
@@ -4343,13 +4384,16 @@ export function installExploreLocationsControl({
       }
       if (option.location) void selectLocation(option.location);
     });
-    focusPlaceList(first, returnId);
+    const marker = preserveCamera ? markerReturn : undefined;
+    markerReturn = undefined;
+    focusPlaceList(first, returnId, !marker);
     void renderLocationsOnMap(
       locations,
       activeCategory.value,
       false,
       preserveCamera,
       criteria,
+      marker,
     );
     emitStateChange();
   };
@@ -5102,7 +5146,7 @@ export function installExploreLocationsControl({
       const known = findCanonicalLocation(command.placeId);
       if (known) {
         catalogCommandGeneration += 1;
-        await selectLocation(known);
+        await selectLocation(known, "selection", command.origin);
         return true;
       }
     }
@@ -5232,7 +5276,7 @@ export function installExploreLocationsControl({
     if (command.type === "select_place_id") {
       const location = findCanonicalLocation(command.placeId);
       if (!location) return false;
-      await selectLocation(location);
+      await selectLocation(location, "selection", command.origin);
       return true;
     }
 
