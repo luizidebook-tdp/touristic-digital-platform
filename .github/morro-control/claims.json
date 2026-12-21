@@ -18,6 +18,21 @@
       "risk": "P1",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-21T05:20:00.000Z"
+    },
+    "MD-QA-READ-PILOT-20261221": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/qa-read-pilot-20261221",
+      "baseSha": "e755c4db6b7a1b517b7ad6c8e746239c723d8ed7",
+      "paths": [
+        ".github/workflows/qa-read-pilot.yml",
+        "tooling/ci/qa-read-pilot.test.mjs",
+        ".morro/changesets/MD-QA-READ-PILOT-20261221.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-21T05:38:00.000Z"
     }
   }
 }
