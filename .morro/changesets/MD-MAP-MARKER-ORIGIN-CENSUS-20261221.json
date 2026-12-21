@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-MARKER-ORIGIN-CENSUS-20261221",
+  "objective": "classify-only-exact-reversible-morro-marker-origin-delta-without-allowing-partial-destination-activation",
+  "baseSha": "2ecc2950c6d7270d8882c2558b4ff9a51239be08",
+  "branch": "chore/map-marker-origin-census-20261221",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/ci/itacare-activation-census.mjs",
+      "tooling/ci/itacare-activation-census.test.mjs",
+      ".morro/changesets/MD-MAP-MARKER-ORIGIN-CENSUS-20261221.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "itacare-activation-maintenance-negatives",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/itacare-activation-census.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
