@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-MARKER-FOCUS-CENSUS-V2-20261221",
   "objective": "classify-only-exact-reversible-four-file-morro-marker-focus-delta-0af5af421ebae5cae8e4581428e87f9245406de10d8c50cc51c47b765cdb2847-no-activation",
-  "baseSha": "75d455393377ab7609684d0a5bcfacdabae29bc7",
+  "baseSha": "b1072673310b320c3dd7eaabda9d7b1d4f971c7b",
   "branch": "chore/map-marker-focus-census-v2-20261221",
   "state": "IMPLEMENTING",
   "risk": "high",
