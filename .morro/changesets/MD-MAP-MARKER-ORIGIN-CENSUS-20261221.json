@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-MARKER-ORIGIN-CENSUS-20261221",
   "objective": "classify-only-exact-reversible-morro-marker-origin-delta-without-allowing-partial-destination-activation",
-  "baseSha": "437e119a902b0b85418d7e57a42499803312680c",
-  "branch": "chore/map-marker-origin-census-20261221",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c92164e52a222b895078b0b510e1ca4f9e68a60f",
+  "branch": "chore/map-marker-origin-census-retirement-20261221",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

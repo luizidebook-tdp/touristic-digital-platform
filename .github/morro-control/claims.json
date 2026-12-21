@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-MARKER-ORIGIN-CENSUS-20261221": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/map-marker-origin-census-20261221",
-      "baseSha": "437e119a902b0b85418d7e57a42499803312680c",
-      "paths": [
-        "tooling/ci/itacare-activation-census.mjs",
-        "tooling/ci/itacare-activation-census.test.mjs",
-        ".morro/changesets/MD-MAP-MARKER-ORIGIN-CENSUS-20261221.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-21T09:18:49.000Z"
-    }
-  }
+  "claims": {}
 }
