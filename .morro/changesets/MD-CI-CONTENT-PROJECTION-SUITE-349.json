@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-CONTENT-PROJECTION-SUITE-349",
   "objective": "map-exact-content-projection-paths-to-catalog-draft-suite",
-  "baseSha": "2f9e1e3c7009ed1a78d77e753c44312c29436c89",
-  "branch": "chore/ci-content-projection-suite-349",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "273736d79b37ede6c7a812cf6970f8182285482d",
+  "branch": "chore/ci-content-projection-suite-349-retirement",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
