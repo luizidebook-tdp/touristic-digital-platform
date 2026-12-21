@@ -897,6 +897,8 @@ test("CRM storage ownership is limited to two exact auth paths without widening 
 test("catalog runtime ownership is exact without broadening business or weakening auth", () => {
   const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
+    "packages/content/src/public-projection.ts",
+    "packages/content/src/public-projection.test.ts",
     "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
     "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
   ];
@@ -914,7 +916,8 @@ test("catalog runtime ownership is exact without broadening business or weakenin
     for (const alias of [
       file + ".backup",
       file + "/nested",
-      file.replace(".mjs", "-other.mjs"),
+      file.replace(/\.(ts|mjs)$/, "-other.$1"),
+      file.replace(/\.(ts|mjs)$/, file.endsWith(".ts") ? ".mjs" : ".ts"),
     ])
       assert.deepEqual(owners(alias, registry), []);
   }

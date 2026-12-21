@@ -343,6 +343,8 @@ for (const [path, domain, risk, db] of [
     "HIGH",
     false,
   ],
+  ["packages/content/src/public-projection.ts", "business", "HIGH", true],
+  ["packages/content/src/public-projection.test.ts", "business", "HIGH", true],
   [
     "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
     "destination-scoped-public-place",
@@ -365,6 +367,15 @@ for (const [path, domain, risk, db] of [
     assert.equal(r.needsDatabase, db);
     if (db) assert.equal(r.needsFullSecurity, true);
     else assert.equal(r.needsVisual, true);
+    if (domain === "business") {
+      assert.deepEqual(r.domains, ["business"]);
+      const sibling = path.replace(/\.ts$/, ".mjs");
+      assert.equal(
+        analyzeFiles([sibling]).classificationBlocked,
+        true,
+        sibling,
+      );
+    }
     for (const alias of [
       path + ".backup",
       path + "/nested",
@@ -431,7 +442,11 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
     ],
-    business: ownerBusinessPaths,
+    business: [
+      ...ownerBusinessPaths,
+      "packages/content/src/public-projection.ts",
+      "packages/content/src/public-projection.test.ts",
+    ],
     "explore-marker-rendering": [
       "apps/morro-digital-platform/src/map/public-place-catalog-presentation.ts",
       "apps/morro-digital-platform/src/map/explore-location-actions-v1.ts",
