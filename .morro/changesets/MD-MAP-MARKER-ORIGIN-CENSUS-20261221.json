@@ -4,7 +4,7 @@
   "objective": "classify-only-exact-reversible-morro-marker-origin-delta-without-allowing-partial-destination-activation",
   "baseSha": "437e119a902b0b85418d7e57a42499803312680c",
   "branch": "chore/map-marker-origin-census-20261221",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
