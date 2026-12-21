@@ -2,21 +2,6 @@
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
   "claims": {
-    "MD-TASK-GENERATION-HTTPS-20261220": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/task-generation-https-20261220",
-      "baseSha": "cdc6aa9994dc6ca887fc2eb460fd4d7f880a85d1",
-      "paths": [
-        "tooling/mdctl/task-generation.mjs",
-        "tooling/control-state/mdctl-task-generation.test.mjs",
-        ".morro/changesets/MD-TASK-GENERATION-HTTPS-20261220.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-20T23:38:11.000Z"
-    },
     "MD-ITA-02-PUBLIC-PROJECTION-OWNERSHIP-20261220": {
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
