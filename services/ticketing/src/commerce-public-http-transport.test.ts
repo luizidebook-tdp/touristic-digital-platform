@@ -1,6 +1,10 @@
 import { createHmac } from "node:crypto";
 
-import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
+import mysql, {
+  type Pool,
+  type PoolConnection,
+  type RowDataPacket,
+} from "mysql2/promise";
 import {
   afterAll,
   beforeAll,
@@ -880,16 +884,16 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
     );
   }
 
-  async function snapshot() {
-    const [reservations] = await pool.query<QuoteReservationRow[]>(
+  async function snapshot(reader: Pool | PoolConnection = pool) {
+    const [reservations] = await reader.query<QuoteReservationRow[]>(
       "SELECT * FROM ticketing_reservations WHERE inventory_id IN (?, ?) ORDER BY reservation_id",
       inventoryIds,
     );
-    const [events] = await pool.query<RowDataPacket[]>(
+    const [events] = await reader.query<RowDataPacket[]>(
       "SELECT * FROM ticketing_reservation_events WHERE inventory_id IN (?, ?) ORDER BY event_id",
       inventoryIds,
     );
-    const [inventory] = await pool.query<RowDataPacket[]>(
+    const [inventory] = await reader.query<RowDataPacket[]>(
       "SELECT * FROM ticketing_inventory WHERE inventory_id IN (?, ?) ORDER BY inventory_id",
       inventoryIds,
     );
@@ -937,6 +941,24 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
     );
     expect(identity[0]?.database_name).toBe("ticketing_m147_test");
     await applyTicketingM150ReservationSchema(pool);
+    const observer = await pool.getConnection();
+    try {
+      const [identity] = await observer.query<RowDataPacket[]>(
+        "SELECT VERSION() AS v, DATABASE() AS db",
+      );
+      expect(identity[0]?.v).toMatch(/^8\.4\./u);
+      expect(identity[0]?.db).toBe("ticketing_m147_test");
+      const [engines] = await observer.query<RowDataPacket[]>(
+        "SELECT ENGINE AS engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('ticketing_inventory','ticketing_reservations','ticketing_reservation_events')",
+      );
+      expect(engines.map((r) => r.engine)).toEqual([
+        "InnoDB",
+        "InnoDB",
+        "InnoDB",
+      ]);
+    } finally {
+      observer.release();
+    }
     disposableTargetVerified = true;
   });
 
@@ -956,6 +978,110 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
       } finally {
         await pool.end();
       }
+    }
+  });
+
+  function replayInput(id: string) {
+    const requestKey = createTicketReservationRequestKey(localId, id);
+    if (!requestKey) throw new Error("COM_INVALID_FIXTURE");
+    return {
+      inventoryId: localId,
+      reservationId: id,
+      requestKey,
+      holderReference: "a01_quote_fixture_holder",
+      quantity: 1,
+      heldAt: now,
+      expiresAt: "2026-09-17T22:10:00.000Z",
+      actorReference: "a01_quote_fixture",
+    };
+  }
+
+  it("COM concurrent identical holds commit once", async () => {
+    const input = replayInput("trv_com_m150_same_key");
+    const before = await snapshot();
+    expect(before.reservations).toHaveLength(0);
+    expect(before.events).toHaveLength(0);
+    const attempts = await Promise.allSettled(
+      [0, 1].map(() =>
+        new MySqlTicketReservationRepository(pool).hold({ ...input }),
+      ),
+    );
+    const flags = attempts.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      expect(result.value.reservation.id).toBe(input.reservationId);
+      expect(result.value.availability.committedQuantity).toBe(1);
+      return result.value.replayed;
+    });
+    expect(flags.filter(Boolean)).toHaveLength(1);
+    const state = await snapshot();
+    expect(state.reservations).toEqual([
+      expect.objectContaining({
+        inventory_id: localId,
+        reservation_id: input.reservationId,
+        status: "held",
+        quantity: 1,
+      }),
+    ]);
+    expect(state.events).toEqual([
+      expect.objectContaining({
+        inventory_id: localId,
+        reservation_id: input.reservationId,
+        event_type: "held",
+      }),
+    ]);
+  });
+
+  it("COM rolls back a hold when its event fails before commit", async () => {
+    const input = replayInput("trv_com_m150_event_failure");
+    const observer = await pool.getConnection();
+    try {
+      const observe = async () => {
+        await observer.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        await observer.query(
+          "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+        );
+        try {
+          return await snapshot(observer);
+        } finally {
+          await observer.rollback();
+        }
+      };
+      const before = await observe();
+      expect(before.reservations).toHaveLength(0);
+      expect(before.events).toHaveLength(0);
+      const repository = new MySqlTicketReservationRepository(pool);
+      await pool.query(`CREATE TRIGGER com_m150_event_failure
+        BEFORE INSERT ON ticketing_reservation_events FOR EACH ROW
+        BEGIN
+          IF NEW.reservation_id = 'trv_com_m150_event_failure'
+            AND NEW.inventory_id = 'tin_a01_quote_mysql_local' AND NEW.event_type = 'held' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'COM_M150_FIXTURE_EVENT';
+          END IF;
+        END`);
+      try {
+        await expect(repository.hold(input)).rejects.toThrow(
+          "COM_M150_FIXTURE_EVENT",
+        );
+        expect(await observe()).toEqual(before);
+      } finally {
+        await pool.query("DROP TRIGGER com_m150_event_failure");
+      }
+      const retry = await new MySqlTicketReservationRepository(pool).hold(
+        input,
+      );
+      expect(retry.replayed).toBe(false);
+      expect(retry.reservation.id).toBe(input.reservationId);
+      expect(retry.availability.committedQuantity).toBe(1);
+      const state = await observe();
+      expect(state.reservations).toHaveLength(1);
+      expect(state.events).toEqual([
+        expect.objectContaining({
+          reservation_id: input.reservationId,
+          event_type: "held",
+        }),
+      ]);
+    } finally {
+      observer.release();
     }
   });
 
