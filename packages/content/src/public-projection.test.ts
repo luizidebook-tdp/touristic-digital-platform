@@ -70,6 +70,37 @@ describe("public content projection", () => {
     expect(scheduled && projectPublicContent(scheduled)).toBeNull();
   });
 
+  it("isolates synthetic titles and declines ambiguous localized places", () => {
+    const sourceReference = "place:p-01";
+    const a = published({
+      id: "doc-a",
+      locale: "pt-BR",
+      sourceReference,
+      fields: { title: "Praia A" },
+    });
+    const b = {
+      ...a,
+      id: "doc-b",
+      destinationId: "ita-test",
+      fields: { title: "Praia B" },
+    };
+    const q = {
+      kind: "place" as const,
+      sourceReference,
+      destinationId: b.destinationId,
+      preferredLocales: ["pt-BR"],
+    };
+    expect(selectLocalizedPublicContent([a, b], q)?.fields.title).toBe(
+      "Praia B",
+    );
+    expect(
+      selectLocalizedPublicContent(
+        [a, b, { ...b, id: "doc-c", version: 2, locale: "pt-BR" }],
+        q,
+      ),
+    ).toBeNull();
+  });
+
   it("selects exact locale before language and configured fallback", () => {
     const documents = [
       published({
