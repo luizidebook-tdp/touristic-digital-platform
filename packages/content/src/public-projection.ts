@@ -142,7 +142,23 @@ export function selectLocalizedPublicContent(
           Date.parse(left.document.publishedAt),
     );
 
-  return candidates[0]?.document ?? null;
+  const first = candidates[0]?.document;
+  if (
+    first &&
+    query.kind === "place" &&
+    query.sourceReference?.startsWith("place:")
+  ) {
+    const locale = normalizedLocale(first.locale);
+    if (
+      candidates.some(
+        ({ document }) =>
+          document.id !== first.id &&
+          normalizedLocale(document.locale) === locale,
+      )
+    )
+      return null;
+  }
+  return first ?? null;
 }
 
 function publicOfflineDocument(
