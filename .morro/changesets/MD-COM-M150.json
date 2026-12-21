@@ -4,7 +4,7 @@
   "objective": "commerce-hold-concurrency-and-rollback-tests",
   "baseSha": "0fe6f00a9c0eb71125fe55e94d675010f7b42d54",
   "branch": "test/com-m150",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
