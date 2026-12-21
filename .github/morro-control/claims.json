@@ -1,5 +1,20 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-COM-M150": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "test/com-m150",
+      "baseSha": "d973cbc630b23ad934f46d8deacf9de3a71af3da",
+      "paths": [
+        "services/ticketing/src/commerce-public-http-transport.test.ts",
+        ".morro/changesets/MD-COM-M150.json"
+      ],
+      "domains": ["ticketing"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-21T19:51:22.573Z"
+    }
+  }
 }
