@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-BANNER-FOCUS-20261221",
+  "objective": "restore-keyboard-focus-on-navigation-banner-close",
+  "baseSha": "e2c5e7755918c39b7eef95666a59b7013b8f8fcc",
+  "branch": "chore/map-banner-focus-20261221",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.ts",
+      "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.test.ts",
+      "apps/morro-digital-platform/src/layouts/app-shell.ts",
+      ".morro/changesets/MD-MAP-BANNER-FOCUS-20261221.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "banner-ownership",
+        "argv": ["node", "--test", "tooling/fabric/css-ownership.test.mjs"],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
