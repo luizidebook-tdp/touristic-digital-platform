@@ -4,7 +4,7 @@
   "objective": "observe-pull-request-eligibility-read-only",
   "baseSha": "6cd12e3bdd1474c3a617a1219b1e2e850e749284",
   "branch": "chore/qa-read-pilot-r2-20261221",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
