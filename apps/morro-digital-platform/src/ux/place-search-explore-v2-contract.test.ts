@@ -58,6 +58,8 @@ function executeActualBackToMenu(
     let activePlaceActionValues=["old"],activeSearchQuery="old",retainedMenuContext=false;
     let closeMarkerList=()=>{},refreshMarkerList=()=>{},returnToMarkerList=()=>{},restoreCurrentFlow=()=>{};
     let placeReturnLocations=locations,placeReturnMessage="old",placeReturnIsSearch=true;
+    const datasetCriteria=Object.freeze([]);
+    let markerReturn;
     const datasetCategory="beaches",markerRegistry=new Map([["stale",locations[0]]]);
     const writes=[],loads=[],counts=[];
     const geospatialEngine={initialized:true,replaceMarkers:async x=>writes.push(x)};
@@ -384,11 +386,13 @@ describe("Place + Search/Explore V2 contract", () => {
       expect(result.activeMarkerMembers).toBeUndefined();
       expect(result.markerRegistrySize).toBe(0);
       expect(result.datasetGeneration).toBe(21);
-      expect(result.writes[0]).toEqual([
+      expect(result.writes[0]).toStrictEqual([
         result.initial,
         "beaches",
         false,
         true,
+        [],
+        undefined,
       ]);
       expect(result.counts).toEqual([{ locations: 2, semantic: 2 }]);
       const discarded = executeActualBackToMenu(

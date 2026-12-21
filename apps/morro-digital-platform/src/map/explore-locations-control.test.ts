@@ -729,11 +729,11 @@ function actualPlaceDetailConsumer(
       const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
       let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[],initialLocations=[];
-      let activeCategoryButton,activeSearchQuery="",restoreCurrentFlow,closeMarkerList,refreshMarkerList,returnToMarkerList;
+      let activeCategoryButton,activeSearchQuery="",restoreCurrentFlow,closeMarkerList,refreshMarkerList,returnToMarkerList,markerReturn;
       let placeReturnLocations=[],placeReturnCriteria=[],placeReturnMessage="",placeReturnIsSearch=false;
       let markerQueue=Promise.resolve(),markerProviderReady=Promise.resolve();
       let renderedLocations=[],framedLocations=[],framingCalls=[];
-      const geospatialEngine={initialized:true,replaceMarkers:(markers)=>{renderedLocations=markers;mapMarkerElements=markers.map(marker=>{const el=new HTMLElement();el.dataset.markerId=marker.id;return el;});mapCalls+=1;return markerProviderReady;}};
+      const geospatialEngine={initialized:true,replaceMarkers:(markers)=>{renderedLocations=markers;mapMarkerElements=markers.map(marker=>{const el=new HTMLElement();el.dataset.markerId=marker.id;el.dataset.canonicalPlaceId=marker.placeId;return el;});mapCalls+=1;return markerProviderReady;}};
       const markerRegistry=new Map();
       const clearDatasetGeometry=()=>{},publishDatasetGeometry=()=>{},syncLocationCounts=()=>{};
       const groupedMarkers=(locations,registry)=>{registry.clear();return locations.map((location,index)=>{const id=String(index);registry.set(id,[location]);return {...location,id};});};
@@ -908,6 +908,32 @@ describe("canonical command lookup causality", () => {
     getDetail: Parameters<typeof actualPlaceDetailConsumer>[1] = (id) =>
       canonicalDetail(id),
   ) => actualPlaceDetailConsumer("pt", getDetail, undefined, false, true);
+  it("assistant map marker return", async () => {
+    const c = catalogConsumer();
+    const release = c.holdCatalog();
+    const pending = c.execute({ type: "show_all_locations" });
+    release([canonicalLocation("place-a")]);
+    expect(await pending).toBe(true);
+    const marker = () =>
+      Array.from(
+        c.document.querySelectorAll<HTMLElement>(".morro-explore-marker"),
+      ).find((el) => el.dataset.canonicalPlaceId === "place-a")!;
+    expect(marker().dataset.canonicalPlaceId).toBe("place-a");
+    const original = marker();
+    original.focus();
+    await c.execute({
+      type: "select_place_id",
+      placeId: "place-a",
+      origin: "marker",
+    });
+    expect(c.snapshot().detailRequests).toBe(1);
+    Object.assign(c.document, { activeElement: c.document.body });
+    c.back();
+    await vi.waitFor(() => expect(marker()).not.toBe(original));
+    await vi.waitFor(() =>
+      expect(c.document.activeElement === marker()).toBe(true),
+    );
+  });
   it.each(["command", "filter"])(
     "preserves a newer cluster over a pending catalog %s",
     async (kind) => {
