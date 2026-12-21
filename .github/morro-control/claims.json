@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MAP-MARKER-FOCUS-CENSUS-V2-20261221": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/map-marker-focus-census-v2-20261221",
-      "baseSha": "b1072673310b320c3dd7eaabda9d7b1d4f971c7b",
-      "paths": [
-        "tooling/ci/itacare-activation-census.mjs",
-        "tooling/ci/itacare-activation-census.test.mjs",
-        ".morro/changesets/MD-MAP-MARKER-FOCUS-CENSUS-V2-20261221.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-21T10:30:46.000Z"
-    }
-  }
+  "claims": {}
 }
