@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/ci-content-projection-suite-349",
-      "baseSha": "52b144e9d62dd9fee8c17e98cf4de552cefd5103",
+      "baseSha": "2f9e1e3c7009ed1a78d77e753c44312c29436c89",
       "paths": [
         "tooling/ci/scheduled-suites.json",
         "tooling/ci/suite-scheduler.test.mjs",
