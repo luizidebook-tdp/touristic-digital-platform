@@ -392,7 +392,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
         </button>
       </div>
 
-      <div id="instruction-banner" class="instruction-banner md-banner md-navigation-banner hidden" aria-labelledby="instruction-main">
+      <div id="instruction-banner" class="instruction-banner md-banner md-navigation-banner hidden" inert aria-labelledby="instruction-main">
         <div class="instruction-primary">
           <span id="instruction-arrow" class="instruction-icon">↑</span>
           <div class="instruction-copy">

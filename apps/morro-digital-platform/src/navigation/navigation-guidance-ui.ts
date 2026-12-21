@@ -214,6 +214,7 @@ export function createNavigationGuidanceUi(
   const originalVoiceI18nAria = voiceButton?.getAttribute("data-i18n-aria");
   let navigationDockSummary: HTMLElement | null = null;
   let active = false;
+  let returnFocus: HTMLElement | null = null;
   let destroyed = false;
   const featureStyles = createFeatureStyleGate(document);
 
@@ -335,6 +336,14 @@ export function createNavigationGuidanceUi(
 
   const showReady = (): void => {
     if (destroyed) return;
+    if (!active) {
+      const origin = document.activeElement;
+      returnFocus =
+        origin && origin !== document.body && origin instanceof HTMLElement
+          ? origin
+          : null;
+    }
+    if (banner) banner.inert = false;
     active = true;
     document.body.classList.add("navigation-active");
     banner?.classList.remove("hidden");
@@ -354,6 +363,10 @@ export function createNavigationGuidanceUi(
   const hide = (): void => {
     featureStyles.cancel();
     if (destroyed) return;
+    const focused = document.activeElement;
+    const restore =
+      active && focused && (banner?.contains(focused) || focused === endButton);
+    if (banner) banner.inert = true;
     active = false;
     document.body.classList.remove("navigation-active");
     setNavigationDockActive(false);
@@ -369,6 +382,44 @@ export function createNavigationGuidanceUi(
         endButton.setAttribute("aria-label", originalEndAria);
       }
     }
+    if (restore) {
+      for (const target of [returnFocus, supportUi.recenter]) {
+        if (
+          !target?.isConnected ||
+          target.matches(":disabled") ||
+          target.closest(
+            '[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]',
+          )
+        )
+          continue;
+        const rect = target.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        if (
+          rect.right <= 0 ||
+          rect.bottom <= 0 ||
+          rect.left >= document.documentElement.clientWidth ||
+          rect.top >= document.documentElement.clientHeight ||
+          document.defaultView?.getComputedStyle(target).visibility !==
+            "visible"
+        )
+          continue;
+        let hidden = false;
+        for (
+          let node: HTMLElement | null = target;
+          node;
+          node = node.parentElement
+        ) {
+          if (document.defaultView?.getComputedStyle(node).opacity === "0") {
+            hidden = true;
+            break;
+          }
+        }
+        if (hidden) continue;
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) break;
+      }
+    }
+    returnFocus = null;
   };
 
   const toggleMinimized = (): void => {
