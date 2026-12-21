@@ -71,22 +71,6 @@ jobs:
           npm install --prefix /tmp/pw --no-save playwright@1.54.2
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
           mkdir -p /tmp/commerce-browser
-      - name: Start browser runtime
-        env:
-          MAPBOX_PUBLIC_TOKEN_CI: ${{ secrets.MAPBOX_PUBLIC_TOKEN_CI }}
-        run: |
-          test -n "${MAPBOX_PUBLIC_TOKEN_CI:-}" || { echo 'MAPBOX_PUBLIC_TOKEN_CI missing'; exit 1; }
-          VITE_MAPBOX_ACCESS_TOKEN="$MAPBOX_PUBLIC_TOKEN_CI" \
-          VITE_MAPBOX_STYLE=mapbox://styles/mapbox/streets-v12 \
-          VITE_MAPBOX_CONTAINER_ID=map \
-          VITE_MAPBOX_INITIAL_ZOOM=13.5 \
-          node apps/morro-digital-platform/tooling/dev-server.mjs >/tmp/commerce-browser/server.log 2>&1 &
-          for i in $(seq 1 90); do
-            curl -fsS http://127.0.0.1:4173/runtime-config.js >/dev/null && exit 0
-            sleep 1
-          done
-          cat /tmp/commerce-browser/server.log
-          exit 1
       - name: Browser acceptance
         env:
           EXACT_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -94,6 +78,21 @@ jobs:
           EVIDENCE_RUN_ID: ${{ github.run_id }}
           EVIDENCE_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          # Bring up only loopback, then drop privileges before running repository code.
+          sudo /usr/bin/unshare --net /bin/bash -ec '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" PATH="$4" EXACT_HEAD_SHA="$5" EVIDENCE_WORKFLOW="$6" \
+              EVIDENCE_RUN_ID="$7" EVIDENCE_RUN_ATTEMPT="$8" /bin/bash -euo pipefail
+          ' offline "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$EXACT_HEAD_SHA" "$EVIDENCE_WORKFLOW" "$EVIDENCE_RUN_ID" "$EVIDENCE_RUN_ATTEMPT" <<'OFFLINE'
+          test "$(ip -o link show | awk '{print $2}')" = 'lo:'
+          test -z "$(ip -4 route show)"
+          test -z "$(ip -6 route show default)"
+          ip -brief link
+          node apps/morro-digital-platform/tooling/dev-server.mjs >/tmp/commerce-browser/server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/runtime-config.js >/dev/null
           node <<'NODE'
           const { writeFileSync } = require('node:fs');
           const { pathToFileURL } = require('node:url');
@@ -248,10 +247,17 @@ jobs:
                   setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), ms),
                 ),
               ]);
+            async function offlineContext(options) {
+              const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
+              await context.route('**/*', route =>
+                new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+              );
+              return context;
+            }
             const browser = await chromium.launch({ headless: true });
             try {
               for (const viewport of viewports) {
-                const context = await browser.newContext({
+                const context = await offlineContext({
                   viewport,
                   hasTouch: viewport.name === 'mobile',
                 });
@@ -271,6 +277,7 @@ jobs:
                   ? await proof.installUnpublishedCatalogFixture(page, ['place-toca-do-morcego'])
                   : null;
                 await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+                await page.locator('#map[data-development-map="true"]').waitFor({ state: 'attached', timeout: 15000 });
                 const home = await page.evaluate(() => ({
                   values: [...document.querySelectorAll('.assistant-option-btn')].map(node => node.getAttribute('data-value')),
                   globalCommerceCta: document.getElementById('assistant-commerce-cta') !== null,
@@ -643,7 +650,7 @@ jobs:
               const markAuthStage = stage =>
                 writeFileSync('/tmp/commerce-browser/auth-stage.txt', stage + '\n');
               markAuthStage('auth:start');
-              const authContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+              const authContext = await offlineContext({ viewport: { width: 1440, height: 900 } });
               const authPage = await authContext.newPage();
               authPage.setDefaultTimeout(10000);
               authPage.setDefaultNavigationTimeout(15000);
@@ -728,7 +735,7 @@ jobs:
               await bounded(authContext.close(), 'auth context close', 5000);
               markAuthStage('auth:closed');
 
-              const failContext = await browser.newContext({
+              const failContext = await offlineContext({
                 viewport: { width: 390, height: 844 },
                 locale: 'pt-BR',
               });
@@ -760,6 +767,7 @@ jobs:
             process.exit(1);
           });
           NODE
+          OFFLINE
       - name: Show diagnostics
         if: failure()
         run: |
