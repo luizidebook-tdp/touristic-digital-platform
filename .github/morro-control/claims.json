@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/itacare-public-destination-20261222",
-      "baseSha": "43aecda11300366b2b7a1e149306e610c68a1eff",
+      "baseSha": "4f2518ed1e0d5a264e4dc84b9e6d19e68cd670ce",
       "paths": [
         ".morro/changesets/MD-ITACARE-PUBLIC-DESTINATION-20261222.json",
         "apps/morro-digital-platform/public/destination.css",
