@@ -16,6 +16,21 @@ export function publicDestinationApiHostGate({
   legacyDestinationId = "morro-de-sao-paulo",
   trustedDestinationScope,
 }) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    return Object.freeze({ status: 404, error: "DESTINATION_PATH_INVALID" });
+  }
+  if (
+    decodedPath === "/destination.html" ||
+    decodedPath === "/apps/morro-digital-platform/public/destination.html"
+  ) {
+    return Object.freeze({
+      status: 404,
+      error: "DESTINATION_CAPABILITY_NOT_RELEASED",
+    });
+  }
   const configured = Object.keys(allowedHosts ?? {}).length > 0;
   if (!configured) return null;
   const key = normalizePublicDestinationHost(host);
@@ -31,12 +46,6 @@ export function publicDestinationApiHostGate({
   // The same host boundary must apply before the server's media and static
   // handlers, not just before its /api/* handlers. Never enable unsafe-eval
   // or route these requests to the legacy Morro document on Itacare hosts.
-  let decodedPath;
-  try {
-    decodedPath = decodeURIComponent(pathname);
-  } catch {
-    return Object.freeze({ status: 404, error: "DESTINATION_PATH_INVALID" });
-  }
   if (
     isNonLegacyDefault &&
     (decodedPath.startsWith("/media/") ||

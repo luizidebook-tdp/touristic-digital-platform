@@ -204,6 +204,7 @@ const MANUAL_COPY = {
 export interface HomeDiscoverNavigationOptions {
   readonly document: Document;
   readonly openPrivacyPreferences: () => void;
+  readonly searchPlaces?: ReturnType<typeof createManualPlaceSearch>;
 }
 
 export interface HomeDiscoverNavigationController {
@@ -230,6 +231,7 @@ function dispatch(document: Document, type: string, detail?: unknown): void {
 export function installHomeDiscoverNavigation({
   document,
   openPrivacyPreferences,
+  searchPlaces = createManualPlaceSearch(),
 }: HomeDiscoverNavigationOptions): HomeDiscoverNavigationController {
   const nav = document.getElementById("home-bottom-navigation");
   const profilePanel = document.getElementById("home-profile-panel");
@@ -393,7 +395,6 @@ export function installHomeDiscoverNavigation({
     setProfileExpanded(profilePanel.dataset.profileExpanded !== "true");
   };
 
-  const searchPlaces = createManualPlaceSearch();
   const manualPanel = document.createElement("section");
   manualPanel.id = "home-manual-panel";
   manualPanel.className = "md-home-manual-panel";

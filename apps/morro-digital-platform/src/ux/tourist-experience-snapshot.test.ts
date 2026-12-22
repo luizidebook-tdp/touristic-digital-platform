@@ -150,6 +150,40 @@ describe("TouristExperienceSnapshot", () => {
     );
   });
 
+  it("defers camera snapshots but restores selection alone without a map", async () => {
+    const storage = createMemoryStorage();
+    const { document } = createDocumentFixture();
+    const window = { sessionStorage: storage } as unknown as Window;
+    const input = {
+      document,
+      window,
+      storage,
+      restorePlace: async (id: string) => id === "p1",
+      restoreCategory: async () => false,
+    };
+    const selection: TouristExperienceSnapshot = {
+      version: 1,
+      mode: "place",
+      placeId: "p1",
+      locale: "pt-BR",
+      createdAt: Date.now(),
+    };
+    expect(writeTouristExperienceSnapshot(storage, selection)).toBe(true);
+    expect(await restoreTouristExperienceSnapshot(input)).toBe(true);
+    expect(storage.length).toBe(0);
+    expect(
+      writeTouristExperienceSnapshot(storage, {
+        ...selection,
+        mapCenter: [-38.92, -13.38],
+        mapZoom: 15,
+      }),
+    ).toBe(true);
+    const key = TOURIST_EXPERIENCE_SNAPSHOT_STORAGE_KEY;
+    const saved = storage.getItem(key);
+    expect(await restoreTouristExperienceSnapshot(input)).toBe(false);
+    expect(storage.getItem(key)).toBe(saved);
+  });
+
   it("restores Explore before applying the saved camera and presentation state", async () => {
     const storage = createMemoryStorage();
     const now = 1_800_000_000_000;
