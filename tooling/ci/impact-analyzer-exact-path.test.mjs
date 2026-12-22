@@ -88,6 +88,8 @@ const ownershipAdditions = [
   "apps/morro-digital-platform/src/destinations/destination-page.ts",
   "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
   "apps/morro-digital-platform/src/runtime/public-destination.ts",
+  "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
+  "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
 ];
 const impactAdditions = [
   "apps/morro-digital-platform/public/assets/brand/itacare-digital-micro-v2.svg",
@@ -104,6 +106,9 @@ const impactAdditions = [
   "apps/morro-digital-platform/src/destinations/destination-page.ts",
   "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
   "apps/morro-digital-platform/src/runtime/public-destination.ts",
+  "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
+  "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
+  "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
 ];
 const impactDomain = {
   paths: [
@@ -121,6 +126,9 @@ const impactDomain = {
     "apps/morro-digital-platform/src/destinations/destination-page.ts",
     "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
     "apps/morro-digital-platform/src/runtime/public-destination.ts",
+    "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
+    "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
+    "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
   ],
   risk: "CRITICAL",
   dependsOn: ["auth", "business"],
@@ -460,6 +468,11 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/public/tickets.html",
       "apps/morro-digital-platform/public/tour-booking.html",
       "apps/morro-digital-platform/public/experience.js",
+    ],
+    "destination-public-ui": [
+      "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
+      "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
+      "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
     ],
     "destination-scoped-public-place": [
       "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
