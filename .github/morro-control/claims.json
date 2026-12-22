@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/itacare-lab-pin-20261222",
-      "baseSha": "ad2b7dced2d8eb38c4bdd72d0f05cc657cf730a8",
+      "baseSha": "c490f080f0b620f03a2c4196df7104e7e7a211d7",
       "paths": [
         ".github/workflows/itacare-product-candidate-proof.yml",
         ".morro/changesets/MD-CI-ITACARE-LAB-PIN-20261222.json"
