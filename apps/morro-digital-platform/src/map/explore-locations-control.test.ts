@@ -1,8 +1,4 @@
-import {
-  resolveExplorePlaceIdentity,
-  mergeExplorePlaceCatalog,
-  uniqueExplorePlaceIdentities,
-} from "./explore-canonical-identity.js";
+import * as canonicalIdentity from "./explore-canonical-identity.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -83,6 +79,12 @@ import {
 import { groupProjectedMarkers } from "./explore-marker-grouping.js";
 import { getV1ExplorePlaceActionOptions } from "./explore-location-actions-v1.js";
 import { getV1ExploreLabel, getV1ExploreUiCopy } from "./explore-v1-i18n.js";
+
+const {
+  resolveExplorePlaceIdentity,
+  mergeExplorePlaceCatalog,
+  uniqueExplorePlaceIdentities,
+} = canonicalIdentity;
 
 const EXPECTED_CATEGORY_COUNTS = Object.freeze({
   beaches: 8,
@@ -606,6 +608,37 @@ function actualPlaceDetailConsumer(
       "Expected the actual place detail consumers and locale observer",
     );
 
+  // Only capture bindings belonging to the installer, never nested detail contexts.
+  const installer = ast.statements
+    .filter(ts.isFunctionDeclaration)
+    .find((fn) => fn.name?.text === "installExploreLocationsControl");
+  if (!installer?.body) throw Error("Explore installer missing");
+  const bindings = installer.body.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations]);
+  const binding = (name: string) => {
+    const matches = bindings.filter((node) => node.name.getText(ast) === name);
+    if (matches.length !== 1) throw Error(`Expected one Explore ${name}`);
+    return matches[0]!.getText(ast);
+  };
+  const legacy = ast.statements
+    .filter(ts.isFunctionDeclaration)
+    .find((fn) => fn.name?.text === "legacyPage");
+  let destinationBindings = "";
+  if (legacy) {
+    if (
+      typeof Reflect.get(canonicalIdentity, "inScope") !== "function" ||
+      !Reflect.get(canonicalIdentity, "morroScope")
+    )
+      throw Error("Explore identity exports missing");
+    destinationBindings = `
+      const {inScope,morroScope}=dependencies.canonicalIdentity;
+      ${legacy.getText(ast).replace(/^export /u, "")}
+      let ${binding("scope")};
+      const ${binding("context")};
+    `;
+  }
+
   const source = ast.getFullText();
   const start = source.indexOf("let contextualRailEpoch = 0;");
   const end = source.indexOf("  const restoreCategoryRail =", start);
@@ -641,7 +674,7 @@ function actualPlaceDetailConsumer(
       const {canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
-      const runtimeLocations=(category)=>mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category);
+      const ${binding("runtimeLocations")};
       let styleGeneration=0;
       let styleCancel;const placeDetailStyles={cancel(){styleGeneration++;const notify=styleCancel;styleCancel=undefined;notify?.();},run(action,onCancel){this.cancel();const generation=++styleGeneration;if(styleReady){styleCancel=onCancel;void styleReady.then(()=>{if(generation===styleGeneration){styleCancel=undefined;action();}}).catch(()=>{if(generation===styleGeneration)this.cancel();});}else action();}};
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
@@ -749,6 +782,7 @@ function actualPlaceDetailConsumer(
       ${functions.join("\n")}
       ${lifecycle}
       ${declarations.join("\n")}
+      ${destinationBindings}
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
@@ -788,6 +822,7 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    canonicalIdentity,
     canonicalRuntime,
     resolveExplorePlaceIdentity,
     mergeExplorePlaceCatalog,

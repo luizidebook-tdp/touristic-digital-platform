@@ -4,7 +4,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 
 import { describe, expect, it } from "vitest";
-import { uniqueExplorePlaceIdentities } from "../map/explore-canonical-identity.js";
+import * as identity from "../map/explore-canonical-identity.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -184,6 +184,7 @@ describe("Place + Search/Explore V2 contract", () => {
     expect(focusExpression).not.toBe("");
     const code = ts.transpileModule(
       `
+      const {uniqueExplorePlaceIdentities, inScope, morroScope: scope} = identity;
       let activeCategory,activeCategoryButton,activeSearchQuery="",placeReturnLocations=[],placeReturnCriteria=[],
         placeReturnMessage="",placeReturnIsSearch=false,activePlace,activePlaceLocation,activeStage;
       const resetCategoryTriggerState=()=>{},clearExploreRuntimeStatus=()=>{},currentLocale=()=>"pt";
@@ -195,14 +196,17 @@ describe("Place + Search/Explore V2 contract", () => {
       const render=(${searchExpression});
       const locations=[{name:"Restaurant",category:"restaurants",latitude:-13.38,longitude:-38.92,source:"local"}];
       const criteria=[{kind:"category",value:"restaurants"},{kind:"search",value:"food"}];
-      render(locations,"Results","food","ready",undefined,criteria);
+      const input = "inScope" in identity
+        ? [...locations, {...locations[0], name:"Foreign", source:"canonical", destinationId:"itacare", placeId:"foreign"}]
+        : locations;
+      render(input,"Results","food","ready",undefined,criteria);
       return {calls,criteria,locations,placeReturnCriteria,activeStage,activeSearchQuery,focusCount};
     `,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
-    const executeSearch = compileFunction(code, [
-      "uniqueExplorePlaceIdentities",
-    ]) as (resolveIdentity: typeof uniqueExplorePlaceIdentities) => {
+    const executeSearch = compileFunction(code, ["identity"]) as (
+      module: typeof identity,
+    ) => {
       focusCount: number;
       calls: unknown[][];
       criteria: object[];
@@ -211,7 +215,7 @@ describe("Place + Search/Explore V2 contract", () => {
       activeStage: string;
       activeSearchQuery: string;
     };
-    const searchProjection = executeSearch(uniqueExplorePlaceIdentities);
+    const searchProjection = executeSearch(identity);
     expect(searchProjection.focusCount).toBe(1);
     expect(searchProjection.calls).toEqual([
       [

@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { createLeafletCompatibilitySdk } from "../development/leaflet-compatibility-sdk.js";
 
 function fixture() {
@@ -111,6 +112,11 @@ it.each([false, true])(
         names.has(statement.name.text),
     );
     expect(functions).toHaveLength(2);
+    const projection = source.statements.find(
+      (node) =>
+        ts.isFunctionDeclaration(node) &&
+        node.name?.text === "toCoreDestinationConfig",
+    );
     const { map } = fixture();
     const setNativeMap = vi.fn(),
       installBrowserNavigationRuntime = vi.fn(() => ({ destroy: vi.fn() }));
@@ -130,7 +136,9 @@ it.each([false, true])(
     const {provider,startMorroDigitalBrowser,installBrowserNavigationRuntime,setNativeMap}=dependencies;
     const globalThis={}, document={}, mapContainer={setAttribute(){}};
     const application={exploreLocations:{setNativeMap}};
-    let activeNavigationRuntimeInstall,activeDiscoverPoiCleanup;
+    const activeDestination = dependencies.activeDestination;
+    let activeNavigationRuntimeInstall,activeDiscoverPoiCleanup,leafletMap;
+    ${projection?.getText(source) ?? ""}
     const clearBrowserNavigationRuntime=()=>activeNavigationRuntimeInstall?.destroy(),
       createTourMarkerElement=()=>{},updateStatus=()=>{},prepareMapContainerForFallback=()=>{},
       createFallbackMapProvider=()=>provider,installDiscoverPoiMarkers=()=>()=>{};
@@ -140,6 +148,7 @@ it.each([false, true])(
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
     const dependencies = {
+      activeDestination: morroDeSaoPauloDestination,
       provider,
       startMorroDigitalBrowser,
       installBrowserNavigationRuntime,
@@ -155,6 +164,12 @@ it.each([false, true])(
     await expect(
       runtime.start(failedReal ? { ...provider, mode: "real" } : provider),
     ).resolves.toEqual({ ready: true });
+    if (projection) {
+      const { id, name, center } = morroDeSaoPauloDestination;
+      expect(startMorroDigitalBrowser).toHaveBeenLastCalledWith(
+        expect.objectContaining({ destination: { id, name, center } }),
+      );
+    }
     expect(setNativeMap).toHaveBeenCalledExactlyOnceWith(map);
     expect(runtime.aliases.mapboxPrimaryInstance).toBe(map);
     expect(installBrowserNavigationRuntime).toHaveBeenCalledExactlyOnceWith({
