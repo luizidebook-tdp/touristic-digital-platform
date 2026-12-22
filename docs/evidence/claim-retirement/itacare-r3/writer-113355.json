@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "codespace-effective-yodel-sid-113355",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "effective-yodel:pts/1:113355",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "feat/itacare-public-destination-r3-20261222",
+    "headSha": "e4f3c74a10578d48094ff331e47b25956c142c00",
+    "treeSha": "12d25ccc4967706c8aed258e64c9af560e7d3dc2"
+  },
+  "receipt": {
+    "writerId": "codespace-effective-yodel-sid-113355",
+    "requestedAt": "2026-12-22T15:03:08.451Z",
+    "acknowledgedAt": "2026-12-22T15:03:20.049Z",
+    "drainedAt": "2026-12-22T15:03:53.808Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
