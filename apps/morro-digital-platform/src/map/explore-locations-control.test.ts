@@ -637,6 +637,19 @@ function actualPlaceDetailConsumer(
       let ${binding("scope")};
       const ${binding("context")};
     `;
+  } else if (
+    ast.statements
+      .filter(ts.isImportDeclaration)
+      .some(
+        (node) =>
+          node.moduleSpecifier.getText(ast) ===
+            '"./explore-canonical-identity.js"' &&
+          node.importClause?.getText(ast).includes("morroScope as scope"),
+      )
+  ) {
+    destinationBindings = `
+      const {inScope,morroScope:scope}=dependencies.canonicalIdentity;
+    `;
   }
 
   const source = ast.getFullText();

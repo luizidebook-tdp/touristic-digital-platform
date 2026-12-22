@@ -7,6 +7,9 @@ import { readFileSync } from "node:fs";
 import { morroV1SearchCatalog } from "@touristic/search";
 import { legacyPlaceIdentityProjection } from "./explore-legacy-identity-projection.js";
 import {
+  exploreScope,
+  inScope,
+  morroScope,
   loadExplorePublishedPlaces,
   mergeExplorePlaceCatalog,
   resolveExplorePlaceIdentity,
@@ -309,6 +312,78 @@ describe("complete published discovery snapshot", () => {
         }),
     );
   };
+  it("isolates the governed snapshot and rejects cross-destination detail", async () => {
+    const center = { latitude: -14.278, longitude: -39 };
+    const scope = exploreScope({ id: "itacare", center, radiusMeters: 35000 });
+    const calls: string[] = [];
+    const api = createPublicPlaceMapClient(async (url, init) => {
+      if (typeof url !== "string")
+        throw new Error("Expected a string request path");
+      calls.push(url);
+      expect(init?.redirect).toBe("error");
+      return Response.json(
+        calls.length === 1
+          ? {
+              items: [
+                {
+                  ...mapItem("p1"),
+                  lat: center.latitude,
+                  lng: center.longitude,
+                },
+              ],
+              nextCursor: null,
+            }
+          : {
+              profile: {
+                id: "p1",
+                name: "A",
+                categoryId: "restaurants",
+                destinationId: "itacare",
+                location: center,
+              },
+              actions: {
+                placeId: "p1",
+                destinationId: morroScope.destinationId,
+                secondaryActions: [],
+              },
+              partial: {},
+              revision: { id: "r", number: 1 },
+            },
+      );
+    }, scope.destinationId);
+    const rows = await loadExplorePublishedPlaces(api, undefined, scope);
+    expect(rows).toHaveLength(1);
+    expect(inScope(rows[0]!)).toBe(false);
+    expect(inScope(rows[0]!, scope)).toBe(true);
+    expect(
+      inScope({ ...rows[0]!, destinationId: morroScope.destinationId }, scope),
+    ).toBe(false);
+    expect(mergeExplorePlaceCatalog(rows, undefined, undefined, scope)).toEqual(
+      rows,
+    );
+    expect(mergeExplorePlaceCatalog([], undefined, undefined, scope)).toEqual(
+      [],
+    );
+    await expect(api.getDetail("p1")).rejects.toThrow(
+      "PUBLIC_PLACE_SCOPE_MISMATCH",
+    );
+    await expect(api.listMap({ ...morroScope, zoom: 13 })).rejects.toThrow(
+      "PUBLIC_PLACE_SCOPE_MISMATCH",
+    );
+    expect(calls).toHaveLength(2);
+    const url = new URL(calls[0]!, "https://example.invalid");
+    expect(url.pathname).toBe("/d/itacare/api/places/v1/map");
+    expect(url.searchParams.get("destinationId")).toBe("itacare");
+    expect(url.searchParams.get("bbox")).toBe(scope.bbox.join(","));
+    expect(calls[1]).toBe("/d/itacare/api/places/v1/p1?locale=pt-BR");
+    await expect(
+      loadExplorePublishedPlaces(
+        client([{ items: [mapItem("m")], nextCursor: null }]),
+        undefined,
+        scope,
+      ),
+    ).rejects.toThrow("EXPLORE_ROW_OUT_OF_SCOPE");
+  });
   it("loads later pages by canonical ID", async () => {
     const rows = await loadExplorePublishedPlaces(
       client([
