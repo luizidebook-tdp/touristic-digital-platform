@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getExploreLocationsForCategory,
+  legacyPage,
   resolveExploreLocationByName,
 } from "./explore-locations-control.js";
 import { readFileSync } from "node:fs";
@@ -18,6 +19,52 @@ import {
 import { legacyCommercialSourceKey } from "../migration/legacy-commercial-place-mapping.js";
 import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
 import type { ExploreSearchResult } from "./explore-locations-control.js";
+import { createAssistantUserProfileManager } from "@touristic/assistant";
+import { savedPlaceVisible } from "../home/home-discover-navigation.js";
+
+it("recognizes the actual Morro shell and excludes governed pages", () => {
+  const html = readFileSync(
+    new URL("../../public/index.html", import.meta.url),
+    "utf8",
+  );
+  const theme = /data-destination-theme="([^"]+)"/u.exec(html)?.[1];
+  expect(theme).toBe("morro");
+  const check = (dataset: DOMStringMap) =>
+    legacyPage({ documentElement: { dataset } } as Document);
+  expect(check({ destinationTheme: theme })).toBe(true);
+  expect(check({ destinationTheme: "governed" })).toBe(false);
+  expect(check({ destinationTheme: theme, destinationId: "itacare" })).toBe(
+    false,
+  );
+});
+
+it("isolates saved identities even with equal names and place IDs", () => {
+  const profile = createAssistantUserProfileManager();
+  const morro = {
+    destinationId: "morro-de-sao-paulo",
+    destinationTheme: "morro",
+  };
+  const ita = { destinationId: "itacare", destinationTheme: "itacare" };
+  const legacy = { name: "Praia" };
+  const shared = { ...legacy, placeId: "p1" };
+  for (const page of [morro, ita]) {
+    profile.addFavoritePlace({ ...shared, destinationId: page.destinationId });
+  }
+  profile.addFavoritePlace(legacy);
+  const visible = (page: DOMStringMap) =>
+    profile.getFavoritePlaces().filter((row) => savedPlaceVisible(row, page));
+  expect(visible(ita)).toMatchObject([{ ...shared, destinationId: "itacare" }]);
+  expect(visible(morro)).toMatchObject([
+    { ...shared, destinationId: morro.destinationId },
+    legacy,
+  ]);
+  expect(visible({})).toEqual([]);
+  expect(savedPlaceVisible(shared, morro)).toBe(false);
+  expect(savedPlaceVisible({ ...legacy, destinationId: "itacare" }, ita)).toBe(
+    false,
+  );
+  expect(savedPlaceVisible(visible(ita)[0]!, morro)).toBe(false);
+});
 
 describe("published pilot identity at category entry", () => {
   it.each([

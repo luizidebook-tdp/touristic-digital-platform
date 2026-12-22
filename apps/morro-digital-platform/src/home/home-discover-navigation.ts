@@ -201,9 +201,29 @@ const MANUAL_COPY = {
   ],
 } as const;
 
+export function savedPlaceVisible(
+  place: { name: string; placeId?: string; destinationId?: string },
+  page: DOMStringMap,
+): boolean {
+  if (typeof place.name !== "string" || !place.name.trim()) return false;
+  if (place.placeId === undefined && place.destinationId === undefined) {
+    return (
+      page.destinationTheme === "morro" &&
+      page.destinationId === "morro-de-sao-paulo"
+    );
+  }
+  return (
+    typeof place.placeId === "string" &&
+    Boolean(place.placeId.trim()) &&
+    Boolean(page.destinationId) &&
+    place.destinationId === page.destinationId
+  );
+}
+
 export interface HomeDiscoverNavigationOptions {
   readonly document: Document;
   readonly openPrivacyPreferences: () => void;
+  readonly searchPlaces?: ReturnType<typeof createManualPlaceSearch>;
 }
 
 export interface HomeDiscoverNavigationController {
@@ -230,6 +250,7 @@ function dispatch(document: Document, type: string, detail?: unknown): void {
 export function installHomeDiscoverNavigation({
   document,
   openPrivacyPreferences,
+  searchPlaces = createManualPlaceSearch(),
 }: HomeDiscoverNavigationOptions): HomeDiscoverNavigationController {
   const nav = document.getElementById("home-bottom-navigation");
   const profilePanel = document.getElementById("home-profile-panel");
@@ -393,7 +414,6 @@ export function installHomeDiscoverNavigation({
     setProfileExpanded(profilePanel.dataset.profileExpanded !== "true");
   };
 
-  const searchPlaces = createManualPlaceSearch();
   const manualPanel = document.createElement("section");
   manualPanel.id = "home-manual-panel";
   manualPanel.className = "md-home-manual-panel";
@@ -480,8 +500,7 @@ export function installHomeDiscoverNavigation({
         panelIsCurrent() && operation === manualOperationSequence;
       if (
         action === "saved" &&
-        (place.placeId || place.destinationId) &&
-        place.destinationId !== "morro-de-sao-paulo"
+        !savedPlaceVisible(place, document.documentElement.dataset)
       ) {
         showStatus(() => copy[14]);
         return;
@@ -547,8 +566,8 @@ export function installHomeDiscoverNavigation({
           storage: { getItem: () => snapshot, setItem: () => {} },
         })
           .getFavoritePlaces()
-          .filter(
-            (place) => typeof place.name === "string" && place.name.trim(),
+          .filter((place) =>
+            savedPlaceVisible(place, document.documentElement.dataset),
           );
         showStatus(() => (places.length ? copy[16] : copy[13]));
         places.forEach((place) =>
