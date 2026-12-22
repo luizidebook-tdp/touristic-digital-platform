@@ -216,11 +216,66 @@ export function readCatalogIdentityContract(
     canonical.initializer && ts.isArrowFunction(canonical.initializer),
     "CATALOG_CANONICAL_PRODUCER_UNKNOWN",
   );
-  assert.equal(
-    compact(canonical.initializer.body),
-    "mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category)",
-    "CATALOG_CANONICAL_PRODUCER_UNKNOWN",
-  );
+  const statement = canonical.parent.parent;
+  assert.ok(ts.isVariableStatement(statement), "CATALOG_PRODUCER_UNKNOWN");
+  const scope = statement.parent.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((s) => [...s.declarationList.declarations])
+    .filter((d) => ts.isIdentifier(d.name) && d.name.text === "scope");
+  const body = compact(canonical.initializer.body);
+  if (scope.length || ts.isConditionalExpression(canonical.initializer.body)) {
+    const local = only(scope, "CATALOG_SCOPE_MISSING_OR_AMBIGUOUS");
+    assert.ok(
+      local.end < canonical.pos &&
+        compact(local.parent) ===
+          "letscope:Scope|undefined=legacyPage(document)?morroScope:undefined",
+      "CATALOG_SCOPE_UNKNOWN",
+    );
+    const namedImports = imports[0]?.importClause?.namedBindings;
+    for (const name of ["morroScope", "exploreScope"]) {
+      const binding = only(
+        nodes.filter(
+          (n) =>
+            ts.isIdentifier(n) && n.text === name && ts.isDeclarationName(n),
+        ),
+        "CATALOG_SCOPE_BINDING_UNKNOWN",
+      );
+      assert.ok(
+        ts.isImportSpecifier(binding.parent) &&
+          binding.parent.parent === namedImports &&
+          !binding.parent.propertyName &&
+          !binding.parent.isTypeOnly,
+        "CATALOG_SCOPE_IMPORT_UNKNOWN",
+      );
+    }
+    const write = only(
+      nodes.filter(
+        (n) =>
+          ts.isIdentifier(n) && n.text === "scope" && ts.isAssignmentTarget(n),
+      ),
+      "CATALOG_SCOPE_WRITE_UNKNOWN",
+    );
+    const method = write.parent.parent.parent.parent;
+    assert.ok(
+      method &&
+        ts.isMethodDeclaration(method) &&
+        method.pos > canonical.end &&
+        compact(method) ===
+          'setPlaceDestination(d:Parameters<typeofexploreScope>[0]){constnext=exploreScope(d);constexpected=document.documentElement.dataset.destinationId;if((expected&&expected!==next.destinationId)||(scope&&scope!==next))thrownewError("EXPLORE_SCOPE_CHANGED");scope=next;}',
+      "CATALOG_SCOPE_SETTER_UNKNOWN",
+    );
+    assert.equal(
+      compact(canonical.initializer),
+      "(category?:string):readonlyExploreMapLocation[]=>scope?mergeExplorePlaceCatalog(publishedLocations,undefined,category,scope):[]",
+      "CATALOG_CONTEXTUAL_PRODUCER_UNKNOWN",
+    );
+  } else {
+    assert.equal(
+      body,
+      "mergeExplorePlaceCatalog(publishedLocations,morroV1SearchCatalog,category)",
+      "CATALOG_CANONICAL_PRODUCER_UNKNOWN",
+    );
+  }
   const imported = only(imports, "CATALOG_CANONICAL_IMPORT_AMBIGUOUS");
   const named = imported.importClause?.namedBindings;
   assert.ok(
