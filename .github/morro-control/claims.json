@@ -40,21 +40,6 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-22T11:37:16.000Z"
-    },
-    "MD-CI-EXPLORE-CATALOG-SCOPE-20261222": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/explore-catalog-scope-20261222",
-      "baseSha": "4555d1b1d04fd50163087c6621098b2cf82f031c",
-      "paths": [
-        "tooling/ci/explore-detail-browser-proof.mjs",
-        "tooling/ci/explore-detail-browser-proof.test.mjs",
-        ".morro/changesets/MD-CI-EXPLORE-CATALOG-SCOPE-20261222.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-22T11:41:55.000Z"
     }
   }
 }
