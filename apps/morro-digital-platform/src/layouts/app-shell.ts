@@ -1,4 +1,5 @@
 import { getAssistantMainMenu } from "@touristic/assistant";
+import { isItacareShell } from "../runtime/shell-v1-i18n.js";
 
 export interface AppShellMountOptions {
   readonly document: Document;
@@ -49,14 +50,21 @@ function createAssistantCategoryRailMarkup(): string {
     .join("\n");
 }
 
-export function createAppShellMarkup(): string {
-  return `
-    <div
-      class="app-shell md-viewport-shell md-tourist-shell-v2"
-      data-destination-id="morro-de-sao-paulo"
-      data-home-visual-state="loading"
-    >
-      <header class="md-home-header" aria-label="Morro Digital">
+export function createAppShellMarkup(document?: Document): string {
+  const itacare = document ? isItacareShell(document) : false;
+  const id = itacare ? "itacare" : "morro-de-sao-paulo";
+  const brand = itacare ? "Itacaré Digital" : "Morro Digital";
+  const place = itacare ? "Itacaré" : "Morro de São Paulo";
+  const header = itacare
+    ? `<header class="md-home-header" aria-label="Itacaré Digital">
+        <div class="header-content md-home-header-inner md-card">
+          <div class="md-home-title-block">
+            <span class="md-home-eyebrow">Itacaré Digital</span>
+            <h1>Itacaré</h1>
+          </div>
+        </div>
+      </header>`
+    : `<header class="md-home-header" aria-label="Morro Digital">
         <div class="header-content md-home-header-inner md-card">
           <img class="md-home-brand-mark" src="/assets/brand/morro-digital-symbol-v2.svg" alt="" aria-hidden="true" />
           <div class="md-home-title-block">
@@ -64,11 +72,18 @@ export function createAppShellMarkup(): string {
             <h1>Morro de São Paulo</h1>
           </div>
         </div>
-      </header>
+      </header>`;
+  return `
+    <div
+      class="app-shell md-viewport-shell md-tourist-shell-v2"
+      data-destination-id="${id}"
+      data-home-visual-state="loading"
+    >
+      ${header}
 
       <section id="map-section" aria-label="Mapa interativo" data-i18n-aria="site_interactive_map_label">
         <div id="map-container">
-          <div id="map" role="region" aria-label="Mapa interativo de Morro de São Paulo"></div>
+          <div id="map" role="region" aria-label="Mapa interativo de ${place}"></div>
           <div
             id="map-state-surface"
             class="md-map-state-surface"
@@ -78,7 +93,7 @@ export function createAppShellMarkup(): string {
             <div class="md-map-state-card md-map-state-loading md-card">
               <span class="md-map-state-icon" aria-hidden="true"></span>
               <div class="md-map-state-copy">
-                <strong data-i18n="map_loading_morro_digital">Carregando Morro Digital...</strong>
+                <strong data-i18n="map_loading_morro_digital">Carregando ${brand}...</strong>
                 <span>Preparando o mapa e sua experiência.</span>
               </div>
             </div>
@@ -86,7 +101,7 @@ export function createAppShellMarkup(): string {
               <span class="md-map-state-icon" aria-hidden="true">!</span>
               <div class="md-map-state-copy">
                 <strong>Mapa temporariamente indisponível</strong>
-                <span>O restante do Morro Digital continua acessível.</span>
+                <span>O restante do ${brand} continua acessível.</span>
               </div>
             </div>
           </div>
@@ -124,7 +139,7 @@ export function createAppShellMarkup(): string {
         id="assistant-messages"
         class="md-assistant-dialog md-assistant-message-region"
         role="region"
-        aria-label="Assistente do Morro Digital"
+        aria-label="Assistente do ${brand}"
         data-i18n-aria="assistant_region_label"
         aria-hidden="false"
         aria-describedby="assistant-dialog-status"
@@ -135,7 +150,7 @@ export function createAppShellMarkup(): string {
         <p id="assistant-dialog-status" class="md-assistant-status" hidden role="status" aria-live="polite" aria-atomic="true">Assistente pronto.</p>
         <div class="messages-area md-assistant-messages" role="region" aria-label="Conversa com o assistente" data-i18n-aria="assistant_conversation_label" aria-live="polite" aria-relevant="additions text">
           <div class="message assistant" data-message-type="standard" data-i18n="assistant_welcome_message">
-            Bem-vindo ao Morro Digital!
+            Bem-vindo ao ${brand}!
 Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           </div>
           <div class="assistant-options md-assistant-options" data-assistant-command-source="legacy-category-routing">
@@ -226,7 +241,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           class="md-assistant-compat-input"
           aria-label="Mensagem para o assistente"
           data-i18n-aria="assistant_input_label"
-          placeholder="Pergunte ao Morro Digital..."
+          ${itacare ? 'placeholder="Pergunte ao Itacaré Digital..."' : 'placeholder="Pergunte ao Morro Digital..."'}
           data-i18n-placeholder="assistant_input_placeholder"
           enterkeyhint="send"
           autocomplete="off"
@@ -264,7 +279,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
               <i class="fas fa-user"></i>
             </span>
             <div class="md-home-profile-heading">
-              <span class="md-home-profile-eyebrow" data-home-copy="profileEyebrow">Morro Digital</span>
+              <span class="md-home-profile-eyebrow" ${itacare ? 'data-shell-brand="itacare"' : 'data-home-copy="profileEyebrow"'}>${brand}</span>
               <h2 id="home-profile-title" data-home-copy="profileTitle">Perfil e preferências</h2>
               <p class="md-home-profile-description" data-home-copy="profileDescription">Ajuste sua experiência sem tirar o mapa de cena.</p>
             </div>
@@ -423,7 +438,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
       <div id="loading-overlay" class="md-home-loading-overlay">
         <div class="loading-content md-card">
           <div class="spinner"></div>
-          <p data-i18n="map_loading_morro_digital">Carregando Morro Digital...</p>
+          <p data-i18n="map_loading_morro_digital">Carregando ${brand}...</p>
         </div>
       </div>
 
@@ -772,7 +787,7 @@ export function mountAppShell({ document }: AppShellMountOptions): HTMLElement {
     throw new Error("Morro Digital app root '#app' was not found.");
   }
 
-  root.innerHTML = createAppShellMarkup();
+  root.innerHTML = createAppShellMarkup(document);
   const unifiedDock = composeUnifiedAssistantDock(document);
   synchronizeHomeVisualState(document);
   synchronizeAssistantLayout(document);

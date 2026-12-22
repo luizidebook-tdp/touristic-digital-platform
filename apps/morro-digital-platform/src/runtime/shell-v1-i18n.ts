@@ -268,6 +268,45 @@ export function getShellPresentationCopy(
   return COPY[shellPresentationLocale(locale)];
 }
 
+// Presentation only. The governed entry resolves the owner before mounting.
+// Never use DOM values as display text, API scope or authorization.
+export function isItacareShell(document: Document): boolean {
+  const page = document.documentElement.dataset;
+  if (!page) return false;
+  if (
+    page.destinationId === "itacare" &&
+    page.destinationSource === "destination-owner" &&
+    page.destinationTheme === "itacare" &&
+    page.destinationState !== "unavailable"
+  ) {
+    return true;
+  }
+  if (
+    page.destinationState === "unavailable" ||
+    (page.destinationTheme && page.destinationTheme !== "morro") ||
+    (page.destinationId && page.destinationId !== "morro-de-sao-paulo")
+  ) {
+    throw new Error("SHELL_DESTINATION_UNAVAILABLE");
+  }
+  return false;
+}
+
+function itacarePresentation(
+  copy: ShellPresentationCopy,
+): ShellPresentationCopy {
+  const localize = (value: string) =>
+    value
+      .replaceAll("Morro de São Paulo", "Itacaré")
+      .replaceAll("Morro Digital", "Itacaré Digital")
+      .replaceAll("מורו דיגיטל", "Itacaré Digital")
+      .replaceAll("מורו דה סאו פאולו", "Itacaré");
+  const legacy = { ...copy.legacy };
+  for (const key of Object.keys(legacy) as V1ShellTranslationKey[]) {
+    legacy[key] = localize(legacy[key]);
+  }
+  return { ...copy, legacy, mapRegionLabel: localize(copy.mapRegionLabel) };
+}
+
 function legacyText(
   copy: ShellPresentationCopy,
   key: string | null,
@@ -301,7 +340,8 @@ export function applyV1ShellPresentation(
   locale = document.documentElement.lang,
 ): void {
   const resolvedLocale = shellPresentationLocale(locale);
-  const copy = getShellPresentationCopy(resolvedLocale);
+  const base = getShellPresentationCopy(resolvedLocale);
+  const copy = isItacareShell(document) ? itacarePresentation(base) : base;
   document.documentElement.dir = resolvedLocale === "he" ? "rtl" : "ltr";
 
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((element) => {
