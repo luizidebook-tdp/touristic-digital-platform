@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-MYSQL2-SECURITY-20261222",
   "objective": "remediate-mysql2-resolution-in-application-image",
-  "baseSha": "ce1a6bd0211cad642087f28c8199648b81a04a6f",
+  "baseSha": "7988523faab5086664853ecb4b065a58d62605a3",
   "branch": "chore/mysql2-security-3-25-0",
   "state": "IMPLEMENTING",
   "risk": "high",

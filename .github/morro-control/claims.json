@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/mysql2-security-3-25-0",
-      "baseSha": "ce1a6bd0211cad642087f28c8199648b81a04a6f",
+      "baseSha": "7988523faab5086664853ecb4b065a58d62605a3",
       "paths": [
         "pnpm-lock.yaml",
         ".morro/changesets/MD-CI-MYSQL2-SECURITY-20261222.json"
