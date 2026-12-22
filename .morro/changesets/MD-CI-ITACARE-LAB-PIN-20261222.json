@@ -4,7 +4,7 @@
   "objective": "pin-itacare-proof-lab-ad2672bc",
   "baseSha": "c490f080f0b620f03a2c4196df7104e7e7a211d7",
   "branch": "chore/itacare-lab-pin-20261222",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
