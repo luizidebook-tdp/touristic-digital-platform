@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-ITACARE-ACTIVE-CI-MYSQL-PROOF-20261221",
+  "objective": "prove-itacare-active-and-inactive-destination-through-disposable-mysql",
+  "baseSha": "1c414db00396d3fb827b2ccfc41125d2f5889535",
+  "branch": "chore/itacare-active-ci-mysql-proof",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/itacare-product-candidate-proof.yml",
+      "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",
+      ".morro/changesets/MD-ITACARE-ACTIVE-CI-MYSQL-PROOF-20261221.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "itacare-activation-census-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/itacare-activation-census.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
