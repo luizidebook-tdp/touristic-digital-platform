@@ -795,22 +795,42 @@ const server = createServer(async (request, response) => {
       serviceDraining(response);
       return;
     }
-    // SERVER_BOUND_UI_ABSENT: no destination HTML or Morro fallback on new hosts.
-    if (requestUrl.pathname === "/" || requestUrl.pathname.startsWith("/d/")) {
+    // Serve a governed document only after the destination owner is verified.
+    let governedDocument = false;
+    const destinationUiRoute =
+      requestUrl.pathname === "/" ||
+      /^\/d\/[^/]+\/?$/u.test(requestUrl.pathname);
+    if (destinationUiRoute) {
       const page = resolvePublicDestinationPage({
         host: request.headers.host,
         pathname: requestUrl.pathname,
         allowedHosts: destinationPublicHosts,
       });
-      if (
-        page.status === 200 &&
-        page.pageKind !== "legacy-morro" &&
-        !requestUrl.pathname.includes("/api/")
-      ) {
+      if (page.status !== 200) {
         response.statusCode = 404;
         response.setHeader("Cache-Control", "no-store");
         response.end(JSON.stringify({ error: "DESTINATION_UI_NOT_RELEASED" }));
         return;
+      }
+      if (page.pageKind === "governed-destination") {
+        const template = destinationPublicTemplates[page.destinationId];
+        const destination = template
+          ? await resolvePublicDestination(destinationRuntime, template, {
+              requireOwner: true,
+            })
+          : null;
+        const SERVER_BOUND_UI_ABSENT =
+          !destination || destination.id !== page.destinationId;
+        if (SERVER_BOUND_UI_ABSENT) {
+          response.statusCode = 404;
+          response.setHeader("Content-Type", "application/json; charset=utf-8");
+          response.setHeader("Cache-Control", "no-store");
+          response.end(
+            JSON.stringify({ error: "DESTINATION_UI_NOT_RELEASED" }),
+          );
+          return;
+        }
+        governedDocument = true;
       }
     }
     if (
@@ -843,13 +863,24 @@ const server = createServer(async (request, response) => {
     if (
       hostDenied ||
       (trustedPlace?.status !== undefined && trustedPlace.status !== 200) ||
-      requestUrl.pathname.startsWith("/d/")
+      (!governedDocument && requestUrl.pathname.startsWith("/d/"))
     ) {
       response.statusCode = 404;
       response.setHeader("Cache-Control", "no-store");
       response.end(
         JSON.stringify({ error: "DESTINATION_CAPABILITY_NOT_RELEASED" }),
       );
+      return;
+    }
+    if (governedDocument) {
+      const html = await readFile(
+        resolve(morroPublicRoot, "destination.html"),
+        "utf8",
+      );
+      response.statusCode = 200;
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(request.method === "HEAD" ? undefined : html);
       return;
     }
     if (requestUrl.pathname === "/runtime-config.js") {
@@ -946,6 +977,14 @@ const server = createServer(async (request, response) => {
     }
 
     const filePath = resolveRequestPath(requestUrl.pathname);
+    if (filePath === resolve(morroPublicRoot, "destination.html")) {
+      response.statusCode = 404;
+      response.setHeader("Cache-Control", "no-store");
+      response.end(
+        JSON.stringify({ error: "DESTINATION_CAPABILITY_NOT_RELEASED" }),
+      );
+      return;
+    }
     const fileStat = await stat(filePath);
 
     if (!fileStat.isFile()) {

@@ -879,6 +879,49 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
     );
     assert.equal(rows[0].destination_id, "itacare");
     assert.equal(rows[0].published_revision, edited.editableRevision.revision);
+    if (uiActive) {
+      const destinations = await import("@touristic/destinations-server");
+      const dp = destinations.createDestinationsMySqlPool(databaseUrl);
+      try {
+        const owner = destinations.createDestinationAdminService(dp);
+        const expectUnavailable = async (host, path) => {
+          const html = await probe(path, host);
+          assert.equal(html.status, 404);
+          assert.equal(html.headers["cache-control"], "no-store");
+          assert.equal(html.body.error, "DESTINATION_UI_NOT_RELEASED");
+          const api = await probe(path + "api/runtime/destination", host);
+          assert.equal(api.status, 503);
+          assert.equal(api.headers["cache-control"], "no-store");
+          assert.equal(api.body.error, "DESTINATION_OWNER_UNAVAILABLE");
+        };
+        assert.equal((await owner.read("other")).status, "not_found");
+        await expectUnavailable("other.test.invalid", "/");
+        const suspended = await owner.setStatus("itacare", "suspended");
+        try {
+          assert.equal(suspended.status, "updated");
+          assert.equal((await owner.read("itacare")).data.status, "suspended");
+          await expectUnavailable("itacare.test.invalid", "/");
+          await expectUnavailable("shared.test.invalid", "/d/itacare/");
+          const morro = await probe("/", "morro.test.invalid");
+          assert.equal(morro.status, 200);
+          const identity = await probe(
+            "/api/runtime/destination",
+            "morro.test.invalid",
+          );
+          assert.equal(identity.status, 200);
+          assert.equal(identity.body.destination.id, "morro-de-sao-paulo");
+        } finally {
+          const restored = await owner.setStatus("itacare", "active");
+          assert.equal(restored.status, "updated");
+          assert.equal((await owner.read("itacare")).data.status, "active");
+        }
+      } finally {
+        await dp.end();
+      }
+      console.log(
+        "PASS governed destination owner absent/suspended fail-closed",
+      );
+    }
     const [versions] = await pool.query("SELECT VERSION() AS version");
     const sourceHashes = Object.fromEntries(
       [

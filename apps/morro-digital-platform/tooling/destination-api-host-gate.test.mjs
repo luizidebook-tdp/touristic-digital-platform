@@ -43,7 +43,7 @@ describe("destination-only API host gate", () => {
       assert.equal(guard("itacare.example.test", path).status, 404);
     }
   });
-  it("blocks Morro media and all direct HTML documents on dedicated hosts", () => {
+  it("blocks Morro media and direct legacy HTML while allowing governed destination assets", () => {
     for (const path of [
       "/media/morro-photo.jpg",
       "/media%2Fmorro-photo.jpg",
@@ -60,6 +60,7 @@ describe("destination-only API host gate", () => {
         "DEDICATED_HOST_STATIC_LEAK:" + path,
       );
     }
+
     assert.equal(guard("staging.example.test", "/index.html"), null);
     assert.equal(guard("staging.example.test", "/media/morro-photo.jpg"), null);
     assert.equal(
@@ -70,6 +71,20 @@ describe("destination-only API host gate", () => {
       null,
     );
     assert.equal(guard("foreign.example.test", "/index.html").status, 404);
+  });
+  it("denies direct governed destination documents on every host", () => {
+    for (const path of [
+      "/destination.html",
+      "/destination%2Ehtml",
+      "/apps/morro-digital-platform/public/destination.html",
+      "/apps/morro-digital-platform/public/destination%2Ehtml",
+    ]) {
+      for (const host of Object.keys(hosts)) {
+        assert.equal(guard(host, path)?.status, 404);
+      }
+      assert.equal(guard("foreign.example.test", path)?.status, 404);
+      assert.equal(guard("localhost", path, "", {})?.status, 404);
+    }
   });
   it("preserves legacy Morro APIs on shared and unconfigured hosts", () => {
     assert.equal(guard("staging.example.test", "/api/weather"), null);
