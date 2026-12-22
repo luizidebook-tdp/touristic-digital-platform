@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-EXPLORE-CATALOG-SCOPE-20261222",
   "objective": "verify-explore-catalog-scoped-producer",
-  "baseSha": "4f2518ed1e0d5a264e4dc84b9e6d19e68cd670ce",
+  "baseSha": "4555d1b1d04fd50163087c6621098b2cf82f031c",
   "branch": "chore/explore-catalog-scope-20261222",
   "state": "IMPLEMENTING",
   "risk": "high",
@@ -15,10 +15,19 @@
     ],
     "contracts": []
   },
-  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": [] },
-  "auth": { "capabilities": [] },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
   "dependencies": [],
   "requiredEvidence": [
     "format",
@@ -49,7 +58,10 @@
     ]
   },
   "proof": {
-    "budget": { "maxCommands": 1, "maxSeconds": 600 },
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
     "commands": [
       {
         "id": "explore-catalog-scope",

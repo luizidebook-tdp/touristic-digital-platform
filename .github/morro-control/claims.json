@@ -45,7 +45,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/explore-catalog-scope-20261222",
-      "baseSha": "4f2518ed1e0d5a264e4dc84b9e6d19e68cd670ce",
+      "baseSha": "4555d1b1d04fd50163087c6621098b2cf82f031c",
       "paths": [
         "tooling/ci/explore-detail-browser-proof.mjs",
         "tooling/ci/explore-detail-browser-proof.test.mjs",
