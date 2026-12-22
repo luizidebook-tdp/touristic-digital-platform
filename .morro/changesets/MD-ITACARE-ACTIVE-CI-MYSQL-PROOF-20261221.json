@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-ITACARE-ACTIVE-CI-MYSQL-PROOF-20261221",
   "objective": "prove-itacare-active-and-inactive-destination-through-disposable-mysql",
-  "baseSha": "1c414db00396d3fb827b2ccfc41125d2f5889535",
+  "baseSha": "b54c8d95907330c1e6bb93d8f5174049f352fd96",
   "branch": "chore/itacare-active-ci-mysql-proof",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

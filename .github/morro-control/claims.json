@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/itacare-active-ci-mysql-proof",
-      "baseSha": "1c414db00396d3fb827b2ccfc41125d2f5889535",
+      "baseSha": "b54c8d95907330c1e6bb93d8f5174049f352fd96",
       "paths": [
         ".github/workflows/itacare-product-candidate-proof.yml",
         "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",

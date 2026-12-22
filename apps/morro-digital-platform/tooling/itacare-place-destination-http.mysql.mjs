@@ -18,11 +18,15 @@ import { fileURLToPath } from "node:url";
 import { createServer, request } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 const proofArgs = process.argv.slice(2);
+const uiActive = proofArgs[0] === "--mode=dev-server-active";
 const mode =
-  proofArgs[0] === "--mode=dev-server" ? "dev-server" : "runtime-http";
+  uiActive || proofArgs[0] === "--mode=dev-server"
+    ? "dev-server"
+    : "runtime-http";
 if (
   proofArgs.length > 1 ||
   (proofArgs.length &&
+    !uiActive &&
     !["--mode=dev-server", "--mode=runtime-http"].includes(proofArgs[0]))
 )
   throw new Error("ITACARE_PROOF_MODE_INVALID");
@@ -637,7 +641,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       );
       assert.equal(
         (await probe("/", "itacare.test.invalid", {}, "HEAD")).status,
-        404,
+        uiActive ? 200 : 404,
       );
       assert.equal(
         (await probe("/api/runtime/destination", "other.test.invalid")).status,
@@ -646,9 +650,32 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       const identity = await probe("/api/runtime/destination");
       assert.equal(identity.status, 200);
       assert.equal(identity.body.destination.id, "itacare");
+      const checkPage = async (path, host = "itacare.test.invalid") => {
+        const page = await probe(path, host);
+        assert.equal(page.status, uiActive ? 200 : 404, path);
+        if (!uiActive) {
+          assert.doesNotMatch(
+            JSON.stringify(page.body),
+            /Morro de São Paulo|browser-entry/,
+          );
+          return;
+        }
+        assert.match(page.headers["content-type"], /^text\/html\b/i);
+        assert.match(
+          page.body,
+          /<script\b[^>]*\bsrc=["'][^"']*destination-browser-entry\.js["']/i,
+        );
+        assert.doesNotMatch(
+          page.body,
+          /Morro de São Paulo|(?:^|[/"'])browser-entry\.js/i,
+        );
+        const scope = await probe(path + "api/runtime/destination", host);
+        assert.equal(scope.status, 200);
+        assert.equal(scope.body.destination.id, "itacare");
+      };
+      await checkPage("/");
+      await checkPage("/d/itacare/");
       for (const path of [
-        "/",
-        "/d/itacare/",
         "/index.html",
         "/runtime-config.js",
         "/apps/morro-digital-platform/public/index.html",
@@ -660,10 +687,10 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
           /Morro de São Paulo|browser-entry/,
         );
       }
-      assert.equal(
-        (await probe("/d/itacare/", "shared.test.invalid")).status,
-        404,
-      );
+      await checkPage("/d/itacare/", "shared.test.invalid");
+      for (const host of ["unknown.test.invalid", "morro.test.invalid"]) {
+        assert.equal((await probe("/d/itacare/", host)).status, 404);
+      }
       assert.equal(
         (await probe("/api/runtime/destination", "unknown.test.invalid"))
           .status,
@@ -685,8 +712,8 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
           (await probe("/api/runtime/destination", host)).body.destination.id,
           "itacare",
         );
+        await checkPage("/", host);
         for (const path of [
-          "/",
           "/%69ndex.html",
           "/api/weather",
           "/media/morro.jpg",
@@ -888,7 +915,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
           encoding: "utf8",
         }).trim(),
         actualPort: mode === "dev-server" ? actualPort : server.address().port,
-        uiUnavailable: mode === "dev-server",
+        uiUnavailable: mode === "dev-server" && !uiActive,
         providerEnvironmentInherited: false,
         productHead: execFileSync("git", ["rev-parse", "HEAD"], {
           encoding: "utf8",
