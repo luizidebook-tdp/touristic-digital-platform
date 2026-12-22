@@ -2,7 +2,12 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
-import { transpileModule } from "typescript";
+import {
+  createSourceFile,
+  isFunctionDeclaration,
+  ScriptTarget,
+  transpileModule,
+} from "typescript";
 
 import { describe, expect, it } from "vitest";
 
@@ -146,11 +151,19 @@ describe("Home / Discover UX V2 manual conformance", () => {
     const root = { lang: "pt-BR" };
     let languageChanged = () => undefined;
     const labels = { pt: "Praias", en: "Beaches", es: "Playas", he: "חופים" };
+    const categories = (locale: keyof typeof labels) => [
+      { value: "beaches", label: labels[locale], count: 8 },
+    ];
+    const rail = entry.slice(start, end);
+    const legacyPage: unknown = rail.includes("legacyPage(")
+      ? Reflect.get(
+          await import("../map/explore-locations-control.js"),
+          "legacyPage",
+        )
+      : undefined;
+    if (rail.includes("legacyPage(")) expect(legacyPage).toBeTypeOf("function");
     runInNewContext(
-      transpileModule(
-        `${entry.slice(start, end)}\ninstallDiscoverCategoryRail();`,
-        {},
-      ).outputText,
+      transpileModule(`${rail}\ninstallDiscoverCategoryRail();`, {}).outputText,
       {
         document: {
           documentElement: root,
@@ -164,9 +177,9 @@ describe("Home / Discover UX V2 manual conformance", () => {
           observe() {}
         },
         normalizeAssistantVoiceLanguage: (value: string) => value.slice(0, 2),
-        getExploreLocationsCategories: (locale: keyof typeof labels) => [
-          { value: "beaches", label: labels[locale], count: 8 },
-        ],
+        getExploreLocationsCategories: categories,
+        application: { exploreLocations: { categories } },
+        legacyPage,
         getV1ExploreUiCopy,
       },
     );
@@ -310,6 +323,28 @@ describe("short viewport map controls", () => {
   );
 });
 
+const morroPage = {
+  destinationTheme: "morro",
+  destinationId: "morro-de-sao-paulo",
+};
+
+function savedBindings(home: string, fragment: string) {
+  if (!/\bsavedPlaceVisible\b/u.test(fragment)) return {};
+  const source = createSourceFile("home.ts", home, ScriptTarget.Latest);
+  const helpers = source.statements.filter(
+    (node) =>
+      isFunctionDeclaration(node) && node.name?.text === "savedPlaceVisible",
+  );
+  expect(helpers).toHaveLength(1);
+  const body = helpers[0]!.getText(source).replace(/^export\s+/u, "");
+  const savedPlaceVisible: unknown = runInNewContext(
+    transpileModule(`(${body})`, {}).outputText,
+    {},
+  );
+  expect(savedPlaceVisible).toBeTypeOf("function");
+  return { savedPlaceVisible };
+}
+
 describe("saved places read feedback", () => {
   async function readSaved(
     snapshot: string | null,
@@ -365,7 +400,9 @@ consumeSaved();`,
       {
         locale,
         managerExports,
+        ...savedBindings(home, home.slice(start, end)),
         document: {
+          documentElement: { dataset: { ...morroPage } },
           defaultView: { localStorage: unavailable ? undefined : storage },
         },
         showStatus: (copy: () => string) => statuses.push(copy()),
@@ -461,7 +498,8 @@ describe("saved-place identity selection", () => {
         get action() {
           return selectionMode.current;
         },
-        document: {},
+        ...savedBindings(home, home.slice(start, end)),
+        document: { documentElement: { dataset: { ...morroPage } } },
         getMorroDigitalApplication: () => ({
           exploreLocations: {
             execute: (command: unknown) => {
