@@ -297,6 +297,63 @@ const execute = async (command: ExploreLocationsCommand): Promise<boolean> => {
   }
 };`;
 
+const initialScope =
+  "let scope: Scope | undefined = legacyPage(document) ? morroScope : undefined;";
+const contextualProducer = canonicalProducer
+  .replace("import {", "import { morroScope, exploreScope, type Scope,")
+  .replace(
+    `const runtimeLocations = (category?: string): readonly ExploreMapLocation[] =>
+  mergeExplorePlaceCatalog(publishedLocations, morroV1SearchCatalog, category);`,
+    `  let scope: Scope | undefined = legacyPage(document) ? morroScope : undefined;
+  const runtimeLocations = (
+    category?: string,
+  ): readonly ExploreMapLocation[] =>
+    scope
+      ? mergeExplorePlaceCatalog(publishedLocations, undefined, category, scope)
+      : [];
+  const api = {
+    setPlaceDestination(d: Parameters<typeof exploreScope>[0]) {
+      const next = exploreScope(d);
+      const expected = document.documentElement.dataset.destinationId;
+      if (
+        (expected && expected !== next.destinationId) ||
+        (scope && scope !== next)
+      )
+        throw new Error("EXPLORE_SCOPE_CHANGED");
+      scope = next;
+    },
+  };`,
+  );
+test("contextual producer requires a local destination and fails closed", () =>
+  assert.equal(
+    readCatalogIdentityContract(contextualProducer),
+    "CANONICAL_CATALOG",
+  ));
+for (const [label, from, to] of [
+  [
+    "reassigned before producer",
+    initialScope,
+    initialScope + "\nscope = morroScope;",
+  ],
+  ["wrong setter", "scope = next;", "scope = morroScope;"],
+  ["missing import", "morroScope, ", ""],
+  ["aliased import", "morroScope, ", "other as morroScope, "],
+  ["missing binding", initialScope, ""],
+  ["implicit Morro", ": undefined;", ": morroScope;"],
+  ["foreign guard", "scope\n      ?", "other\n      ?"],
+  ["missing scope", "category, scope)", "category)"],
+  ["wrong scope", "category, scope)", "category, morroScope)"],
+  ["local fallback", ": []", ": morroV1SearchCatalog"],
+  ["shadowed scope", "category?: string", "scope?: string"],
+  ["unknown producer", "mergeExplorePlaceCatalog(", "other("],
+]) {
+  test("reject contextual " + label, () => {
+    const changed = contextualProducer.replace(from, to);
+    assert.notEqual(changed, contextualProducer);
+    assert.throws(() => readCatalogIdentityContract(changed), /CATALOG_/u);
+  });
+}
+
 test("legacy producer is recognized from executable AST", () =>
   assert.equal(readCatalogIdentityContract(legacyProducer), "LEGACY_CATALOG"));
 test("canonical producer is recognized from executable AST", () =>
