@@ -923,7 +923,10 @@
         "apps/morro-digital-platform/src/destinations/destination-page.test.ts",
         "apps/morro-digital-platform/src/destinations/destination-page.ts",
         "apps/morro-digital-platform/src/runtime/public-destination.test.ts",
-        "apps/morro-digital-platform/src/runtime/public-destination.ts"
+        "apps/morro-digital-platform/src/runtime/public-destination.ts",
+        "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
+        "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
+        "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth", "business"],
