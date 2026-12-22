@@ -263,7 +263,9 @@ function setupV1ShellInteractions(): void {
 setupV1ShellInteractions();
 recordMorroStartupMetric(document, performance, "assistant");
 installPremiumUxModePresenter({ document });
-const publicOnboarding = installPublicOnboarding({ document });
+const publicOnboarding = legacyPage(document)
+  ? installPublicOnboarding({ document })
+  : null;
 
 function setV1MapboxCompatibilityAliases(
   map: MapboxGlMapLike | undefined,
@@ -279,7 +281,12 @@ let homeRuntimeReady = false;
 let onboardingRevealScheduled = false;
 
 function maybeRevealPublicOnboarding(): void {
-  if (!pageLoadSettled || !homeRuntimeReady || onboardingRevealScheduled)
+  if (
+    !publicOnboarding ||
+    !pageLoadSettled ||
+    !homeRuntimeReady ||
+    onboardingRevealScheduled
+  )
     return;
   onboardingRevealScheduled = true;
   window.setTimeout(() => {

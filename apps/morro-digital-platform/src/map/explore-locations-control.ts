@@ -641,7 +641,7 @@ type ImmersiveTourMapLike = Omit<MapboxGlMapLike, "flyTo"> & {
 export function legacyPage(doc = globalThis.document): boolean {
   const data = doc?.documentElement?.dataset;
   return (
-    !data?.destinationTheme &&
+    (!data?.destinationTheme || data.destinationTheme === "morro") &&
     (!data?.destinationId ||
       data.destinationId === CANONICAL_MAP_DESTINATION_ID)
   );
