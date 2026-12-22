@@ -338,7 +338,7 @@ if (mode === "dev-server")
     );
   });
 
-test("real scoped SQL and HTTP excludes foreign/private Place revisions", async () => {
+test("real scoped SQL and HTTP excludes foreign/private Place revisions", async (t) => {
   const prefix = `scope-${randomUUID().slice(0, 8)}`;
   const actor = normalizeAuthSessionIdentity({
     subject: prefix,
@@ -350,6 +350,8 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
     sessionId: prefix,
   });
   assert.ok(actor);
+  const seedTag = `Disposable API proof ${randomUUID()}`;
+  const createdDestinations = [];
   const pool = createMySqlPool(databaseUrl);
   const runtime = createPlacePlatformRuntime({
     getEnvironmentValue: (key) =>
@@ -357,6 +359,13 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
         ? databaseUrl
         : "",
     platformOperations: { emit() {} },
+  });
+  t.after(async () => {
+    try {
+      await runtime.stop();
+    } finally {
+      await pool.end();
+    }
   });
   const allowedHosts = {
     "itacare.test.invalid": ["itacare"],
@@ -595,7 +604,7 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
             branding: {
               name: id,
               shortName: id,
-              tagline: "Disposable API proof",
+              tagline: seedTag,
             },
             center: { lat: -14.278, lng: -39, zoom: 12 },
             modules: ["map"],
@@ -606,7 +615,8 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
               assistant: false,
             },
           });
-          assert.ok(["created", "conflict"].includes(result.status));
+          assert.equal(result.status, "created");
+          createdDestinations.push(id);
           assert.equal((await service.read(id)).data.status, "active");
         }
       } finally {
@@ -879,6 +889,49 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
     );
     assert.equal(rows[0].destination_id, "itacare");
     assert.equal(rows[0].published_revision, edited.editableRevision.revision);
+    if (uiActive) {
+      const destinations = await import("@touristic/destinations-server");
+      const dp = destinations.createDestinationsMySqlPool(databaseUrl);
+      try {
+        const owner = destinations.createDestinationAdminService(dp);
+        const expectUnavailable = async (host, path) => {
+          const html = await probe(path, host);
+          assert.equal(html.status, 404);
+          assert.equal(html.headers["cache-control"], "no-store");
+          assert.equal(html.body.error, "DESTINATION_UI_NOT_RELEASED");
+          const api = await probe(path + "api/runtime/destination", host);
+          assert.equal(api.status, 503);
+          assert.equal(api.headers["cache-control"], "no-store");
+          assert.equal(api.body.error, "DESTINATION_OWNER_UNAVAILABLE");
+        };
+        assert.equal((await owner.read("other")).status, "not_found");
+        await expectUnavailable("other.test.invalid", "/");
+        const suspended = await owner.setStatus("itacare", "suspended");
+        try {
+          assert.equal(suspended.status, "updated");
+          assert.equal((await owner.read("itacare")).data.status, "suspended");
+          await expectUnavailable("itacare.test.invalid", "/");
+          await expectUnavailable("shared.test.invalid", "/d/itacare/");
+          const morro = await probe("/", "morro.test.invalid");
+          assert.equal(morro.status, 200);
+          const identity = await probe(
+            "/api/runtime/destination",
+            "morro.test.invalid",
+          );
+          assert.equal(identity.status, 200);
+          assert.equal(identity.body.destination.id, "morro-de-sao-paulo");
+        } finally {
+          const restored = await owner.setStatus("itacare", "active");
+          assert.equal(restored.status, "updated");
+          assert.equal((await owner.read("itacare")).data.status, "active");
+        }
+      } finally {
+        await dp.end();
+      }
+      console.log(
+        "PASS governed destination owner absent/suspended fail-closed",
+      );
+    }
     const [versions] = await pool.query("SELECT VERSION() AS version");
     const sourceHashes = Object.fromEntries(
       [
@@ -950,7 +1003,23 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
         }),
       );
     if (server.listening) await new Promise((resolve) => server.close(resolve));
-    await runtime.stop();
-    await pool.end();
+    if (createdDestinations.length) {
+      // Never cascade cleanup into another fixture or a shared schema.
+      const [references] = await pool.execute(
+        `SELECT 1 FROM information_schema.KEY_COLUMN_USAGE
+         WHERE REFERENCED_TABLE_SCHEMA = DATABASE()
+           AND REFERENCED_TABLE_NAME = 'destinations' LIMIT 1`,
+      );
+      assert.equal(references.length, 0, "DESTINATION_FK_PRESENT");
+      for (const id of createdDestinations) {
+        const [removed] = await pool.execute(
+          `DELETE FROM destinations
+           WHERE destination_id = ?
+             AND BINARY JSON_UNQUOTE(JSON_EXTRACT(branding_json, '$.tagline')) = ?`,
+          [id, seedTag],
+        );
+        assert.equal(removed.affectedRows, 1, "SEED_IDENTITY_MISMATCH");
+      }
+    }
   }
 });

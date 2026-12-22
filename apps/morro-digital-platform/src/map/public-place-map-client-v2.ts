@@ -82,9 +82,18 @@ function isPublicPlaceDetail(value: unknown): value is PublicPlaceDetail {
 
 export function createPublicPlaceMapClient(
   fetchImpl: typeof fetch = fetch,
+  context?: string,
 ): PublicPlaceMapClient {
+  if (
+    context !== undefined &&
+    (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(context) || context.length > 120)
+  )
+    throw new Error("PUBLIC_PLACE_INVALID_CONTEXT");
+  const prefix = context ? "/d/" + context : "";
   return Object.freeze({
     async listMap(input: Parameters<PublicPlaceMapClient["listMap"]>[0]) {
+      if (context && input.destinationId !== context)
+        throw new Error("PUBLIC_PLACE_SCOPE_MISMATCH");
       const query = new URLSearchParams({
         destinationId: input.destinationId,
         bbox: input.bbox.join(","),
@@ -94,9 +103,10 @@ export function createPublicPlaceMapClient(
       if (input.cursor) query.set("cursor", input.cursor);
 
       const response = await fetchImpl(
-        `/api/places/v1/map?${query.toString()}`,
+        `${prefix}/api/places/v1/map?${query.toString()}`,
         {
           method: "GET",
+          ...(context ? { redirect: "error" as const } : {}),
           headers: { Accept: "application/json" },
           ...(input.signal ? { signal: input.signal } : {}),
         },
@@ -116,9 +126,10 @@ export function createPublicPlaceMapClient(
       }
       const locale = input.locale?.trim() || "pt-BR";
       const response = await fetchImpl(
-        `/api/places/v1/${encodeURIComponent(placeId)}?locale=${encodeURIComponent(locale)}`,
+        `${prefix}/api/places/v1/${encodeURIComponent(placeId)}?locale=${encodeURIComponent(locale)}`,
         {
           method: "GET",
+          ...(context ? { redirect: "error" as const } : {}),
           headers: { Accept: "application/json", "Accept-Language": locale },
           ...(input.signal ? { signal: input.signal } : {}),
         },
@@ -131,6 +142,14 @@ export function createPublicPlaceMapClient(
       if (!isPublicPlaceDetail(body)) {
         throw new Error("PUBLIC_PLACE_DETAIL_INVALID_RESPONSE");
       }
+      if (
+        context &&
+        (body.profile.destinationId !== context ||
+          body.actions.destinationId !== context ||
+          body.profile.id !== placeId ||
+          body.actions.placeId !== placeId)
+      )
+        throw new Error("PUBLIC_PLACE_SCOPE_MISMATCH");
       return body;
     },
   });
