@@ -4,7 +4,7 @@
   "objective": "remediate-mysql2-resolution-in-application-image",
   "baseSha": "7988523faab5086664853ecb4b065a58d62605a3",
   "branch": "chore/mysql2-security-3-25-0",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
