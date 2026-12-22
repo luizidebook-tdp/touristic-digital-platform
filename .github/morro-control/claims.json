@@ -1,5 +1,20 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-ITACARE-LAB-PIN-20261222": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/itacare-lab-pin-20261222",
+      "baseSha": "ad2b7dced2d8eb38c4bdd72d0f05cc657cf730a8",
+      "paths": [
+        ".github/workflows/itacare-product-candidate-proof.yml",
+        ".morro/changesets/MD-CI-ITACARE-LAB-PIN-20261222.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-22T20:44:30.000Z"
+    }
+  }
 }
