@@ -16,7 +16,10 @@ import {
   installMorroBrowserAnalytics,
 } from "./analytics/browser-analytics.js";
 import { installAssistantShellUi } from "./assistant/assistant-shell-ui.js";
-import { startMorroDigitalBrowser } from "./browser.js";
+import {
+  startMorroDigitalBrowser,
+  type BrowserDestinationConfig,
+} from "./browser.js";
 import { morroDeSaoPauloDestination } from "./config/destination.js";
 import type { RuntimeEnvironment } from "./config/mapbox-runtime.js";
 import {
@@ -29,6 +32,8 @@ import {
   hasLeafletCompatibilitySdk,
 } from "./development/leaflet-compatibility-sdk.js";
 import { createDevelopmentMapboxSdk } from "./development/mapbox-sdk.js";
+import { createManualPlaceSearch } from "./home/manual-place-search.js";
+import { exploreScope } from "./map/explore-canonical-identity.js";
 import { installHomeDiscoverNavigation } from "./home/home-discover-navigation.js";
 import { bootstrapMorroDigitalApplication } from "./main.js";
 import {
@@ -41,7 +46,7 @@ import {
   installGlobalViewControl,
   type GlobalViewControl,
 } from "./map/global-view-control.js";
-import { getExploreLocationsCategories } from "./map/explore-locations-control.js";
+import { legacyPage } from "./map/explore-locations-control.js";
 import { createV1ExploreMarkerElement } from "./map/explore-marker-element.js";
 import { getV1ExploreUiCopy } from "./map/explore-v1-i18n.js";
 import { initializeMorroBrowserLocale } from "./runtime/browser-locale.js";
@@ -110,11 +115,13 @@ const privacyPreferences = installBrowserAnalyticsConsentPreferences({
 const application = bootstrapMorroDigitalApplication(document);
 
 const initialDiscoverLocations = Object.freeze(
-  DISCOVER_POI_CATEGORIES.flatMap((category) =>
-    morroV1SearchCatalog
-      .filter((location) => location.category === category)
-      .slice(0, category === "beaches" ? 2 : 1),
-  ),
+  legacyPage(document)
+    ? DISCOVER_POI_CATEGORIES.flatMap((category) =>
+        morroV1SearchCatalog
+          .filter((location) => location.category === category)
+          .slice(0, category === "beaches" ? 2 : 1),
+      )
+    : [],
 );
 
 function discoverInitialMarkers() {
@@ -135,10 +142,9 @@ function installDiscoverCategoryRail(): void {
       document.documentElement.lang,
     );
     const categories = new Map(
-      getExploreLocationsCategories(locale).map((category) => [
-        category.value,
-        category,
-      ]),
+      application.exploreLocations
+        .categories(locale)
+        .map((category) => [category.value, category]),
     );
     for (const button of buttons) {
       const value = button.dataset.discoverCategory ?? "";
@@ -164,6 +170,7 @@ function installDiscoverCategoryRail(): void {
   }
 
   document.addEventListener("morro:explore-state-changed", () => {
+    if (!legacyPage(document)) synchronizeLabels();
     const activeCategory = mapContainer?.dataset.exploreCategory ?? null;
     for (const button of buttons) {
       button.setAttribute(
@@ -212,8 +219,20 @@ document.addEventListener("click", (event) => {
   });
 });
 
+let manualSearch = createManualPlaceSearch(undefined, null);
+let pageSearch = new AbortController();
+window.addEventListener("pagehide", () => pageSearch.abort());
+window.addEventListener("pageshow", () => {
+  if (pageSearch.signal.aborted) pageSearch = new AbortController();
+});
 installHomeDiscoverNavigation({
   document,
+  searchPlaces: (query, category, signal) =>
+    manualSearch(
+      query,
+      category,
+      signal ? AbortSignal.any([signal, pageSearch.signal]) : pageSearch.signal,
+    ),
   openPrivacyPreferences: () => privacyPreferences.open(),
 });
 initializeWeatherWidget({ document });
@@ -244,7 +263,9 @@ function setupV1ShellInteractions(): void {
 setupV1ShellInteractions();
 recordMorroStartupMetric(document, performance, "assistant");
 installPremiumUxModePresenter({ document });
-const publicOnboarding = installPublicOnboarding({ document });
+const publicOnboarding = legacyPage(document)
+  ? installPublicOnboarding({ document })
+  : null;
 
 function setV1MapboxCompatibilityAliases(
   map: MapboxGlMapLike | undefined,
@@ -260,7 +281,12 @@ let homeRuntimeReady = false;
 let onboardingRevealScheduled = false;
 
 function maybeRevealPublicOnboarding(): void {
-  if (!pageLoadSettled || !homeRuntimeReady || onboardingRevealScheduled)
+  if (
+    !publicOnboarding ||
+    !pageLoadSettled ||
+    !homeRuntimeReady ||
+    onboardingRevealScheduled
+  )
     return;
   onboardingRevealScheduled = true;
   window.setTimeout(() => {
@@ -294,6 +320,7 @@ const mapContainer = document.getElementById("map");
 const tourSelect = document.getElementById("tour-select");
 let activeDestination: MorroPublicDestination = morroDeSaoPauloDestination;
 let activeRealMap: MapboxGlMapLike | undefined;
+let leafletMap: MapboxGlMapLike | undefined;
 const mapStyleReadiness = createMapStyleReadinessTracker();
 let activeNavigationRuntimeInstall: BrowserNavigationRuntimeInstall | undefined;
 let activeGlobalViewControl: GlobalViewControl | undefined;
@@ -304,12 +331,15 @@ let activeMapLayerCleanup: (() => void) | undefined;
 let activeDiscoverPoiMarkers: MapboxGlMarkerLike[] = [];
 let activeDiscoverPoiCleanup: (() => void) | undefined;
 
-installTouristExperienceSnapshotCapture({
-  document,
-  window,
-  getExploreState: () => application.exploreLocations.getState(),
-  getMap: () => activeRealMap,
-});
+function toCoreDestinationConfig(
+  destination: MorroPublicDestination,
+): BrowserDestinationConfig {
+  return Object.freeze({
+    id: destination.id,
+    name: destination.name,
+    center: destination.center,
+  });
+}
 
 function clearBrowserNavigationRuntime(): void {
   application.exploreLocations.setNativeMap(undefined);
@@ -868,6 +898,9 @@ function normalizeRealMapboxEnvironment(
 }
 
 async function resolveMapProvider(): Promise<ResolvedMapProvider> {
+  if (activeDestination.id !== morroDeSaoPauloDestination.id) {
+    return createFallbackMapProvider();
+  }
   const runtimeEnvironment = (
     globalThis as typeof globalThis & MorroRuntimeGlobal
   ).__MORRO_RUNTIME_ENV__;
@@ -898,6 +931,7 @@ async function resolveMapProvider(): Promise<ResolvedMapProvider> {
 function prepareMapContainerForFallback(): void {
   clearBrowserNavigationRuntime();
   activeRealMap = undefined;
+  leafletMap = undefined;
   setV1MapboxCompatibilityAliases(undefined);
   if (!mapContainer) return;
   mapContainer.replaceChildren();
@@ -913,11 +947,13 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
     "data-map-provider",
     provider.mode === "real" ? "mapbox" : provider.mode,
   );
+  const destination = toCoreDestinationConfig(activeDestination);
 
   try {
     return await startMorroDigitalBrowser({
       sdk: provider.sdk,
       environment: provider.environment,
+      destination,
       document,
       createMarkerElement: createTourMarkerElement,
       ...(provider.mode === "real"
@@ -963,6 +999,7 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
             onMapCreated: (map: MapboxGlMapLike) => {
               clearBrowserNavigationRuntime();
               application.exploreLocations.setNativeMap(map);
+              if (provider.mode === "leaflet") leafletMap = map;
               setV1MapboxCompatibilityAliases(map);
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
                 map,
@@ -990,10 +1027,12 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
     return await startMorroDigitalBrowser({
       sdk: fallbackProvider.sdk,
       environment: fallbackProvider.environment,
+      destination,
       document,
       createMarkerElement: createTourMarkerElement,
       onMapCreated: (map: MapboxGlMapLike) => {
         application.exploreLocations.setNativeMap(map);
+        if (fallbackProvider.mode === "leaflet") leafletMap = map;
         setV1MapboxCompatibilityAliases(map);
         activeDiscoverPoiCleanup = installDiscoverPoiMarkers(
           map,
@@ -1012,12 +1051,32 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
 async function start(): Promise<void> {
   const resolvedDestination = await loadPublicDestination();
   activeDestination = resolvedDestination.destination;
+  application.exploreLocations.setPlaceDestination(activeDestination);
+  const useMorroSnapshot =
+    activeDestination.id === morroDeSaoPauloDestination.id &&
+    (resolvedDestination.source === "destination-owner" ||
+      legacyPage(document));
+  if (useMorroSnapshot) {
+    installTouristExperienceSnapshotCapture({
+      document,
+      window,
+      getExploreState: () => application.exploreLocations.getState(),
+      getMap: () => activeRealMap ?? leafletMap,
+    });
+  }
   document.documentElement.dataset.destinationSource =
     resolvedDestination.source;
   document.documentElement.dataset.destinationId = activeDestination.id;
+  manualSearch = createManualPlaceSearch(
+    undefined,
+    exploreScope(activeDestination),
+  );
   const provider = await resolveMapProvider();
   const result = await startBrowserWithProvider(provider);
-  application.exploreLocations.setGeospatialEngine(result.geospatialEngine);
+  application.exploreLocations.setGeospatialEngine(
+    result.geospatialEngine,
+    leafletMap !== undefined,
+  );
   recordMorroStartupMetric(document, performance, "map");
 
   mapContainer?.removeAttribute("data-active-tour");
@@ -1035,10 +1094,11 @@ async function start(): Promise<void> {
     ...(providerId ? { providerId } : {}),
   });
 
-  await restoreTouristExperienceSnapshot({
+  const camera = activeRealMap ?? leafletMap;
+  const restoreOptions = {
     document,
     window,
-    ...(activeRealMap ? { map: activeRealMap } : {}),
+    ...(camera ? { map: camera } : {}),
     restorePlace: (place, category) =>
       application.exploreLocations.execute({
         type: "select_place",
@@ -1047,7 +1107,10 @@ async function start(): Promise<void> {
       }),
     restoreCategory: (category) =>
       application.exploreLocations.execute({ type: "open_category", category }),
-  });
+  } satisfies Parameters<typeof restoreTouristExperienceSnapshot>[0];
+  if (useMorroSnapshot) {
+    await restoreTouristExperienceSnapshot(restoreOptions);
+  }
 
   homeRuntimeReady = true;
   maybeRevealPublicOnboarding();
