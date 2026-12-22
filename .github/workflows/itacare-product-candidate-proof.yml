@@ -243,7 +243,7 @@ jobs:
           pnpm --filter @touristic/morro-digital-platform exec vitest run --config tooling/place-platform-runtime.vitest.config.mjs tooling/place-platform-runtime.vitest.mjs
           node --test apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs | tee "$RUNNER_TEMP/itacare-product-evidence/scoped-place-sql-http.log"
       - name: Real server-bound Place API with UI explicitly unavailable
-        if: steps.phase.outputs.server_bound == 'true'
+        if: steps.phase.outputs.server_bound == 'true' && steps.phase.outputs.activated != 'true'
         working-directory: product
         env:
           ITACARE_DISPOSABLE_MYSQL_URL: mysql://root:local-ci-only@127.0.0.1:3306/itacare_disposable
@@ -259,8 +259,9 @@ jobs:
         run: |
           set -euo pipefail
           test '${{ steps.phase.outputs.scoped_place }}' = 'true'
-          # Fail closed until actual dev-server mode exists; wrapper/fixtures cannot satisfy B.
-          node apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs --mode=dev-server
+          test '${{ steps.phase.outputs.server_bound }}' = 'true'
+          ITACARE_DISPOSABLE_MYSQL_URL=mysql://root:local-ci-only@127.0.0.1:3306/itacare_disposable \
+            node apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs --mode=dev-server-active | tee "$RUNNER_TEMP/itacare-product-evidence/real-dev-server-api.log"
           pnpm exec vitest run apps/morro-digital-platform/src/runtime/public-destination.test.ts apps/morro-digital-platform/src/bootstrap/runtime.test.ts apps/morro-digital-platform/src/bootstrap/geospatial.test.ts apps/morro-digital-platform/src/destinations/destination-page.test.ts
       - name: Disposable owner SQL, HTTP, and fixture-labeled browser
         if: steps.phase.outputs.activated == 'true'
