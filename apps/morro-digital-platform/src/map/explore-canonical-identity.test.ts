@@ -317,7 +317,9 @@ describe("complete published discovery snapshot", () => {
     const scope = exploreScope({ id: "itacare", center, radiusMeters: 35000 });
     const calls: string[] = [];
     const api = createPublicPlaceMapClient(async (url, init) => {
-      calls.push(String(url));
+      if (typeof url !== "string")
+        throw new Error("Expected a string request path");
+      calls.push(url);
       expect(init?.redirect).toBe("error");
       return Response.json(
         calls.length === 1

@@ -1,3 +1,4 @@
+import type { PublicDestinationConfig } from "../runtime/public-destination.js";
 import { legacyPlaceIdentityProjection } from "./explore-legacy-identity-projection.js";
 import { legacyCommercialSourceKey } from "../migration/legacy-commercial-place-mapping.js";
 import {
@@ -24,10 +25,7 @@ export const morroScope: Scope = {
   bbox: EXPLORE_DESTINATION_BBOX,
 };
 export function exploreScope(
-  d: Pick<
-    import("../runtime/public-destination.js").PublicDestinationConfig,
-    "id" | "center" | "radiusMeters"
-  >,
+  d: Pick<PublicDestinationConfig, "id" | "center" | "radiusMeters">,
 ): Scope {
   if (d.id === EXPLORE_DESTINATION_ID) return morroScope;
   const { latitude: y, longitude: x } = d.center;

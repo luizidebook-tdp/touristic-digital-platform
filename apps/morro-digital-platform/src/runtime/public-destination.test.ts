@@ -33,10 +33,12 @@ describe("public Destination browser runtime", () => {
   it("resolves the explicit shared host route without changing its Morro root", async () => {
     const paths: string[] = [];
     const fetcher: typeof fetch = async (url) => {
-      paths.push(String(url));
+      if (typeof url !== "string")
+        throw new Error("Expected a string request path");
+      paths.push(url);
       return Response.json({
         source: "destination-owner",
-        destination: String(url).startsWith("/d/itacare/")
+        destination: url.startsWith("/d/itacare/")
           ? itacareDynamic
           : morroDynamic,
       });
@@ -48,7 +50,9 @@ describe("public Destination browser runtime", () => {
       (await loadPublicDestination(fetcher, "/d/itacare/")).destination.id,
     ).toBe("itacare");
     const dedicated: typeof fetch = async (url) => {
-      expect(String(url)).toBe("/api/runtime/destination");
+      if (typeof url !== "string")
+        throw new Error("Expected a string request path");
+      expect(url).toBe("/api/runtime/destination");
       return Response.json({
         source: "destination-owner",
         destination: itacareDynamic,
