@@ -4,7 +4,7 @@
   "objective": "prove-itacare-active-and-inactive-destination-through-disposable-mysql",
   "baseSha": "b54c8d95907330c1e6bb93d8f5174049f352fd96",
   "branch": "chore/itacare-active-ci-mysql-proof",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
