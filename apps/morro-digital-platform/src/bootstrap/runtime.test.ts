@@ -114,6 +114,34 @@ describe("bootstrapMorroDigital", () => {
     expect(Object.isFrozen(loadedPayloads[0]?.markerIds)).toBe(true);
   });
 
+  it("applies destination overrides to runtime and marker events", async () => {
+    const fixture = createEngine();
+    const events = new EventBus();
+    const destinationLoaded = vi.fn();
+    const markersLoaded = vi.fn();
+    events.subscribe("DestinationLoaded", destinationLoaded);
+    events.subscribe("MapMarkersLoaded", markersLoaded);
+
+    const result = await bootstrapMorroDigital({
+      events,
+      destination: {
+        id: "itacare",
+        name: "Itacaré",
+      },
+      initializeGeospatial: vi.fn(async () => fixture.engine),
+      initialMarkers: [marker],
+    });
+
+    expect(result.runtime.destination.id).toBe("itacare");
+    expect(result.runtime.destination.name).toBe("Itacaré");
+    expect(destinationLoaded.mock.calls[0]?.[0].payload).toMatchObject({
+      destinationId: "itacare",
+    });
+    expect(markersLoaded.mock.calls[0]?.[0].payload).toMatchObject({
+      destinationId: "itacare",
+    });
+  });
+
   it("fails readiness closed when a requested critical runtime is not initialized", async () => {
     const fixture = createEngine({ initialized: false });
 
