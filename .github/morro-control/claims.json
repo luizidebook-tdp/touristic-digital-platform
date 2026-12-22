@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-ITACARE-ACTIVE-CI-MYSQL-PROOF-20261221": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/itacare-active-ci-mysql-proof",
-      "baseSha": "b54c8d95907330c1e6bb93d8f5174049f352fd96",
-      "paths": [
-        ".github/workflows/itacare-product-candidate-proof.yml",
-        "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",
-        ".morro/changesets/MD-ITACARE-ACTIVE-CI-MYSQL-PROOF-20261221.json"
-      ],
-      "domains": ["ci-release", "business"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-22T03:44:59.000Z"
-    }
-  }
+  "claims": {}
 }
