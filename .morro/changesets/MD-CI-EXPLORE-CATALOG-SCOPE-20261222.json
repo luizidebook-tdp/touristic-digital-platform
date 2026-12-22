@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-EXPLORE-CATALOG-SCOPE-20261222",
   "objective": "verify-explore-catalog-scoped-producer",
-  "baseSha": "4555d1b1d04fd50163087c6621098b2cf82f031c",
-  "branch": "chore/explore-catalog-scope-20261222",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "6833e1bdf17a309a2df1274e87b0f0afa3f5d933",
+  "branch": "chore/retire-explore-catalog-scope-20261222",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
