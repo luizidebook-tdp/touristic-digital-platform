@@ -356,6 +356,13 @@ export async function restoreTouristExperienceSnapshot(input: {
     input.now?.() ?? Date.now(),
   );
   if (!snapshot) return false;
+  if (
+    snapshot.mapCenter &&
+    !input.map?.jumpTo &&
+    (!input.map?.setCenter ||
+      (snapshot.mapZoom !== undefined && !input.map.setZoom))
+  )
+    return false;
 
   let restoredExplore = false;
   if (snapshot.placeId) {
@@ -369,6 +376,7 @@ export async function restoreTouristExperienceSnapshot(input: {
   }
 
   restoreCamera(input.map, snapshot);
+  if (snapshot.mapCenter) input.document.body.dataset.mdCameraRestored = "true";
 
   if (snapshot.sheetState) {
     const sheet = input.document.querySelector<HTMLElement>(".md-bottom-sheet");
