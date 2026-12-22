@@ -275,3 +275,86 @@ describe("manual search without an assistant or AI endpoint", () => {
     await expect(search("Praia", "", abort.signal)).rejects.toBeDefined();
   });
 });
+describe("ITA-02 manual scope", () => {
+  const scope = { destinationId: "itacare", bbox: [1, 1, 3, 3] } as const;
+  const row = { ...place("fixture-ita-01", "Praia Sintética"), lat: 2, lng: 2 };
+  const search = createManualPlaceSearch(undefined, scope);
+  it("uses contextual URLs across pages", async () => {
+    const run = client([
+      { items: [], nextCursor: "p2" },
+      { items: [row], nextCursor: null },
+    ]);
+    vi.stubGlobal("fetch", run.fetcher);
+    try {
+      const result = await search("sintética");
+      expect(result.results).toEqual([
+        expect.objectContaining({
+          placeId: row.id,
+          destinationId: "itacare",
+          source: "canonical",
+          latitude: 2,
+          longitude: 2,
+        }),
+      ]);
+      expect(run.requests).toHaveLength(2);
+      for (const path of run.requests) {
+        const url = new URL(path, "https://fixture.invalid");
+        expect(url.pathname).toBe("/d/itacare/api/places/v1/map");
+        expect(url.searchParams.get("destinationId")).toBe("itacare");
+        expect(url.searchParams.get("bbox")).toBe("1,1,3,3");
+      }
+      expect(run.requests[1]).toContain("cursor=p2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("rejects foreign identity and coordinates", async () => {
+    for (const bad of [
+      { ...row, destinationId: "morro-de-sao-paulo" },
+      { ...row, lat: 4 },
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        client([{ items: [bad], nextCursor: null }]).fetcher,
+      );
+      try {
+        await expect(search("")).rejects.toThrow(
+          "MANUAL_SEARCH_ITEM_SCOPE_MISMATCH",
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+  it("keeps empty results empty", async () => {
+    vi.stubGlobal("fetch", client([{ items: [], nextCursor: null }]).fetcher);
+    try {
+      await expect(search("Segunda Praia")).resolves.toEqual({
+        source: "canonical",
+        results: [],
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("does not substitute local results offline", async () => {
+    vi.stubGlobal("fetch", client([new Error("offline")]).fetcher);
+    try {
+      await expect(search("Segunda Praia")).rejects.toThrow("offline");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("blocks unresolved scope before transport", async () => {
+    const run = client([]);
+    vi.stubGlobal("fetch", run.fetcher);
+    try {
+      await expect(
+        createManualPlaceSearch(undefined, null)(""),
+      ).rejects.toThrow("MANUAL_SEARCH_SCOPE_REQUIRED");
+      expect(run.fetcher).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

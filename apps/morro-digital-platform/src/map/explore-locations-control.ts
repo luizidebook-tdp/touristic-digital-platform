@@ -1,5 +1,7 @@
 import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
 import {
+  inScope,
+  morroScope as scope,
   loadExplorePublishedPlaces,
   mergeExplorePlaceCatalog,
   resolveExplorePlaceIdentity,
@@ -4410,7 +4412,9 @@ export function installExploreLocationsControl({
     preserveCamera = false,
     focusBeforeRefresh?: Element | null,
   ): void => {
-    locations = uniqueExplorePlaceIdentities(locations);
+    locations = uniqueExplorePlaceIdentities(
+      locations.filter((row) => inScope(row, scope)),
+    );
     resetCategoryTriggerState();
     activeCategory = undefined;
     activeCategoryButton = undefined;
@@ -4542,9 +4546,11 @@ export function installExploreLocationsControl({
           if (page) {
             // Camera-only rendering keeps the search origin but skips installDataset.
             visibleLocations = Object.freeze([
-              ...uniqueExplorePlaceIdentities(page),
+              ...uniqueExplorePlaceIdentities(
+                page.filter((row) => inScope(row, scope)),
+              ),
             ]);
-            locations = page;
+            locations = page.filter((row) => inScope(row, scope));
             message = "";
           }
         } catch {
@@ -5214,6 +5220,7 @@ export function installExploreLocationsControl({
       const results = uniqueExplorePlaceIdentities(
         command.results.filter(
           (result) =>
+            inScope(result, scope) &&
             result.name.trim().length > 0 &&
             result.category.trim().length > 0 &&
             Number.isFinite(result.latitude) &&

@@ -9,6 +9,8 @@ import {
 } from "../map/public-place-map-client-v2.js";
 import type { ExploreSearchResult } from "../map/explore-locations-control.js";
 import {
+  morroScope,
+  type Scope,
   mergeExplorePlaceCatalog,
   uniqueExplorePlaceIdentities,
 } from "../map/explore-canonical-identity.js";
@@ -71,13 +73,32 @@ export function manualSearchResultLabel(
 
 /** Searches the published map projection, not a private catalog or an AI service. */
 export function createManualPlaceSearch(
-  client: PublicPlaceMapClient = createPublicPlaceMapClient(),
+  client?: PublicPlaceMapClient,
+  scope: Scope | null = morroScope,
 ) {
   return async (
     query: string,
     category = "",
     signal?: AbortSignal,
   ): Promise<ManualSearchSnapshot> => {
+    if (!scope) throw new Error("MANUAL_SEARCH_SCOPE_REQUIRED");
+    const { destinationId, bbox } = scope;
+    const morro = destinationId === morroScope.destinationId;
+    if (
+      (!morro && destinationId !== "itacare") ||
+      bbox.length !== 4 ||
+      !bbox.every(Number.isFinite) ||
+      bbox[0] >= bbox[2] ||
+      bbox[1] >= bbox[3] ||
+      bbox[0] < -180 ||
+      bbox[2] > 180 ||
+      bbox[1] < -90 ||
+      bbox[3] > 90
+    )
+      throw new Error("MANUAL_SEARCH_SCOPE_INVALID");
+    const api =
+      client ??
+      createPublicPlaceMapClient(fetch, morro ? undefined : destinationId);
     const items = new Map<string, ExploreSearchResult>();
     const cursors = new Set<string>();
     let cursor: string | null = null;
@@ -92,25 +113,44 @@ export function createManualPlaceSearch(
     try {
       for (let page = 0; page < 20; page += 1) {
         signal?.throwIfAborted();
-        const result = await client.listMap({
-          destinationId: "morro-de-sao-paulo",
-          bbox: BBOX,
+        const result = await api.listMap({
+          destinationId,
+          bbox,
           zoom: 13,
           ...(category ? { category } : {}),
           cursor,
           ...(signal ? { signal } : {}),
         });
         signal?.throwIfAborted();
-        for (const item of result.items)
+        for (const item of result.items) {
+          if (
+            !morro &&
+            (!item.id.trim() ||
+              !Number.isFinite(item.lng) ||
+              !Number.isFinite(item.lat) ||
+              item.lng < bbox[0] ||
+              item.lng > bbox[2] ||
+              item.lat < bbox[1] ||
+              item.lat > bbox[3] ||
+              ("destinationId" in item && item.destinationId !== destinationId))
+          )
+            throw new Error("MANUAL_SEARCH_ITEM_SCOPE_MISMATCH");
           items.set(item.id, {
             name: item.name,
             category: item.category,
             latitude: item.lat,
             longitude: item.lng,
             placeId: item.id,
+            ...(!morro ? { destinationId } : {}),
             source: "canonical",
           });
+        }
         if (result.nextCursor === null) {
+          if (!morro)
+            return {
+              source: "canonical",
+              results: filter([...items.values()]),
+            };
           const published = mergeExplorePlaceCatalog(
             [...items.values()],
             undefined,
@@ -161,7 +201,7 @@ export function createManualPlaceSearch(
       }
       throw new Error("MANUAL_SEARCH_PAGE_LIMIT");
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || !morro) throw error;
       // The legacy index is explicitly local, with no canonical ID or availability claim.
       return {
         source: "local",

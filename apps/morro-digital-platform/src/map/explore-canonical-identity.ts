@@ -15,6 +15,57 @@ export const EXPLORE_DESTINATION_BBOX = [
   -39.05, -13.5, -38.89, -13.35,
 ] as const;
 
+export type Scope = Pick<
+  Parameters<PublicPlaceMapClient["listMap"]>[0],
+  "destinationId" | "bbox"
+>;
+export const morroScope: Scope = {
+  destinationId: EXPLORE_DESTINATION_ID,
+  bbox: EXPLORE_DESTINATION_BBOX,
+};
+export function exploreScope(d: {
+  readonly id: string;
+  readonly center: { readonly latitude: number; readonly longitude: number };
+  readonly radiusMeters: number;
+}): Scope {
+  if (d.id === EXPLORE_DESTINATION_ID) return morroScope;
+  const { latitude: y, longitude: x } = d.center;
+  const k = Math.PI / 180,
+    r = d.radiusMeters / 6371000;
+  const dy = r / k,
+    dx = Math.asin(Math.sin(r) / Math.cos(y * k)) / k;
+  if (
+    ![x, y, dx, dy].every(Number.isFinite) ||
+    dy <= 0 ||
+    Math.abs(y) + dy >= 90 ||
+    Math.abs(x) + dx > 180
+  )
+    throw new Error("EXPLORE_SCOPE_INVALID");
+  return { destinationId: d.id, bbox: [x - dx, y - dy, x + dx, y + dy] };
+}
+export function inScope(row: ExploreMapLocation, scope?: Scope): boolean {
+  if (!scope) return false;
+  if (scope.destinationId === EXPLORE_DESTINATION_ID)
+    return (
+      !("destinationId" in row) ||
+      !row.destinationId ||
+      row.destinationId === scope.destinationId
+    );
+  const [w, s, e, n] = scope.bbox;
+  return (
+    "source" in row &&
+    row.source === "canonical" &&
+    "destinationId" in row &&
+    row.destinationId === scope.destinationId &&
+    "placeId" in row &&
+    Boolean(row.placeId?.trim()) &&
+    row.longitude >= w &&
+    row.longitude <= e &&
+    row.latitude >= s &&
+    row.latitude <= n
+  );
+}
+
 // One establishment, with two historical discovery memberships. This is an
 // explicit compatibility alias, never a cross-category name matching rule.
 const sourceAliases: Readonly<Record<string, string>> = Object.freeze({
@@ -86,12 +137,13 @@ export function mergeExplorePlaceCatalog(
   published: readonly ExploreSearchResult[],
   local: readonly MorroV1SearchCatalogItem[] = morroV1SearchCatalog,
   category?: string,
+  scope: Scope = morroScope,
 ): readonly ExploreMapLocation[] {
   const eligible = published.filter(
     (row) =>
       row.source === "canonical" &&
       Boolean(row.placeId?.trim()) &&
-      (!row.destinationId || row.destinationId === EXPLORE_DESTINATION_ID),
+      inScope(row, scope),
   );
   const byId = new Map(eligible.map((row) => [row.placeId, row]));
   const bySource = new Map<string, ExploreSearchResult | null>();
@@ -109,7 +161,9 @@ export function mergeExplorePlaceCatalog(
     seen.add(key);
     result.push(identity);
   };
-  for (const row of local) {
+  for (const row of scope.destinationId === EXPLORE_DESTINATION_ID
+    ? local
+    : []) {
     if (category && row.category !== category) continue;
     const identity = resolveExplorePlaceIdentity(row);
 
@@ -144,6 +198,7 @@ export function mergeExplorePlaceCatalog(
 export async function loadExplorePublishedPlaces(
   client: PublicPlaceMapClient,
   signal?: AbortSignal,
+  scope: Scope = morroScope,
 ): Promise<readonly ExploreSearchResult[]> {
   const rows = new Map<string, ExploreSearchResult>();
   const cursors = new Set<string>();
@@ -151,14 +206,25 @@ export async function loadExplorePublishedPlaces(
   for (let page = 0; page < 20; page += 1) {
     signal?.throwIfAborted();
     const result = await client.listMap({
-      destinationId: EXPLORE_DESTINATION_ID,
-      bbox: EXPLORE_DESTINATION_BBOX,
+      destinationId: scope.destinationId,
+      bbox: scope.bbox,
       zoom: 13,
       cursor,
       ...(signal ? { signal } : {}),
     });
     signal?.throwIfAborted();
-    for (const item of result.items)
+    for (const item of result.items) {
+      const [w, s, e, n] = scope.bbox;
+      if (
+        scope.destinationId !== EXPLORE_DESTINATION_ID &&
+        (item.lng < w ||
+          item.lng > e ||
+          item.lat < s ||
+          item.lat > n ||
+          ("destinationId" in item &&
+            item.destinationId !== scope.destinationId))
+      )
+        throw new Error("EXPLORE_ROW_OUT_OF_SCOPE");
       rows.set(
         item.id,
         Object.freeze({
@@ -168,9 +234,10 @@ export async function loadExplorePublishedPlaces(
           longitude: item.lng,
           source: "canonical",
           placeId: item.id,
-          destinationId: EXPLORE_DESTINATION_ID,
+          destinationId: scope.destinationId,
         }),
       );
+    }
     if (result.nextCursor === null) return Object.freeze([...rows.values()]);
     if (cursors.has(result.nextCursor))
       throw new Error("EXPLORE_CATALOG_CURSOR_CYCLE");
