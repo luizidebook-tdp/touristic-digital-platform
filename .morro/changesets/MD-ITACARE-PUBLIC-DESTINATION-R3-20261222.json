@@ -4,7 +4,7 @@
   "objective": "activate-itacare-public-destination-with-owner-isolation",
   "baseSha": "ae31fd31fd1a3932f9df9379c1f91cbbd24c37e7",
   "branch": "feat/itacare-public-destination-r3-20261222",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "CROSS_DESTINATION",
   "owns": {
