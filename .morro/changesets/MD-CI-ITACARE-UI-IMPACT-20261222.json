@@ -4,7 +4,7 @@
   "objective": "classify-itacare-public-place-and-tourist-snapshot-exact-paths",
   "baseSha": "2efbc996eb535b60ff9533ec6a2ea8e27ad5e0e9",
   "branch": "chore/itacare-ui-impact-20261222",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
