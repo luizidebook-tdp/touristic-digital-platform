@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-MYSQL2-SECURITY-20261222": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/mysql2-security-3-25-0",
-      "baseSha": "7988523faab5086664853ecb4b065a58d62605a3",
-      "paths": [
-        "pnpm-lock.yaml",
-        ".morro/changesets/MD-CI-MYSQL2-SECURITY-20261222.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-22T05:59:28.000Z"
-    }
-  }
+  "claims": {}
 }

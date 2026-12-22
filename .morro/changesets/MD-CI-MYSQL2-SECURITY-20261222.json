@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-MYSQL2-SECURITY-20261222",
   "objective": "remediate-mysql2-resolution-in-application-image",
-  "baseSha": "7988523faab5086664853ecb4b065a58d62605a3",
-  "branch": "chore/mysql2-security-3-25-0",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "5419e0cebece82f9c6320db8dae4262c78a47403",
+  "branch": "chore/retire-mysql2-security-366",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
