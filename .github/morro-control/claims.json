@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-ITA-02-CONTENT-REPOSITORY-OWNERSHIP": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/ita02-content-repository-ownership",
-      "baseSha": "915a4774db43431bd7175ac62ca85a0aa6a6538a",
-      "paths": [
-        ".morro/ownership.json",
-        "tooling/fabric/ownership-path.test.mjs",
-        ".morro/changesets/MD-ITA-02-CONTENT-REPOSITORY-OWNERSHIP.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-21T22:41:35.000Z"
-    }
-  }
+  "claims": {}
 }

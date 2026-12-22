@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-ITA-02-CONTENT-REPOSITORY-OWNERSHIP",
   "objective": "declare-exact-content-mysql-repository-business-ownership",
-  "baseSha": "915a4774db43431bd7175ac62ca85a0aa6a6538a",
-  "branch": "chore/ita02-content-repository-ownership",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "841f0c0f0fd5946971877aa38db7c09daf0afd33",
+  "branch": "chore/ita02-content-repository-ownership-retirement",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
