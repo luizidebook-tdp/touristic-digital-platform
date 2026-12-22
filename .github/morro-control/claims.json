@@ -1,22 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-ITACARE-UI-IMPACT-20261222": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/itacare-ui-impact-20261222",
-      "baseSha": "2efbc996eb535b60ff9533ec6a2ea8e27ad5e0e9",
-      "paths": [
-        ".morro/ownership.json",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        ".morro/changesets/MD-CI-ITACARE-UI-IMPACT-20261222.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-22T08:11:53.000Z"
-    }
-  }
+  "claims": {}
 }
