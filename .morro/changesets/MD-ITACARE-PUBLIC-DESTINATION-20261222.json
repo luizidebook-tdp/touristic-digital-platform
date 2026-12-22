@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-ITACARE-PUBLIC-DESTINATION-20261222",
   "objective": "activate-itacare-public-destination-with-owner-isolation",
-  "baseSha": "43aecda11300366b2b7a1e149306e610c68a1eff",
+  "baseSha": "5cbb56d97bb2e7ea2c87a576e6ede279d1b642ec",
   "branch": "feat/itacare-public-destination-20261222",
   "state": "IMPLEMENTING",
   "risk": "critical",
@@ -39,10 +39,19 @@
     ],
     "contracts": ["platform-authz"]
   },
-  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": [] },
-  "auth": { "capabilities": [] },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
   "dependencies": [
     "MD-ITACARE-SERVER-BOUNDARY-20261017",
     "MD-ITACARE-INTEGRATION-CLASSIFICATION-20261020",
@@ -79,7 +88,10 @@
     ]
   },
   "proof": {
-    "budget": { "maxCommands": 1, "maxSeconds": 600 },
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
     "commands": [
       {
         "id": "itacare-activation-census",
