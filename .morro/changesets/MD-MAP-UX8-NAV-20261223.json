@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MAP-UX8-NAV-20261223",
+  "objective": "home-navigation-five-actions-profile-manual-search-and-css-integrity",
+  "baseSha": "b0cafb34bde634b114fc846497efbae5f3ce41ac",
+  "branch": "chore/map-ux8-nav-20261223",
+  "state": "IMPLEMENTING",
+  "risk": "high",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MAP-UX8-NAV-20261223.json",
+      "apps/morro-digital-platform/public/tourist-shell-v2.css",
+      "apps/morro-digital-platform/src/home/home-discover-navigation.test.ts",
+      "apps/morro-digital-platform/src/home/home-discover-navigation.ts",
+      "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
+      "apps/morro-digital-platform/src/layouts/app-shell.ts",
+      "apps/morro-digital-platform/src/ux/home-discover-manual-conformance.test.ts",
+      "apps/morro-digital-platform/tooling/home-discover-manual-conformance.mjs",
+      "tooling/ci/entry-css-manifest.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": []
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 300
+    },
+    "commands": [
+      {
+        "id": "entry-css-build-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/build-entry-css.test.mjs",
+          "tooling/fabric/css-ownership.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
