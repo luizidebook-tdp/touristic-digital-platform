@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/performance-pipefail-20261223",
-      "baseSha": "7837654c884040d37a4bb7c67a0030c5112e4a2a",
+      "baseSha": "6644590cff1375175f0d143b5cb77e31041e8d1c",
       "paths": [
         ".github/workflows/morro-performance-budget.yml",
         "tooling/ci/performance-budget-workflow-failclosed.test.mjs",

@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-PERFORMANCE-PIPEFAIL-20261223",
   "objective": "fail-closed-morro-performance-budget-pipelines",
-  "baseSha": "7837654c884040d37a4bb7c67a0030c5112e4a2a",
+  "baseSha": "6644590cff1375175f0d143b5cb77e31041e8d1c",
   "branch": "chore/performance-pipefail-20261223",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

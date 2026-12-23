@@ -70,7 +70,9 @@ jobs:
           cat /tmp/morro-performance/runtime.log
           exit 1
       - name: Measure browser startup budgets
+        shell: bash
         run: |
+          set -o pipefail
           node <<'NODE' | tee /tmp/morro-performance/runtime-budget.json
           const { readFileSync } = require('node:fs');
           const { chromium } = require('/tmp/pw/node_modules/playwright');
@@ -137,7 +139,9 @@ jobs:
           });
           NODE
       - name: Enforce Morro Digital asset budgets
+        shell: bash
         run: |
+          set -o pipefail
           mkdir -p /tmp/morro-performance
           node tooling/performance/check-morro-digital-budget.mjs |
             tee /tmp/morro-performance/report.json
