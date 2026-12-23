@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-ITACARE-SHELL-IMPACT-20261223",
   "objective": "classify-itacare-app-shell-contract-test-exact-path",
-  "baseSha": "a8efcfaab231114119ac783f2da5fa4db18c67bc",
+  "baseSha": "8570adef2e57ec2c098de1d5093c25b0b59ad0eb",
   "branch": "chore/itacare-shell-impact-20261223",
   "state": "IMPLEMENTING",
   "risk": "high",
