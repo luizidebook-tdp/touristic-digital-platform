@@ -10,7 +10,7 @@ RUN set -eux; \
     /out/gosu --version; \
     /out/gosu nobody true
 
-FROM mysql:8.4
+FROM mysql:8.4@sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0
 
 # The upstream MySQL image currently ships gosu 1.19 compiled with Go 1.24.6.
 # Rebuild the same pinned gosu source with a patched Go toolchain, update the
