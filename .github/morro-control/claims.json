@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-LEAN-RETIREMENT-CLI-CWD-20261223": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/lean-retirement-cli-cwd-20261223",
-      "baseSha": "164b36e6990328b27f299a21131c8121058792bb",
-      "paths": [
-        "tooling/fabric/claim-retirement-proof.test.mjs",
-        ".morro/changesets/MD-LEAN-RETIREMENT-CLI-CWD-20261223.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-23T09:01:12.000Z"
-    }
-  }
+  "claims": {}
 }
