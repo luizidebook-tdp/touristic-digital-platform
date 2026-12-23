@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MYSQL-DS2-BOOTSTRAP-R3-20261223",
+  "objective": "fix-mysql-shadow-utils-cve-2026-150246-and-verify-ds-0002-volume-bootstrap",
+  "baseSha": "b6187ab3db63c170a95a566d3b1a80b9edcd0411",
+  "branch": "fix/mysql-ds2-bootstrap-r3-20261223",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/changesets/MD-MYSQL-DS2-BOOTSTRAP-R3-20261223.json",
+      ".github/workflows/security-scanning.yml",
+      "tooling/quality/mysql-bootstrap-smoke.sh",
+      "tooling/render/mysql-staging/Dockerfile",
+      "tooling/render/mysql-production/Dockerfile",
+      "tooling/render/mysql-production-dr/Dockerfile",
+      ".trivyignore.yaml"
+    ],
+    "contracts": []
+  },
+  "reads": { "contracts": [] },
+  "produces": { "events": [], "routes": [] },
+  "database": { "tables": [] },
+  "auth": { "capabilities": [] },
+  "dependencies": [],
+  "requiredEvidence": [
+    "full-quality",
+    "domain-invariants",
+    "integration",
+    "exact-head-release-gates",
+    "format",
+    "secrets",
+    "automated-independent-proof",
+    "exact-head-identity"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": ["changeset", "git-identity", "ownership", "proof-plan"]
+  },
+  "proof": {
+    "budget": { "maxCommands": 1, "maxSeconds": 300 },
+    "commands": [
+      {
+        "id": "mysql-image-security-and-compatibility-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/mysql-gosu-go-builder-contract.test.mjs",
+          "tooling/quality/render-production-mysql-blueprint.test.mjs",
+          "tooling/quality/render-staging-blueprint.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
