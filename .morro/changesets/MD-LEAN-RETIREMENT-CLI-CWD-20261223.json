@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-RETIREMENT-CLI-CWD-20261223",
   "objective": "resolve-preflight-cli-relative-to-trusted-test-module",
-  "baseSha": "164b36e6990328b27f299a21131c8121058792bb",
-  "branch": "fix/lean-retirement-cli-cwd-20261223",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "58d96f7d672d753481975f6701b61000113c2f51",
+  "branch": "chore/retire-lean-retirement-cli-cwd-20261223",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
