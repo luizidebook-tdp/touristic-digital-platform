@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/lean-voluntary-preflight-20261223",
-      "baseSha": "f6c1efd350026dbaf750bb66434a457977443771",
+      "baseSha": "762ec258f1882f326cf17befee0ca3373b448afe",
       "paths": [
         "tooling/fabric/claim-retirement-proof.mjs",
         "tooling/fabric/claim-retirement-proof.test.mjs",
