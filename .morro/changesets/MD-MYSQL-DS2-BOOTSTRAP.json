@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MYSQL-DS2-BOOTSTRAP",
   "objective": "pin-staging-mysql-amd64-and-verify-both-server-images-fresh-and-existing-volume-bootstrap",
-  "baseSha": "b8386eb3e4e0bfff3a9faf766f61cf4c5c40381a",
+  "baseSha": "212d261e072edee397c7a5d9812fe14a68822b04",
   "branch": "fix/mysql-ds2-bootstrap",
   "state": "IMPLEMENTING",
   "risk": "critical",
