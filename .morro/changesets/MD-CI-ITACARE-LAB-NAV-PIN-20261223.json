@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-ITACARE-LAB-NAV-PIN-20261223",
   "objective": "pin-itacare-nav-proof-lab-7ffea844",
-  "baseSha": "4e7f43f02ad2b91a722cf12c1ff26ad84452c247",
+  "baseSha": "38c6b0eb4df850b6bdbd866c63656466481584f0",
   "branch": "chore/itacare-lab-nav-pin-20261223",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

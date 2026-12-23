@@ -64,7 +64,7 @@ jobs:
     env:
       CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       CANDIDATE_BASE: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
-      LAB_HARNESS_HEAD: ad2672bc28d5d4b2c3987e5a2ab24b3340d861b7
+      LAB_HARNESS_HEAD: 7ffea844d8e60297e5ef1689a5e69e31c05c2d67
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
