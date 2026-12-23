@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-UX8-NAV-20261223",
   "objective": "home-navigation-five-actions-profile-manual-search-and-css-integrity",
-  "baseSha": "b0cafb34bde634b114fc846497efbae5f3ce41ac",
+  "baseSha": "c6504f6769376ef4a31ad849bd008cc3f96692f1",
   "branch": "chore/map-ux8-nav-20261223",
   "state": "IMPLEMENTING",
   "risk": "high",
