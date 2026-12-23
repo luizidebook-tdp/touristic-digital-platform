@@ -4,7 +4,7 @@
   "objective": "pin-staging-mysql-amd64-and-verify-both-server-images-fresh-and-existing-volume-bootstrap",
   "baseSha": "212d261e072edee397c7a5d9812fe14a68822b04",
   "branch": "fix/mysql-ds2-bootstrap",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
