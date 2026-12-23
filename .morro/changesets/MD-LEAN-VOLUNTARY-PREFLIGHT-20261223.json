@@ -4,7 +4,7 @@
   "objective": "validate-voluntary-retirement-before-owner-consent-and-avoid-duplicate-administrative-proof-with-manual-ready",
   "baseSha": "762ec258f1882f326cf17befee0ca3373b448afe",
   "branch": "chore/lean-voluntary-preflight-20261223",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
