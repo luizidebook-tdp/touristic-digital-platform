@@ -1863,7 +1863,7 @@ test("inventory preflight CLI never prints request fragments on input failure", 
         execFileSync(
           process.execPath,
           [
-            "tooling/fabric/claim-retirement-proof.mjs",
+            join(import.meta.dirname, "claim-retirement-proof.mjs"),
             "--prepare-consent",
             file,
             "infra/release",
