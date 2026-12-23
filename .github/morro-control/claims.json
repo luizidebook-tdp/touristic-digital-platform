@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/mysql-ds2-bootstrap-r2-20261223",
-      "baseSha": "b95e6bb06349d1a660b2079ef7a7caeaf56f8f28",
+      "baseSha": "7dbb210a03e3c43ce8ae13a2ade5975d9e479a27",
       "paths": [
         ".morro/changesets/MD-MYSQL-DS2-BOOTSTRAP-R2-20261223.json",
         ".github/workflows/security-scanning.yml",
