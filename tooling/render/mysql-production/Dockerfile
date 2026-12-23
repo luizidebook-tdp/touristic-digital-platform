@@ -20,7 +20,10 @@ RUN set -eux; \
     gosu --version; \
     gosu nobody true; \
     microdnf remove -y mysql-shell; \
-    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack; \
+    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack shadow-utils; \
+    shadow_evr=$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' shadow-utils); \
+    shadow_ok=$(rpm --eval "%[v\"$shadow_evr\" >= v\"2:4.9-17.el9_9.1\"]"); \
+    test "$shadow_ok" = 1; \
     microdnf clean all
 
 COPY tooling/render/mysql-production/morro-memory.cnf /etc/mysql/conf.d/99-morro-memory.cnf
