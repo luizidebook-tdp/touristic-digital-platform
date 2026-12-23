@@ -4,7 +4,7 @@
   "objective": "classify-itacare-app-shell-contract-test-exact-path",
   "baseSha": "8570adef2e57ec2c098de1d5093c25b0b59ad0eb",
   "branch": "chore/itacare-shell-impact-20261223",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
