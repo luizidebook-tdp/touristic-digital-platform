@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-ITACARE-POST-ACTIVATION-20261223",
   "objective": "preserve-itacare-runtime-proof-after-activation",
-  "baseSha": "c16f10e48e4a17d8baef457a97a9b7f9a65bf3d3",
-  "branch": "chore/itacare-post-activation-20261223",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "28b0de2c32ceee0411ea26860fded5dd442f36d5",
+  "branch": "chore/retire-itacare-post-activation-20261223",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
