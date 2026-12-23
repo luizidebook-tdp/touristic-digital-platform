@@ -691,7 +691,12 @@ test("original zero/twelve branches and scoped/server guards stay byte-identical
     "34a7d60bc731c13eea9e050b4ae8002d090c3d99c248a5b99dbaa0386c93e9ed",
   );
   assert.equal(
-    sha256(workflow.slice(guards, zero)),
+    sha256(
+      workflow.slice(
+        guards,
+        workflow.indexOf("          # Classify an already active BASE"),
+      ),
+    ),
     "7616cea66cf6fcc7216df1773104b7028576820f71b4fa9b6901eef4729e9750",
   );
   assert.ok(
@@ -1175,3 +1180,113 @@ test("Morro marker origin requires exact scope and reversible canonical selectio
     assert.throws(() => classifyNeutralMaintenance(snapshot));
   }
 });
+
+function activeFixture(t, partial = false) {
+  const f = realFixture(t);
+  const bindings = {
+    [UI[0]]:
+      'src="/apps/morro-digital-platform/dist/destinations/destination-browser-entry.js"',
+    [UI[1]]:
+      'await loadPublicDestination(); applyDestinationPagePresentation(\nawait import("../browser-entry.js");',
+    [UI[2]]: "export function applyDestinationPagePresentation(",
+    [ENTRY]: "toCoreDestinationConfig(activeDestination)",
+  };
+  for (const path of ACTIVATION_PATHS) {
+    if (partial && path === UI[2]) continue;
+    mkdirSync(dirname(join(f.repo, path)), { recursive: true });
+    writeFileSync(join(f.repo, path), (bindings[path] ?? path) + "\n");
+  }
+  const server = join(
+    f.repo,
+    "apps/morro-digital-platform/tooling/dev-server.mjs",
+  );
+  writeFileSync(
+    server,
+    readFileSync(server, "utf8") +
+      "requireOwner: true,\n!destination || destination.id !== page.destinationId;\nif (SERVER_BOUND_UI_ABSENT) {\n",
+  );
+  commitFixture(f, "active baseline");
+  f.baseSha = f.headSha;
+  return f;
+}
+
+for (const changed of [2, 0]) {
+  test(`active maintenance runs full proof for ${changed}/12`, (t) => {
+    const f = activeFixture(t);
+    if (changed) {
+      for (const path of [UI[2], UI[2].replace(".ts", ".test.ts")])
+        writeFileSync(join(f.repo, path), "// visual\n", { flag: "a" });
+    } else {
+      writeFileSync(
+        join(f.repo, "apps/morro-digital-platform/public/destination.css"),
+        "body {}",
+      );
+    }
+    commitFixture(f, "visual maintenance");
+    const result = workflowProof(f);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      new RegExp("ACTIVE_MAINTENANCE changed=" + changed + "/12"),
+    );
+    assert.equal(
+      result.output,
+      "scoped_place=true\nserver_bound=true\nactivated=true\n",
+    );
+    assert.equal(existsSync(join(result.evidence, "runtime-state.txt")), false);
+  });
+}
+
+for (const fault of [
+  "partial base",
+  "partial from closed",
+  "removed",
+  "symlink",
+  "foreign entry",
+  "lost binding",
+  "lost isolation",
+  "missing adapter",
+  "wrong head",
+  "foreign base",
+]) {
+  test("active maintenance rejects " + fault, (t) => {
+    const f =
+      fault === "partial from closed"
+        ? realFixture(t)
+        : activeFixture(t, fault === "partial base");
+    const file = (path) => join(f.repo, path);
+    const tooling = "apps/morro-digital-platform/tooling/";
+    if (fault === "removed") rmSync(file(ACTIVATION_PATHS[1]));
+    if (fault === "symlink") {
+      rmSync(file(UI[2]));
+      symlinkSync("other.ts", file(UI[2]));
+    }
+    if (fault === "foreign entry")
+      writeFileSync(
+        file(UI[0]),
+        'src="https://foreign.invalid/destination-browser-entry.js"',
+      );
+    if (fault === "lost binding") writeFileSync(file(ENTRY), baseline);
+    if (fault === "lost isolation") {
+      const server = file(tooling + "dev-server.mjs");
+      writeFileSync(
+        server,
+        readFileSync(server, "utf8").replace(
+          "requireOwner: true",
+          "requireOwner: false",
+        ),
+      );
+    }
+    if (fault === "missing adapter")
+      rmSync(file(tooling + "itacare-place-destination-http.mysql.mjs"));
+    mkdirSync(dirname(file(UI[0])), { recursive: true });
+    writeFileSync(file(UI[0]), "\n", { flag: "a" });
+    commitFixture(f, "invalid maintenance");
+    if (fault === "wrong head") f.headSha = f.baseSha;
+    if (fault === "foreign base")
+      f.baseSha = f.git("commit-tree", "HEAD^{tree}", "-m", "unrelated");
+    const result = workflowProof(f);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.output, /activated=/);
+  });
+}

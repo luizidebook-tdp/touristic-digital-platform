@@ -163,6 +163,68 @@ jobs:
           for path in "${activation_paths[@]}"; do
             if ! git diff --quiet "$CANDIDATE_BASE" HEAD -- "$path"; then changed=$((changed + 1)); fi
           done
+          # Classify an already active BASE before the original initial/neutral branches.
+          maintenance=$(node --input-type=module - "${activation_paths[@]}" "$entry" "$adapter" <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { lstatSync, readFileSync } from "node:fs";
+          const git = (...args) => execFileSync("git", ["--no-replace-objects", "-c", "core.commitGraph=false", ...args]);
+          const { CANDIDATE_BASE: base, CANDIDATE_HEAD: head } = process.env;
+          for (const sha of [base, head]) assert.match(sha, /^[a-f0-9]{40}$/);
+          assert.equal(git("rev-parse", "HEAD").toString().trim(), head);
+          git("merge-base", "--is-ancestor", base, head);
+          const paths = process.argv.slice(2);
+          assert.equal(new Set(paths).size, 14);
+          const [html, , , , , browser, , entry, , page, , , server, adapter] = paths;
+          function tree(sha) {
+            const files = new Map();
+            for (const row of git("ls-tree", "-z", sha, "--", ...paths).toString().split("\0")) {
+              if (!row) continue;
+              const [meta, path] = row.split("\t");
+              files.set(path, meta);
+            }
+            return files;
+          }
+          const baseline = tree(base);
+          const source = (sha, path) => git("show", sha + ":" + path).toString();
+          if ([html, entry, page].some(path => baseline.has(path)) ||
+              (baseline.has(browser) && source(base, browser).includes("toCoreDestinationConfig"))) {
+            for (const sha of [base, head]) {
+              const files = sha === base ? baseline : tree(head);
+              for (const path of paths) {
+                const meta = files.get(path) ?? "";
+                assert.match(meta, /^100644 blob [a-f0-9]{40}$/, path);
+                if (sha === head) {
+                  assert.ok(lstatSync(path).isFile(), path);
+                  assert.ok(readFileSync(path).equals(git("cat-file", "blob", meta.slice(-40))), path);
+                }
+              }
+              for (const [path, ...bindings] of [
+                [html, 'src="/apps/morro-digital-platform/dist/destinations/destination-browser-entry.js"'],
+                [entry, "await loadPublicDestination()", "applyDestinationPagePresentation(", 'await import("../browser-entry.js")'],
+                [page, "export function applyDestinationPagePresentation("],
+                [browser, "toCoreDestinationConfig(activeDestination)"],
+                [server, "destination-page-resolver.mjs", "resolveTrustedPlaceDestinationScope({", "trustedPlace.scope",
+                  "requireOwner: true", "!destination || destination.id !== page.destinationId",
+                  "if (SERVER_BOUND_UI_ABSENT)", "DESTINATION_UI_NOT_RELEASED", "DISPOSABLE_PROOF_DOTENV_DENIED"],
+                [adapter, "REAL_DEV_SERVER_API_PROVEN"],
+              ]) {
+                const text = source(sha, path);
+                for (const binding of bindings) assert.ok(text.includes(binding), path + ": " + binding);
+              }
+            }
+            console.log("active");
+          } else console.log("initial");
+          JS
+          )
+          if test "$maintenance" = active; then
+            test "$server_bound" = true
+            grep -Fxq 'scoped_place=true' "$GITHUB_OUTPUT"
+            echo "ACTIVE_MAINTENANCE changed=$changed/12 base=$CANDIDATE_BASE candidate=$CANDIDATE_HEAD"
+            echo 'activated=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$maintenance" = initial
           if test "$changed" -eq 0; then
             for path in apps/morro-digital-platform/public/destination.html apps/morro-digital-platform/src/destinations/destination-browser-entry.ts apps/morro-digital-platform/src/destinations/destination-page.ts; do
               if git cat-file -e "$CANDIDATE_BASE:$path" 2>/dev/null; then
