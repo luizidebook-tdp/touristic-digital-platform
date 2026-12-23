@@ -3,20 +3,25 @@ misconfigurations:
     paths:
       - tooling/render/mysql-staging/Dockerfile
       - tooling/render/mysql-production/Dockerfile
-    expired_at: 2026-12-23
+    expired_at: 2026-12-30
     statement: >-
-      Re-evaluated 2026-12-16 against the verified amd64 image entrypoints:
-      production manifest sha256:f015b98a954d6bb92c370d93f354b85f4bcea15642d9fb2975f841a00d400b65
+      Re-evaluated 2026-12-23 for amd64. Treat as expired at 2026-12-30 00:00 UTC.
+      Production manifest sha256:f015b98a954d6bb92c370d93f354b85f4bcea15642d9fb2975f841a00d400b65
       and staging manifest sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0.
       Both have entrypoint SHA256 30f0e863cd9de49752045c01b2e4a4e3e065da48889d464a65ceeb4d69be4e5a.
       The root bootstrap repairs persistent-directory ownership before exec
       gosu mysql; initialization and server execution follow the privilege drop.
       The production wrapper additionally prepares a mysql-owned mode-0400 init
       file before delegating to the upstream entrypoint. USER mysql would bypass
-      the supported ownership repair. The DR image remains non-root and is not
-      exempt. Source inspection is not runtime acceptance: verify fresh and
-      existing volume bootstrap and the effective server UID before release;
-      re-evaluate on any base-image or entrypoint change and by expiry.
+      the supported ownership repair. DR remains non-root and excluded.
+      Source inspection is not runtime acceptance. Security Scanning run 51244536180
+      at commit 99696316fa384594f5dd8fe351011ccb3c14eb3a found zero HIGH or
+      CRITICAL vulnerabilities in all three MySQL images. Server image IDs were
+      staging sha256:78dba0a9e233f1fce66e6ad36d3e040bfa242b7d9ee2f322af840319c0e2d447
+      and production sha256:b5500632d5202fa983bd7c95478977f72c198c8bf606c11e27d9d63cd3091aae.
+      Both passed fresh and existing volume boots through their entrypoints
+      (4/4, mysqld effective UID 999), including ownership repair and persistence.
+      Re-evaluate before expiry and on any base image, entrypoint or wrapper change.
 vulnerabilities:
   - id: CVE-2026-76642
     expired_at: 2026-10-08

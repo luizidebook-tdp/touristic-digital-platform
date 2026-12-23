@@ -23,7 +23,10 @@ RUN set -eux; \
     gosu --version; \
     gosu nobody true; \
     microdnf remove -y mysql-shell; \
-    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack; \
+    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack shadow-utils; \
+    shadow_evr=$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' shadow-utils); \
+    shadow_ok=$(rpm --eval "%[v\"$shadow_evr\" >= v\"2:4.9-17.el9_9.1\"]"); \
+    test "$shadow_ok" = 1; \
     microdnf install -y jq gzip diffutils; \
     for command_name in mysql mysqladmin mysqld mysqldump jq openssl sha256sum cmp sort uniq awk sed cut head tail wc date stat rm mkdir chmod printenv seq sleep gzip base64; do \
         command -v "$command_name" >/dev/null; \
