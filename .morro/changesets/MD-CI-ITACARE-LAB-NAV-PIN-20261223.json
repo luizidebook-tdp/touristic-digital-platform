@@ -4,7 +4,7 @@
   "objective": "pin-itacare-nav-proof-lab-7ffea844",
   "baseSha": "38c6b0eb4df850b6bdbd866c63656466481584f0",
   "branch": "chore/itacare-lab-nav-pin-20261223",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
