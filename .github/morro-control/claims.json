@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MYSQL-DS2-BOOTSTRAP": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/mysql-ds2-bootstrap",
+      "baseSha": "b8386eb3e4e0bfff3a9faf766f61cf4c5c40381a",
+      "paths": [
+        ".morro/changesets/MD-MYSQL-DS2-BOOTSTRAP.json",
+        ".github/workflows/security-scanning.yml",
+        "tooling/quality/mysql-bootstrap-smoke.sh",
+        "tooling/render/mysql-staging/Dockerfile"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-23T04:08:39.000Z"
+    }
+  }
 }
