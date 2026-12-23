@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-ITACARE-POST-ACTIVATION-20261223": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/itacare-post-activation-20261223",
+      "baseSha": "a3f5979cc7bf7d49302e54951e4459b7ab4cc76d",
+      "paths": [
+        ".github/workflows/itacare-product-candidate-proof.yml",
+        "tooling/ci/itacare-activation-census.test.mjs",
+        ".morro/changesets/MD-CI-ITACARE-POST-ACTIVATION-20261223.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-23T20:16:33.000Z"
+    }
+  }
 }
