@@ -61,7 +61,11 @@ A capability closes only when implementation is complete, integration is complet
 4. Reproduce the defect and confirm root cause before patching.
 5. Run PREPARE for deterministic fixes such as formatting, then commit the candidate.
 6. Run local ADMISSION/CERTIFY on a clean worktree before any remote proof.
-7. Open or keep the PR as Draft while implementation or review correction is still changing the candidate.
+7. Open every authorized, locally admitted, certified and frozen candidate directly as Ready for review, including administrative, native, functional, protected and HISTORY work at every risk level. Use Draft only for incomplete work under edit, never just to await checks, review or remote proof.
+   - Verify live main, branch, HEAD, tree, scope, authority, consent, queue, applicable claims and required pre-publication review before opening and on readback. Keep all operation-specific controls. Stop on conflicts, missing prerequisites or unauthorized effects.
+   - Ready grants no merge or release authority. Require all applicable remote proofs, exact-head approvals, security checks and protected gates before merge. Complete PR-bound HISTORY and review in the open PR. Certify and review any required successor on its exact identity. Keep auto-merge and automatic deployment off.
+   - For every PR, Draft to Ready alone preserves valid content proof. Recheck live state, reviews, claims and authority. Changes to HEAD, tree, base or scope invalidate dependent identity proofs. Reuse content proof only with verified policy-accepted equivalence of inputs, producer and attempt.
+   - Correct failures in the same work and PR when authorized. Repeat only corrected failures, impacted dependencies and mandatory exact-identity proofs. Missing, skipped, canceled, stale or failed required checks block merge.
 8. Obtain one complete independent review, collect all findings and correct/disposition them as a batch.
 9. Re-certify, freeze the exact candidate HEAD/tree and invalidate dependent evidence if it changes.
 10. Run only the affected remote proof required for that frozen candidate.

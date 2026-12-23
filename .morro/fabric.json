@@ -69,8 +69,8 @@
   ],
   "branchPrefixes": ["agent/", "feat/", "fix/", "infra/", "wave/", "chore/"],
   "pullRequestPolicy": {
-    "developAsDraft": true,
-    "readyOnlyAfterRemoteProof": true,
+    "developAsDraft": false,
+    "readyOnlyAfterRemoteProof": false,
     "preferSmallSemanticChanges": true,
     "autoMergeOnlyAfterMergeReady": true,
     "freezeHeadAfterCertification": true,

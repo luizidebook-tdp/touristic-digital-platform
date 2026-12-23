@@ -23,6 +23,7 @@ import {
   validateCandidateRetirementManifest,
   validateClaimRetirements,
   validateRetirementEvents,
+  prepareVoluntaryConsent,
   validateVoluntaryReleaseRequest,
   verifyVoluntaryRelease,
   voluntaryRetirementPayload,
@@ -1786,6 +1787,101 @@ function voluntaryFixture(state = "LOCAL_PROVEN", overrides = {}) {
     },
   };
 }
+
+function prepareFixture(f) {
+  f.refresh();
+  const { claim, canonicalManifest, retirementBranch, now } = f.context;
+  const files = new Map([
+    ["rev-parse HEAD", BASE],
+    [
+      `show ${BASE}:.github/morro-control/claims.json`,
+      JSON.stringify(registry({ "MD-ONE": claim })),
+    ],
+    [`show ${BASE}:.github/morro-control/events.ndjson`, ""],
+    [
+      `show ${BASE}:.morro/changesets/MD-ONE.json`,
+      JSON.stringify(canonicalManifest),
+    ],
+  ]);
+  return prepareVoluntaryConsent(f.request, retirementBranch, {
+    env: { GITHUB_REPOSITORY: "owner/repo", GITHUB_TOKEN: "fixture-token" },
+    readGit: (args) => files.get(args.join(" ")),
+    clock: () => now,
+    fetchImpl: async (url) => {
+      assert.doesNotMatch(String(url), /comments/u);
+      return f.fetchImpl(url);
+    },
+  });
+}
+
+test("inventory preflight rejects a backup-only STOPPED receipt marked tracked", async () => {
+  const f = voluntaryFixture();
+  f.request.wipInventory[1].status = "tracked";
+  await assert.rejects(
+    prepareFixture(f),
+    /TRACKED_PATH_NOT_HISTORICAL.*untracked/u,
+  );
+});
+
+test("inventory preflight checks tracked work and untracked receipt before consent", async () => {
+  const f = voluntaryFixture();
+  const writer = f.request.writerInventory[0];
+  f.routes.get(`/git/trees/${writer.treeSha}?recursive=1`).tree.push({
+    ...f.snapshot.tree[0],
+    sha: "3".repeat(40),
+  });
+  f.request.wipInventory[0].status = "tracked";
+  assert.equal(await prepareFixture(f), f.comments[0].body);
+});
+
+test("inventory preflight rejects omitted work before consent", async () => {
+  const f = voluntaryFixture();
+  f.snapshot.tree.push({ ...f.snapshot.tree[0], path: "tooling/omitted.mjs" });
+  await assert.rejects(prepareFixture(f), /VOLUNTARY_WIP_PATH_OMITTED/u);
+});
+
+test("inventory preflight emits no draft after main drift", async () => {
+  const f = voluntaryFixture();
+  f.routes.set("/commits/main", { sha: MERGE });
+  await assert.rejects(prepareFixture(f), /VOLUNTARY_MAIN_CHANGED/u);
+});
+
+test("inventory preflight rejects an unmerged anchor before consent", async () => {
+  const f = voluntaryFixture();
+  f.routes.get("/pulls/123").merged_at = null;
+  await assert.rejects(prepareFixture(f), /VOLUNTARY_ANCHOR_NOT_MERGED/u);
+});
+
+test("inventory preflight CLI never prints request fragments on input failure", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "consent-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "PRIVATE_PATH.json");
+  for (const code of ["READ_FAILED", "JSON_INVALID"]) {
+    if (code === "JSON_INVALID") writeFileSync(file, "PRIVATE_FRAGMENT");
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            "tooling/fabric/claim-retirement-proof.mjs",
+            "--prepare-consent",
+            file,
+            "infra/release",
+          ],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (error) => {
+        assert.equal(error.status, 1);
+        assert.equal(error.stdout, "");
+        assert.equal(
+          error.stderr.trim(),
+          `MORRO_CLAIM_RETIREMENT_FAILED:VOLUNTARY_REQUEST_${code}`,
+        );
+        return true;
+      },
+    );
+  }
+});
 
 function sharedWorkspaceFixture(distinctSnapshots = false) {
   const f = voluntaryFixture("IMPLEMENTING", { baseSha: MERGE });

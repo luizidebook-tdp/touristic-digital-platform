@@ -986,6 +986,52 @@ function decodedBlob(value, expectedSha) {
   return bytes;
 }
 
+function voluntarySuffix(request) {
+  return `${request.claimId}:${objectDigest(request)}:${request.decisionNonce}:${request.exactBaseSha}`;
+}
+
+// From the trusted checkout with GITHUB_REPOSITORY and the existing GET transport:
+// node tooling/fabric/claim-retirement-proof.mjs --prepare-consent request.json retirement-branch
+// Only return a draft after inventory verification. Final verification still repeats it.
+export async function prepareVoluntaryConsent(
+  decisionRequest,
+  retirementBranch,
+  {
+    env = process.env,
+    fetchImpl = fetch,
+    clock = Date.now,
+    readGit = (args) => git(".", args),
+  } = {},
+) {
+  const request = structuredClone(decisionRequest);
+  const { claimId } = request;
+  assert.match(claimId, CLAIM_ID);
+  const repository = env.GITHUB_REPOSITORY;
+  assert.equal(request.repository, repository, "VOLUNTARY_REPOSITORY_MISMATCH");
+  const expectedBaseSha = readGit(["rev-parse", "HEAD"]);
+  assert.match(expectedBaseSha, SHA);
+  const [registry, ledger, manifest] = metadataPaths(claimId);
+  const read = (path) => readGit(["show", `${expectedBaseSha}:${path}`]);
+  const claim = JSON.parse(read(registry)).claims[claimId];
+  assert.ok(claim, "CLAIM_RETIRE_ACTIVE_CLAIM_REQUIRED");
+  const context = {
+    claimId,
+    claim,
+    canonicalManifest: JSON.parse(read(manifest)),
+    canonicalText: read(ledger),
+    expectedBaseSha,
+    retirementBranch,
+  };
+  const options = { token: env.GITHUB_TOKEN ?? env.GH_TOKEN, fetchImpl };
+  validateVoluntaryReleaseRequest(request, { ...context, now: clock() });
+  await verifyVoluntaryAnchor(request, claim, options);
+  await verifyVoluntaryBackups(request, claim, options);
+  const main = await githubJson(`/repos/${repository}/commits/main`, options);
+  assert.equal(main.sha, expectedBaseSha, "VOLUNTARY_MAIN_CHANGED");
+  validateVoluntaryReleaseRequest(request, { ...context, now: clock() });
+  return `APPROVED_VOLUNTARY_RELEASE:${voluntarySuffix(request)}`;
+}
+
 async function verifyVoluntaryBackups(request, claim, options) {
   const repoPath = `/repos/${request.repository}`;
   const commitTrees = new Map();
@@ -1100,7 +1146,7 @@ async function verifyVoluntaryBackups(request, claim, options) {
       else
         assert.ok(
           head.has(file.path) || canonicalTree.has(file.path),
-          "VOLUNTARY_TRACKED_PATH_NOT_HISTORICAL",
+          `VOLUNTARY_TRACKED_PATH_NOT_HISTORICAL: expected untracked at wipInventory[${request.wipInventory.indexOf(file)}]`,
         );
       const entry = snapshot.get(file.path);
       assert.ok(entry, "VOLUNTARY_BACKUP_PATH_MISSING");
@@ -1185,7 +1231,7 @@ async function verifyVoluntaryBackups(request, claim, options) {
   }
 }
 
-async function readOwnerDecision(request, claim, options) {
+async function verifyVoluntaryAnchor(request, claim, options) {
   const repoPath = `/repos/${request.repository}`;
   const repository = await githubJson(repoPath, options);
   const owner = repository.owner;
@@ -1246,7 +1292,16 @@ async function readOwnerDecision(request, claim, options) {
         "VOLUNTARY_ANCHOR_IDENTITY_MISMATCH",
       );
   }
-  const suffix = `${request.claimId}:${objectDigest(request)}:${request.decisionNonce}:${request.exactBaseSha}`;
+  return { repoPath, owner };
+}
+
+async function readOwnerDecision(request, claim, options) {
+  const { repoPath, owner } = await verifyVoluntaryAnchor(
+    request,
+    claim,
+    options,
+  );
+  const suffix = voluntarySuffix(request);
   const approval = `APPROVED_VOLUNTARY_RELEASE:${suffix}`,
     revocation = `REVOKED_VOLUNTARY_RELEASE:${suffix}`;
   const validOwner = (comment) =>
@@ -1686,13 +1741,29 @@ const invokedDirectly =
 
 if (invokedDirectly) {
   try {
-    const [trustedRoot = "trusted", candidateRoot = "candidate"] =
-      process.argv.slice(2);
-    console.log(
-      JSON.stringify(
-        await buildClaimRetirementProof(trustedRoot, candidateRoot),
-      ),
-    );
+    if (process.argv[2] === "--prepare-consent") {
+      assert.equal(process.argv.length, 5, "VOLUNTARY_ARGUMENTS_INVALID");
+      let request;
+      try {
+        request = readFileSync(process.argv[3], "utf8");
+      } catch {
+        throw new Error("VOLUNTARY_REQUEST_READ_FAILED");
+      }
+      try {
+        request = JSON.parse(request);
+      } catch {
+        throw new Error("VOLUNTARY_REQUEST_JSON_INVALID");
+      }
+      console.log(await prepareVoluntaryConsent(request, process.argv[4]));
+    } else {
+      const [trustedRoot = "trusted", candidateRoot = "candidate"] =
+        process.argv.slice(2);
+      console.log(
+        JSON.stringify(
+          await buildClaimRetirementProof(trustedRoot, candidateRoot),
+        ),
+      );
+    }
   } catch (cause) {
     console.error(`MORRO_CLAIM_RETIREMENT_FAILED:${diagnosticCode(cause)}`);
     process.exitCode = 1;
