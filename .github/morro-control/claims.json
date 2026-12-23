@@ -1,5 +1,25 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MYSQL-DS2-BOOTSTRAP-R3-20261223": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/mysql-ds2-bootstrap-r3-20261223",
+      "baseSha": "b6187ab3db63c170a95a566d3b1a80b9edcd0411",
+      "paths": [
+        ".morro/changesets/MD-MYSQL-DS2-BOOTSTRAP-R3-20261223.json",
+        ".github/workflows/security-scanning.yml",
+        "tooling/quality/mysql-bootstrap-smoke.sh",
+        "tooling/render/mysql-staging/Dockerfile",
+        "tooling/render/mysql-production/Dockerfile",
+        "tooling/render/mysql-production-dr/Dockerfile",
+        ".trivyignore.yaml"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-23T10:21:27.000Z"
+    }
+  }
 }
