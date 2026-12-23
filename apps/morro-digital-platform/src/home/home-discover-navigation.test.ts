@@ -116,16 +116,29 @@ async function fixture() {
   const body = new ElementFixture("BODY");
   const nav = new ElementFixture("NAV");
   nav.id = "home-bottom-navigation";
-  for (const action of ["explore", "tours", "saved"]) {
+  for (const action of ["explore", "saved", "promotions", "cart", "profile"]) {
     const button = new ElementFixture("BUTTON");
     button.dataset.homeNavAction = action;
+    if (action === "profile") button.id = "home-profile-button";
     nav.append(button);
   }
-  body.append(nav);
+  const profile = new ElementFixture("SECTION");
+  profile.id = "home-profile-panel";
+  profile.classList.add("hidden");
+  const shortcut = new ElementFixture("BUTTON");
+  shortcut.dataset.profileAction = "tours";
+  profile.append(shortcut);
+  body.append(nav, profile);
   const document = {
     body,
-    documentElement: { lang: "pt" },
-    defaultView: { localStorage: { getItem: () => null } },
+    documentElement: {
+      lang: "pt",
+      dataset: { destinationId: "morro-de-sao-paulo" },
+    },
+    defaultView: {
+      location: { href: "/" },
+      localStorage: { getItem: () => null },
+    },
     getElementById: (id: string) => body.querySelector("#" + id),
     querySelectorAll: (selector: string) => body.querySelectorAll(selector),
     createElement: (tag: string) => new ElementFixture(tag.toUpperCase()),
@@ -202,10 +215,17 @@ async function fixture() {
   });
   const panel = () => document.getElementById("home-manual-panel")!;
   const field = (tag: string) => panel().querySelector(tag)!;
-  const open = (action = "tours") =>
+  const open = (action = "tours") => {
+    const entry = action === "tours" ? "profile" : action;
     nav.listeners.get("click")!({
-      target: nav.querySelector(`[data-home-nav-action="${action}"]`),
+      target: nav.querySelector(`[data-home-nav-action="${entry}"]`),
     });
+    if (action !== "tours") return;
+    expect(profile.attributes.get("aria-hidden")).toBe("false");
+    profile.listeners.get("click")!({ target: shortcut });
+    expect(profile.classList.contains("hidden")).toBe(true);
+    expect(panel().hidden).toBe(false);
+  };
   const submit = async (query = "Praia", category = "beaches") => {
     field("input").value = query;
     field("select").value = category;
@@ -237,6 +257,17 @@ async function fixture() {
 }
 
 describe("Home search return context", () => {
+  it("returns focus to Profile when closing manual search", async () => {
+    const f = await fixture();
+    const profile = f.document.getElementById("home-profile-button")!;
+    const focus = vi.spyOn(profile, "focus");
+    f.open();
+    focus.mockClear();
+    f.close();
+    expect(f.panel().hidden).toBe(true);
+    expect(focus).toHaveBeenCalledOnce();
+    f.controller.destroy();
+  });
   it("restores submitted results and query after selecting a place without a new search", async () => {
     const f = await fixture();
     f.open();

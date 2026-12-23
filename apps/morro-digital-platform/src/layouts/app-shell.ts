@@ -330,22 +330,18 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           <i class="fas fa-compass" aria-hidden="true"></i>
           <span data-home-copy="explore">Mapa</span>
         </button>
-        <button type="button" class="md-home-nav-item" data-home-nav-action="tours">
-          <i class="fas fa-route" aria-hidden="true"></i>
-          <span data-home-copy="tours">Buscar</span>
-        </button>
         <button type="button" class="md-home-nav-item" data-home-nav-action="saved">
-          <i class="fas fa-heart" aria-hidden="true"></i>
-          <span data-home-copy="saved">Roteiro</span>
+          <i class="fas fa-route" aria-hidden="true"></i>
+          <span data-home-copy="itineraries">Roteiros</span>
         </button>
-        ${
-          itacare
-            ? ""
-            : `<a class="md-home-nav-item" data-home-nav-action="tickets" href="/tickets.html">
-          <i class="fas fa-ticket-alt" aria-hidden="true"></i>
-          <span data-home-copy="tickets">Reservas</span>
-        </a>`
-        }
+        <button type="button" class="md-home-nav-item" data-home-nav-action="promotions">
+          <i class="fas fa-tags" aria-hidden="true"></i>
+          <span data-home-copy="promotions">Promoções</span>
+        </button>
+        <button type="button" class="md-home-nav-item" data-home-nav-action="cart">
+          <i class="fas fa-shopping-cart" aria-hidden="true"></i>
+          <span data-home-copy="cart">Carrinho</span>
+        </button>
         <button id="home-profile-button" type="button" class="md-home-nav-item" data-home-nav-action="profile" aria-expanded="false" aria-controls="home-profile-panel">
           <i class="fas fa-user-circle" aria-hidden="true"></i>
           <span data-home-copy="profile">Perfil</span>

@@ -22,7 +22,7 @@ function values(markup: string, attribute: string): string[] {
 }
 
 describe("app shell canonical UX contracts", () => {
-  it("keeps both legacy ticket links exclusive to Morro", () => {
+  it("keeps the legacy profile ticket link exclusive to Morro and orders the dock", () => {
     const shell = (destinationId: string, destinationTheme: string) =>
       createAppShellMarkup({
         documentElement: {
@@ -41,7 +41,18 @@ describe("app shell canonical UX contracts", () => {
     expect(morro).toBe(createAppShellMarkup());
     expect(
       values(morro, "href").filter((url) => url === "/tickets.html"),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    for (const markup of [morro, itacare]) {
+      expect(values(markup, "data-home-nav-action")).toEqual([
+        "explore",
+        "saved",
+        "promotions",
+        "cart",
+        "profile",
+      ]);
+      expect(markup).toContain('data-profile-action="tours"');
+      expect(markup).toContain('id="home-profile-button"');
+    }
   });
 
   it("keeps DOM and keyboard order of map controls canonical", () => {

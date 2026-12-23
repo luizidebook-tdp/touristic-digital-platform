@@ -15,6 +15,10 @@ interface HomeCopy {
   readonly explore: string;
   readonly tours: string;
   readonly saved: string;
+  readonly itineraries: string;
+  readonly promotions: string;
+  readonly cart: string;
+  readonly unavailable: string;
   readonly tickets: string;
   readonly profile: string;
   readonly profileEyebrow: string;
@@ -35,6 +39,10 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     explore: "Mapa",
     tours: "Buscar",
     saved: "Roteiro",
+    itineraries: "Roteiros",
+    promotions: "Promoções",
+    cart: "Carrinho",
+    unavailable: "Indisponível no momento.",
     tickets: "Reservas",
     profile: "Perfil",
     profileEyebrow: "Morro Digital",
@@ -54,6 +62,10 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     explore: "Map",
     tours: "Search",
     saved: "Itinerary",
+    itineraries: "Itineraries",
+    promotions: "Promotions",
+    cart: "Cart",
+    unavailable: "Currently unavailable.",
     tickets: "Bookings",
     profile: "Profile",
     profileEyebrow: "Morro Digital",
@@ -74,6 +86,10 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     explore: "Mapa",
     tours: "Buscar",
     saved: "Itinerario",
+    itineraries: "Itinerarios",
+    promotions: "Promociones",
+    cart: "Carrito",
+    unavailable: "No disponible por el momento.",
     tickets: "Reservas",
     profile: "Perfil",
     profileEyebrow: "Morro Digital",
@@ -93,6 +109,10 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     explore: "מפה",
     tours: "חיפוש",
     saved: "מסלול",
+    itineraries: "מסלולים",
+    promotions: "מבצעים",
+    cart: "עגלת קניות",
+    unavailable: "לא זמין כרגע.",
     tickets: "הזמנות",
     profile: "פרופיל",
     profileEyebrow: "Morro Digital",
@@ -445,7 +465,8 @@ export function installHomeDiscoverNavigation({
     refreshManualLocale = undefined;
     searchAbort?.abort();
     manualPanel.hidden = true;
-    if (restoreFocus)
+    if (restoreFocus && manualAction === "tours") profileButton?.focus();
+    else if (restoreFocus)
       nav
         ?.querySelector<HTMLElement>(`[data-home-nav-action="${manualAction}"]`)
         ?.focus();
@@ -459,7 +480,7 @@ export function installHomeDiscoverNavigation({
       panelGeneration === manualPanelGeneration &&
       !manualPanel.hidden;
     manualAction = action;
-    setActive(action);
+    setActive(action === "tours" ? "explore" : action);
     let copy = manualCopy();
     manualPanel.replaceChildren();
     const heading = document.createElement("h2");
@@ -488,6 +509,16 @@ export function installHomeDiscoverNavigation({
     const list = document.createElement("ul");
     manualPanel.append(heading, close, status, list);
     manualPanel.hidden = false;
+    if (action === "promotions" || action === "cart") {
+      refreshManualLocale = () => {
+        heading.textContent = currentCopy()[action];
+        close.textContent = manualCopy()[7];
+        status.textContent = currentCopy().unavailable;
+      };
+      refreshManualLocale();
+      close.focus();
+      return;
+    }
     const select = async (place: {
       name: string;
       category?: string;
@@ -857,7 +888,7 @@ export function installHomeDiscoverNavigation({
       setActive("explore");
       return;
     }
-    if (action === "tours" || action === "saved") {
+    if (action === "saved" || action === "promotions" || action === "cart") {
       openManual(action);
       return;
     }

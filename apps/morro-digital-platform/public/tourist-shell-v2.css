@@ -856,6 +856,8 @@ body[data-md-mode="discover"] .analytics-consent-preferences.is-collapsed {
   );
   min-height: var(--md-home-bottom-nav-height);
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   align-items: stretch;
   padding: var(--md-space-1);
   border: 1px solid var(--md-outdoor-border);
@@ -898,12 +900,11 @@ body[data-md-mode="discover"] .analytics-consent-preferences.is-collapsed {
 .md-home-nav-item span {
   display: block;
   max-width: 100%;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--md-font-size-xs);
   font-weight: var(--md-font-weight-medium);
   line-height: var(--md-line-height-tight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .md-home-nav-item:is(:hover, :focus-visible) {

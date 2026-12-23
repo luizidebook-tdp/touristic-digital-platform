@@ -182,8 +182,9 @@ async function inspectDiscover(page) {
       navCount: navTargets.length,
       ticketsHref:
         document
-          .querySelector('[data-home-nav-action="tickets"]')
+          .querySelector('#home-profile-panel a[href="/tickets.html"]')
           ?.getAttribute("href") ?? null,
+      ticketLinks: document.querySelectorAll('a[href="/tickets.html"]').length,
       composerState:
         document
           .getElementById("assistant-input-area")
@@ -289,7 +290,11 @@ async function assertPureDiscover(page, viewport) {
     state,
   );
   assert(
-    state.navCount === 5 && state.ticketsHref === "/tickets.html",
+    state.navCount === 5 &&
+      state.navTargets.map((item) => item.action).join(",") ===
+        "explore,saved,promotions,cart,profile" &&
+      state.ticketLinks === 1 &&
+      state.ticketsHref === "/tickets.html",
     "Bottom navigation is not the canonical five-action composition",
     state,
   );
@@ -789,8 +794,38 @@ async function verifyManualNavigation(page) {
       `MANUAL_SEARCH_ROW_COUNT expected=${count} actual=${await rows.count()}`,
     );
   };
+  const profileButton = page.locator("#home-profile-button");
+  const openSearch = async () => {
+    const minimize = page.locator('[data-i18n-aria="assistant_minimize"]');
+    if (!(await profileButton.isVisible()) && (await minimize.isVisible()))
+      await minimize.click();
+    await profileButton.click();
+    const profile = page.locator("#home-profile-panel:not(.hidden)");
+    await profile.waitFor({ state: "visible" });
+    const id = await profile.evaluate((node) => {
+      const data = node.ownerDocument.documentElement.dataset;
+      return data.destinationState === "unavailable"
+        ? null
+        : data.destinationId;
+    });
+    assert(id?.trim() && id === id.trim(), "Missing or invalid destination ID");
+    if (id === "morro-de-sao-paulo") {
+      await profile
+        .locator('a[href="/tickets.html"]')
+        .waitFor({ state: "visible" });
+    } else {
+      assert(
+        (await page.locator('a[href="/tickets.html"]').count()) === 0,
+        "Legacy ticket link outside Morro",
+        id,
+      );
+    }
+    await profile.locator('[data-profile-action="tours"]').click();
+    await page.locator("#home-profile-panel").waitFor({ state: "hidden" });
+    await panel.locator('input[type="search"]').waitFor({ state: "visible" });
+  };
   try {
-    await page.locator('[data-home-nav-action="tours"]').click();
+    await openSearch();
     const panelGeometry = await panel.evaluate((node) => {
       const rect = node.getBoundingClientRect();
       return {
@@ -961,7 +996,7 @@ async function verifyManualNavigation(page) {
       "Canonical selection did not reach actual Place detail",
     );
     const requestsBeforeReturn = requests.length;
-    await page.locator('[data-home-nav-action="tours"]').click();
+    await openSearch();
     await waitCount(5);
     assert(
       (await panel.locator('input[type="search"]').inputValue()) ===
@@ -1017,7 +1052,7 @@ async function verifyManualNavigation(page) {
     );
     detailHeld = false;
     const requestsBeforeSavedReturn = requests.length;
-    await page.locator('[data-home-nav-action="tours"]').click();
+    await openSearch();
     await waitCount(20);
     assert(
       (await panel.locator('input[type="search"]').inputValue()) === "Manual" &&
@@ -1046,10 +1081,8 @@ async function verifyManualNavigation(page) {
     await page.keyboard.press("Escape");
     assert(await panel.isHidden(), "Escape did not close manual search");
     assert(
-      await page
-        .locator('[data-home-nav-action="tours"]')
-        .evaluate((node) => document.activeElement === node),
-      "Manual search did not restore focus",
+      await profileButton.evaluate((node) => document.activeElement === node),
+      "Manual search did not restore focus to Profile",
     );
     assert(
       (await page.evaluate(() => globalThis.__manualAssistantCommands)) === 0,
@@ -1243,10 +1276,10 @@ async function verifyProfileAndPrivacy(page) {
 
 async function verifyLocales(page) {
   const expected = {
-    "pt-BR": ["Mapa", "Buscar", "Roteiro", "Reservas", "Perfil"],
-    "en-US": ["Map", "Search", "Itinerary", "Bookings", "Profile"],
-    "es-ES": ["Mapa", "Buscar", "Itinerario", "Reservas", "Perfil"],
-    "he-IL": ["מפה", "חיפוש", "מסלול", "הזמנות", "פרופיל"],
+    "pt-BR": ["Mapa", "Roteiros", "Promoções", "Carrinho", "Perfil"],
+    "en-US": ["Map", "Itineraries", "Promotions", "Cart", "Profile"],
+    "es-ES": ["Mapa", "Itinerarios", "Promociones", "Carrito", "Perfil"],
+    "he-IL": ["מפה", "מסלולים", "מבצעים", "עגלת קניות", "פרופיל"],
   };
   for (const [locale, labels] of Object.entries(expected)) {
     await page.evaluate((value) => {

@@ -60,9 +60,36 @@ describe("Home / Discover UX V2 manual conformance", () => {
       "apps/morro-digital-platform/src/layouts/app-shell.ts",
     );
 
-    for (const action of ["explore", "tours", "saved", "tickets", "profile"]) {
-      expect(shell).toContain(`data-home-nav-action="${action}"`);
+    const morro = createAppShellMarkup();
+    const itacare = createAppShellMarkup({
+      documentElement: {
+        dataset: {
+          destinationId: "itacare",
+          destinationTheme: "itacare",
+          destinationSource: "destination-owner",
+        },
+      },
+    } as unknown as Document);
+    for (const markup of [morro, itacare]) {
+      const dock =
+        markup.match(
+          /<nav id="home-bottom-navigation"[^>]*>([\s\S]*?)<\/nav>/u,
+        )?.[1] ?? "";
+      expect(
+        Array.from(
+          dock.matchAll(/data-home-nav-action="([^"]+)"/gu),
+          (m) => m[1],
+        ),
+      ).toEqual(["explore", "saved", "promotions", "cart", "profile"]);
+      expect(dock).not.toContain("/tickets.html");
+      expect(markup).toContain('data-profile-action="tours"');
     }
+    expect(morro.match(/href="\/tickets\.html"/gu)).toHaveLength(1);
+    expect(morro).toMatch(
+      /id="home-profile-panel"(?:(?!<\/section>)[\s\S])*href="\/tickets\.html"/u,
+    );
+    expect(itacare).not.toContain("/tickets.html");
+    expect(itacare).not.toContain('data-home-copy="tickets"');
 
     expect(shell).toContain('id="home-bottom-navigation"');
     expect(shell).toContain('href="/tickets.html"');

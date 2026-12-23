@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/map-ux8-nav-20261223",
-      "baseSha": "b0cafb34bde634b114fc846497efbae5f3ce41ac",
+      "baseSha": "c6504f6769376ef4a31ad849bd008cc3f96692f1",
       "paths": [
         ".morro/changesets/MD-MAP-UX8-NAV-20261223.json",
         "apps/morro-digital-platform/public/tourist-shell-v2.css",
