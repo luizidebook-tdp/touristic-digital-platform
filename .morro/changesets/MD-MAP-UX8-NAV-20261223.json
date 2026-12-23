@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-UX8-NAV-20261223",
   "objective": "home-navigation-five-actions-profile-manual-search-and-css-integrity",
-  "baseSha": "c6504f6769376ef4a31ad849bd008cc3f96692f1",
-  "branch": "chore/map-ux8-nav-20261223",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "eb65165a43fb55c3ad24b017a16c268240cf39a9",
+  "branch": "chore/retire-map-ux8-nav-20261223",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
