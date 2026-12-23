@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
+import { createAppShellMarkup } from "../layouts/app-shell.js";
 import { installExploreLocationsControl } from "../map/explore-locations-control.js";
 import { applyDestinationPagePresentation } from "./destination-page.js";
 
@@ -43,7 +44,30 @@ describe("governed destination page presentation", () => {
     expect(presentation.source).toBe("destination-owner");
     expect(presentation.themeKey).toBe("itacare");
     expect(presentation.themeColor).toBe("#0c8b73");
-    expect(presentation.title).toContain("Itacaré Digital");
+    expect(presentation.title).toBe("Itacaré Digital — Guia digital");
+  });
+
+  it("keeps legacy map tours exclusive to Morro", () => {
+    const dataset = {
+      destinationId: "itacare",
+      destinationTheme: "itacare",
+      destinationSource: "destination-owner",
+    };
+    const shell = () =>
+      createAppShellMarkup({
+        documentElement: { dataset },
+      } as unknown as Document);
+    expect(shell()).toContain(
+      'src="/assets/brand/itacare-digital-symbol-v2.svg" alt="" aria-hidden="true"',
+    );
+    expect(shell()).not.toMatch(
+      /tour-select|trilha-gamboa|volta-a-ilha|passeio-quadriciclo/,
+    );
+    dataset.destinationSource = "static-fallback";
+    expect(shell).toThrow("SHELL_DESTINATION_UNAVAILABLE");
+    const morro = createAppShellMarkup();
+    expect(morro).toContain('id="tour-select"');
+    expect(morro).toContain('value="trilha-gamboa"');
   });
 
   it("loads the governed destination without global runtime configuration", async () => {

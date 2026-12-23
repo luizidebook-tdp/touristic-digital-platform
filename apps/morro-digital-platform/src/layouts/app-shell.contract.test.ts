@@ -22,6 +22,28 @@ function values(markup: string, attribute: string): string[] {
 }
 
 describe("app shell canonical UX contracts", () => {
+  it("keeps both legacy ticket links exclusive to Morro", () => {
+    const shell = (destinationId: string, destinationTheme: string) =>
+      createAppShellMarkup({
+        documentElement: {
+          dataset: {
+            destinationId,
+            destinationTheme,
+            destinationSource: "destination-owner",
+          },
+        },
+      } as unknown as Document);
+
+    const itacare = shell("itacare", "itacare");
+    expect(itacare).not.toContain("/tickets.html");
+    expect(itacare).not.toContain('data-home-copy="tickets"');
+    const morro = shell("morro-de-sao-paulo", "morro");
+    expect(morro).toBe(createAppShellMarkup());
+    expect(
+      values(morro, "href").filter((url) => url === "/tickets.html"),
+    ).toHaveLength(2);
+  });
+
   it("keeps DOM and keyboard order of map controls canonical", () => {
     const markup = createAppShellMarkup();
     const ids = [

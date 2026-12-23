@@ -25,7 +25,10 @@ export function createDestinationPagePresentation(
   destination: PublicDestinationConfig,
   source: PublicDestinationSource,
 ): DestinationPagePresentation {
-  const title = `Morro Digital — ${destination.name}`;
+  const title =
+    destination.id === "itacare" && source === "destination-owner"
+      ? "Itacaré Digital — Guia digital"
+      : `Morro Digital — ${destination.name}`;
   return Object.freeze({
     destinationId: destination.id,
     source,

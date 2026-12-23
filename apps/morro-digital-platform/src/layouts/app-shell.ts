@@ -58,6 +58,7 @@ export function createAppShellMarkup(document?: Document): string {
   const header = itacare
     ? `<header class="md-home-header" aria-label="Itacaré Digital">
         <div class="header-content md-home-header-inner md-card">
+          <img class="md-home-brand-mark" src="/assets/brand/itacare-digital-symbol-v2.svg" alt="" aria-hidden="true" />
           <div class="md-home-title-block">
             <span class="md-home-eyebrow">Itacaré Digital</span>
             <h1>Itacaré</h1>
@@ -292,10 +293,14 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
             <i class="fas fa-heart" aria-hidden="true"></i>
             <span data-home-copy="saved">Roteiro</span>
           </button>
-          <a class="md-home-profile-shortcut" href="/tickets.html">
+          ${
+            itacare
+              ? ""
+              : `<a class="md-home-profile-shortcut" href="/tickets.html">
             <i class="fas fa-ticket-alt" aria-hidden="true"></i>
             <span data-home-copy="tickets">Reservas</span>
-          </a>
+          </a>`
+          }
           <button type="button" class="md-home-profile-shortcut" data-profile-action="tours">
             <i class="fas fa-route" aria-hidden="true"></i>
             <span data-home-copy="tours">Buscar</span>
@@ -333,10 +338,14 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           <i class="fas fa-heart" aria-hidden="true"></i>
           <span data-home-copy="saved">Roteiro</span>
         </button>
-        <a class="md-home-nav-item" data-home-nav-action="tickets" href="/tickets.html">
+        ${
+          itacare
+            ? ""
+            : `<a class="md-home-nav-item" data-home-nav-action="tickets" href="/tickets.html">
           <i class="fas fa-ticket-alt" aria-hidden="true"></i>
           <span data-home-copy="tickets">Reservas</span>
-        </a>
+        </a>`
+        }
         <button id="home-profile-button" type="button" class="md-home-nav-item" data-home-nav-action="profile" aria-expanded="false" aria-controls="home-profile-panel">
           <i class="fas fa-user-circle" aria-hidden="true"></i>
           <span data-home-copy="profile">Perfil</span>
@@ -443,11 +452,15 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
       </div>
 
       <p id="runtime-status" class="sr-only" role="status" aria-live="polite">Inicializando o runtime…</p>
-      <select id="tour-select" class="sr-only" aria-label="Roteiro exibido no mapa" disabled>
+      ${
+        itacare
+          ? ""
+          : `<select id="tour-select" class="sr-only" aria-label="Roteiro exibido no mapa" disabled>
         <option value="volta-a-ilha">Passeio Volta à Ilha</option>
         <option value="trilha-gamboa">Trilha Ecológica para a Gamboa</option>
         <option value="passeio-quadriciclo">Expedição de Quadriciclo</option>
-      </select>
+      </select>`
+      }
     </div>
 
   `;
