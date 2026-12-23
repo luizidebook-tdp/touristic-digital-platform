@@ -9,6 +9,7 @@
         "apps/morro-digital-platform/public/",
         "apps/morro-digital-platform/src/browser-entry.ts",
         "apps/morro-digital-platform/src/layouts/app-shell.ts",
+        "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
         "apps/morro-digital-platform/src/ux/home-discover-manual-conformance.test.ts",
         "apps/morro-digital-platform/tooling/home-discover-manual-conformance.mjs",
         "apps/morro-digital-platform/src/assistant/assistant-ui-state.ts",

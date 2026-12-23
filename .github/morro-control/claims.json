@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/itacare-shell-impact-20261223",
-      "baseSha": "a8efcfaab231114119ac783f2da5fa4db18c67bc",
+      "baseSha": "8570adef2e57ec2c098de1d5093c25b0b59ad0eb",
       "paths": [
         ".morro/ownership.json",
         "tooling/ci/test-impact-manifest.json",

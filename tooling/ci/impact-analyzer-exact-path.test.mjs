@@ -446,6 +446,9 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     ),
   );
   const additions = {
+    "ux-text-voice": [
+      "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
+    ],
     cicd: [".trivyignore.yaml"],
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
@@ -603,6 +606,16 @@ const manualImpactCases = [
       needsFullRegression: true,
       qualityProfile: "DEEP_PROOF",
     },
+  },
+  {
+    domain: "ux-text-voice",
+    paths: [
+      "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
+    ],
+    reference: "apps/morro-digital-platform/src/layouts/app-shell.ts",
+    risk: "HIGH",
+    suites: ["home-discover-manual-conformance.yml"],
+    expected: { needsBrowser: true, needsVisual: true, needsDatabase: false },
   },
 ];
 
