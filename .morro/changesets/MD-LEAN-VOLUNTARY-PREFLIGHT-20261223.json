@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-VOLUNTARY-PREFLIGHT-20261223",
   "objective": "validate-voluntary-retirement-before-owner-consent-and-avoid-duplicate-administrative-proof-with-manual-ready",
-  "baseSha": "762ec258f1882f326cf17befee0ca3373b448afe",
-  "branch": "chore/lean-voluntary-preflight-20261223",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "1c7991049f5c5bf880d2c9f890214be296147ae0",
+  "branch": "chore/retire-lean-voluntary-preflight-20261223",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
