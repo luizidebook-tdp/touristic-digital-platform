@@ -59,3 +59,30 @@ html[data-destination-theme="itacare"] .destination-kicker {
 html[data-destination-theme="itacare"] .destination-title {
   color: #0c5d4c;
 }
+
+html[data-destination-id="itacare"][data-destination-source="destination-owner"][data-destination-theme="itacare"]:not(
+    [data-destination-state="unavailable"]
+  )
+  body[data-md-mode="discover"]
+  #destination-title {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--md-layer-map-control, 1);
+  padding: 0.25rem 0.75rem;
+  border-radius: 1rem;
+  background: white;
+  pointer-events: none;
+}
+
+html[data-destination-id="itacare"][data-destination-source="destination-owner"]
+  #unified-assistant-dock
+  > #home-bottom-navigation.md-home-bottom-nav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+html[data-destination-id="itacare"][data-destination-source="destination-owner"]
+  .md-home-profile-shortcuts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
