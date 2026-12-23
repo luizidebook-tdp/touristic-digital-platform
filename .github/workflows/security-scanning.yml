@@ -219,6 +219,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Verify staging MySQL fresh and existing volume bootstrap
+        run: bash tooling/quality/mysql-bootstrap-smoke.sh morro-digital-v2-mysql:sec07 staging
+
   production-mysql-container:
     name: Production MySQL containers
     if: github.event_name != 'workflow_dispatch' || inputs.scan_scope != 'application'
@@ -295,3 +298,6 @@ jobs:
           path: trivy-production-mysql-dr-vulnerabilities.json
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Verify production MySQL fresh and existing volume bootstrap
+        run: bash tooling/quality/mysql-bootstrap-smoke.sh morro-digital-v2-production-mysql:sec07 production

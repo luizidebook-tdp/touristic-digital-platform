@@ -10,7 +10,7 @@ RUN set -eux; \
     /out/gosu --version; \
     /out/gosu nobody true
 
-FROM mysql:8.4
+FROM mysql:8.4@sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0
 
 # The upstream MySQL image currently ships gosu 1.19 compiled with Go 1.24.6.
 # Rebuild the same pinned gosu source with a patched Go toolchain, update the
@@ -23,7 +23,10 @@ RUN set -eux; \
     gosu --version; \
     gosu nobody true; \
     microdnf remove -y mysql-shell; \
-    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack; \
+    microdnf update -y openssl openssl-libs libevent curl libcurl libxml2 pcre2 libbrotli krb5-libs libblkid libmount libsmartcols libuuid sqlite-libs libzstd zstd glibc glibc-common glibc-minimal-langpack shadow-utils; \
+    shadow_evr=$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' shadow-utils); \
+    shadow_ok=$(rpm --eval "%[v\"$shadow_evr\" >= v\"2:4.9-17.el9_9.1\"]"); \
+    test "$shadow_ok" = 1; \
     microdnf clean all
 
 COPY tooling/render/mysql-staging/morro-memory.cnf /etc/mysql/conf.d/99-morro-memory.cnf
