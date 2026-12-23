@@ -18,6 +18,20 @@
       "risk": "P1",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-23T06:54:45.000Z"
+    },
+    "MD-LEAN-RETIREMENT-CLI-CWD-20261223": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/lean-retirement-cli-cwd-20261223",
+      "baseSha": "1c7991049f5c5bf880d2c9f890214be296147ae0",
+      "paths": [
+        "tooling/fabric/claim-retirement-proof.test.mjs",
+        ".morro/changesets/MD-LEAN-RETIREMENT-CLI-CWD-20261223.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-23T09:01:12.000Z"
     }
   }
 }
