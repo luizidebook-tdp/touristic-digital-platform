@@ -676,8 +676,9 @@ export function installHomeDiscoverNavigation({
             const ids: unknown = JSON.parse(raw ?? "[]");
             if (
               !Array.isArray(ids) ||
-              ids.some(
-                (id) => typeof id !== "string" || !id || id.trim() !== id,
+              !ids.every(
+                (id: unknown): id is string =>
+                  typeof id === "string" && id.length > 0 && id.trim() === id,
               ) ||
               new Set(ids).size !== ids.length
             )
