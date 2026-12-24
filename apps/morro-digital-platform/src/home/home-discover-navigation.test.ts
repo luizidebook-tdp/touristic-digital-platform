@@ -112,7 +112,15 @@ const places = Array.from({ length: 25 }, (_, index) => ({
   longitude: -38.91,
 }));
 
-async function fixture() {
+type Saved = { name: string; placeId?: string; destinationId?: string };
+
+async function fixture(
+  saved: readonly Saved[] = [],
+  storage: Pick<Storage, "getItem" | "setItem"> = {
+    getItem: () => null,
+    setItem: () => {},
+  },
+) {
   const body = new ElementFixture("BODY");
   const nav = new ElementFixture("NAV");
   nav.id = "home-bottom-navigation";
@@ -137,7 +145,7 @@ async function fixture() {
     },
     defaultView: {
       location: { href: "/" },
-      localStorage: { getItem: () => null },
+      localStorage: storage,
     },
     getElementById: (id: string) => body.querySelector("#" + id),
     querySelectorAll: (selector: string) => body.querySelectorAll(selector),
@@ -202,7 +210,7 @@ async function fixture() {
         if (name === "@touristic/assistant")
           return {
             createAssistantUserProfileManager: () => ({
-              getFavoritePlaces: () => [],
+              getFavoritePlaces: () => saved,
             }),
           };
         throw new Error("Unexpected import: " + name);
@@ -450,4 +458,106 @@ describe("Home search return context", () => {
       expect(f.rows()).toHaveLength(1);
     },
   );
+});
+
+describe("Local itinerary", () => {
+  const morro = "morro-de-sao-paulo";
+  const key = (destination: string) => "local-itinerary:v1:" + destination;
+  const saved = [
+    { name: "Praia", placeId: "A", destinationId: morro },
+    { name: "Praia", placeId: "B", destinationId: morro },
+    { name: "Rio", placeId: "A", destinationId: "itacare" },
+    { name: "Legacy" },
+  ];
+  async function local(
+    data = new Map<string, string>(),
+    favorites = saved,
+    denied = false,
+  ) {
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: vi.fn((k: string, v: string) => {
+        if (denied) throw Error("Quota");
+        data.set(k, v);
+      }),
+    };
+    const f = await fixture(favorites, storage);
+    const page = f.document.documentElement.dataset;
+    Object.assign(page, {
+      destinationSource: "destination-owner",
+      destinationTheme: "morro",
+    });
+    f.open("saved");
+    const buttons = () => f.panel().querySelectorAll("button");
+    const click = (label: string) =>
+      buttons().find((b) => b.attributes.get("aria-label") === label)!
+        .onclick!();
+    return { ...f, storage, page, click, buttons, data };
+  }
+  it("creates, adds, reorders, reloads and removes without changing saved places", async () => {
+    const f = await local();
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    f.click("Criar roteiro com Praia (A)");
+    f.click("Adicionar Praia (B)");
+    f.click("Subir Praia (B)");
+    expect(f.data.get(key(morro))).toBe('["B","A"]');
+    expect(f.rows().map((b) => b.textContent)).toEqual([
+      "Praia",
+      "Praia",
+      "Legacy",
+    ]);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.search).not.toHaveBeenCalled();
+    f.controller.destroy();
+    const g = await local(f.data);
+    expect(g.field("ol").children.map((row) => row.textContent)).toEqual([
+      "Praia (B)",
+      "Praia (A)",
+    ]);
+    g.click("Descer Praia (B)");
+    g.click("Remover Praia (A)");
+    expect([...g.data]).toEqual([[key(morro), '["B"]']]);
+    g.click("Remover Praia (B)");
+    expect(g.data.get(key(morro))).toBe("[]");
+    expect(g.rows()).toHaveLength(3);
+    g.controller.destroy();
+  });
+  it("partitions the same ID by destination and refuses stale controls", async () => {
+    const f = await local();
+    f.click("Criar roteiro com Praia (A)");
+    f.page.destinationId = "itacare";
+    f.click("Remover Praia (A)");
+    f.open("saved");
+    expect(f.field("ol").children).toHaveLength(0);
+    f.click("Criar roteiro com Rio");
+    expect([...f.data]).toEqual([
+      [key(morro), '["A"]'],
+      [key("itacare"), '["A"]'],
+    ]);
+    f.data.set(key("itacare"), "[]");
+    f.click("Remover Rio");
+    expect(f.storage.setItem).toHaveBeenCalledTimes(2);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+  it("rejects ambiguous entries, corrupted order and failed writes", async () => {
+    const distinct = await local(new Map(), [...saved, saved[0]!]);
+    distinct.click("Criar roteiro com Praia");
+    expect(distinct.data.get(key(morro))).toBe('["B"]');
+    distinct.controller.destroy();
+    const f = await local(new Map(), [...saved, saved[0]!], true);
+    expect(
+      f
+        .buttons()
+        .some((b) => b.textContent.startsWith("Criar roteiro com Praia (A)")),
+    ).toBe(false);
+    f.click("Criar roteiro com Praia");
+    expect(f.field("ol").children).toHaveLength(0);
+    expect(f.field("p").textContent).toContain("Não foi possível");
+    f.data.set(key(morro), '["A","A"]');
+    f.open("saved");
+    expect(f.panel().querySelector("ol")).toBeNull();
+    expect(f.storage.setItem).toHaveBeenCalledTimes(1);
+    f.controller.destroy();
+  });
 });
