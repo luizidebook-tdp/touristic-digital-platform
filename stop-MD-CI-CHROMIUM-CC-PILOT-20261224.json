@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CI-CHROMIUM-CC-PILOT-20261224",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "dispatch-8803d0d4210c795d4e6bb29b",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "fix/ci-chromium-cc-pilot-20261224",
+    "headSha": "d609a10fa1c2985423e9b2308984b2c090b0b9aa",
+    "treeSha": "52f677a336508d7e850e1640ed6ec3548e9443cb"
+  },
+  "receipt": {
+    "writerId": "task-MD-CI-CHROMIUM-CC-PILOT-20261224",
+    "requestedAt": "2026-12-24T06:17:54.000Z",
+    "acknowledgedAt": "2026-12-24T06:17:54.872Z",
+    "drainedAt": "2026-12-24T06:19:07.515Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
