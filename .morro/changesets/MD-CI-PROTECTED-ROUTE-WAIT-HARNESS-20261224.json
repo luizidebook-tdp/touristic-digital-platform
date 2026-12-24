@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-PROTECTED-ROUTE-WAIT-HARNESS-20261224",
   "objective": "validate-protected-route-manifest-in-wait-routing-contract",
-  "baseSha": "779c0dc2398ead098d0012e14a35ad2ce1a23bd1",
+  "baseSha": "52a75b5b906afc6b3a2def5c8510ade37f613a0a",
   "branch": "fix/ci-protected-route-wait-harness-20261224",
   "state": "IMPLEMENTING",
   "risk": "critical",
