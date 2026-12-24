@@ -4,7 +4,7 @@
   "objective": "prepare-protected-pr-without-integrator-activation",
   "baseSha": "ef36a6a3eb3f1d2add57d166c849487acc026ed6",
   "branch": "chore/lean-b11-protected-pr-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
