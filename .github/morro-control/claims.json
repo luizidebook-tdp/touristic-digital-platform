@@ -1,5 +1,24 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-LEAN-MIGRATION-B0-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/lean-migration-b0-20261224",
+      "baseSha": "177b8e170cbe0bcd92b5e5a134e56168f4701999",
+      "paths": [
+        ".morro/integration-policy.json",
+        ".morro/scheduler-policy.json",
+        "tooling/control-state/mdctl-merge-gate.test.mjs",
+        "tooling/control-state/mdctl-scheduler.test.mjs",
+        "tooling/mdctl/scheduler.mjs",
+        ".morro/changesets/MD-LEAN-MIGRATION-B0-20261224.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T12:57:20.000Z"
+    }
+  }
 }
