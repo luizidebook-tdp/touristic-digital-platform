@@ -25,6 +25,20 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-24T18:10:00.000Z"
+    },
+    "MD-CI-PRETOOL-GIT-EPIPE-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/ci-pretool-git-epipe-20261224",
+      "baseSha": "eda0dd9582bff4434f35fc4589f091e487343338",
+      "paths": [
+        ".github/hooks/morro-pretool-guard.mjs",
+        ".morro/changesets/MD-CI-PRETOOL-GIT-EPIPE-20261224.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T18:30:00.000Z"
     }
   }
 }
