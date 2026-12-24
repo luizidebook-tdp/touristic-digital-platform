@@ -65,7 +65,7 @@ export function mountBusinessLogin(): void {
   email.addEventListener("input", reset);
   window.addEventListener("pagehide", reset);
 
-  form.addEventListener("submit", async (event) => {
+  async function handleSubmit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (submit.disabled) return;
     const option = picker?.selectedOptions[0];
@@ -171,6 +171,9 @@ export function mountBusinessLogin(): void {
       }
       message.hidden = false;
     }
+  }
+  form.addEventListener("submit", (event) => {
+    void handleSubmit(event);
   });
 }
 
