@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CI-MULTIDESTINATION-OWNERSHIP-20261224",
+  "objective": "cover-multidestination-ownership-and-proof",
+  "baseSha": "cdf3cdc657d97f60b5c44a0cb1dacc9e1846882c",
+  "branch": "chore/multidestination-ownership-20261224",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/ownership.json",
+      "tooling/fabric/ownership-path.test.mjs",
+      "tooling/ci/test-impact-manifest.json",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      ".github/workflows/itacare-product-candidate-proof.yml",
+      ".morro/changesets/MD-CI-MULTIDESTINATION-OWNERSHIP-20261224.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "multidestination-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs",
+          "tooling/ci/itacare-activation-census.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
