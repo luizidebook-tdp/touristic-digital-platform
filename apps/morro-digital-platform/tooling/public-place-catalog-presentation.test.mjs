@@ -385,3 +385,149 @@ it("selects published editorial menu fields only and checks the complete item ch
   }
   expect(reads).toBe(1);
 });
+
+describe("published catalog identity within one revision", () => {
+  const owner = { id: place.destinationId, modules: { marketplace: true } };
+  const offer = {
+    id: "offer-a",
+    productId: product.id,
+    businessId: place.businessId,
+    placeId: place.id,
+    destinationId: place.destinationId,
+    status: "active",
+    price: { minorUnits: 5000, currency: "BRL" },
+    salesStartsAt: null,
+    salesEndsAt: null,
+  };
+  const reader = (products, offers, extra = {}) =>
+    createCatalogRuntime({
+      async execute(_sql, params) {
+        expect(params).toEqual([
+          place.id,
+          place.businessId,
+          place.destinationId,
+          16,
+        ]);
+        return [[{ catalog_json: { products, offers, ...extra } }]];
+      },
+    });
+
+  it("collapses identical rows before actions and public projection", async () => {
+    const catalog = reader(
+      [product, { ...product }, { ...product, businessId: "foreign" }],
+      [offer, { ...offer, price: { ...offer.price } }],
+    );
+    const rows = await catalog.listActionContext(place, 16, owner);
+    expect(rows.products).toEqual([product]);
+    expect(rows.offers).toEqual([offer]);
+    const detail = await catalog.getPublicCommerce(place, 16, owner);
+    expect(detail.products.map((p) => [p.id, p.from])).toEqual([
+      [product.id, null],
+    ]);
+    expect(detail.offers.map((o) => o.id)).toEqual([offer.id]);
+  });
+
+  it("rejects conflicting products and their dependent offers", async () => {
+    const other = { ...product, status: "draft" };
+    for (const rows of [
+      [product, other, product],
+      [other, product, product],
+    ]) {
+      const result = await reader(rows, [offer]).listActionContext(
+        place,
+        16,
+        owner,
+      );
+      expect(result.products).toEqual([]);
+      expect(result.offers).toEqual([]);
+    }
+  });
+
+  it("rejects contradictory price or link in either order", async () => {
+    for (const other of [
+      { ...offer, productId: "missing" },
+      { ...offer, price: { ...offer.price, minorUnits: 5001 } },
+    ]) {
+      for (const rows of [
+        [offer, other, offer],
+        [other, offer, offer],
+      ]) {
+        const result = await reader([product], rows).listActionContext(
+          place,
+          16,
+          owner,
+        );
+        expect(result.products).toEqual([product]);
+        expect(result.offers).toEqual([]);
+      }
+    }
+  });
+
+  it("keeps global offers exclusive to legacy calls", async () => {
+    const global = { ...offer, destinationId: null };
+    const catalog = reader([product], [global, { ...global }]);
+    expect((await catalog.listActionContext(place, 16)).offers).toEqual([
+      global,
+    ]);
+    expect((await catalog.listActionContext(place, 16, owner)).offers).toEqual(
+      [],
+    );
+    expect(
+      (await catalog.listActionContext(place, 16, undefined)).offers,
+    ).toEqual([]);
+  });
+
+  it("preserves editorial menus across marketplace states despite conflicts", async () => {
+    const scope = {
+      ...place,
+      categoryId: "restaurants",
+      capabilities: ["menu"],
+    };
+    const menu = {
+      id: "m",
+      businessId: place.businessId,
+      placeId: place.id,
+      status: "active",
+    };
+    const catalog = reader(
+      [product, { ...product, name: "conflict" }],
+      [offer],
+      {
+        menus: [menu],
+      },
+    );
+    for (const marketplace of [true, false]) {
+      const result = await catalog.getPublicCommerce(scope, 16, {
+        id: owner.id,
+        modules: { marketplace },
+      });
+      expect(result.menu?.id).toBe(menu.id);
+      expect(result.products).toEqual([]);
+      expect(result.offers).toEqual([]);
+    }
+  });
+
+  it("rejects malformed identities without losing valid scoped rows", async () => {
+    const invalid = [null, undefined, 0, 12, false, {}, "", " ", " padded "];
+    const catalog = reader(
+      [null, {}, ...invalid.map((id) => ({ ...product, id })), product],
+      [null, {}, ...invalid.map((id) => ({ ...offer, id })), offer],
+    );
+    const rows = await catalog.listActionContext(place, 16, owner);
+    expect(rows.products).toEqual([product]);
+    expect(rows.offers).toEqual([offer]);
+
+    const contradictory = { ...offer, productId: "other-product" };
+    for (const offers of [
+      [offer, contradictory, offer],
+      [contradictory, offer, offer],
+    ]) {
+      const result = await reader(
+        [product, { ...product, id: "other-product" }],
+        offers,
+      ).listActionContext(place, 16, owner);
+      expect(result.products).toHaveLength(2);
+      expect(result.offers).toEqual([]);
+    }
+  });
+});
