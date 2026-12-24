@@ -291,7 +291,7 @@ test("assistant search adapter inherits exact conversation proof without admitti
   }
 });
 
-test("assistant profile exact paths inherit existing conversation proof without admitting aliases", () => {
+test("assistant profile and context exact paths inherit existing conversation proof without admitting aliases", () => {
   const manifest = JSON.parse(
     readFileSync(
       new URL("./test-impact-manifest.json", import.meta.url),
@@ -327,6 +327,8 @@ test("assistant profile exact paths inherit existing conversation proof without 
     "packages/assistant/src/dialog-controller.ts",
   ]);
   for (const path of [
+    "packages/assistant/src/context-manager.ts",
+    "packages/assistant/src/context-manager.test.ts",
     "packages/assistant/src/user-profile.ts",
     "packages/assistant/src/user-profile.test.ts",
   ]) {
@@ -458,6 +460,8 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     cicd: [".trivyignore.yaml"],
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
+      "packages/assistant/src/context-manager.ts",
+      "packages/assistant/src/context-manager.test.ts",
     ],
     business: [
       ...ownerBusinessPaths,

@@ -800,9 +800,11 @@ test("session recovery paths belong only to auth and do not claim adjacent files
   }
 });
 
-test("local assistant profile ownership adds only two exact map paths", () => {
+test("local assistant profile and context ownership adds only four exact map paths", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
+    "packages/assistant/src/context-manager.ts",
+    "packages/assistant/src/context-manager.test.ts",
     "packages/assistant/src/user-profile.ts",
     "packages/assistant/src/user-profile.test.ts",
   ];

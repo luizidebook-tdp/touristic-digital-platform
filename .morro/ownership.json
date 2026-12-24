@@ -79,6 +79,8 @@
         "apps/morro-digital-platform/src/ux/premium-ux-mode.test.ts",
         "apps/morro-digital-platform/src/ux/profile-settings-row-visibility-contract.test.ts",
         "apps/morro-digital-platform/src/ux/css-cascade-contract.ts",
+        "packages/assistant/src/context-manager.ts",
+        "packages/assistant/src/context-manager.test.ts",
         "packages/assistant/src/user-profile.ts",
         "packages/assistant/src/user-profile.test.ts",
         "packages/assistant/src/intent-engine.ts",
