@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "root-auth10-writer",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "91665",
+    "jobId": null,
+    "commandIds": [
+      "93636",
+      "21718",
+      "2034",
+      "78164",
+      "91665"
+    ],
+    "branch": "fix/auth03-access04-session-containment-20261224",
+    "headSha": "8d339225b95ea19984f12fb3943feec229966e99",
+    "treeSha": "dcc551e48fd0b41787e75424c1b83c3ca2c3454f"
+  },
+  "receipt": {
+    "writerId": "root-auth10-writer",
+    "requestedAt": "2026-12-24T15:59:07.488Z",
+    "acknowledgedAt": "2026-12-24T15:59:07.488Z",
+    "drainedAt": "2026-12-24T15:59:07.488Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
