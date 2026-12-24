@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-MULTIDESTINATION-OWNERSHIP-20261224",
   "objective": "cover-multidestination-ownership-and-proof",
-  "baseSha": "fb16c5c6036cc956b7e61429b8dc52fd2c034bb8",
-  "branch": "chore/multidestination-ownership-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c00562825efdcdfae2803ed381e1462475617a27",
+  "branch": "chore/retire-multidestination-ownership-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
