@@ -207,22 +207,25 @@ const condition = block
   .match(/        if: (.*)/)[1]
   .replaceAll("github.event_name", "event")
   .replaceAll("steps.retirement.outputs.eligible", "retirement")
-  .replaceAll("steps.native-scope.outputs.ordinary", "ordinary");
+  .replaceAll("steps.native-scope.outputs.ordinary", "ordinary")
+  .replaceAll("needs.protected-route.outputs.manifest", "manifest");
 const shouldWait = new Function(
   "event",
   "retirement",
   "ordinary",
+  "manifest",
   "return " + condition,
 );
-for (const [label, event, retirement, ordinary, expected] of [
+for (const [label, event, retirement, ordinary, expected, manifest = ""] of [
   ["sensitive PR", "pull_request", "false", "false", true],
   ["unknown ordinary output", "pull_request", "false", "", true],
   ["ordinary PR", "pull_request", "false", "true", false],
   ["retirement PR", "pull_request", "true", "false", false],
   ["merge group", "merge_group", "false", "false", false],
+  ["protected PR", "pull_request", "false", "false", false, "protected.json"],
 ])
   test("wait routing: " + label, () =>
-    assert.equal(shouldWait(event, retirement, ordinary), expected),
+    assert.equal(shouldWait(event, retirement, ordinary, manifest), expected),
   );
 test("immutable root skips ONLY wait before executing node; other paths reach node", () => {
   const prefix = block

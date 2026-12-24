@@ -30,7 +30,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/ci-pretool-git-epipe-20261224",
-      "baseSha": "779c0dc2398ead098d0012e14a35ad2ce1a23bd1",
+      "baseSha": "eda0dd9582bff4434f35fc4589f091e487343338",
       "paths": [
         ".github/hooks/morro-pretool-guard.mjs",
         ".morro/changesets/MD-CI-PRETOOL-GIT-EPIPE-20261224.json"
