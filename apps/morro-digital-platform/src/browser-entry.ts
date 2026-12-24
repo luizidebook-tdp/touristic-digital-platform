@@ -112,6 +112,14 @@ const privacyPreferences = installBrowserAnalyticsConsentPreferences({
 });
 
 const application = bootstrapMorroDigitalApplication(document);
+const assistantComposer = document.getElementById("assistant-input-area");
+function setAssistantComposerAvailable(available: boolean): void {
+  if (!assistantComposer) return;
+  assistantComposer.inert = !available;
+  if (available) assistantComposer.style.removeProperty("display");
+  else assistantComposer.style.setProperty("display", "none", "important");
+}
+setAssistantComposerAvailable(false);
 
 const initialDiscoverLocations = Object.freeze(
   legacyPage(document)
@@ -341,6 +349,7 @@ function toCoreDestinationConfig(
 }
 
 function clearBrowserNavigationRuntime(): void {
+  setAssistantComposerAvailable(false);
   application.exploreLocations.setNativeMap(undefined);
   activeDiscoverRecenterCleanup?.();
   activeDiscoverRecenterCleanup = undefined;
@@ -1089,6 +1098,7 @@ async function start(): Promise<void> {
     if (resolvedDestination.source !== "static-fallback") return null;
     return useMorroSnapshot && legacyPage(document) ? activeDestination : null;
   });
+  setAssistantComposerAvailable(!!activeNavigationRuntimeInstall?.assistant);
   application.exploreLocations.setGeospatialEngine(
     result.geospatialEngine,
     leafletMap !== undefined,
