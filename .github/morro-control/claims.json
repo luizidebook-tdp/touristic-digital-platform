@@ -1,5 +1,27 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-LOJA-02-CATALOG-AUTHZ-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/loja-02-catalog-authz-20261224",
+      "baseSha": "c8c3b10b58b11fd2dfeb6b9a8029a609d499ea7a",
+      "paths": [
+        "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
+        "packages/business/src/public-place-projection.test.ts",
+        "packages/business/src/public-place-projection.ts",
+        ".morro/changesets/MD-LOJA-02-CATALOG-AUTHZ-20261224.json"
+      ],
+      "domains": ["business", "auth"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T04:03:09.000Z"
+    }
+  }
 }
