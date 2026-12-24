@@ -7,10 +7,11 @@ import {
   createPublicPlaceMapClient,
   type PublicPlaceMapClient,
 } from "../map/public-place-map-client-v2.js";
+import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 import type { ExploreSearchResult } from "../map/explore-locations-control.js";
 import {
   morroScope,
-  type Scope,
+  exploreScope,
   mergeExplorePlaceCatalog,
   uniqueExplorePlaceIdentities,
 } from "../map/explore-canonical-identity.js";
@@ -74,18 +75,35 @@ export function manualSearchResultLabel(
 /** Searches the published map projection, not a private catalog or an AI service. */
 export function createManualPlaceSearch(
   client?: PublicPlaceMapClient,
-  scope: Scope | null = morroScope,
+  resolved?: ResolvedPublicDestination | null,
 ) {
+  // Only legacy callers omit the context. An explicit missing context is pending.
+  const legacy = arguments.length < 2;
   return async (
     query: string,
     category = "",
     signal?: AbortSignal,
   ): Promise<ManualSearchSnapshot> => {
-    if (!scope) throw new Error("MANUAL_SEARCH_SCOPE_REQUIRED");
+    const destination = resolved?.destination;
+    if (!legacy && !destination)
+      throw new Error("MANUAL_SEARCH_SCOPE_REQUIRED");
+    if (
+      destination &&
+      (destination.modules?.map !== true ||
+        !(
+          resolved?.source === "destination-owner" ||
+          (resolved?.source === "static-fallback" &&
+            destination.id === morroScope.destinationId)
+        ) ||
+        typeof destination.id !== "string" ||
+        !destination.id ||
+        (client && destination.id !== morroScope.destinationId))
+    )
+      throw new Error("MANUAL_SEARCH_SCOPE_INVALID");
+    const scope = destination ? exploreScope(destination) : morroScope;
     const { destinationId, bbox } = scope;
     const morro = destinationId === morroScope.destinationId;
     if (
-      (!morro && destinationId !== "itacare") ||
       bbox.length !== 4 ||
       !bbox.every(Number.isFinite) ||
       bbox[0] >= bbox[2] ||

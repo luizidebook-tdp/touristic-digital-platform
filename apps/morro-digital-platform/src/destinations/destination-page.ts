@@ -5,6 +5,7 @@ import type {
 
 export interface DestinationPagePresentation {
   readonly destinationId: string;
+  readonly name: string;
   readonly source: PublicDestinationSource;
   readonly title: string;
   readonly description: string;
@@ -13,29 +14,45 @@ export interface DestinationPagePresentation {
   readonly kicker: string;
 }
 
+const presentations = new WeakMap<Document, DestinationPagePresentation>();
+
+export function destinationPagePresentation(document: Document) {
+  return presentations.get(document);
+}
+
 function resolveThemeColor(destinationId: string): string {
   return destinationId === "itacare" ? "#0c8b73" : "#0867b2";
 }
 
 function resolveThemeKey(destinationId: string): string {
-  return destinationId === "itacare" ? "itacare" : "morro";
+  if (destinationId === "morro-de-sao-paulo") return "morro";
+  return destinationId === "itacare" ? "itacare" : "governed";
 }
 
 export function createDestinationPagePresentation(
   destination: PublicDestinationConfig,
   source: PublicDestinationSource,
 ): DestinationPagePresentation {
+  const themeKey = resolveThemeKey(destination.id);
+  if (
+    themeKey !== "morro" &&
+    (source !== "destination-owner" || destination.modules.map !== true)
+  )
+    throw new Error("DESTINATION_MAP_UNAVAILABLE");
   const title =
-    destination.id === "itacare" && source === "destination-owner"
+    themeKey === "itacare"
       ? "Itacaré Digital — Guia digital"
-      : `Morro Digital — ${destination.name}`;
+      : themeKey === "morro"
+        ? `Morro Digital — ${destination.name}`
+        : `${destination.name} — Guia digital`;
   return Object.freeze({
     destinationId: destination.id,
+    name: destination.name,
     source,
     title,
     description: `Guia digital interativo de ${destination.name}`,
     themeColor: resolveThemeColor(destination.id),
-    themeKey: resolveThemeKey(destination.id),
+    themeKey,
     kicker: `Destino: ${destination.name}`,
   });
 }
@@ -45,6 +62,7 @@ export function applyDestinationPagePresentation(
   destination: PublicDestinationConfig,
   source: PublicDestinationSource,
 ): DestinationPagePresentation {
+  presentations.delete(document);
   const presentation = createDestinationPagePresentation(destination, source);
 
   document.documentElement.dataset.destinationId = presentation.destinationId;
@@ -73,5 +91,6 @@ export function applyDestinationPagePresentation(
     .getElementById("destination-title")
     ?.replaceChildren(destinationNameSpan);
 
+  presentations.set(document, presentation);
   return presentation;
 }
