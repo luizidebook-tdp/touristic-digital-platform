@@ -4,12 +4,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      sandbox_probe:
+        description: "Diagnostic only, reviewed refs/heads/<branch>@<full SHA>"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: fabric-preflight-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ inputs.sandbox_probe && format('fabric-probe-{0}', github.run_id) || format('fabric-preflight-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: true
 
 env:
@@ -19,7 +24,53 @@ env:
   TURBO_CACHE_DIR: /tmp/turbo-cache
 
 jobs:
+  sandbox-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sandbox_probe != '' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check sandbox availability without repository code
+        shell: bash
+        env:
+          REVIEWED: ${{ inputs.sandbox_probe }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/* && "$REVIEWED" == "$GITHUB_REF@$GITHUB_SHA" ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/morro-fabric-preflight.yml@$GITHUB_REF" ]]
+          echo "$GITHUB_WORKFLOW_REF $GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+          /usr/bin/bwrap --version
+          root=$(mktemp -d)
+          mkdir "$root/.git"
+          touch "$root/.git/marker" "$root.hidden"
+          outer=$(readlink /proc/self/ns/net)
+          env -i PATH=/usr/bin:/bin HOST_SENTINEL=present /usr/bin/bwrap \
+            --die-with-parent --new-session --unshare-user --unshare-net --unshare-pid \
+            --unshare-ipc --unshare-uts --disable-userns --cap-drop ALL --clearenv \
+            --tmpfs /tmp --proc /proc --dev /dev --ro-bind /usr /usr \
+            --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --bind "$root" "$root" --ro-bind "$root/.git" "$root/.git" --chdir "$root" \
+            --setenv HOME /tmp --setenv PATH /usr/bin:/bin --setenv CI true \
+            --setenv TURBO_FORCE true --setenv TURBO_TELEMETRY_DISABLED 1 \
+            -- /bin/bash -euo pipefail -c '
+              inner=$(readlink /proc/self/ns/net)
+              [[ -n "$inner" && "$inner" != "$1" && ! -e "$PWD.hidden" ]]
+              [[ ! -v HOST_SENTINEL && ! -v GITHUB_TOKEN && ! -v ACTIONS_RUNTIME_TOKEN ]]
+              links=$(/usr/sbin/ip -o link show)
+              v4=$(/usr/sbin/ip -4 route show)
+              v6=$(/usr/sbin/ip -6 route show default)
+              mapfile -t interfaces <<< "$links"
+              [[ "${#interfaces[@]}" == 1 && "$links" == "1: lo:"* && -z "$v4$v6" ]]
+              touch writable
+              test -f .git/marker
+              if touch .git/forbidden 2>/dev/null; then exit 1; fi
+            ' probe "$outer"
+          test -f "$root/writable"
+          echo SANDBOX_PROBE_PASS
+
   plan:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.sandbox_probe == '' }}
     name: fabric / plan
     runs-on: ubuntu-latest
     outputs:
