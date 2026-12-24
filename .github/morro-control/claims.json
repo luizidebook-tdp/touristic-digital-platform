@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/com-sim02-ordering-quote-20261224",
-      "baseSha": "34f2cc801f3847664d55ddaca88b6d3645c19a49",
+      "baseSha": "b79493f3fbf48d1dc9497bf0dc6512a52aafa3c9",
       "paths": [
         "packages/ordering/src/ticketing-reservation.test.ts",
         "packages/ordering/src/ticketing-reservation.ts",

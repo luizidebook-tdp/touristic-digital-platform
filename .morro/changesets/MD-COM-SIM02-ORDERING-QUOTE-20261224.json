@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-COM-SIM02-ORDERING-QUOTE-20261224",
   "objective": "validate-single-seller-ticketing-cart-quote",
-  "baseSha": "34f2cc801f3847664d55ddaca88b6d3645c19a49",
+  "baseSha": "b79493f3fbf48d1dc9497bf0dc6512a52aafa3c9",
   "branch": "feat/com-sim02-ordering-quote-20261224",
   "state": "IMPLEMENTING",
   "risk": "critical",
