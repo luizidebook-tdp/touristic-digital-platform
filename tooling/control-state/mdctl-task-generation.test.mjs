@@ -1048,3 +1048,144 @@ for (const field of ["issue_url", "html_url"])
     await assert.rejects(f.prepare(request), /OWNER_COMMENT_TARGET/);
     assertExists(join(f.state, "generations"), false);
   });
+
+// Synthetic trusted checkout, never a production grant.
+for (const fault of [
+  "",
+  "missing",
+  "log",
+  "extra",
+  "wrongTree",
+  "exit",
+  "manifest",
+  "actor",
+  "stale",
+  "dirty",
+  "replay",
+  "head",
+  "changed",
+]) {
+  test(
+    "prepr-commit " + (fault || "binds both proofs before Ready"),
+    async (t) => {
+      const f = fixture(t);
+      const root = mkdtempSync(join(tmpdir(), "prepr-"));
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const base = join(root, "base"),
+        candidate = join(root, "candidate");
+      mkdirSync(base);
+      const git = (cwd, ...args) =>
+        execFileSync("git", ["-C", cwd, ...args], {
+          encoding: "utf8",
+          stdio: "pipe",
+        }).trim();
+      git(base, "init", "-q", "-b", "main");
+      const write = (cwd, path, value) => {
+        mkdirSync(dirname(join(cwd, path)), { recursive: true });
+        writeFileSync(join(cwd, path), value);
+      };
+      const entry = "tooling/mdctl/task-generation.mjs";
+      const src = dirname(
+        fileURLToPath(new URL("../mdctl/task-generation.mjs", import.meta.url)),
+      );
+      write(base, entry, readText(join(src, "task-generation.mjs")));
+      for (const rel of [
+        "../control-state",
+        "../fabric",
+        "changeset-v2.mjs",
+        "claim-lifecycle.mjs",
+        "capability-leases.mjs",
+        "task-lifecycle.mjs",
+        "../../node_modules",
+      ])
+        symlinkSync(join(src, rel), join(base, "tooling/mdctl", rel));
+      write(base, RP, encode({ claims: {} }));
+      write(base, EP, "");
+      write(
+        base,
+        ".morro/fabric.json",
+        encode({ protectedIntegratorUserId: 71 }),
+      );
+      write(
+        base,
+        "tooling/ci/local-fast-gate.mjs",
+        fault === "missing"
+          ? ""
+          : `
+     import {writeFileSync} from "node:fs";
+     export async function verifyProtectedLocal(input){
+       const fault=${JSON.stringify(fault)};
+       const final=input.phase==="FINAL";
+       if(final && fault==="changed")writeFileSync(input.workspace+"/apps/a.js","drift");
+       return {...input,integratorId:fault==="actor"?72:71,
+         headSha:final && fault==="head"?"a".repeat(40):input.headSha,
+         nonce:fault==="replay"?"old":input.nonce,
+         mode:final?"CERTIFIED":"ADMISSION_PASS",profile:"DEEP_PROOF",exitCode:fault==="exit"?1:0,
+         expiresAt:new Date(Date.now()+(fault==="stale"?-1:60000)).toISOString(),
+         ...(fault==="extra"?{unexpected:true}:{}),
+         treeSha:fault==="wrongTree"?"f".repeat(40):input.treeSha,
+         manifestDigest:fault==="manifest"?"sha256:"+"2".repeat(64):input.manifestDigest,
+         logSha256:fault==="log"?"":"1".repeat(64)};
+     }`,
+      );
+      const commit = (cwd) => {
+        git(cwd, "config", "user.name", "Fixture");
+        git(cwd, "config", "user.email", "fixture@example.invalid");
+        git(cwd, "add", "-f", ".");
+        git(cwd, "commit", "-qm", "fixture");
+        return git(cwd, "rev-parse", "HEAD");
+      };
+      const main = commit(base);
+      git(root, "clone", "-q", base, candidate);
+      git(candidate, "checkout", "-qb", BRANCH);
+      const m = readJson(join(f.root, MP));
+      m.baseSha = main;
+      m.owns.paths = [MP, "apps/a.js"];
+      write(
+        candidate,
+        MP,
+        await (
+          await import("prettier")
+        ).default.format(encode(m), { parser: "json" }),
+      );
+      write(candidate, "apps/a.js", "export default 1;");
+      const head = commit(candidate);
+      if (fault === "dirty") write(candidate, "apps/a.js", "dirty");
+      const run = spawnSync(
+        process.execPath,
+        [join(base, entry), "prepr-commit", candidate, main, ID, head],
+        { encoding: "utf8" },
+      );
+      if (fault) {
+        assert.equal(run.status, 1);
+        assert.equal(run.stdout, "");
+        assert.match(run.stderr, /GENERATION_COMMAND_FAILED/u);
+        if (["changed", "head"].includes(fault))
+          assert.notEqual(git(candidate, "rev-parse", "HEAD"), head);
+        else assert.equal(git(candidate, "rev-parse", "HEAD"), head);
+        return;
+      }
+      assert.equal(run.status, 0, run.stderr);
+      const result = JSON.parse(run.stdout);
+      assert.equal(result.remoteProofAccepted, false);
+      assert.equal(result.published, false);
+      assert.equal(result.headSha, git(candidate, "rev-parse", "HEAD"));
+      assert.equal(git(candidate, "diff", "--name-only", head, "HEAD"), MP);
+      assert.deepEqual(readJson(join(candidate, MP)), {
+        ...m,
+        state: "LOCAL_PROVEN",
+      });
+      for (const [name, sha] of [
+        ["preliminary", head],
+        ["final", result.headSha],
+      ]) {
+        const receipt = readJson(join(result.directory, name + "-proof.json"));
+        assert.equal(receipt.headSha, sha);
+        assert.equal(
+          receipt.treeSha,
+          git(candidate, "rev-parse", sha + "^{tree}"),
+        );
+      }
+    },
+  );
+}

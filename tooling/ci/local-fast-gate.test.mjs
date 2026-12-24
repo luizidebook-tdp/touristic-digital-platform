@@ -11,9 +11,11 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { analyzeFiles } from "./impact-analyzer.mjs";
 import { buildAffectedTurboArgs } from "./affected-quality.mjs";
 import {
+  verifyProtectedLocal,
   assertOwnershipCoverage,
   chooseCanonicalBase,
   fastGatePlan,
@@ -874,3 +876,23 @@ for (const [id, file] of [
     },
   );
 }
+
+test("protected pre-PR rejects self-issued local evidence before invoking tools", async () => {
+  const p = {
+    workspace: process.cwd(),
+    nonce: "00000000-0000-0000-0000-000000000000",
+    files: Object.freeze([]),
+    phase: "FINAL",
+  };
+  await assert.rejects(verifyProtectedLocal(p), /SCRATCH_FROZEN/);
+  const check = (delta) =>
+    verifyProtectedLocal(Object.freeze({ ...p, ...delta }));
+  await assert.rejects(check({ phase: "PUSH" }), /SCRATCH_PHASE/);
+  await assert.rejects(check({ nonce: "" }), /SCRATCH_NONCE/);
+  await assert.rejects(
+    check({
+      workspace: dirname(dirname(dirname(fileURLToPath(import.meta.url)))),
+    }),
+    /SCRATCH_SEPARATE/,
+  );
+});

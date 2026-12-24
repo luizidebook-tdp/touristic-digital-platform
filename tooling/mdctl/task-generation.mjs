@@ -913,11 +913,206 @@ export async function proveGeneration(options, nonce, dependencies = {}) {
   });
 }
 
+// Run only from the clean base. No receipt, actor or verifier is accepted via CLI.
+async function prePrCommit(workspace, mainSha, id, head, authorityRoot) {
+  const root = realpathSync(workspace);
+  check(
+    root !== authorityRoot && SHA.test(head) && /^MD-[A-Z0-9-]+$/u.test(id),
+    "LOCAL_INPUT",
+  );
+  const path = ".morro/changesets/" + id + ".json";
+  const policy = JSON.parse(at(authorityRoot, mainSha, ".morro/fabric.json"));
+  const actor = policy.protectedIntegratorUserId;
+  check(Number.isSafeInteger(actor) && actor > 0, "LOCAL_POLICY");
+  const verifier = "tooling/ci/local-fast-gate.mjs";
+  const trusted = () => {
+    same(git(authorityRoot, "rev-parse", "HEAD"), mainSha, "MAIN_MOVED");
+    same(
+      realpathSync(join(authorityRoot, verifier)),
+      join(authorityRoot, verifier),
+      "LOCAL_GATE_PATH",
+    );
+    same(
+      regular(join(authorityRoot, verifier)),
+      at(authorityRoot, mainSha, verifier),
+      "LOCAL_GATE",
+    );
+    same(
+      git(root, "rev-parse", "refs/remotes/origin/main"),
+      mainSha,
+      "MAIN_MOVED",
+    );
+    same(git(root, "rev-parse", "--show-toplevel"), root, "WORKSPACE_TOPLEVEL");
+  };
+  trusted();
+  const { verifyProtectedLocal } = await import("../ci/local-fast-gate.mjs");
+  check(typeof verifyProtectedLocal === "function", "LOCAL_VERIFIER_REQUIRED");
+  const branch = git(root, "branch", "--show-current");
+  check(branch && branch !== "main", "LOCAL_BRANCH");
+  const snapshot = () => {
+    trusted();
+    const current = identity(root, mainSha);
+    check(
+      !current.dirty && current.baseIsAncestor && current.branch === branch,
+      "LOCAL_DIRTY",
+    );
+    const sources = sourceFiles(root, id);
+    check(
+      sources.slice(0, 3).every((x) => x.content === null),
+      "LOCAL_HISTORY",
+    );
+    if (sources[3].content !== null)
+      noActiveLeases(JSON.parse(sources[3].content), Date.now());
+    return current;
+  };
+  const first = snapshot();
+  same(first.headSha, head, "LOCAL_HEAD");
+  check(
+    !git(root, "ls-tree", mainSha, "--", path) &&
+      git(root, "ls-tree", head, "--", path).startsWith("100644 blob "),
+    "NEW_MANIFEST_REQUIRED",
+  );
+  const before = at(root, head, path);
+  const manifest = validateChangeSetV2(JSON.parse(before));
+  same(
+    [manifest.id, manifest.branch, manifest.baseSha, manifest.state],
+    [id, branch, mainSha, "IMPLEMENTING"],
+    "MANIFEST_IDENTITY",
+  );
+  const files = git(
+    root,
+    "diff",
+    "--no-renames",
+    "--name-only",
+    mainSha,
+    head,
+  ).split("\n");
+  same(files.slice().sort(), [...manifest.owns.paths].sort(), "LOCAL_SCOPE");
+  check(
+    files.length > 1 &&
+      files.every(
+        (f) =>
+          f === path ||
+          /^(apps|packages|services)\//u.test(f) ||
+          [
+            ".morro/ownership.json",
+            "tooling/fabric/ownership-path.test.mjs",
+          ].includes(f),
+      ),
+    "LOCAL_PATH",
+  );
+  check(
+    !Object.keys(JSON.parse(at(root, mainSha, RP)).claims).length,
+    "LOCAL_CLAIMS",
+  );
+  const projection = await metadataProjection(
+    { manifest, mainSha, mp: path },
+    { [RP]: at(root, mainSha, RP), [EP]: at(root, mainSha, EP) },
+  );
+  const after = projection[path];
+  same(before, await pretty(manifest), "LOCAL_FORMAT");
+  const nonce = randomUUID();
+  const { directory, lock } = generationPaths({ workspace: root }, { nonce });
+  const journal = {};
+  const proof = async (phase, current, raw) => {
+    same(snapshot(), current, "LOCAL_MOVED");
+    same(regular(join(root, path)), raw, "LOCAL_BYTES");
+    same(at(root, current.headSha, path), raw, "LOCAL_COMMITTED");
+    const input = Object.freeze({
+      workspace: root,
+      mainSha,
+      headSha: current.headSha,
+      treeSha: current.treeSha,
+      branch,
+      manifestPath: path,
+      manifestDigest: changeSetDigest(JSON.parse(raw)),
+      manifestBytesSha256: hash(raw),
+      files: Object.freeze(files),
+      phase,
+      nonce,
+    });
+    const result = await verifyProtectedLocal(input);
+    const { expiresAt, logSha256 } = result;
+    const now = Date.now();
+    check(
+      Date.parse(expiresAt) > now && Date.parse(expiresAt) <= now + 1800000,
+      "LOCAL_STALE",
+    );
+    check(
+      /^[a-f0-9]{64}$/u.test(logSha256) && logSha256 !== hash(""),
+      "LOCAL_LOG",
+    );
+    same(
+      result,
+      {
+        ...input,
+        integratorId: actor,
+        mode: phase === "FINAL" ? "CERTIFIED" : "ADMISSION_PASS",
+        profile: "DEEP_PROOF",
+        exitCode: 0,
+        logSha256,
+        expiresAt,
+      },
+      "LOCAL_BINDING",
+    );
+    same(snapshot(), current, "LOCAL_MOVED");
+    return result;
+  };
+  return withGenerationLock(lock, async () => {
+    const initial = await proof("PRELIMINARY", first, before);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    appendJournal(directory, journal, "preliminary-proof.json", initial);
+    same(snapshot(), first, "LOCAL_MOVED");
+    check(Date.now() < Date.parse(initial.expiresAt), "LOCAL_STALE");
+    durable(join(root, path), after, false);
+    git(
+      root,
+      "commit",
+      "--only",
+      "-m",
+      "Record protected local proof for " + id,
+      "--",
+      path,
+    );
+    const final = snapshot();
+    same(
+      git(root, "show", "-s", "--format=%P", final.headSha),
+      head,
+      "LOCAL_PARENT",
+    );
+    same(
+      git(root, "diff", "--name-only", "--no-renames", head, final.headSha),
+      path,
+      "LOCAL_DELTA",
+    );
+    same(
+      git(root, "ls-tree", head, "--", path).slice(0, 6),
+      git(root, "ls-tree", final.headSha, "--", path).slice(0, 6),
+      "LOCAL_MODE",
+    );
+    preserveJournal(directory, journal);
+    const certified = await proof("FINAL", final, after);
+    check(Date.now() < Date.parse(initial.expiresAt), "LOCAL_STALE");
+    appendJournal(directory, journal, "final-proof.json", certified);
+    return {
+      state: "FINAL_PROVEN",
+      directory,
+      headSha: final.headSha,
+      treeSha: final.treeSha,
+      mainSha,
+      manifestDigest: certified.manifestDigest,
+      proofDigest: generationDigest(certified),
+      remoteProofAccepted: false,
+      published: false,
+    };
+  });
+}
+
 async function main(args) {
   const [action, workspace, mainSha, pr, executor, value] = args;
   check(
-    ["inspect", "prepare", "prove"].includes(action) &&
-      args.length === (action === "inspect" ? 5 : 6),
+    ["inspect", "prepare", "prove", "prepr-commit"].includes(action) &&
+      args.length === (["inspect", "prepr-commit"].includes(action) ? 5 : 6),
     "USAGE",
   );
   const authorityRoot = resolve(
@@ -935,6 +1130,14 @@ async function main(args) {
       git(authorityRoot, "rev-parse", mainSha + ":" + ENTRY),
     "EXECUTABLE_CHANGED",
   );
+  if (action === "prepr-commit") {
+    console.log(
+      JSON.stringify(
+        await prePrCommit(workspace, mainSha, pr, executor, authorityRoot),
+      ),
+    );
+    return;
+  }
   const options = { workspace, mainSha, prNumber: Number(pr), executor };
   const result =
     action === "inspect"

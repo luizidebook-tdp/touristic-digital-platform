@@ -7,15 +7,17 @@ import {
 } from "../fabric/ordinary-pr-policy.mjs";
 import { matchesOwnershipPath } from "../fabric/ownership-path.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  realpathSync,
   existsSync,
   readFileSync,
   mkdtempSync,
   rmSync,
   lstatSync,
 } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve, join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
@@ -460,6 +462,197 @@ function diffCheck(baseSha, headSha) {
   execFileSync("git", ["diff", "--check", baseSha + "..." + headSha], {
     stdio: "inherit",
   });
+}
+
+// Same namespace boundary as Core Quality, offline and without service variables.
+function isolatedProof(root, argv, seconds) {
+  const node = realpathSync(process.execPath);
+  const pnpm = realpathSync(
+    execFileSync("/usr/bin/which", ["pnpm"], { encoding: "utf8" }).trim(),
+  );
+  const tools = [
+    ...new Set([pnpm, node].map((p) => dirname(dirname(p)))),
+  ].filter((p) => p !== "/usr");
+  for (const p of tools)
+    assert.ok(
+      p.split("/").length >= 3 &&
+        !root.startsWith(p + "/") &&
+        !p.startsWith(root + "/") &&
+        p !== root,
+      "SCRATCH_TOOL",
+    );
+  const ro = (p) => ["--ro-bind", p, p];
+  const path = [dirname(node), dirname(pnpm), "/usr/bin", "/bin"].join(":");
+  return execFileSync(
+    "/usr/bin/bwrap",
+    [
+      "--die-with-parent",
+      "--new-session",
+      "--unshare-user",
+      "--unshare-net",
+      "--unshare-pid",
+      "--unshare-ipc",
+      "--unshare-uts",
+      "--disable-userns",
+      "--cap-drop",
+      "ALL",
+      "--clearenv",
+      "--tmpfs",
+      "/tmp",
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      ...ro("/usr"),
+      ...["bin", "lib", "lib64"].flatMap((d) => [
+        "--symlink",
+        "usr/" + d,
+        "/" + d,
+      ]),
+      ...tools.flatMap(ro),
+      "--bind",
+      root,
+      root,
+      ...ro(join(root, ".git")),
+      "--chdir",
+      root,
+      "--setenv",
+      "HOME",
+      "/tmp",
+      "--setenv",
+      "PATH",
+      path,
+      "--setenv",
+      "CI",
+      "true",
+      "--setenv",
+      "TURBO_FORCE",
+      "true",
+      "--setenv",
+      "TURBO_TELEMETRY_DISABLED",
+      "1",
+      "--",
+      "/bin/sh",
+      "-c",
+      'exec "$@" 2>&1',
+      "_",
+      ...argv,
+    ],
+    {
+      env: { PATH: "/usr/bin:/bin" },
+      timeout: seconds * 1000,
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 15 * 1024 * 1024,
+    },
+  );
+}
+
+// Invoked by prepr-commit from the trusted checkout. Local evidence only.
+export async function verifyProtectedLocal(input) {
+  const { workspace, mainSha: baseSha, headSha, files, phase, nonce } = input;
+  assert.ok(Object.isFrozen(input) && Object.isFrozen(files), "SCRATCH_FROZEN");
+  assert.ok(["PRELIMINARY", "FINAL"].includes(phase), "SCRATCH_PHASE");
+  assert.match(
+    nonce ?? "",
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u,
+    "SCRATCH_NONCE",
+  );
+  const trusted = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+  assert.ok(
+    !workspace.startsWith(trusted) && !trusted.startsWith(workspace + "/"),
+    "SCRATCH_SEPARATE",
+  );
+  const { inspectProtectedPrePr } =
+    await import("../../.github/hooks/morro-pretool-guard.mjs");
+  const { githubApi } = await import("../control-state/status.mjs");
+  const { GENERATION_REPOSITORY } =
+    await import("../mdctl/task-generation.mjs");
+  const repo = "repos/" + GENERATION_REPOSITORY;
+  const read = (...args) => git("-C", trusted, ...args);
+  const inspect = async () => {
+    assert.equal(read("rev-parse", "HEAD"), baseSha, "SCRATCH_TRUSTED_BASE");
+    assert.equal(
+      read("status", "--porcelain", "--untracked-files=all"),
+      "",
+      "SCRATCH_TRUSTED_DIRTY",
+    );
+    const id = JSON.parse(
+      read("show", baseSha + ":.morro/fabric.json"),
+    ).protectedIntegratorUserId;
+    assert.ok(Number.isSafeInteger(id) && id > 0, "PUBLISH_ID_UNBOUND");
+    const actor = await githubApi("user");
+    assert.ok(actor.type === "User" && actor.id === id, "SCRATCH_INTEGRATOR");
+    assert.deepEqual(
+      await githubApi(repo + "/pulls?state=open&per_page=1"),
+      [],
+      "SCRATCH_CONFLICT",
+    );
+    assert.equal(
+      (await githubApi(repo + "/git/ref/heads/main")).object.sha,
+      baseSha,
+      "SCRATCH_STALE",
+    );
+    const { manifest } = await inspectProtectedPrePr(
+      workspace,
+      input,
+      phase === "FINAL" ? "LOCAL_PROVEN" : "IMPLEMENTING",
+    );
+    return { manifest, integratorId: actor.id };
+  };
+  const { manifest, integratorId } = await inspect();
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [resolve(trusted, "tooling/ci/impact-analyzer.mjs"), baseSha, headSha],
+      {
+        cwd: workspace,
+        encoding: "utf8",
+        env: { CI_PROTECTED_PR: "true", PATH: "/usr/bin:/bin" },
+      },
+    ),
+  );
+  assert.equal(
+    fastGatePlan(report, baseSha).mode,
+    "DEEP_PROOF",
+    "SCRATCH_DEEP",
+  );
+  assert.deepEqual(
+    [report.base, report.head, ...report.files],
+    [baseSha, headSha, ...files],
+    "SCRATCH_REPORT",
+  );
+  assert.ok(
+    report.risk === "HIGH" ||
+      (report.risk === "CRITICAL" && manifest.risk === "critical"),
+    "SCRATCH_RISK",
+  );
+  git("-C", workspace, "diff", "--check", baseSha, headSha);
+  const log = createHash("sha256");
+  const run = (argv, seconds = 1800) =>
+    log.update(isolatedProof(workspace, argv, seconds));
+  run(["pnpm", "exec", "prettier", "--check", "--ignore-unknown", ...files]);
+  run(["pnpm", "secret-patterns:check"]);
+  if (phase === "FINAL") {
+    run(["pnpm", "check"]);
+    for (const cmd of manifest.proof.commands)
+      run(cmd.argv, cmd.timeoutSeconds);
+  }
+  await inspect();
+  const logSha256 = log.digest("hex");
+  assert.notEqual(
+    logSha256,
+    createHash("sha256").digest("hex"),
+    "SCRATCH_EMPTY_LOG",
+  );
+  return {
+    ...input,
+    integratorId,
+    mode: phase === "FINAL" ? "CERTIFIED" : "ADMISSION_PASS",
+    profile: "DEEP_PROOF",
+    exitCode: 0,
+    logSha256,
+    expiresAt: new Date(Date.now() + 1800000).toISOString(),
+  };
 }
 
 const invokedDirectly =
