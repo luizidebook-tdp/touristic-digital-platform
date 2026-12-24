@@ -144,6 +144,7 @@ export function createManualPlaceSearch(
           if (
             !morro &&
             (!item.id.trim() ||
+              item.id !== item.id.trim() ||
               !Number.isFinite(item.lng) ||
               !Number.isFinite(item.lat) ||
               item.lng < bbox[0] ||
