@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/loja-02-catalog-authz-r2-20261224",
-      "baseSha": "a5a039145c6068cbb0fe7e9d12c3e013e2e0c3af",
+      "baseSha": "b9dae7e2f05439b7fec016948e2f06c1b356c3a2",
       "paths": [
         "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
         "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",

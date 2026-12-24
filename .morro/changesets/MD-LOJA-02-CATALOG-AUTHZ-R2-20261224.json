@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-LOJA-02-CATALOG-AUTHZ-R2-20261224",
   "objective": "enforce-destination-scoped-readonly-catalog",
-  "baseSha": "a5a039145c6068cbb0fe7e9d12c3e013e2e0c3af",
+  "baseSha": "b9dae7e2f05439b7fec016948e2f06c1b356c3a2",
   "branch": "feat/loja-02-catalog-authz-r2-20261224",
   "state": "IMPLEMENTING",
   "risk": "critical",
