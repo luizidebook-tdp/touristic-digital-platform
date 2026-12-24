@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-LEAN-B11-PROTECTED-PR-20261224",
+  "objective": "prepare-protected-pr-without-integrator-activation",
+  "baseSha": "ff6f0b8e04349fe1951e07c661571fb8fe9793d1",
+  "branch": "chore/lean-b11-protected-pr-20261224",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/hooks/morro-pretool-guard.mjs",
+      ".github/hooks/morro-pretool-guard.test.mjs",
+      ".github/workflows/morro-merge-gate.yml",
+      ".morro/changesets/MD-LEAN-B11-PROTECTED-PR-20261224.json",
+      "tooling/ci/local-fast-gate.mjs",
+      "tooling/ci/local-fast-gate.test.mjs",
+      "tooling/control-state/mdctl-merge-gate.test.mjs",
+      "tooling/control-state/mdctl-task-generation.test.mjs",
+      "tooling/control-state/native-pr-coordination.test.mjs",
+      "tooling/mdctl/merge-gate.mjs",
+      "tooling/mdctl/native-pr-gate.mjs",
+      "tooling/mdctl/task-generation.mjs"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "b11-control-contracts",
+        "argv": [
+          "node",
+          "--test",
+          ".github/hooks/morro-pretool-guard.test.mjs",
+          "tooling/ci/local-fast-gate.test.mjs",
+          "tooling/control-state/mdctl-merge-gate.test.mjs",
+          "tooling/control-state/mdctl-task-generation.test.mjs",
+          "tooling/control-state/native-pr-coordination.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
