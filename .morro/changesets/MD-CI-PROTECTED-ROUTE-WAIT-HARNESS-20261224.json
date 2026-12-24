@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-PROTECTED-ROUTE-WAIT-HARNESS-20261224",
   "objective": "validate-protected-route-manifest-in-wait-routing-contract",
-  "baseSha": "52a75b5b906afc6b3a2def5c8510ade37f613a0a",
-  "branch": "fix/ci-protected-route-wait-harness-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "88f553c21c3ce3b33c1498a31dc81bfe9ef264b7",
+  "branch": "chore/retire-protected-wait-harness-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

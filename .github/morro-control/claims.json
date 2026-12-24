@@ -39,20 +39,6 @@
       "risk": "P0",
       "status": "IMPLEMENTING",
       "expiresAt": "2026-12-24T18:30:00.000Z"
-    },
-    "MD-CI-PROTECTED-ROUTE-WAIT-HARNESS-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/ci-protected-route-wait-harness-20261224",
-      "baseSha": "52a75b5b906afc6b3a2def5c8510ade37f613a0a",
-      "paths": [
-        "tooling/control-state/merge-gate-trust-root-wait.test.mjs",
-        ".morro/changesets/MD-CI-PROTECTED-ROUTE-WAIT-HARNESS-20261224.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T19:00:00.000Z"
     }
   }
 }
