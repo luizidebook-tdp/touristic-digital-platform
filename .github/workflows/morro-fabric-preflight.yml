@@ -40,10 +40,29 @@ jobs:
           [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/morro-fabric-preflight.yml@$GITHUB_REF" ]]
           echo "$GITHUB_WORKFLOW_REF $GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+          test "$EUID" -ne 0
           if [[ ! -x /usr/bin/bwrap ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
           fi
+          export LC_ALL=C
+          apt-cache policy bubblewrap
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            candidate=$(apt-cache policy bubblewrap | awk '/Candidate:/ {print $2}')
+            dpkg --compare-versions "$candidate" ge 0.9.0-1ubuntu0.3
+            apt-cache madison bubblewrap | awk -v v="$candidate" '
+              $3 == v {
+                if ($5 !~ /^https?:\/\/([a-z0-9-]+\.)*(archive|security)\.ubuntu\.com\/ubuntu\/?$/ ||
+                    $6 !~ /^noble-(updates|security)\/main$/ || $7 != "amd64") exit 1
+                found=1
+              }
+              END { if (!found) exit 1 }'
+            sudo apt-get install -y --no-install-recommends --no-remove "bubblewrap=$candidate"
+          fi
+          dpkg-query -W bubblewrap
+          installed=$(dpkg-query -W -f='${Version}' bubblewrap)
+          dpkg --compare-versions "$installed" ge 0.9.0-1ubuntu0.3
+          test -x /usr/bin/bwrap
+          test ! -u /usr/bin/bwrap
           /usr/bin/bwrap --version
           root=$(mktemp -d)
           mkdir "$root/.git"
