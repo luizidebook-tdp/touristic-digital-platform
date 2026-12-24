@@ -1,6 +1,12 @@
+import { createCatalogRuntime } from "./catalog-platform-runtime.mjs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createPlacePlatformRuntime } from "./place-platform-runtime.mjs";
+import { projectPublicDestination } from "./destination-public-projection.mjs";
+import {
+  createActionPort,
+  createPlacePlatformRuntime,
+  createPublicCommercePorts,
+} from "./place-platform-runtime.mjs";
 
 function fixture({
   row = null,
@@ -1185,4 +1191,264 @@ describe("DATA-01 editable scope", () => {
     expect(h.row.editable_revision).toBe(previous + 1);
     expect(h.row.published_place_json).toBe(published);
   });
+});
+
+describe("public commerce action capabilities", () => {
+  const capabilities = [
+    "products",
+    "offers",
+    "tickets",
+    "booking",
+    "tourBooking",
+    "transportBooking",
+    "tableReservation",
+  ];
+  const project = (id, featureFlags) =>
+    projectPublicDestination(
+      {
+        id,
+        status: "active",
+        center: { lat: 1, lng: 2 },
+        modules: ["marketplace", "booking", "payments"],
+        featureFlags,
+      },
+      { id, name: "Same name" },
+    );
+
+  async function check(id, destination, calls) {
+    let reads = 0;
+    let inventory = 0;
+    const port = createActionPort(
+      {
+        async listActionContext(scope) {
+          expect(scope.destinationId).toBe(id);
+          reads++;
+          const owner = {
+            businessId: "business-a",
+            placeId: "place-a",
+            destinationId: id,
+            status: "active",
+          };
+          return {
+            products: [{ ...owner, id: "p", name: "Product" }],
+            offers: [{ ...owner, id: "a", productId: "p" }],
+            menus: [],
+          };
+        },
+      },
+      {
+        async actionFactsForOffers() {
+          inventory++;
+          return [
+            { offerId: "a", availableQuantity: 1, providerAvailable: true },
+          ];
+        },
+      },
+      destination,
+    );
+    const result = await port.resolvePublicActions({
+      place: {
+        id: "place-a",
+        destinationId: id,
+        categoryId: "attractions",
+        description: "",
+        location: { latitude: 1, longitude: 2 },
+        contact: {},
+        capabilities,
+      },
+      businessId: "business-a",
+      media: {},
+      locale: "pt",
+      modules: { booking: true, payments: true },
+    });
+    expect(reads).toBe(1);
+    expect(inventory).toBe(calls);
+    if (!calls) {
+      const actions = [result.primaryAction, ...result.secondaryActions];
+      expect(actions.some((a) => a?.id === "tickets")).toBe(false);
+    }
+  }
+
+  for (const id of ["ilheus", "third-0007", "morro-de-sao-paulo"]) {
+    it(`keeps catalog reads independent of inventory for ${id}`, async () => {
+      await check(id, project(id, { booking: false, payments: false }), 0);
+    });
+  }
+  it("requires matching server identity and effective flags", async () => {
+    await check("ilheus", null, 0);
+    await check("ilheus", project("third-0007", {}), 0);
+    await check("ilheus", project("ilheus", { booking: false }), 0);
+    await check("ilheus", project("ilheus", { payments: false }), 0);
+    await check("ilheus", project("ilheus", { marketplace: false }), 0);
+    await check("third-0007", project("third-0007", {}), 1);
+  });
+});
+
+it("keeps editorial detail without querying an inactive marketplace", async () => {
+  for (const [id, marketplace] of [
+    ["itacare", false],
+    ["ilheus", false],
+    ["morro-de-sao-paulo", true],
+  ]) {
+    const destination = projectPublicDestination(
+      {
+        id,
+        status: "active",
+        center: { lat: 1, lng: 2 },
+        modules: ["map", "marketplace", "booking", "payments"],
+        featureFlags: { marketplace, booking: false, payments: false },
+      },
+      { id, name: "Homônimo" },
+    );
+    const place = {
+      id: "p",
+      destinationId: id,
+      categoryId: "attractions",
+      description: "Editorial",
+      location: { latitude: 1, longitude: 2 },
+      contact: {},
+      capabilities: ["products", "offers", "tickets", "booking", "menu"],
+    };
+    const product = {
+      id: "product",
+      placeId: place.id,
+      businessId: "b",
+      destinationId: id,
+      status: "active",
+    };
+    const products = [product];
+    const catalog = {
+      getPublicCommerce: vi.fn(async () => ({
+        products,
+        offers: [],
+        menu: null,
+      })),
+      listActionContext: vi.fn(async () => ({
+        products,
+        offers: [],
+        menus: [],
+      })),
+    };
+    const inventory = vi.fn();
+    const ports = createPublicCommercePorts(
+      catalog,
+      { actionFactsForOffers: inventory },
+      destination,
+    );
+    const commerce = await ports.commerce.getPublicCommerce(place, 2);
+    const actions = await ports.actions.resolvePublicActions({
+      place,
+      businessId: "b",
+      commerce,
+      publishedRevision: 2,
+      locale: "pt",
+      media: {},
+    });
+    const ids = [actions.primaryAction, ...actions.secondaryActions].map(
+      (action) => action?.id,
+    );
+    expect(ids).toContain("info");
+    expect(ids.includes("products")).toBe(marketplace);
+    expect(commerce.products).toEqual(marketplace ? products : []);
+    expect(catalog.getPublicCommerce).toHaveBeenCalledTimes(
+      Number(marketplace),
+    );
+    expect(catalog.listActionContext).toHaveBeenCalledTimes(
+      Number(marketplace),
+    );
+    expect(inventory).not.toHaveBeenCalled();
+  }
+});
+
+it("keeps published menu actions independent of marketplace and inventory", async () => {
+  for (const [id, marketplace] of [
+    ["itacare", false],
+    ["ilheus", false],
+    ["morro-de-sao-paulo", true],
+  ]) {
+    const destination = projectPublicDestination(
+      {
+        id,
+        status: "active",
+        center: { lat: 1, lng: 2 },
+        modules: ["map", "marketplace", "booking", "payments"],
+        featureFlags: { marketplace, booking: false, payments: false },
+      },
+      { id, name: "Homônimo" },
+    );
+    const place = {
+      id: "p",
+      businessId: "b",
+      destinationId: id,
+      categoryId: "restaurants",
+      description: "Editorial",
+      location: { latitude: 1, longitude: 2 },
+      contact: {},
+      capabilities: {
+        enabled: ["menu", "products", "offers", "tickets", "booking"],
+      },
+    };
+    const own = {
+      businessId: "b",
+      placeId: "p",
+      status: "active",
+      destinationId: id,
+    };
+    let reads = 0;
+    let inventory = 0;
+    const catalog = createCatalogRuntime({
+      async execute(sql) {
+        reads++;
+        expect(sql.includes("JSON_OBJECT(")).toBe(!marketplace);
+        return [
+          [
+            {
+              catalog_json: {
+                menus: [{ ...own, id: "menu-a" }],
+                products: [{ ...own, id: "product-a" }],
+                offers: [{ ...own, id: "offer-a", productId: "product-a" }],
+              },
+            },
+          ],
+        ];
+      },
+    });
+    for (const projection of [
+      null,
+      { ...destination, id: "foreign" },
+      destination,
+    ]) {
+      const ports = createPublicCommercePorts(
+        catalog,
+        {
+          async actionFactsForOffers() {
+            inventory++;
+            return [];
+          },
+        },
+        projection,
+      );
+      const commerce = await ports.commerce.getPublicCommerce(place, 3);
+      const actions = await ports.actions.resolvePublicActions({
+        place: { ...place, capabilities: place.capabilities.enabled },
+        businessId: "b",
+        publishedRevision: 3,
+        commerce,
+        media: {},
+        locale: "pt",
+      });
+      const ids = [actions.primaryAction, ...actions.secondaryActions].map(
+        (a) => a?.id,
+      );
+      const allowed = projection === destination;
+      expect(commerce.menu?.id).toBe(allowed ? "menu-a" : undefined);
+      expect(ids.includes("menu")).toBe(allowed);
+      expect(ids.includes("info")).toBe(true);
+      expect(ids.includes("tickets") || ids.includes("booking")).toBe(false);
+      expect(commerce.offers.length).toBe(Number(allowed && marketplace));
+      expect(commerce.products.length).toBe(Number(allowed && marketplace));
+      expect(reads).toBe(allowed ? 2 : 0);
+    }
+    expect(inventory).toBe(0);
+  }
 });

@@ -108,6 +108,7 @@ test("MySQL1 keeps the union of legacy triggers for Affiliates and Catalog draft
       "packages/business/src/place-action-registry.ts",
       "packages/business/src/place-action-registry.test.ts",
       "packages/business/src/public-place-projection.ts",
+      "packages/business/src/public-place-projection.test.ts",
       "packages/content/src/public-projection.ts",
       "packages/content/src/public-projection.test.ts",
     ],
@@ -938,6 +939,7 @@ test("published catalog business paths trigger the existing real catalog accepta
     "packages/business/src/place-action-registry.ts",
     "packages/business/src/place-action-registry.test.ts",
     "packages/business/src/public-place-projection.ts",
+    "packages/business/src/public-place-projection.test.ts",
     "packages/content/src/public-projection.ts",
     "packages/content/src/public-projection.test.ts",
   ];
