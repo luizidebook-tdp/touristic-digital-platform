@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/lean-migration-b0-20261224",
-      "baseSha": "177b8e170cbe0bcd92b5e5a134e56168f4701999",
+      "baseSha": "433f4c3a6f45b78da53fea129a476a891f6acead",
       "paths": [
         ".morro/integration-policy.json",
         ".morro/scheduler-policy.json",
