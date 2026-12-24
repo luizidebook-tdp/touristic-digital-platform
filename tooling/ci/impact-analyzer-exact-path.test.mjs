@@ -460,6 +460,8 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     cicd: [".trivyignore.yaml"],
     "assistant-conversation": [
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
+      "packages/assistant/src/context-manager.ts",
+      "packages/assistant/src/context-manager.test.ts",
     ],
     business: [
       ...ownerBusinessPaths,
