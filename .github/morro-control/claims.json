@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/lean-migration-a-20261224",
-      "baseSha": "c7fc96cafaa30e06d7febcf9f7242e22be406a34",
+      "baseSha": "5d4aa493b2e75f7ad5e50a0798dd1c19f3e291ee",
       "paths": [
         ".github/hooks/morro-pretool-guard.mjs",
         ".github/hooks/morro-pretool-guard.test.mjs",

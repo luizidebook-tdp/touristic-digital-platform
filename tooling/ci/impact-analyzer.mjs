@@ -183,6 +183,7 @@ export function analyzeFiles(
     base = null,
     head = "HEAD",
     releaseCandidate = false,
+    protectedDeep = false,
     packageJsonChanges = {},
   } = {},
 ) {
@@ -242,11 +243,13 @@ export function analyzeFiles(
     );
   });
   const classificationBlocked = unknownFiles.length > 0 || domains.length === 0;
-  const needsFullRegression =
+  const fullByImpact =
     !classificationBlocked && (releaseCandidate || risk === "CRITICAL");
+  const needsFullRegression =
+    fullByImpact || (!classificationBlocked && protectedDeep);
   const nonRuntime =
     !classificationBlocked &&
-    !needsFullRegression &&
+    !fullByImpact &&
     domains.every((name) => manifest.domains[name].nonRuntime === true);
   const needsContract =
     !classificationBlocked &&
@@ -256,7 +259,7 @@ export function analyzeFiles(
     !needsDatabase;
   const qualityProfile = classifyQualityProfile({
     classificationBlocked,
-    nonRuntime,
+    nonRuntime: nonRuntime && !protectedDeep,
     needsFullRegression,
     needsBrowser,
     needsDatabase,
@@ -314,12 +317,29 @@ if (invokedDirectly) {
   try {
     if (!base) throw new Error("CI impact base ref is required");
     const files = changedFiles(base, head);
+    // Escalate proof only. This does not validate ownership or grant authority.
+    const protectedDeep =
+      process.env.CI_PROTECTED_PR === "true" &&
+      !files.some((f) => f.startsWith(".github/morro-control/")) &&
+      git(
+        "diff",
+        "--no-renames",
+        "--diff-filter=A",
+        "--name-only",
+        base + "..." + head,
+        "--",
+        ".morro/changesets/",
+      )
+        .split("\n")
+        .some((f) => /^\.morro\/changesets\/MD-[A-Z0-9-]+\.json$/u.test(f));
     report = analyzeFiles(files, {
+      protectedDeep,
       base,
       head,
       releaseCandidate: process.env.CI_RELEASE_CANDIDATE === "true",
       packageJsonChanges: collectPackageJsonChanges(files, base, head),
     });
+    if (protectedDeep) report.protectedDeep = true;
   } catch (error) {
     report = {
       base: base ?? null,
@@ -361,6 +381,7 @@ if (invokedDirectly) {
       classification_blocked: String(report.classificationBlocked),
       non_runtime: String(report.nonRuntime),
       quality_profile: report.qualityProfile,
+      protected_deep: String(report.protectedDeep === true),
       serialized_control_transition_only: String(
         report.serializedControlTransitionOnly,
       ),

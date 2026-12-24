@@ -10,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
-import { ordinaryPrScope } from "./ordinary-pr-policy.mjs";
+import {
+  inspectOwnershipAddition,
+  inspectProtectedScope,
+  ordinaryPrScope,
+} from "./ordinary-pr-policy.mjs";
 import { validateAdmission as admission } from "../ci/local-fast-gate.mjs";
 import { evaluatePreToolUse } from "../../.github/hooks/morro-pretool-guard.mjs";
 const risk = JSON.parse(
@@ -291,3 +295,289 @@ test("malformed risk prefix fails closed", () =>
       ordinaryPrScope([ordinary], { ...risk, highPaths: [null] }, ownership),
     /RISK_PREFIX/,
   ));
+
+function protectedFixture() {
+  const path = ".morro/changesets/MD-PREFLIGHT.json";
+  const auth = "packages/auth-browser/src/index.ts";
+  const nav =
+    "apps/morro-digital-platform/src/navigation/navigation-guidance-ui.ts";
+  const m = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../.morro/changesets/MD-WAVE-A-PAN-HARNESS-20261015.json",
+        import.meta.url,
+      ),
+    ),
+  );
+  Object.assign(m, {
+    id: "MD-PREFLIGHT",
+    state: "IMPLEMENTING",
+    scope: "PLATFORM",
+    branch: "test/preflight",
+    objective: "test-preflight",
+    dependencies: [],
+    owns: { paths: [path, auth], contracts: ["platform-authz"] },
+  });
+  const check = (
+    v = m,
+    files = v.owns.paths,
+    o = ownership,
+    phase = "IMPLEMENTING",
+  ) => inspectProtectedScope(v, files, m.baseSha, m.branch, risk, o, phase);
+  const high = {
+    ...m,
+    risk: "high",
+    owns: { paths: [path, nav], contracts: [] },
+    requiredEvidence: [
+      ...new Set([...m.requiredEvidence, ...risk.levels.high.required]),
+    ],
+  };
+  return { path, auth, nav, m, high, check };
+}
+
+test("protected scope is not an admission credential", () => {
+  const { path, auth, nav, m, high, check } = protectedFixture();
+  assert.equal(check().admitted, false);
+  assert.equal(check(high).risk, "high");
+  assert.throws(() => check({ ...m, risk: "high" }), /SCOPE_RISK/);
+  assert.throws(
+    () => check({ ...m, owns: { paths: [path, auth], contracts: [] } }),
+    /SCOPE_CONTRACT/,
+  );
+  assert.throws(() => check(m, [path, auth, nav]), /SCOPE_DIFF/);
+  assert.throws(() => check({ ...m, branch: "foreign" }), /SCOPE_BASE/);
+  assert.throws(
+    () =>
+      check({
+        ...m,
+        owns: { ...m.owns, paths: [path, "packages/auth-browser/**"] },
+      }),
+    /SCOPE_PATH/,
+  );
+  assert.throws(
+    () =>
+      check({
+        ...m,
+        owns: { ...m.owns, paths: [path, ".github/morro-control/claims.json"] },
+      }),
+    /SCOPE_AUTHORITY/,
+  );
+  assert.throws(
+    () =>
+      check(m, m.owns.paths, {
+        domains: [
+          ...ownership.domains,
+          { id: "other", pathPrefixes: [auth], contracts: [] },
+        ],
+      }),
+    /SCOPE_OWNER/,
+  );
+  assert.throws(() => check({ ...m, admitted: true }), /PROPERTY_UNKNOWN/);
+});
+
+test("protected phases require external phase and never infer admission", () => {
+  const { m, check } = protectedFixture();
+  const local = { ...m, state: "LOCAL_PROVEN" };
+  assert.throws(() => check(local), /SCOPE_STATE/);
+  assert.throws(
+    () => check(m, m.owns.paths, ownership, "LOCAL_PROVEN"),
+    /SCOPE_STATE/,
+  );
+  assert.throws(
+    () =>
+      inspectProtectedScope(
+        m,
+        m.owns.paths,
+        m.baseSha,
+        m.branch,
+        risk,
+        ownership,
+      ),
+    /SCOPE_STATE/,
+  );
+  assert.equal(
+    check(local, local.owns.paths, ownership, "LOCAL_PROVEN").admitted,
+    false,
+  );
+});
+
+test("protected rename requires both paths and the stronger source floor", () => {
+  const { path, auth, nav, m, high, check } = protectedFixture();
+  const diff = [path, nav, auth];
+  const owns = { paths: diff, contracts: m.owns.contracts };
+  const local = (v) =>
+    check({ ...v, state: "LOCAL_PROVEN" }, diff, ownership, "LOCAL_PROVEN");
+  assert.throws(() => local(high), /SCOPE_DIFF/);
+  assert.throws(() => local(m), /SCOPE_DIFF/);
+  assert.throws(() => local({ ...high, owns }), /SCOPE_RISK/);
+  assert.equal(local({ ...m, owns }).risk, "critical");
+});
+
+test("protected floors include reads and require evidence on the V2 top level", () => {
+  const { high, m, check } = protectedFixture();
+  assert.throws(
+    () => check({ ...high, reads: { contracts: ["platform-authz"] } }),
+    /SCOPE_RISK/,
+  );
+  assert.throws(
+    () =>
+      check({
+        ...m,
+        requiredEvidence: m.requiredEvidence.filter(
+          (key) => key !== "full-quality",
+        ),
+      }),
+    /SCOPE_EVIDENCE/,
+  );
+});
+
+test("protected operation delimiters reject production tooling", () => {
+  const { path, high, check } = protectedFixture();
+  const exact =
+    "apps/morro-digital-platform/tooling/production-database-predeploy.mjs";
+  const alias = exact.replace("production-", "production_");
+  const inspect = (file, owners) =>
+    check(
+      { ...high, owns: { paths: [path, file], contracts: [] } },
+      [path, file],
+      owners,
+    );
+  assert.throws(() => inspect(exact, ownership), /SCOPE_OPERATION/);
+  const synthetic = {
+    domains: [
+      ...ownership.domains,
+      { id: "fixture", pathPrefixes: [alias], contracts: [] },
+    ],
+  };
+  assert.throws(() => inspect(alias, synthetic), /SCOPE_OPERATION/);
+});
+
+test("protected operation delimiters preserve non-operational hyphenated tooling", () => {
+  const { path, high, check } = protectedFixture();
+  const file =
+    "apps/morro-digital-platform/tooling/wave-a-pan-gesture.test.mjs";
+  const result = check({
+    ...high,
+    owns: { paths: [path, file], contracts: [] },
+  });
+  assert.equal(result.admitted, false);
+  assert.equal(result.risk, "high");
+});
+
+test("ownership metadata checks AUTH03 without admitting the branch", () => {
+  const r = ".morro/ownership.json";
+  const t = "tooling/fabric/ownership-path.test.mjs";
+  const p = "apps/admin-crm/public/lead-detail.js";
+  const files = [
+    r,
+    t,
+    p,
+    "apps/control-center/public/control-center.js",
+    "packages/auth-browser/src/crm-auth-transport.test.ts",
+    "packages/auth-browser/src/index.test.ts",
+    "packages/auth-browser/src/index.ts",
+  ];
+  // Frozen pre-AUTH03 inputs, independent of the installed ownership registry.
+  const base = {
+    [r]: JSON.stringify(
+      {
+        domains: [
+          {
+            id: "auth",
+            contracts: ["platform-authz"],
+            pathPrefixes: [
+              "apps/control-center/public/control-center.js",
+              "packages/auth-browser/src/crm-auth-transport.test.ts",
+              "packages/auth-browser/src/index.test.ts",
+              "packages/auth-browser/src/index.ts",
+              "apps/admin-crm/public/trials.js",
+              "apps/admin-crm/public/referrals.js",
+              "packages/auth/",
+            ],
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+    [t]: String.raw`test("session recovery paths belong only to auth and do not claim adjacent files", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const paths = [
+    "packages/auth-browser/src/index.ts",
+    "packages/auth-browser/src/index.test.ts",
+    "packages/auth-browser/src/crm-auth-transport.test.ts",
+    "apps/morro-digital-platform/src/affiliate-portal-entry.ts",
+    "apps/morro-digital-platform/src/affiliate-portal-client.ts",
+    "apps/morro-digital-platform/src/affiliate-portal-client.test.ts",
+    "apps/morro-digital-platform/src/business-login-entry.ts",
+    "apps/morro-digital-platform/src/business-login-entry.test.ts",
+    "apps/morro-digital-platform/tooling/wp05-session-recovery-browser-contract.cjs",
+    "apps/admin-crm/public/trials.js",
+    "apps/admin-crm/public/referrals.js",
+  ];
+  for (const path of paths) {
+    const owners = registry.domains.filter((d) =>
+      d.pathPrefixes.some((p) =>
+        p.endsWith("/") ? path.startsWith(p) : p === path,
+      ),
+    );
+    assert.deepEqual(
+      owners.map((d) => d.id),
+      ["auth"],
+      path,
+    );
+    assert.throws(
+      () => assertOwnershipCoverage([path + ".bak"], registry),
+      /FAST_GATE_OWNERSHIP_UNCOVERED/,
+    );
+  }
+});
+`,
+  };
+  const add = (s, indent) =>
+    s.replace(
+      '"apps/admin-crm/public/referrals.js",',
+      (line) => line + "\n" + indent + JSON.stringify(p) + ",",
+    );
+  const next = { [r]: add(base[r], "        "), [t]: add(base[t], "    ") };
+  const run = (changes, paths = files, risk = "critical") =>
+    inspectOwnershipAddition(base, { ...next, ...changes }, paths, p, risk);
+  assert.deepEqual(run({}), {
+    path: p,
+    owner: "auth",
+    risk: "critical",
+    admitted: false,
+  });
+  for (const value of [
+    next[r].replace('"apps/admin-crm/public/trials.js",', ""),
+    next[r].replace(p, "apps/admin-crm/public/**"),
+    next[r].replace(p, "apps/admin-crm/public/other.js"),
+    next[r].replace('"platform-authz"', '"other"'),
+    next[r].replace(
+      JSON.stringify(p),
+      JSON.stringify(p) + "," + JSON.stringify(p),
+    ),
+  ])
+    assert.throws(() => run({ [r]: value }), /META_/);
+  assert.throws(() => run({ [t]: base[t] }), /META_BYTES/);
+  assert.throws(
+    () => run({ [t]: next[t].replace(".bak", ".other") }),
+    /META_BYTES/,
+  );
+  assert.throws(() => run({}, files, "high"), /META_RISK/);
+  assert.throws(
+    () =>
+      run(
+        {},
+        files.filter((f) => f !== p),
+      ),
+    /META_DIFF/,
+  );
+  for (const f of [
+    ".morro/risk-policy.json",
+    ".github/workflows/quality.yml",
+    "apps/admin-crm/public/deploy-now.js",
+    "packages/auth/src/migrations/up.ts",
+  ])
+    assert.throws(() => run({}, [...files, f]), /META_SCOPE/);
+});

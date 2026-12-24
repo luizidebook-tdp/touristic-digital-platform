@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdtempSync,
+  rmSync,
   readFileSync,
   realpathSync,
   readdirSync,
@@ -14,7 +16,11 @@ import {
   hasCanonicalBranchClaim,
   assertGitNativeClaimCompatibility,
 } from "../../tooling/fabric/ordinary-pr-policy.mjs";
-import { validateClaimContext } from "../../tooling/fabric/claim-guard.mjs";
+import { tmpdir } from "node:os";
+import {
+  buildClaimReanchorProof,
+  validateClaimContext,
+} from "../../tooling/fabric/claim-guard.mjs";
 
 const WRITE_TOOLS = new Set([
   "create",
@@ -51,13 +57,15 @@ export function extractPatchPaths(text) {
 
   const paths = new Set();
   const patterns = [
-    /^\*\*\* (?:Add|Update|Delete) File:\s+(.+?)\s*$/gmu,
+    /^\*\*\* (?:(?:Add|Update|Delete) File|Move to):[ \t]+(.+?)\s*$/gmu,
+    /^rename (?:from|to) (.+)$/gmu,
     /^\+\+\+\s+b\/(.+?)\s*$/gmu,
     /^---\s+a\/(.+?)\s*$/gmu,
   ];
 
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
+      assert.ok(!match[1].startsWith('"'), "HOOK_QUOTED_PATH_UNSUPPORTED");
       paths.add(match[1]);
     }
   }
@@ -421,8 +429,9 @@ function validatePathsAgainstActiveClaim({
   branch,
   changedFiles,
   authority,
+  prepareBaseSha,
 }) {
-  const currentBaseSha = resolveCurrentBaseSha(root);
+  const currentBaseSha = prepareBaseSha ?? resolveCurrentBaseSha(root);
   const branchHeadSha = git(root, ["rev-parse", "HEAD"]);
   assert.ok(
     isGitAncestor(root, currentBaseSha, branchHeadSha),
@@ -450,9 +459,96 @@ function validatePathsAgainstActiveClaim({
     return { mode: "NATIVE_PR", currentBaseSha, branchHeadSha };
   }
   const manifest = loadManifestForBranch(root, branch);
-  const registry = JSON.parse(
-    readFileSync(resolve(root, ".github/morro-control/claims.json"), "utf8"),
-  );
+  const registryPath = ".github/morro-control/claims.json";
+  let registry = prepareBaseSha
+    ? baseJson(registryPath)
+    : JSON.parse(readFileSync(resolve(root, registryPath), "utf8"));
+  if (
+    prepareBaseSha &&
+    registry.claims?.[manifest.id]?.baseSha !== manifest.baseSha
+  ) {
+    assert.match(manifest.id, /^MD-[A-Z0-9-]+$/u, "CHANGESET_ID_INVALID");
+    const manifestPath = `.morro/changesets/${manifest.id}.json`;
+    const admin = [
+      registryPath,
+      ".github/morro-control/events.ndjson",
+      manifestPath,
+    ];
+    const anchor = git(root, [
+      "rev-list",
+      "--first-parent",
+      "--reverse",
+      `${currentBaseSha}..${branchHeadSha}`,
+    ]).split("\n")[0];
+    assert.match(anchor, SHA_PATTERN, "HOOK_REANCHOR_COMMIT_REQUIRED");
+    assert.equal(
+      git(root, ["show", "-s", "--format=%P", anchor]),
+      currentBaseSha,
+      "HOOK_REANCHOR_PARENT",
+    );
+    assert.deepEqual(
+      git(root, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        currentBaseSha,
+        anchor,
+      ]).split("\n"),
+      admin,
+      "HOOK_REANCHOR_PATHS",
+    );
+    for (const path of admin) {
+      const file = resolve(root, path);
+      assert.ok(lstatSync(file).isFile(), "HOOK_REANCHOR_FILE");
+      assert.equal(
+        git(root, ["hash-object", "--no-filters", path]),
+        git(root, ["rev-parse", `${anchor}:${path}`]),
+        "HOOK_REANCHOR_DIRTY",
+      );
+    }
+    for (const args of [
+      ["--cached", anchor],
+      [anchor, branchHeadSha],
+      [anchor],
+    ])
+      git(root, ["diff", "--exit-code", "--quiet", ...args, "--", ...admin]);
+    // Only the committed administrative transition can use the orchestrator proof.
+    const clean = mkdtempSync(resolve(tmpdir(), "hook-anchor-"));
+    try {
+      git(root, [
+        "clone",
+        "-q",
+        "--shared",
+        "--no-checkout",
+        "--",
+        root,
+        clean,
+      ]);
+      git(clean, ["checkout", "-q", "--detach", anchor]);
+      const reanchorProof = buildClaimReanchorProof(clean, {
+        baseSha: currentBaseSha,
+        headSha: anchor,
+        manifestPath,
+      });
+      registry = JSON.parse(git(clean, ["show", `${anchor}:${registryPath}`]));
+      validateClaimContext({
+        registry,
+        manifest,
+        branch,
+        currentBaseSha,
+        branchHeadSha: anchor,
+        changedFiles: admin,
+        authority: "ORCHESTRATOR",
+        reanchorProof,
+        isAncestor: (a, b) => isGitAncestor(clean, a, b),
+      });
+    } finally {
+      rmSync(clean, { recursive: true, force: true });
+    }
+    changedFiles = changedFiles.filter(
+      (path) => !admin.slice(0, 2).includes(path),
+    );
+  }
   const effectiveAuthority =
     authority ?? authorityForManifestState(manifest.state);
 
@@ -466,6 +562,31 @@ function validatePathsAgainstActiveClaim({
     authority: effectiveAuthority,
     isAncestor: (ancestor, descendant) =>
       isGitAncestor(root, ancestor, descendant),
+  });
+}
+
+// --prepare has a dirty tree. Use the live base already resolved by the gate.
+export function validatePreparePaths(root, prepareBaseSha, files) {
+  assert.match(prepareBaseSha, SHA_PATTERN, "HOOK_PREPARE_BASE_INVALID");
+  const branch = git(root, ["branch", "--show-current"]);
+  assert.ok(branch && branch !== "main", "FAST_GATE_BRANCH_INVALID");
+  for (const path of files) {
+    assert.equal(
+      normalizeRepoPath(root, root, path),
+      path,
+      "HOOK_PREPARE_PATH",
+    );
+    if (existsSync(resolve(root, path)))
+      assert.ok(
+        lstatSync(resolve(root, path)).isFile(),
+        "HOOK_PREPARE_NOT_FILE",
+      );
+  }
+  return validatePathsAgainstActiveClaim({
+    root,
+    branch,
+    changedFiles: files,
+    prepareBaseSha,
   });
 }
 

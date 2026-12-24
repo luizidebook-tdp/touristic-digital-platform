@@ -397,6 +397,10 @@ test("real --certify CLI rejects zero tasks; reverting its dispatch restores fal
     readFileSync(new URL("./affected-task-proof.mjs", import.meta.url), "utf8"),
   );
   put(
+    "tooling/mdctl/changeset-v2.mjs",
+    readFileSync(new URL("../mdctl/changeset-v2.mjs", import.meta.url), "utf8"),
+  );
+  put(
     "tooling/fabric/ordinary-pr-policy.mjs",
     readFileSync(
       new URL("../fabric/ordinary-pr-policy.mjs", import.meta.url),
@@ -654,13 +658,81 @@ test("prepare includes dirty and untracked candidate paths before commit", () =>
   assert.match(source, /workingCandidateFiles/u);
   assert.match(
     source,
-    /"diff", "--name-only", "--diff-filter=ACDMRTUXB", "-z", baseSha/u,
+    /"diff",\s+"--no-renames",\s+"--name-only",\s+"--diff-filter=ACDMRTUXB",\s+"-z",\s+baseSha/u,
   );
   assert.match(source, /"ls-files", "--others", "--exclude-standard", "-z"/u);
   assert.ok(
     source.indexOf("if (prepare)") <
       source.indexOf("analyzeExactHead(baseSha, headSha)"),
   );
+});
+
+test("prepare checks edit authority before formatting either side of a rename", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "fast-prepare-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const cwd = join(tmp, "repo");
+  const put = (path, data) => {
+    const file = join(cwd, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data);
+  };
+  const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+  put(".morro/changesets/.keep", "");
+  put(
+    ".morro/risk-policy.json",
+    JSON.stringify({
+      highPaths: [],
+      criticalPaths: [],
+      semanticRiskFloor: {},
+    }),
+  );
+  put(
+    ".morro/ownership.json",
+    JSON.stringify({
+      domains: [{ pathPrefixes: ["apps/site/src/"], contracts: [] }],
+    }),
+  );
+  const from = "tooling/private.mjs";
+  const to = "apps/site/src/new.mjs";
+  put(from, "export default 1;\n");
+  put("apps/site/src/base.mjs", "export default 2;\n");
+  git("init", "-b", "main");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-m",
+    "base",
+  );
+  git("remote", "add", "origin", cwd);
+  git("switch", "-c", "fix/prepare");
+  const stub = join(tmp, "pnpm");
+  writeFileSync(stub, '#!/bin/sh\necho "CALLED $*"\n');
+  chmodSync(stub, 0o755);
+  const run = () =>
+    spawnSync(
+      process.execPath,
+      [join(process.cwd(), "tooling/ci/local-fast-gate.mjs"), "--prepare"],
+      {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, PATH: tmp + ":" + process.env.PATH },
+      },
+    );
+  git("mv", from, to);
+  const denied = run();
+  assert.equal(denied.status, 2);
+  assert.match(denied.stderr, /ACTIVE_CHANGESET_RESOLUTION_FAILED/u);
+  assert.doesNotMatch(denied.stdout, /prettier|CALLED/u);
+  git("mv", to, from);
+  put(to, "export default 3;\n");
+  const allowed = run();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(allowed.stdout, /CALLED exec prettier --write/u);
+  assert.match(allowed.stdout, /CALLED secret-patterns:check/u);
 });
 
 test("canonical main selection rejects stale-only local refs", () => {
