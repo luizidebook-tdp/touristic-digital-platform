@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-LEAN-SANDBOX-PREFLIGHT-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/lean-sandbox-preflight-20261224",
-      "baseSha": "33e9eb10cdd3f7b79b31e3fdc0949f8aac1aa500",
-      "paths": [
-        ".github/workflows/morro-fabric-preflight.yml",
-        ".morro/changesets/MD-LEAN-SANDBOX-PREFLIGHT-20261224.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T14:03:45.000Z"
-    }
-  }
+  "claims": {}
 }
