@@ -40,6 +40,10 @@ jobs:
           [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/morro-fabric-preflight.yml@$GITHUB_REF" ]]
           echo "$GITHUB_WORKFLOW_REF $GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
           /usr/bin/bwrap --version
           root=$(mktemp -d)
           mkdir "$root/.git"
