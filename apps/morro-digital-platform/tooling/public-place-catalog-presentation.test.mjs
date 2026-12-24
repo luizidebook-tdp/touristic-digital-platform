@@ -19,6 +19,54 @@ const product = {
 };
 
 describe("published catalog presentation", () => {
+  for (const destinationId of [place.destinationId, "third-0007"]) {
+    it(`scopes action context by identity for ${destinationId}`, async () => {
+      const current = { ...place, destinationId };
+      const local = { ...product, destinationId };
+      const offer = { ...local, id: "offer-a", productId: local.id };
+      const foreign = { ...local, id: "p2", destinationId: "other-0008" };
+      const snapshot = {
+        products: [
+          local,
+          foreign,
+          { ...local, id: "legacy", destinationId: null },
+          { ...local, id: "other", businessId: "other" },
+          { ...local, id: "branch", placeId: "other" },
+        ],
+        offers: [
+          offer,
+          { ...offer, id: "global", destinationId: null },
+          { ...offer, id: "x", destinationId: foreign.destinationId },
+          { ...offer, id: "other", businessId: "other" },
+          { ...offer, id: "branch", placeId: "other" },
+          { ...offer, id: "missing", destinationId: undefined },
+          { ...offer, id: "wrong", productId: foreign.id },
+          { ...offer, id: "legacy", productId: "legacy", destinationId: null },
+        ],
+      };
+      const runtime = createCatalogRuntime({
+        async execute(sql, values) {
+          expect(sql).toContain("place_record.destination_id = ?");
+          expect(values).toEqual([
+            place.id,
+            place.businessId,
+            destinationId,
+            2,
+          ]);
+          return [[{ catalog_json: JSON.stringify(snapshot) }]];
+        },
+      });
+      const result = await runtime.listActionContext(current, 2);
+      expect(result.products).toEqual([local]);
+      expect(result.offers.map(({ id }) => id)).toEqual(["offer-a", "global"]);
+      const absent = await runtime.listActionContext({
+        ...current,
+        destinationId: null,
+      });
+      expect(absent.offers).toEqual([]);
+    });
+  }
+
   it("projects only active products belonging to the selected published place", async () => {
     const execute = vi.fn(async () => [
       [
@@ -52,7 +100,12 @@ describe("published catalog presentation", () => {
     const [sql, values] = execute.mock.calls[0];
     expect(sql).toContain("catalog_public_snapshots");
     expect(sql).toContain("snapshot.place_revision = ?");
-    expect(values).toEqual([place.id, place.businessId, 16]);
+    expect(values).toEqual([
+      place.id,
+      place.businessId,
+      place.destinationId,
+      16,
+    ]);
     expect(publicPlaceCatalogText("products", result, "pt")).toContain(
       "Published product — Public copy",
     );
@@ -125,7 +178,12 @@ describe("published catalog presentation", () => {
       expect(item.salesEndsAt).toBe(offer.salesEndsAt);
     }
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(execute.mock.calls[0][1]).toEqual([place.id, place.businessId, 16]);
+    expect(execute.mock.calls[0][1]).toEqual([
+      place.id,
+      place.businessId,
+      place.destinationId,
+      16,
+    ]);
   });
 
   it("rejects published offers outside the selected place and active product scope", async () => {
@@ -245,4 +303,85 @@ it("does not present a fallback-only menu as usable item content", () => {
   expect(publicPlaceCatalogText("menu", { offers: [], menu }, "pt")).toContain(
     "Não há itens publicados disponíveis nesta seção.",
   );
+});
+
+it("selects published editorial menu fields only and checks the complete item chain", async () => {
+  const scope = {
+    ...place,
+    categoryId: "restaurants",
+    capabilities: { enabled: ["menu"] },
+  };
+  const owner = { id: place.destinationId, modules: { marketplace: false } };
+  const menu = {
+    id: "m",
+    businessId: place.businessId,
+    placeId: place.id,
+    status: "active",
+  };
+  const category = { businessId: place.businessId, menuId: "m", id: "c" };
+  const item = { ...category, id: "dish", categoryId: "c", available: true };
+  let reads = 0;
+  const catalog = createCatalogRuntime({
+    async execute(sql, params) {
+      reads++;
+      expect(sql.includes("JSON_OBJECT(")).toBe(true);
+      expect(
+        sql.includes(
+          "place_record.published_revision = snapshot.place_revision",
+        ),
+      ).toBe(true);
+      expect(/products|offers|SELECT snapshot\.catalog_json/i.test(sql)).toBe(
+        false,
+      );
+      expect(params).toEqual([
+        place.id,
+        place.businessId,
+        place.destinationId,
+        3,
+      ]);
+      return [
+        [
+          {
+            catalog_json: {
+              menus: [
+                { ...menu, id: "draft", status: "draft" },
+                { ...menu, id: "foreign", placeId: "another" },
+                { ...menu, id: "else", businessId: "another" },
+                menu,
+              ],
+              categories: [
+                category,
+                { ...category, id: "wrong", businessId: "another" },
+              ],
+              items: [
+                item,
+                { ...item, id: "cross", menuId: "foreign" },
+                { ...item, id: "other", businessId: "another" },
+                { ...item, id: "hidden", available: false },
+                { ...item, id: "orphan", categoryId: "wrong" },
+              ],
+              get products() {
+                throw Error("commercial read");
+              },
+              get offers() {
+                throw Error("commercial read");
+              },
+            },
+          },
+        ],
+      ];
+    },
+  });
+  const result = await catalog.getPublicCommerce(scope, 3, owner);
+  expect(result.products).toEqual([]);
+  expect(result.offers).toEqual([]);
+  expect(result.menu.id).toBe("m");
+  expect(result.menu.categories.map((c) => c.id)).toEqual(["c"]);
+  expect(result.menu.categories[0].items.map((i) => i.id)).toEqual(["dish"]);
+  for (const missing of [undefined, null, { ...owner, id: "foreign" }]) {
+    expect((await catalog.getPublicCommerce(scope, 3, missing)).menu).toBe(
+      null,
+    );
+  }
+  expect(reads).toBe(1);
 });

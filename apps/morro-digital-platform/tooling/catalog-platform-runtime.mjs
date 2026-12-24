@@ -3,6 +3,27 @@ import {
   evaluateOfferSellability,
 } from "@touristic/business";
 
+const legacyCatalog = Symbol("legacyCatalog");
+
+export function publicCatalogAccess(place, destination) {
+  const legacy = destination === legacyCatalog;
+  const owner = Boolean(
+    destination?.id && destination.id === place.destinationId,
+  );
+  const commercial =
+    legacy || (owner && destination.modules?.marketplace === true);
+  const capabilities = Array.isArray(place.capabilities)
+    ? place.capabilities
+    : place.capabilities?.enabled;
+  const editorial =
+    owner &&
+    typeof destination.modules?.marketplace === "boolean" &&
+    ["restaurants", "nightlife"].includes(place.categoryId) &&
+    Array.isArray(capabilities) &&
+    capabilities.includes("menu");
+  return { legacy, commercial, editorial };
+}
+
 function parseJson(value, fallback) {
   if (value == null) return fallback;
   if (typeof value === "object") return value;
@@ -557,26 +578,34 @@ export function createCatalogRuntime(pool) {
     return catalog;
   }
 
-  async function getPublishedSnapshot(place, publishedRevision = null) {
+  async function getPublishedSnapshot(place, publishedRevision, menuOnly) {
     const explicitRevision =
       Number.isSafeInteger(publishedRevision) && publishedRevision > 0
         ? Number(publishedRevision)
         : null;
     const revisionClause =
-      explicitRevision === null
-        ? "AND place_record.published_revision = snapshot.place_revision"
-        : "AND snapshot.place_revision = ?";
-    const values = [String(place.id), String(place.businessId)];
+      explicitRevision === null ? "" : "AND snapshot.place_revision = ?";
+    const values = [place.id, place.businessId, place.destinationId];
+    if (!values.every((id) => typeof id === "string" && id.trim())) return null;
     if (explicitRevision !== null) values.push(explicitRevision);
 
+    const projection = menuOnly
+      ? `JSON_OBJECT(
+           'menus', JSON_EXTRACT(snapshot.catalog_json, '$.menus'),
+           'categories', JSON_EXTRACT(snapshot.catalog_json, '$.categories'),
+           'items', JSON_EXTRACT(snapshot.catalog_json, '$.items')
+         ) AS catalog_json`
+      : "snapshot.catalog_json";
     const [rows] = await pool.execute(
-      `SELECT snapshot.catalog_json
+      `SELECT ${projection}
          FROM catalog_public_snapshots snapshot
          INNER JOIN business_places place_record
            ON place_record.place_id = snapshot.place_id
           AND place_record.business_id = snapshot.business_id
         WHERE snapshot.place_id = ?
           AND snapshot.business_id = ?
+          AND place_record.destination_id = ?
+          AND place_record.published_revision = snapshot.place_revision
           ${revisionClause}
           AND place_record.publication_state NOT IN ('suspended', 'archived')
         LIMIT 1`,
@@ -609,8 +638,21 @@ export function createCatalogRuntime(pool) {
     }
   }
 
-  async function listActionContext(place, publishedRevision = null) {
-    const snapshot = await getPublishedSnapshot(place, publishedRevision);
+  async function listActionContext(
+    place,
+    publishedRevision = null,
+    destination,
+  ) {
+    const { legacy, commercial, editorial } = publicCatalogAccess(
+      place,
+      arguments.length < 3 ? legacyCatalog : destination,
+    );
+    const snapshot =
+      (commercial || editorial) &&
+      (legacy ||
+        (Number.isSafeInteger(publishedRevision) && publishedRevision > 0))
+        ? await getPublishedSnapshot(place, publishedRevision, !commercial)
+        : null;
     if (!snapshot) {
       return Object.freeze({
         products: Object.freeze([]),
@@ -620,24 +662,51 @@ export function createCatalogRuntime(pool) {
         items: Object.freeze([]),
       });
     }
+    const owned = (item) =>
+      typeof item?.id === "string" &&
+      item.id.trim() !== "" &&
+      item.businessId === place.businessId;
+    const belongs = (item) => owned(item) && item.placeId === place.id;
+    const menus = (legacy || editorial ? (snapshot.menus ?? []) : []).filter(
+      (menu) => belongs(menu) && menu.status === "active",
+    );
+    const categories = (snapshot.categories ?? []).filter(
+      (category) =>
+        owned(category) && menus.some((menu) => menu.id === category.menuId),
+    );
+    const items = (snapshot.items ?? []).filter(
+      (item) =>
+        owned(item) &&
+        item.available === true &&
+        categories.some(
+          (category) =>
+            category.id === item.categoryId && category.menuId === item.menuId,
+        ),
+    );
     const products = Object.freeze(
-      (snapshot.products ?? []).filter(
-        (product) => product.status === "active",
+      (commercial ? (snapshot.products ?? []) : []).filter(
+        (product) =>
+          belongs(product) &&
+          product.destinationId === place.destinationId &&
+          product.status === "active",
       ),
     );
-    const productIds = new Set(products.map(({ id }) => String(id)));
+    const productIds = new Set(products.map(({ id }) => id));
     return Object.freeze({
       products,
       offers: Object.freeze(
-        (snapshot.offers ?? []).filter((offer) =>
-          productIds.has(String(offer.productId)),
+        (commercial ? (snapshot.offers ?? []) : []).filter(
+          (offer) =>
+            belongs(offer) &&
+            // Explicit destinations require their own offer binding.
+            ((legacy && offer.destinationId === null) ||
+              offer.destinationId === place.destinationId) &&
+            productIds.has(offer.productId),
         ),
       ),
-      menus: Object.freeze(
-        (snapshot.menus ?? []).filter((menu) => menu.status === "active"),
-      ),
-      categories: Object.freeze(snapshot.categories ?? []),
-      items: Object.freeze(snapshot.items ?? []),
+      menus: Object.freeze(menus),
+      categories: Object.freeze(categories),
+      items: Object.freeze(items),
     });
   }
 
@@ -729,8 +798,27 @@ export function createCatalogRuntime(pool) {
     });
   }
 
-  async function getPublicCommerce(place, publishedRevision = null) {
-    const context = await listActionContext(place, publishedRevision);
+  async function getPublicCommerce(
+    place,
+    publishedRevision = null,
+    destination,
+  ) {
+    const scoped = arguments.length >= 3;
+    if (
+      scoped &&
+      (!Number.isSafeInteger(publishedRevision) || publishedRevision <= 0)
+    ) {
+      return Object.freeze({
+        products: Object.freeze([]),
+        offers: Object.freeze([]),
+        menu: null,
+      });
+    }
+    const context = await listActionContext(
+      place,
+      publishedRevision,
+      arguments.length < 3 ? legacyCatalog : destination,
+    );
     const products = Object.freeze(
       context.products
         .filter(
@@ -743,6 +831,8 @@ export function createCatalogRuntime(pool) {
         )
         .map((product) =>
           Object.freeze({
+            // Scoped public detail has no authoritative inventory facts.
+            ...(scoped ? { from: null } : {}),
             id: String(product.id),
             name: product.name,
             description: product.description,
@@ -809,7 +899,8 @@ export function createCatalogRuntime(pool) {
             items
               .filter(
                 (item) =>
-                  String(item.categoryId) === String(category.id) &&
+                  item.menuId === menu.id &&
+                  item.categoryId === category.id &&
                   item.available,
               )
               .map((item) =>

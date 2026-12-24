@@ -573,6 +573,66 @@ describe("trusted server destination scope", () => {
     });
     return { model, getPublished, listPublished, media, commerce, actions };
   }
+  for (const transition of ["marketplace-off", "owner-suspended"]) {
+    it(`refreshes scoped detail after ${transition} at the same revision`, async () => {
+      const f = scopedFixture();
+      const offer = {
+        id: "offer-1",
+        productId: "product-1",
+        name: "Published",
+        description: "Synthetic",
+        price: null,
+        salesEndsAt: null,
+      };
+      let active = true;
+      let marketplace = true;
+      const model = createPublicPlaceReadModel({
+        repository: {
+          getPublished: f.getPublished,
+          listPublished: f.listPublished,
+        },
+        media: { getPublishedMedia: f.media },
+        commerce: {
+          async getPublicCommerce() {
+            return { offers: active && marketplace ? [offer] : [], menu: null };
+          },
+        },
+        actions: { resolvePublicActions: f.actions },
+      });
+      const request = { method: "GET", pathname: "/api/places/v1/place-1" };
+      const scoped = { ...request, trustedDestinationId: "morro-de-sao-paulo" };
+      const legacy = await handlePublicPlaceApiRequest(model, request);
+      const etag = legacy?.headers.etag;
+      expect(etag).toBeTruthy();
+      const headers = { "if-none-match": etag };
+      const cached = await handlePublicPlaceApiRequest(model, {
+        ...request,
+        headers,
+      });
+      expect(cached?.status).toBe(304);
+      const first = await handlePublicPlaceApiRequest(model, scoped);
+      expect(first?.body).toMatchObject({
+        revision: { number: 3 },
+        commerce: { offers: [offer] },
+      });
+      if (transition === "marketplace-off") marketplace = false;
+      else active = false;
+      const next = await handlePublicPlaceApiRequest(model, {
+        ...scoped,
+        headers,
+      });
+      expect(next?.status).toBe(200);
+      expect(next?.body).toMatchObject({
+        revision: { number: 3 },
+        commerce: { offers: [] },
+      });
+      for (const reply of [first, next]) {
+        expect(reply?.headers["cache-control"]).toBe("no-store");
+        expect(reply?.headers.etag).toBeUndefined();
+      }
+    });
+  }
+
   it("does not expose a foreign detail or call composition ports", async () => {
     const f = scopedFixture();
     const reply = await handlePublicPlaceApiRequest(f.model, {

@@ -833,6 +833,10 @@ export async function handlePublicPlaceApiRequest(
           { "cache-control": "no-store" },
         );
       }
+      // Owner availability and module flags can change without a new Place revision.
+      if (scope) {
+        return apiResponse(200, result.detail, { "cache-control": "no-store" });
+      }
       if (ifNoneMatch(request) === result.cache.etag) {
         return apiResponse(304, null, cacheHeaders(result.cache));
       }

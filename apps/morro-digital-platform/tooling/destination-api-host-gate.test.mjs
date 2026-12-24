@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolvePublicDestination } from "./destination-public-projection.mjs";
 const { describe, it } =
   process.env.VITEST === "true"
     ? await import("vitest")
@@ -216,4 +218,54 @@ describe("trusted server Place context", () => {
         404,
       );
   });
+});
+
+it("binds scoped Place capabilities to the active server owner only", async () => {
+  const server = readFileSync(
+    new URL("./dev-server.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    server,
+    /placePlatformRuntime = createPlacePlatformRuntime\(\{[^}]*async resolveScopedDestination\(id\) \{[^}]*resolvePublicDestination\(destinationRuntime, template, \{\s*requireOwner: true,/u,
+  );
+  for (const id of ["ilheus", "fixture-73", "morro-de-sao-paulo"]) {
+    const host = "catalog.example.test";
+    const { scope } = resolveTrustedPlaceDestinationScope({
+      host,
+      pathname: "/d/" + id + "/api/places/v1/place-1",
+      allowedHosts: { [host]: [id] },
+    });
+    assert.equal(scope.destinationId, id);
+    const template = { id, name: "Homônimo", modules: { booking: true } };
+    const owner = {
+      id,
+      status: "active",
+      center: { lat: 2, lng: 2 },
+      modules: ["marketplace", "booking", "payments"],
+      featureFlags: { booking: false, payments: false },
+    };
+    const read = (document) =>
+      resolvePublicDestination(
+        {
+          state: "configured",
+          service: {
+            async read(key) {
+              assert.equal(key, scope.destinationId);
+              return { destination: document };
+            },
+          },
+        },
+        template,
+        { requireOwner: true },
+      );
+    const projected = await read(owner);
+    assert.equal(projected.id, id);
+    assert.equal(projected.modules.marketplace, true);
+    assert.equal(projected.modules.booking, false);
+    assert.equal(projected.modules.payments, false);
+    assert.equal(await read({ ...owner, id: "foreign" }), null);
+    assert.equal(await read({ ...owner, status: "inactive" }), null);
+    assert.equal(await read(null), null);
+  }
 });

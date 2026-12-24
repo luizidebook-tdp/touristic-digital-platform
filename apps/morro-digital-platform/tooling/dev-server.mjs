@@ -397,6 +397,14 @@ placePlatformRuntime = createPlacePlatformRuntime({
   getEnvironmentValue,
   platformOperations,
   actionFactsProvider: ticketingApi,
+  async resolveScopedDestination(id) {
+    if (!Object.hasOwn(destinationPublicTemplates, id)) return null;
+    const template = destinationPublicTemplates[id];
+    if (template?.id !== id) return null;
+    return resolvePublicDestination(destinationRuntime, template, {
+      requireOwner: true,
+    });
+  },
 });
 await placePlatformRuntime.start();
 
