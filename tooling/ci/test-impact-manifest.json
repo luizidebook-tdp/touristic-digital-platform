@@ -898,7 +898,8 @@
         "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",
         "apps/morro-digital-platform/tooling/dev-server.mjs",
         "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
-        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs"
+        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+        "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["business", "auth"],

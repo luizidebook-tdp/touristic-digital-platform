@@ -360,6 +360,12 @@ for (const [path, domain, risk, db] of [
     true,
   ],
   [
+    "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
+    "destination-scoped-public-place",
+    "CRITICAL",
+    true,
+  ],
+  [
     "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
     "destination-scoped-public-place",
     "CRITICAL",
@@ -480,6 +486,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     "destination-scoped-public-place": [
       "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
       "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+      "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
     ],
   };
   const mapR7Paths = [
