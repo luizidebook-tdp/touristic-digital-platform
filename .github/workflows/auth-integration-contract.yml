@@ -108,16 +108,17 @@ jobs:
           const results = report.testResults.flatMap(suite => suite.assertionResults);
           const expected = ['SUPPORT', 'AUDITOR', 'BUSINESS_VIEWER']
             .map(role => `D01 SQL ${role}: self-logout revokes durably`);
+          const selectionCases = ['object', 'null', 'legacy'].map(value => `selection HTTP ${value}`);
           assert.equal(report.success, true);
           for (const field of ['numFailedTests', 'numPendingTests', 'numFailedTestSuites']) assert.equal(report[field], 0);
-          assert.equal(report.numTotalTests, 26);
-          assert.equal(report.numPassedTests, 26);
-          assert.equal(results.length, 26);
+          assert.equal(report.numTotalTests, 29);
+          assert.equal(report.numPassedTests, 29);
+          assert.equal(results.length, 29);
           for (const result of results) assert.equal(result.status, 'passed');
-          for (const name of expected) {
+          for (const name of [...expected, ...selectionCases]) {
             const matches = results.filter(result => result.fullName.endsWith(name));
-            assert.equal(matches.length, 1, `Missing or duplicate SQL proof: ${name}`);
-            assert.equal(matches[0].status, 'passed', `SQL proof did not pass: ${name}`);
+            assert.equal(matches.length, 1, `Missing or duplicate authentication proof: ${name}`);
+            assert.equal(matches[0].status, 'passed', `Authentication proof did not pass: ${name}`);
           }
           console.log(JSON.stringify({ contract: 'D01-DURABLE-SELF-LOGOUT', requiredSqlCases: expected.length, passed: report.numPassedTests }));
           NODE

@@ -146,6 +146,7 @@
         "apps/morro-digital-platform/tooling/wp05-session-recovery-browser-contract.cjs",
         "apps/admin-crm/public/trials.js",
         "apps/admin-crm/public/referrals.js",
+        "apps/admin-crm/public/lead-detail.js",
         "packages/auth/",
         "services/auth/",
         "apps/morro-digital-platform/tooling/crm-api.mjs",

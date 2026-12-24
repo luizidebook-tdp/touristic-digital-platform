@@ -76,6 +76,7 @@ describe("M105 CRM browser auth transport", () => {
   it("refreshes CSRF and retries a CRM mutation exactly once", async () => {
     const fetchFn = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse("csrf-existing"))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ error: "INVALID_CSRF" }), {
           status: 403,
@@ -86,16 +87,24 @@ describe("M105 CRM browser auth transport", () => {
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
     const { client } = createClient(fetchFn);
 
-    const response = await client.secureFetch(
-      "/api/crm/trials/trial-1/cancel",
-      { method: "POST" },
-    );
+    const endpoint = "/api/crm/trials/trial-1/cancel";
+    const session = "/api/dashboard/auth/session";
+    await client.getSession();
+    const response = await client.secureFetch(endpoint, { method: "POST" });
 
     expect(response.status).toBe(200);
-    expect(fetchFn).toHaveBeenCalledTimes(3);
-    const [, retryInit] = fetchFn.mock.calls[2] ?? [];
-    expect(new Headers(retryInit?.headers).get("X-CSRF-Token")).toBe(
-      "csrf-refreshed",
-    );
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    expect(
+      fetchFn.mock.calls.map(([url, init]) => [
+        url,
+        init?.method,
+        new Headers(init?.headers).get("X-CSRF-Token"),
+      ]),
+    ).toEqual([
+      [session, "GET", null],
+      [endpoint, "POST", "csrf-existing"],
+      [session, "GET", null],
+      [endpoint, "POST", "csrf-refreshed"],
+    ]);
   });
 });
