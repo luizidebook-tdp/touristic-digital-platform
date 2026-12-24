@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-MIGRATION-B0-20261224",
   "objective": "align-scheduler-and-integration-hard-line-limit-at-2500",
-  "baseSha": "433f4c3a6f45b78da53fea129a476a891f6acead",
-  "branch": "chore/lean-migration-b0-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "463e064d5e85bb2ed88977f5461cc58f5d40ac5d",
+  "branch": "chore/retire-lean-migration-b0-20261224",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
