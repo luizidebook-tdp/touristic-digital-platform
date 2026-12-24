@@ -1,4 +1,5 @@
 import {
+  addMoney,
   createMoney,
   normalizeFinancialTimestamp,
   type Money,
@@ -297,4 +298,193 @@ export function createTicketingReservationOrderApplicationService(dependencies: 
   };
 
   return Object.freeze(service);
+}
+
+type StoreScope = Readonly<{
+  destinationId: string;
+  businessId: string;
+  placeId: string;
+  publishedRevision: number;
+}>;
+
+type CartSelection = Readonly<{
+  productId: string;
+  offerId: string;
+  inventoryId: string;
+  pricingVersion: string;
+  quantity: number;
+}>;
+
+type ServerLine = StoreScope &
+  CartSelection &
+  Readonly<{
+    unitAmount: Money;
+    totalAmount: Money;
+    availableQuantity: number;
+    maxPerReservation: number;
+    observedAt: string;
+    expiresAt: string;
+    startsAt: string;
+    salesEndAt: string;
+  }>;
+
+// Server inputs must come from current owner, published bindings and Ticketing.
+// This quote grants no reservation. Only the inventory transaction can do that.
+export function quoteTicketingCart(
+  intent: Readonly<{
+    requestKey: string;
+    publishedRevision: number;
+    lines: readonly CartSelection[];
+  }>,
+  server: StoreScope &
+    Readonly<{
+      holderReference: string;
+      now: string;
+      quotes: readonly ServerLine[];
+      prior?: Readonly<{
+        identity: string;
+        expiresAt: string;
+        holdCeilingIfStartedNow: string;
+      }>;
+    }>,
+) {
+  const fail = (): never => {
+    throw new Error("TICKETING_CART_INVALID");
+  };
+  const instant = (value: string) => {
+    const normalized = normalizeFinancialTimestamp(value);
+    const time = Date.parse(normalized);
+    if (!Number.isFinite(time) || normalized !== value) fail();
+    const canonical = new Date(time).toISOString();
+    return value === canonical || value === canonical.replace(".000Z", "Z")
+      ? time
+      : fail();
+  };
+  const validId = (v: unknown) =>
+    typeof v === "string" && v.length > 0 && v.trim() === v;
+  const now = instant(server.now);
+  const { businessId, placeId, destinationId, holderReference } = server;
+  if (
+    ![
+      intent.requestKey,
+      businessId,
+      placeId,
+      destinationId,
+      holderReference,
+    ].every(validId) ||
+    !Number.isSafeInteger(server.publishedRevision) ||
+    server.publishedRevision < 1 ||
+    intent.publishedRevision !== server.publishedRevision ||
+    Object.keys(intent).sort().join("|") !==
+      "lines|publishedRevision|requestKey" ||
+    !Array.isArray(intent.lines) ||
+    !Array.isArray(server.quotes) ||
+    !intent.lines.length ||
+    intent.lines.length !== server.quotes.length
+  )
+    fail();
+  const byInventory = new Map<string, ServerLine>();
+  for (let i = 0; i < intent.lines.length; i++) {
+    if (!Object.hasOwn(intent.lines, i) || !Object.hasOwn(server.quotes, i))
+      fail();
+    const quote = server.quotes[i] ?? fail();
+    if (!intent.lines[i] || byInventory.has(quote.inventoryId)) fail();
+    byInventory.set(quote.inventoryId, quote);
+  }
+  const offers = new Set<string>();
+  let expiry = now + 60_000;
+  let holdLimit = now + 600_000;
+  const lines = intent.lines
+    .map((line: CartSelection) => {
+      const q = byInventory.get(line.inventoryId) ?? fail();
+      const observed = instant(q.observedAt);
+      if (
+        Object.keys(line).sort().join("|") !==
+          "inventoryId|offerId|pricingVersion|productId|quantity" ||
+        ![q.productId, q.offerId, q.inventoryId, q.pricingVersion].every(
+          validId,
+        ) ||
+        !PRICING_VERSION.test(q.pricingVersion) ||
+        q.businessId !== businessId ||
+        q.placeId !== placeId ||
+        q.destinationId !== destinationId ||
+        q.publishedRevision !== server.publishedRevision ||
+        q.offerId !== line.offerId ||
+        q.productId !== line.productId ||
+        q.pricingVersion !== line.pricingVersion ||
+        q.quantity !== line.quantity ||
+        offers.has(q.offerId) ||
+        observed > now ||
+        ![q.availableQuantity, q.maxPerReservation, q.quantity].every(
+          Number.isSafeInteger,
+        ) ||
+        q.quantity < 1 ||
+        q.quantity > Math.min(20, q.availableQuantity, q.maxPerReservation)
+      )
+        fail();
+      byInventory.delete(q.inventoryId);
+      offers.add(q.offerId);
+      const unit =
+        createMoney(q.unitAmount.minorUnits, q.unitAmount.currency) ?? fail();
+      const amount =
+        createMoney(unit.minorUnits * q.quantity, unit.currency) ?? fail();
+      if (
+        !amount.minorUnits ||
+        amount.currency !== q.totalAmount.currency ||
+        amount.minorUnits !== q.totalAmount.minorUnits
+      )
+        fail();
+      holdLimit = Math.min(holdLimit, instant(q.startsAt) - 1);
+      expiry = Math.min(
+        expiry,
+        observed + 60_000,
+        instant(q.expiresAt),
+        instant(q.salesEndAt),
+        holdLimit,
+      );
+      return Object.freeze({
+        inventoryId: q.inventoryId,
+        productId: q.productId,
+        offerId: q.offerId,
+        pricingVersion: q.pricingVersion,
+        quantity: q.quantity,
+        unit,
+        amount,
+      });
+    })
+    .sort((a, b) =>
+      a.inventoryId < b.inventoryId
+        ? -1
+        : a.inventoryId > b.inventoryId
+          ? 1
+          : 0,
+    );
+  if (byInventory.size !== 0) fail();
+  const amount = lines.map((line) => line.amount).reduce(addMoney);
+  const identity = JSON.stringify([
+    holderReference,
+    intent.requestKey,
+    businessId,
+    destinationId,
+    placeId,
+    server.publishedRevision,
+    lines,
+  ]);
+  if (server.prior) {
+    if (server.prior.identity !== identity) fail();
+    expiry = Math.min(expiry, instant(server.prior.expiresAt));
+    holdLimit = Math.min(
+      holdLimit,
+      instant(server.prior.holdCeilingIfStartedNow),
+    );
+    expiry = Math.min(expiry, holdLimit);
+  }
+  if (expiry <= now) fail();
+  return Object.freeze({
+    identity,
+    lines: Object.freeze(lines),
+    amount,
+    expiresAt: new Date(expiry).toISOString(),
+    holdCeilingIfStartedNow: new Date(holdLimit).toISOString(),
+  });
 }
