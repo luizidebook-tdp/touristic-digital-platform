@@ -145,13 +145,19 @@ const MANUAL_COPY = {
     "Catálogo local; serviço indisponível. Dados podem estar desatualizados.",
     "Nenhum lugar encontrado.",
     "Salvos neste dispositivo",
-    "Não há salvos neste dispositivo. Itinerários e percursos salvos ainda não estão disponíveis nesta tela.",
+    "Nenhum favorito neste dispositivo.",
     "Mapa indisponível. Tente novamente após carregar o mapa.",
     "Não foi possível ler os salvos deste dispositivo.",
-    "Itinerários e percursos salvos ainda não estão disponíveis nesta tela.",
+    "Roteiro local neste navegador, sem sincronização.",
     "Anterior",
     "Próxima",
     "Resultados do mapa",
+    "Criar roteiro com",
+    "Adicionar",
+    "Subir",
+    "Descer",
+    "Remover",
+    "Não foi possível atualizar o roteiro. Reabra a aba.",
   ],
   en: [
     "Find places",
@@ -167,13 +173,19 @@ const MANUAL_COPY = {
     "Local catalog; service unavailable. Data may be outdated.",
     "No places found.",
     "Saved on this device",
-    "Nothing saved on this device. Saved itineraries and routes are not available here yet.",
+    "No favorites on this device.",
     "Map unavailable. Try again after the map loads.",
     "Could not read saved places on this device.",
-    "Saved itineraries and routes are not available here yet.",
+    "Local itinerary in this browser only. No sync.",
     "Previous",
     "Next",
     "Map results",
+    "Create itinerary with",
+    "Add",
+    "Move up",
+    "Move down",
+    "Remove",
+    "Could not update itinerary. Reopen the tab.",
   ],
   es: [
     "Buscar lugares",
@@ -189,13 +201,19 @@ const MANUAL_COPY = {
     "Catálogo local; servicio no disponible. Los datos pueden estar desactualizados.",
     "No se encontraron lugares.",
     "Guardados en este dispositivo",
-    "Sin guardados en este dispositivo. Los itinerarios y recorridos guardados aún no están disponibles aquí.",
+    "No hay favoritos en este dispositivo.",
     "Mapa no disponible. Inténtalo cuando cargue el mapa.",
     "No se pudieron leer los guardados del dispositivo.",
-    "Los itinerarios y recorridos guardados aún no están disponibles aquí.",
+    "Itinerario local en este navegador, sin sincronización.",
     "Anterior",
     "Siguiente",
     "Resultados del mapa",
+    "Crear itinerario con",
+    "Añadir",
+    "Subir",
+    "Bajar",
+    "Quitar",
+    "No se pudo actualizar el itinerario. Abre la pestaña de nuevo.",
   ],
   he: [
     "חיפוש מקומות",
@@ -211,13 +229,19 @@ const MANUAL_COPY = {
     "קטלוג מקומי; השירות אינו זמין. הנתונים עשויים להיות לא עדכניים.",
     "לא נמצאו מקומות.",
     "שמורים במכשיר זה",
-    "אין שמורים במכשיר זה. מסלולים שמורים עדיין אינם זמינים כאן.",
+    "אין מועדפים במכשיר זה.",
     "המפה אינה זמינה. נסו שוב לאחר טעינת המפה.",
     "לא ניתן לקרוא מקומות שמורים במכשיר זה.",
-    "מסלולים שמורים עדיין אינם זמינים כאן.",
+    "מסלול מקומי בדפדפן זה בלבד, ללא סנכרון.",
     "הקודם",
     "הבא",
     "תוצאות מהמפה",
+    "יצירת מסלול עם",
+    "הוספה",
+    "הזזה למעלה",
+    "הזזה למטה",
+    "הסרה",
+    "לא ניתן לעדכן את המסלול. יש לפתוח מחדש את הלשונית.",
   ],
 } as const;
 
@@ -611,6 +635,137 @@ export function installHomeDiscoverNavigation({
             ...(place.category ? { category: place.category } : {}),
           }),
         );
+        const page = document.documentElement.dataset;
+        const destination = page.destinationId;
+        const source = page.destinationSource;
+        if (
+          destination &&
+          destination.trim() === destination &&
+          page.destinationState !== "unavailable" &&
+          (source === "destination-owner" ||
+            (source === "static-fallback" &&
+              destination === "morro-de-sao-paulo" &&
+              page.destinationTheme === "morro"))
+        ) {
+          const key = "local-itinerary:v1:" + destination;
+          const eligible = new Map<string, string>();
+          const ambiguous = new Set<string>();
+          for (const place of places) {
+            const id = place.placeId;
+            if (!id || id.trim() !== id || place.destinationId !== destination)
+              continue;
+            if (eligible.has(id)) ambiguous.add(id);
+            eligible.set(id, place.name);
+          }
+          for (const id of ambiguous) eligible.delete(id);
+          const editor = document.createElement("section");
+          const display = (id: string) => {
+            const name = eligible.get(id);
+            if (!name) return currentCopy().unavailable;
+            return [...eligible.values()].filter((value) => value === name)
+              .length > 1
+              ? name + " (" + id + ")"
+              : name;
+          };
+          manualPanel.append(editor);
+          const failed = () => showStatus(() => copy[25]);
+          let raw: string | null;
+          let stops: string[];
+          try {
+            raw = storage.getItem(key);
+            const ids: unknown = JSON.parse(raw ?? "[]");
+            if (
+              !Array.isArray(ids) ||
+              !ids.every(
+                (id: unknown): id is string =>
+                  typeof id === "string" && id.length > 0 && id.trim() === id,
+              ) ||
+              new Set(ids).size !== ids.length
+            )
+              throw Error("Invalid local itinerary");
+            stops = ids;
+            if (stops.length) showStatus(() => copy[16]);
+          } catch {
+            failed();
+            close.focus();
+            return;
+          }
+          function renderLocal(focusId?: string) {
+            editor.replaceChildren();
+            const ordered = document.createElement("ol");
+            const title = document.createElement("h3");
+            title.textContent = currentCopy().itineraries;
+            editor.append(title, ordered);
+            let focus: HTMLButtonElement | undefined;
+            const version = stops;
+            function control(
+              row: HTMLElement,
+              id: string,
+              label: string,
+              position: number | null,
+            ) {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = label;
+              button.setAttribute(
+                "aria-label",
+                row === editor ? label : label + " " + display(id),
+              );
+              button.onclick = () => {
+                if (!panelIsCurrent() || version !== stops) return;
+                try {
+                  if (
+                    page.destinationId !== destination ||
+                    page.destinationSource !== source ||
+                    page.destinationState === "unavailable" ||
+                    !storage ||
+                    storage.getItem("morro_user_profile") !== snapshot ||
+                    storage.getItem(key) !== raw
+                  )
+                    return failed();
+                  const next = stops.filter((stop) => stop !== id);
+                  if (position !== null) next.splice(position, 0, id);
+                  const encoded = JSON.stringify(next);
+                  storage.setItem(key, encoded);
+                  raw = encoded;
+                  stops = next;
+                  showStatus(() => copy[16]);
+                  renderLocal(id);
+                } catch {
+                  failed();
+                }
+              };
+              row.append(button);
+              if (id === focusId && !focus) focus = button;
+            }
+            stops.forEach((id, index) => {
+              const row = document.createElement("li");
+              row.textContent = display(id);
+              ordered.append(row);
+              if (eligible.has(id) && index > 0)
+                control(row, id, copy[22], index - 1);
+              if (eligible.has(id) && index + 1 < stops.length)
+                control(row, id, copy[23], index + 1);
+              control(row, id, copy[24], null);
+            });
+            for (const id of eligible.keys()) {
+              if (!stops.includes(id))
+                control(
+                  editor,
+                  id,
+                  (stops.length ? copy[21] : copy[20]) + " " + display(id),
+                  stops.length,
+                );
+            }
+            focus?.focus();
+          }
+          const refresh = refreshManualLocale;
+          refreshManualLocale = () => {
+            refresh();
+            renderLocal();
+          };
+          renderLocal();
+        }
       } catch {
         showStatus(() => copy[15]);
       }
