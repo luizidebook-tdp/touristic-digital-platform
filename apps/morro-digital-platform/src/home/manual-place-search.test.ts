@@ -3,6 +3,8 @@ import {
   createManualPlaceSearch,
   manualSearchResultLabel,
 } from "./manual-place-search.js";
+import { loadPublicDestination } from "../runtime/public-destination.js";
+import { exploreScope } from "../map/explore-canonical-identity.js";
 import { getShellPresentationCopy } from "../runtime/shell-v1-i18n.js";
 import { createPublicPlaceMapClient } from "../map/public-place-map-client-v2.js";
 const place = (id: string, name: string) => ({
@@ -276,9 +278,21 @@ describe("manual search without an assistant or AI endpoint", () => {
   });
 });
 describe("ITA-02 manual scope", () => {
-  const scope = { destinationId: "itacare", bbox: [1, 1, 3, 3] } as const;
+  const destination = {
+    id: "itacare",
+    name: "Praia Sintética",
+    countryCode: "BR",
+    timezone: "America/Bahia",
+    currency: "BRL",
+    center: { latitude: 2, longitude: 2 },
+    radiusMeters: 3000,
+    modules: { map: true },
+  };
   const row = { ...place("fixture-ita-01", "Praia Sintética"), lat: 2, lng: 2 };
-  const search = createManualPlaceSearch(undefined, scope);
+  const search = createManualPlaceSearch(undefined, {
+    source: "destination-owner",
+    destination,
+  });
   it("uses contextual URLs across pages", async () => {
     const run = client([
       { items: [], nextCursor: "p2" },
@@ -301,7 +315,9 @@ describe("ITA-02 manual scope", () => {
         const url = new URL(path, "https://fixture.invalid");
         expect(url.pathname).toBe("/d/itacare/api/places/v1/map");
         expect(url.searchParams.get("destinationId")).toBe("itacare");
-        expect(url.searchParams.get("bbox")).toBe("1,1,3,3");
+        expect(url.searchParams.get("bbox")).toBe(
+          exploreScope(destination).bbox.join(","),
+        );
       }
       expect(run.requests[1]).toContain("cursor=p2");
     } finally {
@@ -351,6 +367,77 @@ describe("ITA-02 manual scope", () => {
     try {
       await expect(
         createManualPlaceSearch(undefined, null)(""),
+      ).rejects.toThrow("MANUAL_SEARCH_SCOPE_REQUIRED");
+      expect(run.fetcher).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("scopes synthetic Ilhéus through the resolved owner and never substitutes Morro", async () => {
+    const other = { ...destination, id: "ilheus" };
+    const boot = client([{ source: "destination-owner", destination: other }]);
+    const resolved = await loadPublicDestination(
+      boot.fetcher as typeof fetch,
+      "/d/ilheus/",
+      { destinationTheme: "governed" },
+    );
+    expect(boot.requests).toEqual(["/d/ilheus/api/runtime/destination"]);
+    const run = client([
+      { items: [row], nextCursor: null },
+      { items: [{ ...row, destinationId: "itacare" }], nextCursor: null },
+      { items: [{ ...row, lng: 3 }], nextCursor: null },
+      new Error("offline"),
+    ]);
+    vi.stubGlobal("fetch", run.fetcher);
+    try {
+      const scoped = createManualPlaceSearch(undefined, resolved);
+      expect((await scoped("Sintética")).results).toMatchObject([
+        { placeId: row.id, destinationId: "ilheus", source: "canonical" },
+      ]);
+      for (let i = 0; i < 2; i++)
+        await expect(scoped("")).rejects.toThrow(
+          "MANUAL_SEARCH_ITEM_SCOPE_MISMATCH",
+        );
+      await expect(scoped("Segunda Praia")).rejects.toThrow("offline");
+      expect(run.requests).toHaveLength(4);
+      for (const path of run.requests) {
+        const url = new URL(path, "https://fixture.invalid");
+        expect(url.pathname).toBe("/d/ilheus/api/places/v1/map");
+        expect(url.searchParams.get("destinationId")).toBe(other.id);
+        expect(url.searchParams.get("bbox")).toBe(
+          exploreScope(other).bbox.join(","),
+        );
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("rejects invalid synthetic contexts before map transport", async () => {
+    const other = { ...destination, id: "ilheus" };
+    const run = client([]);
+    vi.stubGlobal("fetch", run.fetcher);
+    try {
+      for (const entry of [
+        { source: "static-fallback", destination: other },
+        {
+          source: "destination-owner",
+          destination: { ...other, modules: { map: false } },
+        },
+        {
+          source: "destination-owner",
+          destination: { ...other, id: "../foreign" },
+        },
+        {
+          source: "destination-owner",
+          destination: { ...other, radiusMeters: 0 },
+        },
+      ] as const)
+        await expect(
+          createManualPlaceSearch(undefined, entry)(""),
+        ).rejects.toThrow(/INVALID/);
+      await expect(
+        createManualPlaceSearch(undefined, undefined)(""),
       ).rejects.toThrow("MANUAL_SEARCH_SCOPE_REQUIRED");
       expect(run.fetcher).not.toHaveBeenCalled();
     } finally {

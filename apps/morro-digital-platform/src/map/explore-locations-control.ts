@@ -1422,19 +1422,20 @@ export function installExploreLocationsControl({
     scope?.destinationId === CANONICAL_MAP_DESTINATION_ID
       ? undefined
       : scope?.destinationId;
-  const activeItacare = () => {
-    if (destroyed || context() !== "itacare") return false;
+  const activeDestinationContext = () => {
+    const id = context();
+    if (destroyed || !id) return false;
     const page = document.documentElement.dataset;
     return (
       page.destinationState !== "unavailable" &&
-      page.destinationId === "itacare" &&
+      page.destinationId === id &&
       page.destinationSource === "destination-owner"
     );
   };
   const canonicalPlaceRuntimeAvailable = () =>
-    context() ? activeItacare() : legacyPlaceRuntimeAvailable();
+    context() ? activeDestinationContext() : legacyPlaceRuntimeAvailable();
   const showCount = (value: string) => {
-    if (!activeItacare()) return;
+    if (!activeDestinationContext()) return;
     const count = document.getElementById("destination-places-count");
     if (count) {
       count.textContent = value;
@@ -1460,7 +1461,10 @@ export function installExploreLocationsControl({
       scope,
     )
       .then((locations) => {
-        if (scope !== requestedScope || (context() && !activeItacare())) {
+        if (
+          scope !== requestedScope ||
+          (context() && !activeDestinationContext())
+        ) {
           publishedPlacesRequest = undefined;
           return;
         }
@@ -3816,7 +3820,12 @@ export function installExploreLocationsControl({
     origin?: "marker",
   ): Promise<void> => {
     if (destroyed || (reason === "locale" && !isDetailSurfaceVisible())) return;
-    if (!scope || !inScope(selectedLocation, scope)) return;
+    if (
+      !scope ||
+      (context() && !canonicalPlaceRuntimeAvailable()) ||
+      !inScope(selectedLocation, scope)
+    )
+      return;
     const destinationId = scope.destinationId;
     const location = resolveExplorePlaceIdentity(
       selectedLocation,
@@ -3861,6 +3870,7 @@ export function installExploreLocationsControl({
     const presentationEpoch = detailPresentationEpoch;
     const isPresentationCurrent = () =>
       !destroyed &&
+      (!context() || canonicalPlaceRuntimeAvailable()) &&
       detailPresentationEpoch === presentationEpoch &&
       lifecycleTicket === selectionTicket &&
       detailSurface === selectionSurface &&
@@ -5211,7 +5221,8 @@ export function installExploreLocationsControl({
     command: ExploreLocationsCommand,
     onSuperseded?: () => void,
   ): Promise<boolean> => {
-    if (destroyed || !scope) return false;
+    if (destroyed || !scope || (context() && !canonicalPlaceRuntimeAvailable()))
+      return false;
     if (
       command.type === "apply_option" &&
       command.value.startsWith("place-action:photos:")
@@ -5279,6 +5290,7 @@ export function installExploreLocationsControl({
       await loadPublishedLocations();
       if (
         destroyed ||
+        (context() && !canonicalPlaceRuntimeAvailable()) ||
         !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||

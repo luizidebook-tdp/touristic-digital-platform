@@ -1,3 +1,4 @@
+import { destinationPagePresentation } from "../destinations/destination-page.js";
 import {
   normalizeTourLocale,
   type TourLocale,
@@ -270,16 +271,37 @@ export function getShellPresentationCopy(
 
 // Presentation only. The governed entry resolves the owner before mounting.
 // Never use DOM values as display text, API scope or authorization.
-export function isItacareShell(document: Document): boolean {
+export function shellDestination(document: Document) {
   const page = document.documentElement.dataset;
-  if (!page) return false;
+  const presentation = destinationPagePresentation(document);
+  if (
+    presentation &&
+    (page?.destinationId !== presentation.destinationId ||
+      page.destinationTheme !== presentation.themeKey ||
+      page.destinationSource !== presentation.source)
+  )
+    throw new Error("SHELL_DESTINATION_UNAVAILABLE");
+  if (!page) return;
+  if (
+    presentation?.themeKey === "governed" &&
+    presentation.source === "destination-owner" &&
+    page.destinationState !== "unavailable"
+  ) {
+    const { destinationId: id, name } = presentation;
+    if (
+      id.length <= 120 &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) &&
+      name.trim()
+    )
+      return { id, place: name, brand: name };
+  }
   if (
     page.destinationId === "itacare" &&
     page.destinationSource === "destination-owner" &&
     page.destinationTheme === "itacare" &&
     page.destinationState !== "unavailable"
   ) {
-    return true;
+    return { id: "itacare", place: "Itacaré", brand: "Itacaré Digital" };
   }
   if (
     page.destinationState === "unavailable" ||
@@ -288,18 +310,18 @@ export function isItacareShell(document: Document): boolean {
   ) {
     throw new Error("SHELL_DESTINATION_UNAVAILABLE");
   }
-  return false;
 }
 
-function itacarePresentation(
+function destinationPresentation(
   copy: ShellPresentationCopy,
+  { place, brand }: NonNullable<ReturnType<typeof shellDestination>>,
 ): ShellPresentationCopy {
   const localize = (value: string) =>
-    value
-      .replaceAll("Morro de São Paulo", "Itacaré")
-      .replaceAll("Morro Digital", "Itacaré Digital")
-      .replaceAll("מורו דיגיטל", "Itacaré Digital")
-      .replaceAll("מורו דה סאו פאולו", "Itacaré");
+    value.replace(
+      /Morro de São Paulo|מורו דה סאו פאולו|Morro Digital|מורו דיגיטל/gu,
+      (label) =>
+        label === "Morro Digital" || label === "מורו דיגיטל" ? brand : place,
+    );
   const legacy = { ...copy.legacy };
   for (const key of Object.keys(legacy) as V1ShellTranslationKey[]) {
     legacy[key] = localize(legacy[key]);
@@ -341,7 +363,8 @@ export function applyV1ShellPresentation(
 ): void {
   const resolvedLocale = shellPresentationLocale(locale);
   const base = getShellPresentationCopy(resolvedLocale);
-  const copy = isItacareShell(document) ? itacarePresentation(base) : base;
+  const destination = shellDestination(document);
+  const copy = destination ? destinationPresentation(base, destination) : base;
   document.documentElement.dir = resolvedLocale === "he" ? "rtl" : "ltr";
 
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((element) => {

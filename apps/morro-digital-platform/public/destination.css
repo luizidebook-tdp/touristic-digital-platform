@@ -60,6 +60,16 @@ html[data-destination-theme="itacare"] .destination-title {
   color: #0c5d4c;
 }
 
+html[data-destination-theme="governed"] #destination-title {
+  color: #0c2f4d;
+  text-shadow: none;
+}
+
+html[data-destination-theme="governed"][data-destination-source="destination-owner"]:not(
+    [data-destination-state="unavailable"]
+  )
+  body[data-md-mode="discover"]
+  #destination-title,
 html[data-destination-id="itacare"][data-destination-source="destination-owner"][data-destination-theme="itacare"]:not(
     [data-destination-state="unavailable"]
   )

@@ -33,7 +33,6 @@ import {
 } from "./development/leaflet-compatibility-sdk.js";
 import { createDevelopmentMapboxSdk } from "./development/mapbox-sdk.js";
 import { createManualPlaceSearch } from "./home/manual-place-search.js";
-import { exploreScope } from "./map/explore-canonical-identity.js";
 import { installHomeDiscoverNavigation } from "./home/home-discover-navigation.js";
 import { bootstrapMorroDigitalApplication } from "./main.js";
 import {
@@ -1051,6 +1050,13 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
 async function start(): Promise<void> {
   const resolvedDestination = await loadPublicDestination();
   activeDestination = resolvedDestination.destination;
+  const governed = activeDestination.id !== morroDeSaoPauloDestination.id;
+  if (
+    governed &&
+    (resolvedDestination.source !== "destination-owner" ||
+      activeDestination.modules.map !== true)
+  )
+    throw new Error("DESTINATION_MAP_UNAVAILABLE");
   application.exploreLocations.setPlaceDestination(activeDestination);
   const useMorroSnapshot =
     activeDestination.id === morroDeSaoPauloDestination.id &&
@@ -1067,15 +1073,8 @@ async function start(): Promise<void> {
   document.documentElement.dataset.destinationSource =
     resolvedDestination.source;
   document.documentElement.dataset.destinationId = activeDestination.id;
-  if (
-    activeDestination.id === "itacare" &&
-    resolvedDestination.source === "destination-owner"
-  )
-    void application.exploreLocations.loadPublishedLocations();
-  manualSearch = createManualPlaceSearch(
-    undefined,
-    exploreScope(activeDestination),
-  );
+  if (governed) void application.exploreLocations.loadPublishedLocations();
+  manualSearch = createManualPlaceSearch(undefined, resolvedDestination);
   const provider = await resolveMapProvider();
   const result = await startBrowserWithProvider(provider);
   application.exploreLocations.setGeospatialEngine(

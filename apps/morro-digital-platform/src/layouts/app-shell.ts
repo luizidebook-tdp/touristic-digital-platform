@@ -1,5 +1,5 @@
 import { getAssistantMainMenu } from "@touristic/assistant";
-import { isItacareShell } from "../runtime/shell-v1-i18n.js";
+import { shellDestination } from "../runtime/shell-v1-i18n.js";
 
 export interface AppShellMountOptions {
   readonly document: Document;
@@ -51,12 +51,25 @@ function createAssistantCategoryRailMarkup(): string {
 }
 
 export function createAppShellMarkup(document?: Document): string {
-  const itacare = document ? isItacareShell(document) : false;
-  const id = itacare ? "itacare" : "morro-de-sao-paulo";
-  const brand = itacare ? "Itacaré Digital" : "Morro Digital";
-  const place = itacare ? "Itacaré" : "Morro de São Paulo";
-  const header = itacare
-    ? `<header class="md-home-header" aria-label="Itacaré Digital">
+  const destination = document && shellDestination(document);
+  const id = destination?.id ?? "morro-de-sao-paulo";
+  const escape = (text: string) =>
+    text
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  const brand = escape(destination?.brand ?? "Morro Digital");
+  const place = escape(destination?.place ?? "Morro de São Paulo");
+  const header =
+    destination && id !== "itacare"
+      ? `<header class="md-home-header" aria-label="${brand}">
+        <div class="header-content md-home-header-inner md-card">
+          <div class="md-home-title-block"><h1>${place}</h1></div>
+        </div>
+      </header>`
+      : destination
+        ? `<header class="md-home-header" aria-label="Itacaré Digital">
         <div class="header-content md-home-header-inner md-card">
           <img class="md-home-brand-mark" src="/assets/brand/itacare-digital-symbol-v2.svg" alt="" aria-hidden="true" />
           <div class="md-home-title-block">
@@ -65,7 +78,7 @@ export function createAppShellMarkup(document?: Document): string {
           </div>
         </div>
       </header>`
-    : `<header class="md-home-header" aria-label="Morro Digital">
+        : `<header class="md-home-header" aria-label="Morro Digital">
         <div class="header-content md-home-header-inner md-card">
           <img class="md-home-brand-mark" src="/assets/brand/morro-digital-symbol-v2.svg" alt="" aria-hidden="true" />
           <div class="md-home-title-block">
@@ -242,7 +255,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           class="md-assistant-compat-input"
           aria-label="Mensagem para o assistente"
           data-i18n-aria="assistant_input_label"
-          ${itacare ? 'placeholder="Pergunte ao Itacaré Digital..."' : 'placeholder="Pergunte ao Morro Digital..."'}
+          ${destination && id !== "itacare" ? `placeholder="Pergunte ao ${brand}..."` : destination ? 'placeholder="Pergunte ao Itacaré Digital..."' : 'placeholder="Pergunte ao Morro Digital..."'}
           data-i18n-placeholder="assistant_input_placeholder"
           enterkeyhint="send"
           autocomplete="off"
@@ -280,7 +293,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
               <i class="fas fa-user"></i>
             </span>
             <div class="md-home-profile-heading">
-              <span class="md-home-profile-eyebrow" ${itacare ? 'data-shell-brand="itacare"' : 'data-home-copy="profileEyebrow"'}>${brand}</span>
+              <span class="md-home-profile-eyebrow" ${destination ? `data-shell-brand="${id}"` : 'data-home-copy="profileEyebrow"'}>${brand}</span>
               <h2 id="home-profile-title" data-home-copy="profileTitle">Perfil e preferências</h2>
               <p class="md-home-profile-description" data-home-copy="profileDescription">Ajuste sua experiência sem tirar o mapa de cena.</p>
             </div>
@@ -294,7 +307,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
             <span data-home-copy="saved">Roteiro</span>
           </button>
           ${
-            itacare
+            destination
               ? ""
               : `<a class="md-home-profile-shortcut" href="/tickets.html">
             <i class="fas fa-ticket-alt" aria-hidden="true"></i>
@@ -449,7 +462,7 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
 
       <p id="runtime-status" class="sr-only" role="status" aria-live="polite">Inicializando o runtime…</p>
       ${
-        itacare
+        destination
           ? ""
           : `<select id="tour-select" class="sr-only" aria-label="Roteiro exibido no mapa" disabled>
         <option value="volta-a-ilha">Passeio Volta à Ilha</option>
