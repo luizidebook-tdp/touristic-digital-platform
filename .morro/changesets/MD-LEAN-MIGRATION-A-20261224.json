@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-MIGRATION-A-20261224",
   "objective": "prepare-protected-scope-validation-and-isolated-deep-proof",
-  "baseSha": "5d4aa493b2e75f7ad5e50a0798dd1c19f3e291ee",
-  "branch": "chore/lean-migration-a-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "8fa6795b2bda68e41a3ccc1928cb0cade3b0f20b",
+  "branch": "chore/retire-lean-migration-a-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
