@@ -182,6 +182,7 @@ describe("M48 browser auth adapter", () => {
   it("refreshes CSRF and retries an unsafe request exactly once", async () => {
     const fetchFn = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse("csrf-stale"))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ error: "INVALID_CSRF" }), {
           status: 403,
@@ -190,7 +191,7 @@ describe("M48 browser auth adapter", () => {
       )
       .mockResolvedValueOnce(sessionResponse("csrf-refreshed"))
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
-    const storage = storageFixture({ md_dashboard_csrf: "csrf-stale" });
+    const storage = storageFixture();
     const location = locationFixture();
     const client = createDashboardAuthClient({
       fetchFn,
@@ -198,13 +199,14 @@ describe("M48 browser auth adapter", () => {
       location: location.port,
     });
 
+    await client.getSession();
     const response = await client.secureFetch("/api/dashboard/offers", {
       method: "POST",
     });
 
     expect(response.status).toBe(200);
-    expect(fetchFn).toHaveBeenCalledTimes(3);
-    const [, retryInit] = fetchFn.mock.calls[2] ?? [];
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    const [, retryInit] = fetchFn.mock.calls[3] ?? [];
     expect(new Headers(retryInit?.headers).get("X-CSRF-Token")).toBe(
       "csrf-refreshed",
     );
@@ -414,6 +416,56 @@ describe("logout generation", () => {
     await expect(old).rejects.toMatchObject({ name: "AbortError" });
     await expectB(h);
     expect(h.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["subject", { id: "user-b" }],
+    ["business scope", { businessIds: ["other"] }],
+    ["role", { role: "BUSINESS_VIEWER" }],
+    ["capabilities", { capabilities: ["crm.read"] }],
+    ["unknown subject", { id: "" }],
+    ["missing scope", { businessIds: undefined }],
+  ] as const)(
+    "blocks cross-tab CSRF replay on changed %s",
+    async (_, change) => {
+      const h = await signedIn();
+      const guard = h.client.captureAuthGuard();
+      h.fetchFn
+        .mockResolvedValueOnce(invalidCsrf())
+        .mockResolvedValueOnce(
+          Response.json({
+            ...h.a,
+            csrfToken: "csrf-b",
+            user: { ...h.a.user, ...change },
+          }),
+        )
+        .mockResolvedValueOnce(success());
+      await expect(h.client.secureFetch(intent, request)).rejects.toMatchObject(
+        { name: "AbortError" },
+      );
+      expect(
+        h.fetchFn.mock.calls.filter(([url]) => url === intent),
+      ).toHaveLength(1);
+      expect(h.storage.values.has("md_dashboard_csrf")).toBe(false);
+      expect(guard).toThrow();
+    },
+  );
+
+  it("blocks cross-tab CSRF replay with only a stored token", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(invalidCsrf())
+      .mockResolvedValueOnce(sessionResponse("new"))
+      .mockResolvedValueOnce(success());
+    const client = createDashboardAuthClient({
+      fetchFn,
+      storage: storageFixture({ md_dashboard_csrf: "old" }).port,
+      location: locationFixture().port,
+    });
+    await expect(client.secureFetch(intent, request)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("retries once with refreshed CSRF in the current session", async () => {

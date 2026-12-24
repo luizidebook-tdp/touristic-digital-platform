@@ -124,13 +124,48 @@ function requestHeaders(input: RequestInfo | URL, init?: RequestInit): Headers {
   return new Headers();
 }
 
+// Snapshot the authority associated with the token, independent of mutable response objects.
+function sessionBinding(session: DashboardSessionResponse): string | null {
+  const user = session?.user;
+  const valid = (value: unknown) =>
+    typeof value === "string" && value.length > 0 && value.trim() === value;
+  const list = (value: unknown) => Array.isArray(value) && value.every(valid);
+  if (
+    session?.authenticated !== true ||
+    !valid(session.csrfToken) ||
+    !valid(user?.id) ||
+    !valid(user?.role) ||
+    !list(user?.businessIds) ||
+    (user.canonicalRole !== undefined && !valid(user.canonicalRole)) ||
+    (user.capabilities !== undefined && !list(user.capabilities))
+  )
+    return null;
+  return JSON.stringify([
+    user.id,
+    user.role,
+    user.canonicalRole,
+    [...user.businessIds].sort(),
+    user.capabilities && [...user.capabilities].sort(),
+  ]);
+}
+
 export function createDashboardAuthClient(
   options: DashboardAuthClientOptions,
 ): DashboardAuthClient & { readonly captureAuthGuard: () => () => void } {
   const { fetchFn, storage, location, demoMode = false } = options;
   let sessionPromise: Promise<DashboardSessionResponse | null> | null = null;
   let authGeneration = 0;
+  let binding: string | null = null;
   let csrfToken = storage.getItem(csrfStorageKey) ?? "";
+
+  function invalidateSession(): never {
+    authGeneration += 1;
+    binding = null;
+    csrfToken = "";
+    sessionPromise = null;
+    storage.removeItem(csrfStorageKey);
+    throw new DOMException("Authentication changed", "AbortError");
+  }
 
   function assertCurrent(generation: number): void {
     if (generation !== authGeneration)
@@ -170,6 +205,7 @@ export function createDashboardAuthClient(
 
     const session = data as DashboardSessionResponse;
     authGeneration += 1;
+    binding = sessionBinding(session);
     csrfToken = session.csrfToken;
     storage.setItem(csrfStorageKey, csrfToken);
     sessionPromise = Promise.resolve(session);
@@ -194,6 +230,11 @@ export function createDashboardAuthClient(
         if (!response.ok) throw new Error(`SESSION_HTTP_${response.status}`);
         const data = (await response.json()) as DashboardSessionResponse;
         if (generation !== authGeneration) throw new Error("AUTH_REQUIRED");
+        const next = sessionBinding(data);
+        if (binding !== null && binding !== next) {
+          invalidateSession();
+        }
+        binding = next;
         csrfToken = typeof data.csrfToken === "string" ? data.csrfToken : "";
         if (csrfToken) storage.setItem(csrfStorageKey, csrfToken);
         return data;
@@ -237,6 +278,7 @@ export function createDashboardAuthClient(
       headers.set("X-CSRF-Token", csrfToken);
     }
 
+    const originalBinding = binding;
     const response = await fetchFn(input, requestInit);
     assertCurrent(generation);
     if (response.status === 401 && !demoMode) {
@@ -258,9 +300,11 @@ export function createDashboardAuthClient(
         .catch(() => ({}))) as { error?: unknown };
       assertCurrent(generation);
       if (body.error === "INVALID_CSRF") {
-        sessionPromise = null;
+        if (originalBinding === null || binding !== originalBinding)
+          invalidateSession();
         await getSession(true);
         assertCurrent(generation);
+        if (binding !== originalBinding || !csrfToken) invalidateSession();
         return secureFetch(input, init, false);
       }
     }
@@ -284,6 +328,7 @@ export function createDashboardAuthClient(
     if (generation !== authGeneration) return false;
     if (response.ok) {
       authGeneration += 1;
+      binding = null;
       sessionPromise = null;
     }
     storage.removeItem(csrfStorageKey);
