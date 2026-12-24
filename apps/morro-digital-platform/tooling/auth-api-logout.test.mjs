@@ -319,3 +319,76 @@ it.skipIf(!databaseUrl).each(readOnlyRoles)(
     }
   },
 );
+
+it.each([
+  [
+    "object",
+    {
+      selection: {
+        businessId: "tenant-a",
+        placeId: "unit-a",
+        destinationId: "itacare",
+      },
+    },
+    403,
+  ],
+  ["null", { selection: null }, 403],
+  ["legacy", {}, 200],
+])("selection HTTP %s", async (_, extra, status) => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const issue = vi.spyOn(authServer, "createSessionToken");
+  const cookie = vi.spyOn(authServer, "serializeSessionCookie");
+  const { api, events } = await fixture();
+  const user = users.find((u) => u.role === "BUSINESS_OWNER");
+  const server = createServer((req, res) => {
+    api.handle(req, res, req.url).catch(() => {
+      res.statusCode = 500;
+      res.end();
+    });
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = "http://127.0.0.1:" + server.address().port + prefix;
+    const response = await fetch(url + "/login", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        origin: "http://localhost",
+        "content-type": "application/json",
+        connection: "close",
+      },
+      body: JSON.stringify({ email: user.email, password, ...extra }),
+    });
+    expect(response.status).toBe(status);
+    const data = await response.json();
+    const ok = status === 200;
+    expect(issue.mock.calls.length).toBe(Number(ok));
+    expect(cookie.mock.calls.length).toBe(Number(ok));
+    expect(response.headers.has("set-cookie")).toBe(ok);
+    expect((await api.listUserSessions(user.id))?.length).toBe(Number(ok));
+    if (!ok) {
+      expect(Object.keys(data).sort()).toEqual(["error", "message"]);
+      expect(data.error).toBe("UNIT_SELECTION_UNAVAILABLE");
+      expect(events).toContainEqual({
+        action: "dashboard.login",
+        result: "denied",
+        reason: "unit_selection_unavailable",
+      });
+    } else {
+      expect(data.authenticated).toBe(true);
+      expect(data.user.id).toBe(user.id);
+    }
+    const pair = response.headers.get("set-cookie")?.split(";")[0];
+    const check = await fetch(url + "/session", {
+      headers: { connection: "close", ...(pair ? { cookie: pair } : {}) },
+    });
+    expect(check.status).toBe(ok ? 200 : 401);
+    if (ok) expect((await check.json()).user.id).toBe(user.id);
+    else await check.arrayBuffer();
+  } finally {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    await api.stop();
+  }
+});

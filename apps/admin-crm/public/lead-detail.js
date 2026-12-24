@@ -270,11 +270,15 @@ async function loadDetail() {
     setPageStatus("Identificador do lead inválido.");
     return;
   }
+  const check = auth.captureAuthGuard();
   const response = await auth.secureFetch(`/api/crm/leads/${leadId}/detail`, {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) throw new Error(`HTTP_${response.status}`);
   const payload = await response.json();
+  check();
+  if (new URLSearchParams(window.location.search).get("id") !== leadIdValue)
+    throw new DOMException("Lead changed", "AbortError");
   if (!validDetail(payload?.data)) throw new Error("INVALID_RESPONSE");
   hydrateLead(payload.data.lead);
   renderChecklist(payload.data.checklist);
@@ -431,6 +435,7 @@ async function start() {
   try {
     await loadDetail();
   } catch (error) {
+    if (error?.name === "AbortError") return;
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
     setPageStatus(`Não foi possível carregar o lead (${message}).`);
   }

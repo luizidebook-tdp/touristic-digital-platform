@@ -737,6 +737,20 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
       return;
     }
 
+    // Never ignore a requested unit and issue a broader configured session.
+    if (Object.hasOwn(body, "selection")) {
+      audit(request, {
+        action: "dashboard.login",
+        result: "denied",
+        reason: "unit_selection_unavailable",
+      });
+      json(response, 403, {
+        error: "UNIT_SELECTION_UNAVAILABLE",
+        message: "Seleção de unidade indisponível.",
+      });
+      return;
+    }
+
     const token = createSessionToken(
       {
         subject: effectiveUser.id,
