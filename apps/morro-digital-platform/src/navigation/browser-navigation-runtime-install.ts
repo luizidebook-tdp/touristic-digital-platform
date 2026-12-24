@@ -32,6 +32,7 @@ import {
 import {
   createNavigationDomLifecycle,
   type NavigationDomLifecycle,
+  type NavigationDomLifecycleOptions,
 } from "./navigation-dom-lifecycle.js";
 import {
   NAVIGATION_RECENTER_REQUEST_EVENT,
@@ -60,6 +61,7 @@ interface NavigationRuntimeEnvironmentGlobal {
 }
 
 export interface BrowserNavigationRuntimeInstallOptions {
+  readonly currentDestination?: NavigationDomLifecycleOptions["currentDestination"];
   readonly map: MapboxGlMapLike;
   readonly sdk: MapboxGlModuleLike;
   readonly document: Document;
@@ -338,6 +340,7 @@ export function installBrowserNavigationRuntime(
     onAutoEnd: () => lifecycle?.stop("arrived"),
   });
   lifecycle = createLifecycle({
+    currentDestination: options.currentDestination ?? (() => null),
     document: options.document,
     bootstrap,
     eventBridge,

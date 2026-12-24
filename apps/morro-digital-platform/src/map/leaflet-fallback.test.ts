@@ -157,12 +157,19 @@ it.each([false, true])(
     const execute = compileFunction(script, ["dependencies"]) as (
       context: typeof dependencies,
     ) => {
-      start(input: typeof provider): Promise<{ ready: boolean }>;
+      start(
+        input: typeof provider,
+        currentDestination: () => typeof morroDeSaoPauloDestination,
+      ): Promise<{ ready: boolean }>;
       aliases: { mapboxPrimaryInstance?: typeof map };
     };
     const runtime = execute(dependencies);
+    const currentDestination = () => morroDeSaoPauloDestination;
     await expect(
-      runtime.start(failedReal ? { ...provider, mode: "real" } : provider),
+      runtime.start(
+        failedReal ? { ...provider, mode: "real" } : provider,
+        currentDestination,
+      ),
     ).resolves.toEqual({ ready: true });
     if (projection) {
       const { id, name, center } = morroDeSaoPauloDestination;
@@ -173,6 +180,7 @@ it.each([false, true])(
     expect(setNativeMap).toHaveBeenCalledExactlyOnceWith(map);
     expect(runtime.aliases.mapboxPrimaryInstance).toBe(map);
     expect(installBrowserNavigationRuntime).toHaveBeenCalledExactlyOnceWith({
+      currentDestination,
       map,
       sdk: provider.sdk,
       document: expect.any(Object) as object,
