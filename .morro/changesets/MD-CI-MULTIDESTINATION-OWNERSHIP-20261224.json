@@ -4,7 +4,7 @@
   "objective": "cover-multidestination-ownership-and-proof",
   "baseSha": "fb16c5c6036cc956b7e61429b8dc52fd2c034bb8",
   "branch": "chore/multidestination-ownership-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
