@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-LOJA0451-CATALOG-DEDUP-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/loja0451-catalog-dedup-20261224",
-      "baseSha": "c1f784e932246dbbd833c05bdbfe929ae2e2d6cd",
-      "paths": [
-        "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
-        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
-        ".morro/changesets/MD-LOJA0451-CATALOG-DEDUP-20261224.json"
-      ],
-      "domains": ["business"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T16:40:14.000Z"
-    }
-  }
+  "claims": {}
 }
