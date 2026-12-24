@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LOJA0451-CATALOG-DEDUP-20261224",
   "objective": "deduplicate-destination-scoped-published-catalog-products-and-offers",
-  "baseSha": "cdf8a38add5394b72475f0f5b86bd1dc2537b635",
+  "baseSha": "c1f784e932246dbbd833c05bdbfe929ae2e2d6cd",
   "branch": "fix/loja0451-catalog-dedup-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "CROSS_DESTINATION",
   "owns": {

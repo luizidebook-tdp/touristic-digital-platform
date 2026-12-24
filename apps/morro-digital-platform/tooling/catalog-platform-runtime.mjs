@@ -1,9 +1,27 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   createCatalogService,
   evaluateOfferSellability,
 } from "@touristic/business";
 
 const legacyCatalog = Symbol("legacyCatalog");
+
+function uniquePublishedRows(rows) {
+  const accepted = new Map();
+  const rejected = new Set();
+  for (const row of rows) {
+    const id = row?.id;
+    if (typeof id !== "string" || !id || id !== id.trim() || rejected.has(id))
+      continue;
+    if (!accepted.has(id)) {
+      accepted.set(id, row);
+    } else if (!isDeepStrictEqual(accepted.get(id), row)) {
+      accepted.delete(id);
+      rejected.add(id);
+    }
+  }
+  return [...accepted.values()];
+}
 
 export function publicCatalogAccess(place, destination) {
   const legacy = destination === legacyCatalog;
@@ -684,25 +702,26 @@ export function createCatalogRuntime(pool) {
         ),
     );
     const products = Object.freeze(
-      (commercial ? (snapshot.products ?? []) : []).filter(
-        (product) =>
-          belongs(product) &&
-          product.destinationId === place.destinationId &&
-          product.status === "active",
-      ),
+      uniquePublishedRows(
+        (commercial ? (snapshot.products ?? []) : []).filter(
+          (product) =>
+            belongs(product) && product.destinationId === place.destinationId,
+        ),
+      ).filter((product) => product.status === "active"),
     );
     const productIds = new Set(products.map(({ id }) => id));
     return Object.freeze({
       products,
       offers: Object.freeze(
-        (commercial ? (snapshot.offers ?? []) : []).filter(
-          (offer) =>
-            belongs(offer) &&
-            // Explicit destinations require their own offer binding.
-            ((legacy && offer.destinationId === null) ||
-              offer.destinationId === place.destinationId) &&
-            productIds.has(offer.productId),
-        ),
+        uniquePublishedRows(
+          (commercial ? (snapshot.offers ?? []) : []).filter(
+            (offer) =>
+              belongs(offer) &&
+              // Explicit destinations require their own offer binding.
+              ((legacy && offer.destinationId === null) ||
+                offer.destinationId === place.destinationId),
+          ),
+        ).filter((offer) => productIds.has(offer.productId)),
       ),
       menus: Object.freeze(menus),
       categories: Object.freeze(categories),
