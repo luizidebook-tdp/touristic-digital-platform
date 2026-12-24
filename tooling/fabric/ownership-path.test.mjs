@@ -780,6 +780,7 @@ test("session recovery paths belong only to auth and do not claim adjacent files
     "apps/morro-digital-platform/tooling/wp05-session-recovery-browser-contract.cjs",
     "apps/admin-crm/public/trials.js",
     "apps/admin-crm/public/referrals.js",
+    "apps/admin-crm/public/lead-detail.js",
   ];
   for (const path of paths) {
     const owners = registry.domains.filter((d) =>
