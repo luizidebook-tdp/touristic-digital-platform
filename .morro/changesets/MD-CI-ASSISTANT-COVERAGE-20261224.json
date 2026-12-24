@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-ASSISTANT-COVERAGE-20261224",
   "objective": "cover-assistant-context-ownership-and-impact",
-  "baseSha": "083af64ffaf9c414a1b4ea25ea154c193f3c69d0",
-  "branch": "chore/assistant-coverage-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "18ed2e22b525aa7f24a822671381ba68a83bbd1c",
+  "branch": "chore/retire-assistant-coverage-20261224",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
