@@ -126,14 +126,21 @@ function requestHeaders(input: RequestInfo | URL, init?: RequestInit): Headers {
 
 export function createDashboardAuthClient(
   options: DashboardAuthClientOptions,
-): DashboardAuthClient {
+): DashboardAuthClient & { readonly captureAuthGuard: () => () => void } {
   const { fetchFn, storage, location, demoMode = false } = options;
   let sessionPromise: Promise<DashboardSessionResponse | null> | null = null;
+  let authGeneration = 0;
   let csrfToken = storage.getItem(csrfStorageKey) ?? "";
+
+  function assertCurrent(generation: number): void {
+    if (generation !== authGeneration)
+      throw new DOMException("Authentication changed", "AbortError");
+  }
 
   async function login(
     credentials: DashboardLoginCredentials,
   ): Promise<DashboardSessionResponse> {
+    const generation = authGeneration;
     const response = await fetchFn("/api/dashboard/auth/login", {
       method: "POST",
       credentials: "same-origin",
@@ -149,6 +156,7 @@ export function createDashboardAuthClient(
     const data = (await response.json().catch(() => ({}))) as Partial<
       DashboardSessionResponse & { message: string }
     >;
+    assertCurrent(generation);
     if (!response.ok || data.authenticated !== true || !data.csrfToken) {
       csrfToken = "";
       sessionPromise = null;
@@ -161,6 +169,7 @@ export function createDashboardAuthClient(
     }
 
     const session = data as DashboardSessionResponse;
+    authGeneration += 1;
     csrfToken = session.csrfToken;
     storage.setItem(csrfStorageKey, csrfToken);
     sessionPromise = Promise.resolve(session);
@@ -173,6 +182,7 @@ export function createDashboardAuthClient(
     if (demoMode) return null;
     if (!force && sessionPromise) return sessionPromise;
 
+    const generation = authGeneration;
     sessionPromise = fetchFn("/api/dashboard/auth/session", {
       method: "GET",
       credentials: "same-origin",
@@ -183,11 +193,13 @@ export function createDashboardAuthClient(
         if (response.status === 401) throw new Error("AUTH_REQUIRED");
         if (!response.ok) throw new Error(`SESSION_HTTP_${response.status}`);
         const data = (await response.json()) as DashboardSessionResponse;
+        if (generation !== authGeneration) throw new Error("AUTH_REQUIRED");
         csrfToken = typeof data.csrfToken === "string" ? data.csrfToken : "";
         if (csrfToken) storage.setItem(csrfStorageKey, csrfToken);
         return data;
       })
       .catch((error: unknown) => {
+        if (generation !== authGeneration) throw error;
         sessionPromise = null;
         csrfToken = "";
         storage.removeItem(csrfStorageKey);
@@ -209,6 +221,7 @@ export function createDashboardAuthClient(
       return fetchFn(input, init);
     }
 
+    const generation = authGeneration;
     const method = requestMethod(input, init);
     const headers = requestHeaders(input, init);
     const requestInit: RequestInit = {
@@ -220,10 +233,12 @@ export function createDashboardAuthClient(
 
     if (!safeMethods.has(method) && !demoMode) {
       if (!csrfToken) await getSession();
+      assertCurrent(generation);
       headers.set("X-CSRF-Token", csrfToken);
     }
 
     const response = await fetchFn(input, requestInit);
+    assertCurrent(generation);
     if (response.status === 401 && !demoMode) {
       storage.removeItem(csrfStorageKey);
       csrfToken = "";
@@ -241,9 +256,11 @@ export function createDashboardAuthClient(
         .clone()
         .json()
         .catch(() => ({}))) as { error?: unknown };
+      assertCurrent(generation);
       if (body.error === "INVALID_CSRF") {
         sessionPromise = null;
         await getSession(true);
+        assertCurrent(generation);
         return secureFetch(input, init, false);
       }
     }
@@ -252,15 +269,39 @@ export function createDashboardAuthClient(
   }
 
   async function logout(): Promise<boolean> {
-    if (!csrfToken && !demoMode) await getSession();
-    const response = await secureFetch("/api/dashboard/auth/logout", {
-      method: "POST",
-    });
+    const generation = authGeneration;
+    let response: Response;
+    try {
+      if (!csrfToken && !demoMode) await getSession();
+      if (generation !== authGeneration) return false;
+      response = await secureFetch("/api/dashboard/auth/logout", {
+        method: "POST",
+      });
+    } catch (error) {
+      if (generation !== authGeneration) return false;
+      throw error;
+    }
+    if (generation !== authGeneration) return false;
+    if (response.ok) {
+      authGeneration += 1;
+      sessionPromise = null;
+    }
     storage.removeItem(csrfStorageKey);
     csrfToken = "";
     if (response.ok) location.replace("/dashboard/login.html");
     return response.ok;
   }
 
-  return Object.freeze({ login, getSession, secureFetch, logout });
+  function captureAuthGuard(): () => void {
+    const generation = authGeneration;
+    return () => assertCurrent(generation);
+  }
+
+  return Object.freeze({
+    login,
+    getSession,
+    secureFetch,
+    logout,
+    captureAuthGuard,
+  });
 }

@@ -196,12 +196,17 @@ async function api(path, init = {}) {
     headers["Idempotency-Key"] = `cc:${method.toLowerCase()}:${nonce}`;
   }
 
+  const check = auth.captureAuthGuard();
   const response = await auth.secureFetch(`/api/admin/v1${path}`, {
     ...init,
     method,
     headers,
   });
-  const body = await response.json().catch(() => ({}));
+  const body = await response.json().catch((error) => {
+    if (error?.name === "AbortError") throw error;
+    return {};
+  });
+  check();
   if (!response.ok) {
     const error = new Error(body.error || "CONTROL_CENTER_REQUEST_FAILED");
     error.status = response.status;
@@ -4479,7 +4484,7 @@ async function render(view, detail) {
     else if (view === "support") await renderSupport();
     else renderContractGap(view);
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!isCurrent() || error?.name === "AbortError") return;
     content.innerHTML = `
       <section class="card empty">
         <strong>Não foi possível carregar este módulo</strong>

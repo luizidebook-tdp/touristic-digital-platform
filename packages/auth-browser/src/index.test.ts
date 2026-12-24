@@ -249,3 +249,284 @@ it.each([401, 403, 429, 500, 503])(
     expect(fetchFn).toHaveBeenCalledTimes(2);
   },
 );
+
+describe("logout generation", () => {
+  async function signedIn() {
+    const storage = storageFixture();
+    const location = locationFixture();
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse());
+    const client = createDashboardAuthClient({
+      fetchFn,
+      storage: storage.port,
+      location: location.port,
+    });
+    const a = await client.login({
+      email: "owner@example.com",
+      password: "fixture",
+    });
+    const loginB = () => {
+      fetchFn.mockResolvedValueOnce(
+        Response.json({
+          authenticated: true,
+          csrfToken: "csrf-b",
+          user: { ...a.user, id: "user-b", email: "b@example.com" },
+        }),
+      );
+      return client.login({ email: "b@example.com", password: "fixture" });
+    };
+    return { a, client, fetchFn, storage, location, loginB };
+  }
+
+  it("revalidates after logout before redirect completes", async () => {
+    const { client, fetchFn, storage, location, loginB } = await signedIn();
+    fetchFn
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(await client.logout()).toBe(true);
+    expect(location.replace).toHaveBeenCalledWith("/dashboard/login.html");
+    expect(storage.values.has("md_dashboard_csrf")).toBe(false);
+    await expect(client.getSession()).rejects.toThrow("AUTH_REQUIRED");
+    expect(fetchFn).toHaveBeenLastCalledWith(
+      "/api/dashboard/auth/session",
+      expect.objectContaining({ method: "GET", cache: "no-store" }),
+    );
+    const b = await loginB();
+    expect(await client.getSession()).toBe(b);
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([200, 401])(
+    "ignores late A status %i after login B",
+    async (status) => {
+      const { client, fetchFn, storage, loginB } = await signedIn();
+      let release!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      fetchFn
+        .mockReturnValueOnce(pending)
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      const old = client.getSession(true);
+      expect(await client.logout()).toBe(true);
+      const b = await loginB();
+      release(
+        status === 200 ? sessionResponse() : new Response(null, { status }),
+      );
+      await expect(old).rejects.toThrow("AUTH_REQUIRED");
+      expect(storage.values.get("md_dashboard_csrf")).toBe("csrf-b");
+      expect(await client.getSession()).toBe(b);
+      expect(fetchFn).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("preserves existing logout failure behavior on 503", async () => {
+    const { a, client, fetchFn, storage, location } = await signedIn();
+    fetchFn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await client.logout()).toBe(false);
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(storage.values.has("md_dashboard_csrf")).toBe(false);
+    expect(await client.getSession()).toBe(a);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  const intent = "/api/business/demo/intent";
+  const request = { method: "POST", body: "intent-A" };
+  const invalidCsrf = () =>
+    Response.json({ error: "INVALID_CSRF" }, { status: 403 });
+  const success = () => new Response(null, { status: 204 });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  type Fixture = Awaited<ReturnType<typeof signedIn>>;
+  async function expectB(h: Fixture, redirects = 0) {
+    expect(h.location.replace).toHaveBeenCalledTimes(redirects);
+    expect(h.storage.values.get("md_dashboard_csrf")).toBe("csrf-b");
+    expect((await h.client.getSession())?.user.id).toBe("user-b");
+  }
+
+  it.each([401, 403])(
+    "blocks late protected status %i after logout A and login B",
+    async (status) => {
+      const h = await signedIn();
+      const gate = deferred<Response>();
+      h.fetchFn
+        .mockReturnValueOnce(gate.promise)
+        .mockResolvedValueOnce(success());
+      const old = h.client.secureFetch(intent, request);
+      expect(await h.client.logout()).toBe(true);
+      await h.loginB();
+      h.fetchFn
+        .mockResolvedValueOnce(sessionResponse("refresh-b"))
+        .mockResolvedValueOnce(success());
+      gate.resolve(
+        status === 403 ? invalidCsrf() : new Response(null, { status }),
+      );
+      await expect(old).rejects.toMatchObject({ name: "AbortError" });
+      await expectB(h, 1);
+      expect(h.fetchFn.mock.calls.map(([url]) => url)).toEqual([
+        "/api/dashboard/auth/login",
+        intent,
+        "/api/dashboard/auth/logout",
+        "/api/dashboard/auth/login",
+      ]);
+      expect(
+        new Headers(h.fetchFn.mock.calls[1]?.[1]?.headers).get("X-CSRF-Token"),
+      ).toBe("csrf-1");
+    },
+  );
+
+  it("ignores successful logout A after login B", async () => {
+    const h = await signedIn();
+    const gate = deferred<Response>();
+    h.fetchFn.mockReturnValueOnce(gate.promise);
+    const old = h.client.logout();
+    await h.loginB();
+    gate.resolve(success());
+    expect(await old).toBe(false);
+    await expectB(h);
+    expect(h.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("blocks retry when B logs in during A's 403 body read", async () => {
+    const h = await signedIn();
+    const started = deferred<boolean>();
+    const body = deferred<{ error: string }>();
+    const response = invalidCsrf();
+    const clone = response.clone();
+    vi.spyOn(response, "clone").mockReturnValue(clone);
+    vi.spyOn(clone, "json").mockImplementation(() => {
+      started.resolve(true);
+      return body.promise;
+    });
+    h.fetchFn.mockResolvedValueOnce(response);
+    const old = h.client.secureFetch(intent, request);
+    await started.promise;
+    await h.loginB();
+    body.resolve({ error: "INVALID_CSRF" });
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    await expectB(h);
+    expect(h.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries once with refreshed CSRF in the current session", async () => {
+    const h = await signedIn();
+    h.fetchFn
+      .mockResolvedValueOnce(invalidCsrf())
+      .mockResolvedValueOnce(sessionResponse("fresh"))
+      .mockResolvedValueOnce(success());
+    expect((await h.client.secureFetch(intent, request)).status).toBe(204);
+    const writes = h.fetchFn.mock.calls.filter(([url]) => url === intent);
+    expect(
+      writes.map(([, init]) => [
+        init?.body,
+        new Headers(init?.headers).get("X-CSRF-Token"),
+      ]),
+    ).toEqual([
+      ["intent-A", "csrf-1"],
+      ["intent-A", "fresh"],
+    ]);
+    expect(h.fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("redirects on current protected 401", async () => {
+    const h = await signedIn();
+    h.fetchFn.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await h.client.secureFetch(intent, request)).status).toBe(401);
+    expect(h.location.replace).toHaveBeenCalledTimes(1);
+    expect(h.storage.values.has("md_dashboard_csrf")).toBe(false);
+  });
+
+  it("blocks replay when B logs in during forced refresh", async () => {
+    const h = await signedIn();
+    const started = deferred<boolean>();
+    const gate = deferred<Response>();
+    h.fetchFn
+      .mockResolvedValueOnce(invalidCsrf())
+      .mockImplementationOnce(() => {
+        started.resolve(true);
+        return gate.promise;
+      });
+    const old = h.client.secureFetch(intent, request);
+    await started.promise;
+    await h.loginB();
+    gate.resolve(sessionResponse());
+    await expect(old).rejects.toThrow("AUTH_REQUIRED");
+    await expectB(h);
+    expect(h.fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects a late login after B is established", async () => {
+    const h = await signedIn();
+    const gate = deferred<Response>();
+    h.fetchFn.mockReturnValueOnce(gate.promise);
+    const old = h.client.login({ email: h.a.user.email, password: "fixture" });
+    await h.loginB();
+    gate.resolve(sessionResponse());
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    await expectB(h);
+    expect(h.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("blocks first dispatch when B logs in during CSRF acquisition", async () => {
+    const h = await signedIn();
+    const client = createDashboardAuthClient({
+      fetchFn: h.fetchFn,
+      storage: storageFixture().port,
+      location: h.location.port,
+    });
+    const gate = deferred<Response>();
+    h.fetchFn.mockReturnValueOnce(gate.promise);
+    const old = client.secureFetch(intent, request);
+    h.fetchFn.mockResolvedValueOnce(
+      Response.json({
+        authenticated: true,
+        csrfToken: "csrf-b",
+        user: { ...h.a.user, id: "user-b", email: "b@example.com" },
+      }),
+    );
+    const b = await client.login({
+      email: "b@example.com",
+      password: "fixture",
+    });
+    gate.resolve(sessionResponse());
+    await expect(old).rejects.toThrow("AUTH_REQUIRED");
+    expect(await client.getSession()).toBe(b);
+    expect(h.fetchFn.mock.calls.some(([url]) => url === intent)).toBe(false);
+  });
+});
+
+describe("auth body guard", () => {
+  it("invalidates only guards captured before the successful transition", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createDashboardAuthClient({
+      fetchFn,
+      storage: storageFixture().port,
+      location: locationFixture().port,
+    });
+    const previous = client.captureAuthGuard();
+    await client.login({ email: "owner@example.com", password: "fixture" });
+    expect(previous).toThrowError(
+      expect.objectContaining({ name: "AbortError" }),
+    );
+    const current = client.captureAuthGuard();
+    expect(await client.logout()).toBe(false);
+    expect(current).not.toThrow();
+    expect(await client.logout()).toBe(true);
+    expect(current).toThrowError(
+      expect.objectContaining({ name: "AbortError" }),
+    );
+    expect(client.captureAuthGuard()).not.toThrow();
+  });
+});
