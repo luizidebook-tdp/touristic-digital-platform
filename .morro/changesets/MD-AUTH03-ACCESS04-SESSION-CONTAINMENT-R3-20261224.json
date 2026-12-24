@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-AUTH03-ACCESS04-SESSION-CONTAINMENT-R3-20261224",
+  "objective": "protect-contextual-business-authentication-and-session-invalidation",
+  "baseSha": "11e91193e3b8d14930ae6ee798da274b77ee1e3e",
+  "branch": "fix/auth03-access04-session-containment-r3-20261224",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "CROSS_DESTINATION",
+  "owns": {
+    "paths": [
+      ".morro/ownership.json",
+      "apps/admin-crm/public/lead-detail.js",
+      "apps/control-center/public/control-center.js",
+      "apps/morro-digital-platform/src/business-login-entry.ts",
+      "apps/morro-digital-platform/tooling/auth-api-logout.test.mjs",
+      "apps/morro-digital-platform/tooling/auth-api.mjs",
+      "packages/auth-browser/src/crm-auth-transport.test.ts",
+      "packages/auth-browser/src/index.test.ts",
+      "packages/auth-browser/src/index.ts",
+      "tooling/fabric/ownership-path.test.mjs",
+      ".github/workflows/auth-integration-contract.yml",
+      ".morro/changesets/MD-AUTH03-ACCESS04-SESSION-CONTAINMENT-R3-20261224.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "auth-ownership-contract",
+        "argv": ["node", "--test", "tooling/fabric/ownership-path.test.mjs"],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity",
+      "full-quality",
+      "domain-invariants",
+      "exact-head-release-gates"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
