@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-COM-SIM02-ORDERING-QUOTE-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/com-sim02-ordering-quote-20261224",
-      "baseSha": "b79493f3fbf48d1dc9497bf0dc6512a52aafa3c9",
-      "paths": [
-        "packages/ordering/src/ticketing-reservation.test.ts",
-        "packages/ordering/src/ticketing-reservation.ts",
-        ".morro/changesets/MD-COM-SIM02-ORDERING-QUOTE-20261224.json"
-      ],
-      "domains": ["ordering"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T06:57:19.000Z"
-    }
-  }
+  "claims": {}
 }

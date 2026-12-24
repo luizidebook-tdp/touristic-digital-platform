@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COM-SIM02-ORDERING-QUOTE-20261224",
   "objective": "validate-single-seller-ticketing-cart-quote",
-  "baseSha": "b79493f3fbf48d1dc9497bf0dc6512a52aafa3c9",
-  "branch": "feat/com-sim02-ordering-quote-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "efd5bc596faa347a576da669ab130140fe76d61b",
+  "branch": "chore/retire-com-sim02-ordering-quote-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
