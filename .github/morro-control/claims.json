@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/auth03-access04-session-containment-20261224",
-      "baseSha": "06d3477c3a4a40c4bcea523d6607f86fc9d97626",
+      "baseSha": "f5c347e399823154f45123af3c2d3b45dabf95b6",
       "paths": [
         ".morro/ownership.json",
         "apps/admin-crm/public/lead-detail.js",
