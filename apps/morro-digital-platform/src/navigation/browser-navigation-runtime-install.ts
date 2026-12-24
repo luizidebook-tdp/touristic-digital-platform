@@ -10,6 +10,7 @@ import {
   type RoutingProvider,
 } from "@touristic/navigation";
 
+import { installAssistantVoiceSettings } from "../assistant/assistant-voice-settings.js";
 import {
   installBrowserAssistantRuntime,
   type BrowserAssistantRuntime,
@@ -19,6 +20,7 @@ import {
   type AssistantNavigationFeedback,
 } from "../assistant/assistant-navigation-feedback.js";
 import { getMorroDigitalApplication } from "../main.js";
+import { isValidDestination } from "../runtime/public-destination.js";
 import type { BrowserLocation } from "./browser-geolocation.js";
 import { NAVIGATION_GUIDANCE_MAX_ACCURACY_METERS } from "./navigation-composition.js";
 import {
@@ -73,6 +75,7 @@ export interface BrowserNavigationRuntimeInstallOptions {
   readonly createGuidanceUi?: typeof createNavigationGuidanceUi;
   readonly createSpeech?: typeof createNavigationSpeech;
   readonly createContextualSuggestions?: typeof createNavigationContextualSuggestions;
+  readonly installLanguageSettings?: typeof installAssistantVoiceSettings;
   readonly installAssistant?: typeof installBrowserAssistantRuntime;
   readonly installAssistantFeedback?: typeof installAssistantNavigationFeedback;
 }
@@ -84,8 +87,8 @@ export interface BrowserNavigationRuntimeInstall {
   readonly eventBridge: NavigationDomEventBridge;
   readonly guidanceUi: NavigationGuidanceUi;
   readonly speech: NavigationSpeech;
-  readonly assistant: BrowserAssistantRuntime;
-  readonly assistantFeedback: AssistantNavigationFeedback;
+  readonly assistant: BrowserAssistantRuntime | null;
+  readonly assistantFeedback: AssistantNavigationFeedback | null;
   destroy(): void;
 }
 
@@ -163,13 +166,16 @@ export function installBrowserNavigationRuntime(
   const eventBridge = createEventBridge(options.document);
   const guidanceUi = createGuidanceUi(options.document);
   const speech = createSpeech(options.document);
-  const contextualSuggestions: NavigationContextualSuggestions | null = options
-    .document.defaultView
-    ? createContextualSuggestions({
-        document: options.document,
-        speech,
-      })
-    : null;
+  const current = options.currentDestination?.();
+  const assistantEnabled =
+    isValidDestination(current) && current.modules.assistant === true;
+  const contextualSuggestions: NavigationContextualSuggestions | null =
+    assistantEnabled && options.document.defaultView
+      ? createContextualSuggestions({
+          document: options.document,
+          speech,
+        })
+      : null;
   const eventTarget = options.document.defaultView;
   const routingFallbackProvider = resolveRoutingFallbackProvider(
     options.routingFallbackProvider,
@@ -360,15 +366,29 @@ export function installBrowserNavigationRuntime(
       onRecenterRequested,
     );
   }
-  const explore = getMorroDigitalApplication(
-    options.document,
-  )?.exploreLocations;
-  const assistant = installAssistant({
-    document: options.document,
-    navigation: activeLifecycle,
-    ...(explore ? { explore } : {}),
-  });
-  const assistantFeedback = installAssistantFeedback(options.document);
+  const explore =
+    assistantEnabled &&
+    getMorroDigitalApplication(options.document)?.exploreLocations;
+  const assistant = assistantEnabled
+    ? installAssistant({
+        document: options.document,
+        navigation: activeLifecycle,
+        ...(explore ? { explore } : {}),
+      })
+    : null;
+  const languageSettings =
+    isValidDestination(current) &&
+    current.modules.map === true &&
+    current.modules.assistant === false
+      ? (options.installLanguageSettings ?? installAssistantVoiceSettings)({
+          document: options.document,
+          voice: null,
+          languageOnly: true,
+        })
+      : null;
+  const assistantFeedback = assistantEnabled
+    ? installAssistantFeedback(options.document)
+    : null;
   let destroyed = false;
 
   return Object.freeze({
@@ -395,8 +415,9 @@ export function installBrowserNavigationRuntime(
         );
       }
       contextualSuggestions?.destroy();
-      assistantFeedback.destroy();
-      assistant.destroy();
+      assistantFeedback?.destroy();
+      assistant?.destroy();
+      languageSettings?.destroy();
       requestPort.destroy();
       activeLifecycle.destroy();
       guidanceUi.destroy();

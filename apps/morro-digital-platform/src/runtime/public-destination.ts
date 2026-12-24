@@ -32,7 +32,9 @@ const staticFallback = (): ResolvedPublicDestination =>
     source: "static-fallback" as const,
   });
 
-function isValidDestination(value: unknown): value is PublicDestinationConfig {
+export function isValidDestination(
+  value: unknown,
+): value is PublicDestinationConfig {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<PublicDestinationConfig>;
   return (

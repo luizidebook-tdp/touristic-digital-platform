@@ -10,6 +10,7 @@ import {
 } from "@touristic/navigation";
 
 import type { BrowserAssistantRuntime } from "../assistant/browser-assistant-runtime.js";
+import { morroDeSaoPauloDestination as morro } from "../config/destination.js";
 import type { NavigationContextualSuggestions } from "./navigation-contextual-suggestions.js";
 import type { NavigationDomEventBridge } from "./navigation-dom-events.js";
 import type { NavigationDomLifecycle } from "./navigation-dom-lifecycle.js";
@@ -167,7 +168,7 @@ describe("browser navigation runtime install", () => {
     const createGuidanceUi = vi.fn(() => guidanceUi);
     const installAssistant = vi.fn(() => assistant);
 
-    const currentDestination = () => null;
+    const currentDestination = () => morro;
     const installed = installBrowserNavigationRuntime({
       currentDestination,
       map,
@@ -213,6 +214,116 @@ describe("browser navigation runtime install", () => {
     expect(installed.guidanceUi).toBe(guidanceUi);
     expect(installed.assistant).toBe(assistant);
   });
+
+  it.each([
+    ["unresolved", null, false, false],
+    [
+      "invalid identity",
+      { ...morro, id: " invalid ", modules: { map: true, assistant: false } },
+      false,
+      false,
+    ],
+    [
+      "missing flag",
+      { ...morro, modules: { map: true, navigation: true } },
+      false,
+      false,
+    ],
+    [
+      "no map",
+      { ...morro, modules: { map: false, assistant: false } },
+      false,
+      false,
+    ],
+    [
+      "map only",
+      {
+        ...morro,
+        id: "itacare",
+        modules: { map: true, assistant: false, navigation: false },
+      },
+      false,
+      true,
+    ],
+    [
+      "navigation only",
+      { ...morro, modules: { ...morro.modules, assistant: false } },
+      false,
+      true,
+    ],
+    [
+      "assistant without navigation",
+      { ...morro, modules: { ...morro.modules, navigation: false } },
+      true,
+      false,
+    ],
+  ] as const)(
+    "gates assistant startup independently: %s",
+    (_, destination, enabled, languageOnly) => {
+      const settings = { refresh: vi.fn(), destroy: vi.fn() };
+      const installLanguageSettings = vi.fn(() => settings);
+      const view = new EventTarget();
+      const bootstrap = bootstrapStub();
+      const guidance = guidanceUiStub();
+      const suggestions = contextualSuggestionsStub();
+      const createContextualSuggestions = vi.fn(() => suggestions);
+      const installAssistant = vi.fn(() => assistantStub());
+      const installAssistantFeedback = vi.fn(() => ({ destroy: vi.fn() }));
+      const provider = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("Unexpected network"));
+      const document = { defaultView: view } as unknown as Document;
+      try {
+        const installed = installBrowserNavigationRuntime({
+          currentDestination: () => destination,
+          installLanguageSettings,
+          map: { setCenter: vi.fn(), remove: vi.fn() },
+          sdk: { accessToken: "", Map: vi.fn(), Marker: vi.fn() },
+          document,
+          routingFallbackProvider: null,
+          createBootstrap: () => bootstrap,
+          createLifecycle: () => lifecycleStub(),
+          createRequestPort: () => requestPortStub(),
+          createEventBridge: eventBridge,
+          createGuidanceUi: () => guidance,
+          createSpeech: () => speechStub(),
+          createContextualSuggestions,
+          installAssistant,
+          installAssistantFeedback,
+        });
+        try {
+          view.dispatchEvent(new Event("navigationStarted"));
+          expect(guidance.start).toHaveBeenCalledOnce();
+          for (const factory of [
+            installAssistant,
+            installAssistantFeedback,
+            createContextualSuggestions,
+          ])
+            expect(factory).toHaveBeenCalledTimes(Number(enabled));
+          expect(suggestions.start).toHaveBeenCalledTimes(Number(enabled));
+          expect(installed.assistant === null).toBe(!enabled);
+          expect(installed.assistantFeedback === null).toBe(!enabled);
+          expect(bootstrap.start).not.toHaveBeenCalled();
+        } finally {
+          installed.destroy();
+        }
+        installed.destroy();
+        expect(installLanguageSettings).toHaveBeenCalledTimes(
+          Number(languageOnly),
+        );
+        if (languageOnly)
+          expect(installLanguageSettings).toHaveBeenCalledWith({
+            document,
+            voice: null,
+            languageOnly: true,
+          });
+        expect(settings.destroy).toHaveBeenCalledTimes(Number(languageOnly));
+        expect(provider).not.toHaveBeenCalled();
+      } finally {
+        provider.mockRestore();
+      }
+    },
+  );
 
   it("publishes runtime callbacks and updates guidance with the same snapshot", () => {
     const bridge = eventBridge();
@@ -332,6 +443,7 @@ describe("browser navigation runtime install", () => {
       createRequestPort: vi.fn(() => requestPort),
       createEventBridge: vi.fn(() => eventBridge()),
       createGuidanceUi: vi.fn(() => guidanceUi),
+      currentDestination: () => morro,
       installAssistant: vi.fn(() => assistantStub(assistantDestroy)),
     });
 

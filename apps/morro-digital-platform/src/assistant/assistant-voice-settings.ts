@@ -14,6 +14,7 @@ import type { AssistantBrowserVoice } from "./assistant-voice-adapter.js";
 export interface AssistantVoiceSettingsOptions {
   readonly document: Document;
   readonly voice: AssistantBrowserVoice | null;
+  readonly languageOnly?: boolean;
   readonly voices?: () => readonly AssistantVoiceDescriptor[];
 }
 
@@ -153,7 +154,7 @@ export function installAssistantVoiceSettings(
     enabled.disabled = !supported;
     voiceSelect.disabled = !supported;
     speed.disabled = !supported;
-    language.disabled = !supported;
+    language.disabled = !supported && options.languageOnly !== true;
     panel.dataset.voiceSupported = supported ? "true" : "false";
   };
 
@@ -223,8 +224,13 @@ export function installAssistantVoiceSettings(
     refresh,
     destroy(): void {
       if (destroyed) return;
-      featureStyles.cancel();
       destroyed = true;
+      if (options.languageOnly) {
+        close();
+        language.disabled = true;
+        configButton.removeAttribute("aria-controls");
+        configButton.removeAttribute("aria-expanded");
+      } else featureStyles.cancel();
       configButton.removeEventListener("click", onConfigClick);
       closeButton.removeEventListener("click", onCloseClick);
       enabled.removeEventListener("change", onEnabledChange);
