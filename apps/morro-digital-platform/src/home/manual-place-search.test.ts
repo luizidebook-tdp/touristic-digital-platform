@@ -327,6 +327,7 @@ describe("ITA-02 manual scope", () => {
   it("rejects foreign identity and coordinates", async () => {
     for (const bad of [
       { ...row, destinationId: "morro-de-sao-paulo" },
+      { ...row, id: ` ${row.id} ` },
       { ...row, lat: 4 },
     ]) {
       vi.stubGlobal(
