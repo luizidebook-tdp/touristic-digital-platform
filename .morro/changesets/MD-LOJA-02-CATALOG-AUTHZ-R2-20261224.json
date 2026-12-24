@@ -4,7 +4,7 @@
   "objective": "enforce-destination-scoped-readonly-catalog",
   "baseSha": "b9dae7e2f05439b7fec016948e2f06c1b356c3a2",
   "branch": "feat/loja-02-catalog-authz-r2-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "CROSS_DESTINATION",
   "owns": {
