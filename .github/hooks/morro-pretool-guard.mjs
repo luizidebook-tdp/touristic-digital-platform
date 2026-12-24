@@ -424,6 +424,155 @@ export function authorityForManifestState(state) {
   return "WORKER";
 }
 
+// Technical inspection only. Never used to issue a write or push decision.
+export function inspectProtectedPrePr(root, expected, phase) {
+  return inspectTree(root, expected, phase);
+}
+export function preparePrivateData(root, expected, patch) {
+  assert.ok(Buffer.isBuffer(patch) && patch.length, "DATA_PATCH");
+  return inspectTree(root, expected, "IMPLEMENTING", patch);
+}
+async function inspectTree(root, expected, phase, patch) {
+  const { identifyManifest } =
+    await import("../../tooling/ci/protected-deep.mjs");
+  const { inspectProtectedInventory } =
+    await import("../../tooling/mdctl/merge-gate.mjs");
+  const { inspectProtectedScope, inspectOwnershipAddition } =
+    await import("../../tooling/fabric/ordinary-pr-policy.mjs");
+  const {
+    mainSha: baseSha,
+    headSha: commit,
+    treeSha,
+    branch,
+    manifestPath: path,
+    files,
+  } = expected;
+  const headSha = patch ? treeSha : commit;
+  assert.ok(["IMPLEMENTING", "LOCAL_PROVEN"].includes(phase), "SCRATCH_PHASE");
+  for (const sha of [baseSha, headSha, treeSha]) assert.match(sha, SHA_PATTERN);
+  assert.match(path, /^\.morro\/changesets\/MD-[A-Z0-9-]+\.json$/u);
+  assert.ok(
+    realpathSync(root) === root &&
+      !(lstatSync(root).mode & 0o077) &&
+      lstatSync(resolve(root, ".git")).isDirectory(),
+    "SCRATCH_PRIVATE_CLONE",
+  );
+  const read = (...args) => git(root, args);
+  const identityError = patch ? "DATA_ORIGIN" : "SCRATCH_IDENTITY";
+  assert.equal(read("rev-parse", "--show-toplevel"), root, identityError);
+  assert.equal(read("branch", "--show-current"), branch, identityError);
+  const expectedHead = patch ? baseSha : headSha;
+  assert.equal(read("rev-parse", "HEAD"), expectedHead, identityError);
+  if (patch) {
+    const { GENERATION_REPOSITORY } =
+      await import("../../tooling/mdctl/task-generation.mjs");
+    assert.equal(expected.repository, GENERATION_REPOSITORY, identityError);
+    assert.equal(read("remote"), "", identityError);
+    const tmp = mkdtempSync(resolve(tmpdir(), "private-index-"));
+    try {
+      const run = (...args) =>
+        execFileSync("/usr/bin/git", args, {
+          cwd: root,
+          input: patch,
+          env: {
+            PATH: "/usr/bin:/bin",
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_INDEX_FILE: resolve(tmp, "index"),
+          },
+        });
+      run("read-tree", baseSha);
+      run("apply", "--cached", "-");
+      assert.equal(run("write-tree").toString().trim(), treeSha, "DATA_TREE");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  } else
+    assert.deepEqual(
+      [
+        read("rev-parse", "HEAD^{tree}"),
+        read("merge-base", baseSha, headSha),
+        read("status", "--porcelain", "--untracked-files=all"),
+      ],
+      [treeSha, baseSha, ""],
+      "SCRATCH_IDENTITY",
+    );
+
+  const entry = (ref, file) => read("ls-tree", ref, "--", file);
+  assert.equal(entry(baseSha, path), "", "SCRATCH_MANIFEST_EXISTS");
+  const changes = (...args) =>
+    read("diff", "--no-renames", ...args, baseSha, headSha);
+  const diff = changes("--name-only", "-z").split("\0");
+  assert.equal(diff.pop(), "");
+  assert.deepEqual(diff, [...files].sort(), "SCRATCH_SCOPE");
+  assert.ok(
+    diff.every((f) => /^[A-Za-z0-9._/-]+$/u.test(f)),
+    "SCRATCH_PATH",
+  );
+  const policy = (p) => JSON.parse(read("show", baseSha + ":" + p));
+  const limits = policy(".morro/integration-policy.json").changeLimits;
+  const lines = changes("--numstat")
+    .split("\n")
+    .reduce((sum, row) => {
+      const [a, d] = row.split("\t");
+      return sum + Number(a) + Number(d);
+    }, 0);
+  assert.ok(
+    files.length <= limits.hardFiles && lines <= limits.hardLines,
+    "SCRATCH_LIMIT",
+  );
+  const risk = policy(".morro/risk-policy.json"),
+    ownership = policy(".morro/ownership.json");
+  const bytes = execFileSync("git", ["-C", root, "show", headSha + ":" + path]);
+  const { manifest, manifestDigest, manifestBytesSha256 } =
+    identifyManifest(bytes);
+  assert.deepEqual(
+    [
+      ".morro/changesets/" + manifest.id + ".json",
+      manifestDigest,
+      manifestBytesSha256,
+    ],
+    [path, expected.manifestDigest, expected.manifestBytesSha256],
+    "SCRATCH_DIGEST",
+  );
+  const inventory = inspectProtectedInventory({
+    trustedDir: root,
+    candidateDir: root,
+    baseSha,
+    headSha,
+    manifest,
+    files: diff,
+    path,
+    branch,
+    inspectOwnershipAddition,
+    inspectProtectedScope,
+    phase,
+  });
+  assert.equal(inventory.admitted, false, "SCRATCH_SCOPE");
+  for (const f of diff) {
+    assert.equal(normalizeRepoPath(root, root, f), f);
+    assert.match(entry(headSha, f), /^100644 blob /u, "SCRATCH_REGULAR");
+    if (!patch)
+      assert.equal(
+        read("hash-object", "--no-filters", "--", f),
+        read("rev-parse", headSha + ":" + f),
+        "SCRATCH_BYTES",
+      );
+  }
+  assert.ok(
+    !Object.keys(policy(".github/morro-control/claims.json").claims).length,
+    "SCRATCH_CLAIM",
+  );
+  assertGitNativeClaimCompatibility(
+    root,
+    baseSha,
+    branch,
+    diff,
+    risk,
+    ownership,
+  );
+  return { manifest, admitted: false, authority: "HOLD" };
+}
+
 function validatePathsAgainstActiveClaim({
   root,
   branch,

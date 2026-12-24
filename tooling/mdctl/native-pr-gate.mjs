@@ -62,6 +62,15 @@ export function classifyNativeScope(trustedDir, candidateDir, base, head) {
 }
 const overlap = (a, b) =>
   a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+export function requiresNativeReview(item) {
+  const risk = item?.changeSet?.risk;
+  if (risk === "critical") return true;
+  if (risk === "high")
+    return item.mode !== "NATIVE_PR" || item.baseApprovedDelta !== true;
+  if (risk === "medium" || risk === "low") return false;
+  throw new Error("NATIVE_REVIEW_RISK_UNKNOWN");
+}
+
 export function evaluateNativeFronts({
   fronts,
   prNumber,
@@ -137,7 +146,7 @@ export function evaluateNativeFronts({
       false,
       "NATIVE_CANDIDATE_REBASE_REQUIRED",
     );
-    if (current.changeSet.risk === "high" && !current.baseApprovedDelta) {
+    if (requiresNativeReview(current)) {
       assert.equal(
         independentReview?.authority,
         "EXACT_HEAD_INDEPENDENT_APPROVAL",

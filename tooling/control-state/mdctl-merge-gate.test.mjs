@@ -14,6 +14,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import {
+  waitForProtectedQuality,
+  decodeProtectedQualityZip,
+  bindProtectedDeepReceipt,
+  manifestIdentities,
+  checkProtectedQualityOrigin,
+  checkProtectedSnapshot,
+  verifyProtectedReceipt,
+  assertProtectedPublisher,
   addedClaimIds,
   assertAcquisitionClaimKeyset,
   assertRetirementClaimKeyset,
@@ -961,6 +969,263 @@ function gitFixture(cwd, args) {
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
+
+test("protected publisher uses original actor and committed base only", (t) => {
+  const check = assertProtectedPublisher;
+  const trustedDir = mkdtempSync(join(tmpdir(), "publisher-"));
+  t.after(() => rmSync(trustedDir, { recursive: true, force: true }));
+  const git = (...args) => gitFixture(trustedDir, args);
+  git("init", "-q");
+  mkdirSync(join(trustedDir, ".morro"));
+  const file = join(trustedDir, ".morro/fabric.json");
+  function snapshot(policy) {
+    writeFileSync(file, JSON.stringify(policy));
+    git("add", ".morro/fabric.json");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "fixture",
+    );
+    return git("rev-parse", "HEAD");
+  }
+  const unbound = snapshot({});
+  const baseSha = snapshot({ protectedIntegratorUserId: 11 });
+  writeFileSync(file, '{"protectedIntegratorUserId":13}');
+  const repository = "fixture/project",
+    headSha = "b".repeat(40);
+  const branch = "fix/example",
+    repo = { full_name: repository };
+  const pr = {
+    number: 1,
+    state: "open",
+    draft: false,
+    auto_merge: null,
+    user: { type: "User", id: 11 },
+    head: { repo, ref: branch, sha: headSha },
+    base: { repo, ref: "main", sha: baseSha },
+  };
+  const event = {
+    repository: repo,
+    number: 1,
+    pull_request: pr,
+    action: "synchronize",
+    after: headSha,
+    sender: pr.user,
+  };
+  const review = {
+    reviewerId: 12,
+    authority: "EXACT_HEAD_INDEPENDENT_APPROVAL",
+    headSha,
+  };
+  const x = {
+    trustedDir,
+    originalActorId: "11",
+    repository,
+    baseSha,
+    headSha,
+    branch,
+    pr,
+    event,
+    review,
+  };
+  check(x);
+  check({ ...x, event: { ...event, action: "opened" } });
+  assert.throws(
+    () => check({ ...x, originalActorId: "12" }),
+    /PUBLISH_ORIGINAL_ACTOR/,
+  );
+  for (const [delta, reason] of [
+    [
+      { event: { ...event, sender: { type: "User", id: 13 } } },
+      /PUBLISH_ACTOR/,
+    ],
+    [{ review: { ...review, reviewerId: 11 } }, /PUBLISH_REVIEWER/],
+    [{ baseSha: "c".repeat(40) }, /PUBLISH_BASE/],
+    [{ event: { ...event, action: "reopened" } }, /PUBLISH_EVENT/],
+    [{ event: { ...event, after: baseSha } }, /PUBLISH_AFTER/],
+    [{ review: { ...review, headSha: baseSha } }, /PUBLISH_REVIEW_HEAD/],
+    [{ pr: { ...pr, auto_merge: {} } }, /PUBLISH_AUTO/],
+    [{ pr: { ...pr, user: { type: "User", id: 13 } } }, /PUBLISH_AUTHOR/],
+  ])
+    assert.throws(() => check({ ...x, ...delta }), reason);
+  git("restore", ".morro/fabric.json");
+  git("checkout", "-q", unbound);
+  assert.throws(() => check({ ...x, baseSha: unbound }), /PUBLISH_ID_UNBOUND/);
+});
+
+test("protected receipt binds ZIP bytes and producer without granting admission", () => {
+  const headSha = "a".repeat(40),
+    baseSha = "b".repeat(40),
+    tree = "c".repeat(40),
+    baseTree = "d".repeat(40);
+  const repository = "fixture/project",
+    files = [".morro/changesets/MD-TEST.json", "apps/example.mjs"];
+  const manifest = {
+    id: "MD-TEST",
+    branch: "fix/demo",
+    baseSha,
+    state: "LOCAL_PROVEN",
+    owns: { paths: files },
+  };
+  const pin = "504d587c9eb780cff01aae71d377b2c2aec99054";
+  const run = {
+    id: 7,
+    run_attempt: 1,
+    head_sha: headSha,
+    event: "pull_request",
+    repository: { full_name: repository },
+    path: ".github/workflows/morro-merge-gate.yml",
+    pull_requests: [
+      {
+        number: 2,
+        head: { sha: headSha, ref: manifest.branch },
+        base: { sha: baseSha, ref: "main" },
+      },
+    ],
+    referenced_workflows: [
+      {
+        path:
+          "luizanunciostoca/touristic-digital-platform/.github/workflows/morro-agent-profiles-trusted.yml@" +
+          pin,
+        sha: pin,
+      },
+    ],
+  };
+  const proof = {
+    humanReviewerRequired: false,
+    contract: "MORRO-AUTOMATED-INDEPENDENT-PROOF",
+    status: "pass",
+    authority: "AUTOMATED-INDEPENDENT-PROOF",
+    exactHead: headSha,
+    treeSha: tree,
+    currentBaseSha: baseSha,
+    manifestBaseSha: baseSha,
+    trustedValidatorSha: baseSha,
+    trustedValidatorTreeSha: baseTree,
+    changeSetId: manifest.id,
+    manifestState: "LOCAL_PROVEN",
+    remotePromotionApplied: true,
+    state: "REMOTE_PROVEN",
+    provenState: "REMOTE_PROVEN",
+    workflowRunId: "7",
+    transientOrchestratorPaths: [],
+    changedFiles: files,
+    ownedPatterns: files,
+  };
+  const archive = execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      "import sys,zipfile; z=zipfile.ZipFile(sys.stdout.buffer,'w'); z.writestr('automated-independent-proof.json',sys.stdin.buffer.read()); z.close()",
+    ],
+    { input: JSON.stringify(proof) },
+  );
+  const artifact = {
+    id: 8,
+    name: "automated-independent-proof-" + headSha,
+    expired: false,
+    workflow_run: { id: 7, head_sha: headSha },
+    digest: "sha256:" + createHash("sha256").update(archive).digest("hex"),
+  };
+  const input = {
+    run,
+    repository,
+    runId: 7,
+    attempt: 1,
+    prNumber: 2,
+    artifact,
+    archive,
+    result: "success",
+    baseSha,
+    headSha,
+    tree,
+    baseTree,
+    manifest,
+    files,
+  };
+  assert.equal(verifyProtectedReceipt(input).admitted, false);
+  for (const [delta, reason] of [
+    [{ result: "skipped" }, /PROTECTED_JOB/],
+    [{ result: undefined }, /PROTECTED_JOB/],
+    [{ run: { ...run, referenced_workflows: [] } }, /PROTECTED_PIN/],
+    [{ archive: Buffer.from("bad") }, /PROTECTED_DIGEST/],
+    [{ attempt: 2 }, /PROTECTED_ATTEMPT/],
+    [
+      { attempt: 2, run: { ...run, run_attempt: 2 } },
+      /PROTECTED_ATTEMPT_UNBOUND/,
+    ],
+    [{ tree: baseTree }, /PROTECTED_PROOF_treeSha/],
+    [{ baseSha: tree }, /PROTECTED_BASE/],
+    [{ files: files.slice(1) }, /PROTECTED_FILES/],
+  ])
+    assert.throws(() => verifyProtectedReceipt({ ...input, ...delta }), reason);
+});
+
+test("protected snapshot and DEEP bindings reject incomplete evidence", () => {
+  const repository = "fixture/project",
+    baseSha = "a".repeat(40),
+    headSha = "b".repeat(40);
+  const branch = "fix/one",
+    files = ["apps/one", "apps/two"];
+  const pr = {
+    number: 3,
+    state: "open",
+    draft: false,
+    auto_merge: null,
+    paths: files,
+    head: { sha: headSha, ref: branch, repo: { full_name: repository } },
+    base: { sha: baseSha, ref: "main" },
+  };
+  const item = {
+    invalid: "CLAIM_MISSING",
+    openPr: true,
+    writerActive: false,
+    branch,
+    headSha,
+    prNumber: 3,
+    draft: false,
+  };
+  const live = {
+    mainSha: baseSha,
+    authority: "TRUSTED_PR_EXACT_HEADS",
+    items: [item],
+  };
+  const input = {
+    live,
+    fronts: [pr],
+    manifest: { branch, owns: { paths: files } },
+    files,
+    baseSha,
+    headSha,
+    repository,
+    prNumber: 3,
+    dependencies: { satisfied: true, unresolved: [] },
+    policy: { hardFiles: 30, hardLines: 1500 },
+    lines: 12,
+    threads: 0,
+  };
+  assert.equal(checkProtectedSnapshot(input).admitted, false);
+  for (const delta of [
+    { live: { ...live, authority: false } },
+    { live: { ...live, items: [item, item] } },
+    { live: { ...live, items: [{ ...item, invalid: "CLAIM_AMBIGUOUS" }] } },
+    { dependencies: { satisfied: false, unresolved: ["MD-DEP"] } },
+    { threads: 1 },
+    { fronts: [{ ...pr, paths: files.slice(1) }] },
+    { fronts: [{ ...pr, auto_merge: {} }] },
+  ])
+    assert.throws(
+      () => checkProtectedSnapshot({ ...input, ...delta }),
+      /LEAN_/,
+    );
+});
 
 function createRunGateFixture() {
   const root = mkdtempSync(join(tmpdir(), "morro-run-gate-"));
@@ -2789,4 +3054,269 @@ test("retired bootstrap PR numbers retain the generic merge policy", () => {
       );
     }
   }
+});
+
+test("protected canonical identity is distinct from the raw Git payload", () => {
+  const bytes = readFileSync(
+    new URL(
+      "../../.morro/changesets/MD-WAVE-A-PAN-HARNESS-20261015.json",
+      import.meta.url,
+    ),
+  );
+  const m = JSON.parse(bytes);
+  const pretty = manifestIdentities(m, bytes);
+  const compact = manifestIdentities(m, Buffer.from(JSON.stringify(m)));
+  assert.equal(pretty.manifestDigest, compact.manifestDigest);
+  assert.notEqual(pretty.manifestBytesDigest, compact.manifestBytesDigest);
+  assert.throws(
+    () => manifestIdentities({ ...m, state: "LOCAL_PROVEN" }, bytes),
+    /LEAN_MANIFEST_BYTES/,
+  );
+});
+
+test("protected quality source requires the aggregate job to bind its own artifact", () => {
+  const expected = {
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    branch: "fix/test",
+    repository: "fixture/project",
+    prNumber: 9,
+  };
+  const repo = { full_name: expected.repository };
+  const run = {
+    id: 5,
+    path: ".github/workflows/quality.yml",
+    event: "pull_request",
+    repository: repo,
+    head_repository: repo,
+    head_sha: expected.headSha,
+    head_branch: expected.branch,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    pull_requests: [
+      {
+        number: 9,
+        head: { sha: expected.headSha, ref: expected.branch },
+        base: { sha: expected.baseSha, ref: "main" },
+      },
+    ],
+  };
+  const a = {
+    name: "ci-quality-5-1",
+    id: 2,
+    digest: "sha256:" + "c".repeat(64),
+    expired: false,
+    workflow_run: { id: 5, head_sha: expected.headSha },
+  };
+  const core = {
+    name: "Core Quality",
+    status: "completed",
+    conclusion: "success",
+    run_id: 5,
+    run_attempt: 1,
+    head_sha: expected.headSha,
+  };
+  core.steps = [
+    "Pin protected candidate before installing dependencies",
+    "Protected exact HEAD pnpm check",
+    "Preserve protected check evidence",
+  ].map((name) => ({ name, conclusion: "success" }));
+  const d = { ...a, id: 3, name: "ci-deep-5-1" };
+  const job = {
+    ...core,
+    name: "quality",
+    steps: [
+      {
+        name: "Bind protected proof 2 " + a.digest + " 3 " + d.digest,
+        conclusion: "success",
+      },
+    ],
+  };
+  const check = (r = run, j = job, artifacts = [a]) =>
+    checkProtectedQualityOrigin(expected, r, [core, j], [...artifacts, d]);
+  assert.equal(check().quality.id, 2);
+  assert.throws(() => check({ ...run, run_attempt: 2 }), /DEEP_REPLAY/);
+  assert.throws(
+    () => check({ ...run, head_sha: expected.baseSha }),
+    /DEEP_HEAD/,
+  );
+  assert.throws(
+    () => check(run, { ...job, steps: [] }),
+    /DEEP_TRUSTED_SEAL_MISSING/,
+  );
+  assert.throws(
+    () => check(run, { ...job, conclusion: "skipped" }),
+    /DEEP_JOB/,
+  );
+  assert.throws(() => check(run, job, [a, a]), /DEEP_ARTIFACT_COUNT/);
+  assert.throws(
+    () => check(run, job, [{ ...a, id: 4 }]),
+    /DEEP_TRUSTED_SEAL_MISSING/,
+  );
+  assert.throws(
+    () => check(run, job, [{ ...a, expired: true }]),
+    /DEEP_ARTIFACT/,
+  );
+});
+
+test("protected deep receipt distinguishes synthetic merge from certified HEAD", () => {
+  const hash = (x) => createHash("sha256").update(x).digest("hex");
+  const expected = {
+    repository: "fixture/project",
+    branch: "fix/demo",
+    changeSetId: "MD-DEMO",
+    risk: "CRITICAL",
+    baseSha: "a".repeat(40),
+    headSha: "b".repeat(40),
+    treeSha: "c".repeat(40),
+    mergeSha: "d".repeat(40),
+    manifestDigest: "sha256:" + hash("canonical"),
+    manifestBytesDigest: "sha256:" + hash("raw"),
+    scriptSha256: hash("check"),
+    lockfileSha256: hash("lock"),
+  };
+  const { manifestBytesDigest, ...common } = expected;
+  const plan = {
+    ...common,
+    job: "core-quality",
+    runId: "5",
+    runAttempt: 1,
+    profile: "DEEP_PROOF",
+    manifestBytesSha256: hash("raw"),
+    command: ["pnpm", "check"],
+  };
+  const make = (p, delta = {}) => {
+    const body = {
+      schemaVersion: 1,
+      plan: p,
+      planDigest: hash(canonicalJson(p)),
+      exitCode: 0,
+      logSha256: hash("log"),
+      ...delta,
+    };
+    return { ...body, receiptDigest: hash(canonicalJson(body)) };
+  };
+  const bind = (r, log = hash("log")) =>
+    bindProtectedDeepReceipt(r, expected, 5, log);
+  const check = (p) => bind(make(p));
+  const certificate = {
+    mode: "CERTIFIED",
+    claimId: "foreign",
+    headSha: plan.mergeSha,
+  };
+  for (const r of [
+    certificate,
+    make(plan, { certificate }),
+    make(plan, { unexpected: true }),
+    make(plan, { claimId: null }),
+  ])
+    assert.throws(() => bind(r), /DEEP_FIELDS/);
+  assert.throws(() => check(null), /DEEP_PLAN_MISMATCH/);
+  assert.throws(() => bind(make(plan, { exitCode: 1 })), /DEEP_EXIT/);
+  assert.throws(() => bind(make(plan, { logSha256: null })), /DEEP_LOG/);
+  assert.throws(() => bind(make(plan), "bad"), /DEEP_LOG_HASH/);
+  assert.throws(() => bind(make(plan), hash("")), /DEEP_EMPTY_LOG/);
+  assert.equal(check(plan).admitted, false);
+  for (const delta of [
+    { profile: "AFFECTED_PROOF" },
+    { mode: "DEEP_PROOF", files: [] },
+    { claimId: "foreign" },
+    { treeSha: plan.mergeSha },
+    { baseSha: plan.mergeSha },
+    { headSha: plan.mergeSha },
+    { runAttempt: 2 },
+    { command: ["true"] },
+    { manifestDigest: manifestBytesDigest },
+    { manifestBytesSha256: hash("canonical") },
+  ])
+    assert.throws(() => check({ ...plan, ...delta }), /DEEP_PLAN_MISMATCH/);
+  assert.throws(() => bind(make(plan), hash("other")), /DEEP_LOG/);
+});
+
+test("protected sequencing waits for one original Quality run only", async () => {
+  const expected = {
+    repository: "fixture/project",
+    branch: "fix/x",
+    headSha: "a".repeat(40),
+  };
+  const repo = { full_name: expected.repository };
+  const run = {
+    id: 4,
+    run_attempt: 1,
+    event: "pull_request",
+    path: ".github/workflows/quality.yml",
+    repository: repo,
+    head_repository: repo,
+    head_sha: expected.headSha,
+    head_branch: expected.branch,
+    status: "completed",
+    conclusion: "success",
+  };
+  const queued = { ...run, status: "queued", conclusion: null };
+  const sequence = async (...pages) => {
+    let index = 0;
+    return waitForProtectedQuality(
+      expected,
+      async (query) => {
+        assert.ok(
+          query.endsWith("head_sha=" + expected.headSha + "&per_page=100"),
+        );
+        const rows = pages[Math.min(index++, pages.length - 1)];
+        return { total_count: rows.length, workflow_runs: rows };
+      },
+      async (ms) => assert.equal(ms, 20000),
+    );
+  };
+  assert.equal(
+    await sequence([], [queued], [{ ...queued, status: "in_progress" }], [run]),
+    4,
+  );
+  await assert.rejects(sequence([queued]), /DEEP_QUALITY_PENDING/);
+  await assert.rejects(sequence([]), /DEEP_UNIQUE_RUN/);
+  await assert.rejects(sequence([run, run]), /DEEP_UNIQUE_RUN/);
+  await assert.rejects(
+    sequence([queued], [{ ...run, id: 9 }]),
+    /DEEP_RUN_MOVED/,
+  );
+  await assert.rejects(sequence([{ ...run, run_attempt: 2 }]), /DEEP_REPLAY/);
+  await assert.rejects(
+    sequence([{ ...run, head_sha: "b".repeat(40) }]),
+    /DEEP_HEAD/,
+  );
+  for (const conclusion of [
+    "skipped",
+    "neutral",
+    "failure",
+    "cancelled",
+    "timed_out",
+    null,
+  ])
+    await assert.rejects(sequence([{ ...run, conclusion }]), /DEEP_CONCLUSION/);
+});
+
+test("protected ZIP rejects symbolic proof or log even with valid content", () => {
+  const archive = (link) =>
+    execFileSync("python3", [
+      "-I",
+      "-c",
+      [
+        "import sys,zipfile,stat",
+        "with zipfile.ZipFile(sys.stdout.buffer,'w') as z:",
+        " for name,content in [('receipt.json','{}'),('check.log','log')]:",
+        "  f=zipfile.ZipInfo(name)",
+        "  f.external_attr=((stat.S_IFLNK if name==sys.argv[1] else stat.S_IFREG)|0o644)<<16",
+        "  z.writestr(f,content)",
+      ].join("\n"),
+      link,
+    ]);
+  assert.deepEqual(decodeProtectedQualityZip(archive(""), "deep"), [
+    {},
+    createHash("sha256").update("log").digest("hex"),
+  ]);
+  for (const file of ["check.log", "receipt.json"])
+    assert.throws(
+      () => decodeProtectedQualityZip(archive(file), "deep"),
+      /DEEP_SYMLINK/,
+    );
 });

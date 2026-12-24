@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  requiresNativeReview,
   collectCoordinatedPullWork,
   evaluateNativeFronts,
   verifyNativeIndependentReview,
@@ -207,6 +208,24 @@ function fixture({
 }
 const capture = (f) =>
   collectCoordinatedPullWork({ repository: REPO, api: f.api });
+
+test("critical never inherits the frozen high delta exemption", () => {
+  const item = (risk, baseApprovedDelta) => ({
+    mode: "NATIVE_PR",
+    changeSet: { risk },
+    baseApprovedDelta,
+  });
+  assert.equal(requiresNativeReview(item("critical", true)), true);
+  assert.equal(requiresNativeReview(item("critical", false)), true);
+  assert.equal(requiresNativeReview(item("high", false)), true);
+  assert.equal(requiresNativeReview(item("high", true)), false);
+  assert.equal(requiresNativeReview(item("medium", false)), false);
+  assert.equal(
+    requiresNativeReview({ ...item("high", true), mode: "protected" }),
+    true,
+  );
+  assert.throws(() => requiresNativeReview(null), /NATIVE_REVIEW_RISK_UNKNOWN/);
+});
 
 test("native scope replaces the reproduced CLAIM_MISSING through canonical classification", async () => {
   const raw = await collectLivePullWork({

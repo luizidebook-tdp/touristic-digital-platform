@@ -13,6 +13,8 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  inspectProtectedPrePr,
+  preparePrivateData,
   authorityForManifestState,
   validatePreparePaths,
   chooseVerifiedMain,
@@ -502,3 +504,123 @@ test("prepare accepts only a committed reanchor and keeps worker scope", (t) => 
   );
   assert.throws(() => prepare(), /REANCHOR_ONLY_TARGET_BASE_MAY_CHANGE/);
 });
+
+test("protected pre-PR inspection binds both phases without granting writes", (t) =>
+  inspectFixture(t, false));
+test("protected ownership remains diagnostic in both phases", (t) =>
+  inspectFixture(t, true));
+async function inspectFixture(t, meta) {
+  const root = mkdtempSync(resolve(tmpdir(), "prepr-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  const put = (p, data) => {
+    mkdirSync(dirname(resolve(root, p)), { recursive: true });
+    writeFileSync(resolve(root, p), data);
+  };
+  const read = (p) => readFileSync(resolve(here, "../..", p));
+  const path = ".morro/changesets/MD-WAVE-A-PAN-HARNESS-20261015.json";
+  const m = JSON.parse(read(path));
+  for (const p of [
+    ".morro/ownership.json",
+    ".morro/risk-policy.json",
+    ".morro/integration-policy.json",
+  ])
+    put(p, read(p));
+  put(
+    ".github/morro-control/claims.json",
+    JSON.stringify({
+      registryAuthority: "ORCHESTRATOR",
+      schemaVersion: 1,
+      claims: {},
+    }),
+  );
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", m.branch);
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "test@example.invalid");
+  const file = meta
+    ? "apps/admin-crm/public/fixture.js"
+    : "packages/auth/src/unit.ts";
+  const extra = meta
+    ? [".morro/ownership.json", "tooling/fabric/ownership-path.test.mjs"]
+    : [];
+  if (meta) put(file, "");
+  for (const f of extra) put(f, read(f));
+  m.baseSha = commit();
+  for (const f of extra)
+    put(
+      f,
+      read(f)
+        .toString()
+        .replace(
+          /^( +)"apps\/admin-crm\/public\/referrals.js",$/m,
+          '$&\n$1"' + file + '",',
+        ),
+    );
+  m.owns.paths = [path, file, ...extra];
+  m.owns.contracts = ["platform-authz"];
+  put(file, "export {};\n");
+  const { identifyManifest } =
+    await import("../../tooling/ci/protected-deep.mjs");
+  for (const phase of ["IMPLEMENTING", "LOCAL_PROVEN"]) {
+    m.state = phase;
+    const bytes = Buffer.from(JSON.stringify(m, null, 2));
+    put(path, bytes);
+    const { manifestDigest, manifestBytesSha256 } = identifyManifest(bytes);
+    git("add", ".");
+    const p = {
+      mainSha: m.baseSha,
+      treeSha: git("write-tree"),
+      manifestPath: path,
+      branch: m.branch,
+      files: m.owns.paths,
+      manifestDigest,
+      manifestBytesSha256,
+    };
+    if (phase === "IMPLEMENTING") {
+      const patch = execFileSync("git", [
+        "-C",
+        root,
+        "diff",
+        "--cached",
+        "--binary",
+      ]);
+      const prepare = (delta) =>
+        preparePrivateData(
+          root,
+          {
+            ...p,
+            repository: "luizidebook-tdp/touristic-digital-platform",
+            ...delta,
+          },
+          patch,
+        );
+      assert.equal((await prepare({})).admitted, false);
+      await assert.rejects(prepare({ treeSha: m.baseSha }), /DATA_TREE/);
+      await assert.rejects(prepare({ repository: "fork" }), /DATA_ORIGIN/);
+      await assert.rejects(prepare({ files: [path] }), /SCRATCH_SCOPE/);
+      assert.equal(git("rev-parse", "HEAD"), m.baseSha);
+    }
+    p.headSha = commit();
+    const inspect = (delta = {}) =>
+      inspectProtectedPrePr(root, { ...p, ...delta }, phase);
+    const result = await inspect();
+    assert.equal(result.admitted, false);
+    assert.equal(result.authority, "HOLD");
+    await assert.rejects(inspect({ files: [path] }), /SCRATCH_SCOPE/);
+    await assert.rejects(
+      inspect({ manifestBytesSha256: manifestDigest }),
+      /SCRATCH_DIGEST/,
+    );
+    await assert.rejects(inspect({ treeSha: p.headSha }), /SCRATCH_IDENTITY/);
+    await assert.rejects(
+      inspectProtectedPrePr(root, p, "REMOTE_PROVEN"),
+      /SCRATCH_PHASE/,
+    );
+  }
+}
