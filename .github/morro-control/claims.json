@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/multidestination-ownership-20261224",
-      "baseSha": "cdf3cdc657d97f60b5c44a0cb1dacc9e1846882c",
+      "baseSha": "fb16c5c6036cc956b7e61429b8dc52fd2c034bb8",
       "paths": [
         ".morro/ownership.json",
         "tooling/fabric/ownership-path.test.mjs",
