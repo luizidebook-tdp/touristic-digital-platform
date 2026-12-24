@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-ASSISTANT-COVERAGE-20261224",
   "objective": "cover-assistant-context-ownership-and-impact",
-  "baseSha": "e3e273068d6ef7987d76f87ff95a73458d475320",
+  "baseSha": "083af64ffaf9c414a1b4ea25ea154c193f3c69d0",
   "branch": "chore/assistant-coverage-20261224",
   "state": "IMPLEMENTING",
   "risk": "high",
