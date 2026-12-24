@@ -397,6 +397,10 @@ test("real --certify CLI rejects zero tasks; reverting its dispatch restores fal
     readFileSync(new URL("./affected-task-proof.mjs", import.meta.url), "utf8"),
   );
   put(
+    "tooling/mdctl/changeset-v2.mjs",
+    readFileSync(new URL("../mdctl/changeset-v2.mjs", import.meta.url), "utf8"),
+  );
+  put(
     "tooling/fabric/ordinary-pr-policy.mjs",
     readFileSync(
       new URL("../fabric/ordinary-pr-policy.mjs", import.meta.url),
