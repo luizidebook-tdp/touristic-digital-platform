@@ -50,6 +50,7 @@ process.env.BUSINESS_DATABASE_URL = databaseUrl;
 process.env.CONTENT_DATABASE_URL = databaseUrl;
 const { createMySqlPool, applyContentM156Schema } =
   await import("@touristic/content-server");
+const { publicPlaceCacheMetadata } = await import("@touristic/business");
 const { normalizeAuthSessionIdentity } = await import("@touristic/auth");
 const { createPlacePlatformRuntime } =
   await import("./place-platform-runtime.mjs");
@@ -745,9 +746,20 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       "morro.test.invalid",
     );
     assert.equal(foreignPublic.status, 200);
-    assert.ok(foreignPublic.headers.etag);
+    assert.equal(
+      foreignPublic.body.profile.destinationId,
+      "morro-de-sao-paulo",
+    );
+    function previousDetailTag(reply) {
+      assert.equal(reply.status, 200);
+      assert.equal(reply.headers["cache-control"], "no-store");
+      assert.equal(reply.headers.etag, undefined);
+      const { id, number } = reply.body.revision;
+      assert.ok(id && Number.isSafeInteger(number));
+      return publicPlaceCacheMetadata("detail", `${id}:${number}`, 60).etag;
+    }
     const foreign = await detail(records.foreign.placeId, undefined, {
-      "If-None-Match": foreignPublic.headers.etag,
+      "If-None-Match": previousDetailTag(foreignPublic),
     });
     const missing = await detail(`${prefix}-missing`);
     assert.equal(foreign.status, 404);
@@ -856,26 +868,14 @@ test("real scoped SQL and HTTP excludes foreign/private Place revisions", async 
       "PRIVATE EDIT DO NOT EXPOSE",
     );
     const conditional = await detail(records.published.placeId);
-    const notModified = await new Promise((resolve, reject) => {
-      const req = request(
-        {
-          host: "127.0.0.1",
-          port: mode === "dev-server" ? actualPort : server.address().port,
-          path: `/api/places/v1/${records.published.placeId}`,
-          headers: {
-            Host: "itacare.test.invalid",
-            "If-None-Match": conditional.headers.etag,
-          },
-        },
-        (res) => {
-          res.resume();
-          res.on("end", () => resolve(res.statusCode));
-        },
-      );
-      req.on("error", reject);
-      req.end();
+    const refreshed = await detail(records.published.placeId, undefined, {
+      "If-None-Match": previousDetailTag(conditional),
     });
-    assert.equal(notModified, 304);
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.headers["cache-control"], "no-store");
+    assert.equal(refreshed.headers.etag, undefined);
+    assert.deepEqual(refreshed.body.revision, conditional.body.revision);
+    assert.deepEqual(refreshed.body.profile, conditional.body.profile);
     for (const path of [
       "/media/private.jpg",
       "/api/crm/leads",

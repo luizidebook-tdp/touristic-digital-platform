@@ -12,6 +12,7 @@ import { createPlacePublicationService } from "@touristic/business/place-publica
 import {
   applyCatalogSchema,
   createCatalogRuntime,
+  publicCatalogAccess,
 } from "./catalog-platform-runtime.mjs";
 import {
   applyMediaPublicationSnapshotSchema,
@@ -687,7 +688,19 @@ function createMediaPort(mediaPublicationSnapshots) {
     },
   });
 }
-function createActionPort(catalogRuntime, actionFactsProvider) {
+const bookingActions = new Set([
+  "tickets",
+  "booking",
+  "tourBooking",
+  "transportBooking",
+  "tableReservation",
+]);
+
+export function createActionPort(
+  catalogRuntime,
+  actionFactsProvider,
+  destination = null,
+) {
   return Object.freeze({
     async resolvePublicActions({
       place,
@@ -703,16 +716,30 @@ function createActionPort(catalogRuntime, actionFactsProvider) {
               id: place.id,
               businessId,
               destinationId: place.destinationId,
+              categoryId: place.categoryId,
+              capabilities: place.capabilities,
             },
             publishedRevision,
           )
         : { products: [], offers: [], menus: [] };
-      const inventory = actionFactsProvider?.actionFactsForOffers
-        ? await actionFactsProvider.actionFactsForOffers({
-            businessId,
-            offerIds: catalogContext.offers.map((offer) => String(offer.id)),
-          })
-        : [];
+      const modules =
+        destination?.id && destination.id === place.destinationId
+          ? destination.modules
+          : null;
+      const booking = modules?.marketplace === true && modules.booking === true;
+      const tickets = booking && modules.payments === true;
+      const enabled = place.capabilities.filter((id) =>
+        id === "tickets" ? tickets : booking || !bookingActions.has(id),
+      );
+      const inventory =
+        enabled.includes("tickets") &&
+        catalogContext.offers.length &&
+        actionFactsProvider?.actionFactsForOffers
+          ? await actionFactsProvider.actionFactsForOffers({
+              businessId,
+              offerIds: catalogContext.offers.map((offer) => String(offer.id)),
+            })
+          : [];
       const localeKey = ["pt", "en", "es", "he"].includes(
         String(locale).slice(0, 2),
       )
@@ -727,7 +754,7 @@ function createActionPort(catalogRuntime, actionFactsProvider) {
           businessId,
           destinationId: place.destinationId,
           categoryId: place.categoryId,
-          capabilities: { enabled: place.capabilities },
+          capabilities: { enabled },
           location: {
             latitude: place.location.latitude,
             longitude: place.location.longitude,
@@ -758,6 +785,40 @@ function createActionPort(catalogRuntime, actionFactsProvider) {
       });
     },
   });
+}
+
+export function createPublicCommercePorts(
+  catalog,
+  actionFactsProvider,
+  destination,
+  scoped = true,
+) {
+  const ownerArgs = scoped ? [destination] : [];
+  const visible = (place) => {
+    if (!scoped) return place.destinationId === DEFAULT_DESTINATION;
+    const { commercial, editorial } = publicCatalogAccess(place, destination);
+    return commercial || editorial;
+  };
+  return {
+    commerce: Object.freeze({
+      async getPublicCommerce(place, revision) {
+        return visible(place)
+          ? catalog.getPublicCommerce(place, revision, ...ownerArgs)
+          : { products: [], offers: [], menu: null };
+      },
+    }),
+    actions: createActionPort(
+      {
+        async listActionContext(place, revision) {
+          return visible(place)
+            ? catalog.listActionContext(place, revision, ...ownerArgs)
+            : { products: [], offers: [], menus: [] };
+        },
+      },
+      actionFactsProvider,
+      destination,
+    ),
+  };
 }
 
 function createCatalog(mediaRepository) {
@@ -810,6 +871,7 @@ export function createPlacePlatformRuntime({
   platformOperations,
   poolFactory = null,
   actionFactsProvider = null,
+  resolveScopedDestination = null,
 } = {}) {
   let pool = null;
   let mediaPool = null;
@@ -902,16 +964,17 @@ export function createPlacePlatformRuntime({
         createAuditPort(platformOperations),
       );
 
-      readModel = createPublicPlaceReadModel({
-        repository: createPublicRepository(pool),
-        media: createMediaPort(mediaPublicationSnapshots),
-        commerce: Object.freeze({
-          getPublicCommerce(place, publishedRevision) {
-            return catalogRuntime.getPublicCommerce(place, publishedRevision);
-          },
-        }),
-        actions: createActionPort(catalogRuntime, actionFactsProvider),
-      });
+      readModel = (destination, scoped) =>
+        createPublicPlaceReadModel({
+          repository: createPublicRepository(pool),
+          media: createMediaPort(mediaPublicationSnapshots),
+          ...createPublicCommercePorts(
+            catalogRuntime,
+            actionFactsProvider,
+            destination,
+            scoped,
+          ),
+        });
       ready = true;
       reason = "place-platform-ready";
       return true;
@@ -983,7 +1046,16 @@ export function createPlacePlatformRuntime({
       }
     }
     const query = Object.fromEntries(requestUrl.searchParams.entries());
-    const result = await handlePublicPlaceApiRequest(readModel, {
+    // Only server scope can select an owner projection. Never use query flags.
+    const projected =
+      trusted && resolveScopedDestination
+        ? await resolveScopedDestination(trusted.destinationId)
+        : null;
+    const model = readModel(
+      trusted && projected?.id === trusted.destinationId ? projected : null,
+      trusted !== null,
+    );
+    const result = await handlePublicPlaceApiRequest(model, {
       ...(trusted ? { trustedDestinationId: trusted.destinationId } : {}),
       method: request.method || "GET",
       pathname: requestUrl.pathname,
