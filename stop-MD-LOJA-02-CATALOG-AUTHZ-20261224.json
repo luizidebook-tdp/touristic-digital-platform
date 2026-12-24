@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-LOJA-02-CATALOG-AUTHZ-20261224",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "dispatch-d4c9f9a0c51e946b373dcb86",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "feat/loja-02-catalog-authz-20261224",
+    "headSha": "3e0f95eda0d6ccc3162cb4dd6786097b4ad209d7",
+    "treeSha": "3b45501896a6d35d2595da7e5d25678dde7178c7"
+  },
+  "receipt": {
+    "writerId": "task-MD-LOJA-02-CATALOG-AUTHZ-20261224",
+    "requestedAt": "2026-12-24T02:38:58.000Z",
+    "acknowledgedAt": "2026-12-24T02:39:34.440Z",
+    "drainedAt": "2026-12-24T02:41:15.020Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
