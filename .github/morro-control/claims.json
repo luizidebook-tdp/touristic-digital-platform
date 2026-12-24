@@ -1,5 +1,29 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-AUTH03-ACCESS04-SESSION-CONTAINMENT-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/auth03-access04-session-containment-20261224",
+      "baseSha": "06d3477c3a4a40c4bcea523d6607f86fc9d97626",
+      "paths": [
+        ".morro/ownership.json",
+        "apps/admin-crm/public/lead-detail.js",
+        "apps/control-center/public/control-center.js",
+        "apps/morro-digital-platform/src/business-login-entry.ts",
+        "apps/morro-digital-platform/tooling/auth-api-logout.test.mjs",
+        "apps/morro-digital-platform/tooling/auth-api.mjs",
+        "packages/auth-browser/src/crm-auth-transport.test.ts",
+        "packages/auth-browser/src/index.test.ts",
+        "packages/auth-browser/src/index.ts",
+        "tooling/fabric/ownership-path.test.mjs",
+        ".morro/changesets/MD-AUTH03-ACCESS04-SESSION-CONTAINMENT-20261224.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T17:32:00.000Z"
+    }
+  }
 }
