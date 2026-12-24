@@ -1,5 +1,30 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-LEAN-MIGRATION-A-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/lean-migration-a-20261224",
+      "baseSha": "c7fc96cafaa30e06d7febcf9f7242e22be406a34",
+      "paths": [
+        ".github/hooks/morro-pretool-guard.mjs",
+        ".github/hooks/morro-pretool-guard.test.mjs",
+        ".github/workflows/ci-impact.yml",
+        ".github/workflows/quality.yml",
+        "tooling/ci/impact-analyzer.mjs",
+        "tooling/ci/local-fast-gate.mjs",
+        "tooling/ci/local-fast-gate.test.mjs",
+        "tooling/ci/protected-deep.mjs",
+        "tooling/ci/protected-deep.test.mjs",
+        "tooling/fabric/ordinary-pr-policy.mjs",
+        "tooling/fabric/ordinary-pr-policy.test.mjs",
+        ".morro/changesets/MD-LEAN-MIGRATION-A-20261224.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T11:39:13.000Z"
+    }
+  }
 }
