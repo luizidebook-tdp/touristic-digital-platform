@@ -550,17 +550,21 @@ async function inspectFixture(t, meta) {
     ? [".morro/ownership.json", "tooling/fabric/ownership-path.test.mjs"]
     : [];
   if (meta) put(file, "");
-  for (const f of extra) put(f, read(f));
-  m.baseSha = commit();
   for (const f of extra)
     put(
       f,
       read(f)
         .toString()
-        .replace(
-          /^( +)"apps\/admin-crm\/public\/referrals.js",$/m,
-          '$&\n$1"' + file + '",',
-        ),
+        .replace(/^ +"apps\/admin-crm\/public\/lead-detail\.js",\n/m, ""),
+    );
+  m.baseSha = commit();
+  for (const f of extra)
+    put(
+      f,
+      readFileSync(resolve(root, f), "utf8").replace(
+        /^( +)"apps\/admin-crm\/public\/referrals.js",$/m,
+        '$&\n$1"' + file + '",',
+      ),
     );
   m.owns.paths = [path, file, ...extra];
   m.owns.contracts = ["platform-authz"];
