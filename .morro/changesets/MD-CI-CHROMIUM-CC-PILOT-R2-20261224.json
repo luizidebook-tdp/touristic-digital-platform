@@ -4,7 +4,7 @@
   "objective": "pilot-pinned-chromium-for-control-center-browser-contract",
   "baseSha": "7b9e466729722591672d223ad58cb1c087d57e21",
   "branch": "fix/ci-chromium-cc-pilot-r2-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
