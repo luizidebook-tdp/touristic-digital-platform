@@ -473,7 +473,7 @@ async function inspectTree(root, expected, phase, patch) {
       const run = (...args) =>
         execFileSync("/usr/bin/git", args, {
           cwd: root,
-          input: patch,
+          input: args[0] === "apply" ? patch : undefined,
           env: {
             PATH: "/usr/bin:/bin",
             GIT_CONFIG_NOSYSTEM: "1",
