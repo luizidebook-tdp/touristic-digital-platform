@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-LEAN-SANDBOX-PREFLIGHT-20261224",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "dispatch-c0182256f507c6b497c9c054",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "chore/lean-sandbox-preflight-20261224",
+    "headSha": "c4638efff5d7b8f80162590683b1a498f3ee4f6b",
+    "treeSha": "608bdd485bf1aa4b2f6a62d7cd42e03dd242f3ff"
+  },
+  "receipt": {
+    "writerId": "task-MD-LEAN-SANDBOX-PREFLIGHT-20261224",
+    "requestedAt": "2026-12-24T12:36:33.744Z",
+    "acknowledgedAt": "2026-12-24T12:36:48.024Z",
+    "drainedAt": "2026-12-24T12:37:25.238Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
