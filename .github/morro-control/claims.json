@@ -1,30 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-LEAN-B11-PROTECTED-PR-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/lean-b11-protected-pr-20261224",
-      "baseSha": "ef36a6a3eb3f1d2add57d166c849487acc026ed6",
-      "paths": [
-        ".github/hooks/morro-pretool-guard.mjs",
-        ".github/hooks/morro-pretool-guard.test.mjs",
-        ".github/workflows/morro-merge-gate.yml",
-        ".morro/changesets/MD-LEAN-B11-PROTECTED-PR-20261224.json",
-        "tooling/ci/local-fast-gate.mjs",
-        "tooling/ci/local-fast-gate.test.mjs",
-        "tooling/control-state/mdctl-merge-gate.test.mjs",
-        "tooling/control-state/mdctl-task-generation.test.mjs",
-        "tooling/control-state/native-pr-coordination.test.mjs",
-        "tooling/mdctl/merge-gate.mjs",
-        "tooling/mdctl/native-pr-gate.mjs",
-        "tooling/mdctl/task-generation.mjs"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T15:00:50.000Z"
-    }
-  }
+  "claims": {}
 }

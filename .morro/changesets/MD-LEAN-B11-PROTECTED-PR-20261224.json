@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LEAN-B11-PROTECTED-PR-20261224",
   "objective": "prepare-protected-pr-without-integrator-activation",
-  "baseSha": "ef36a6a3eb3f1d2add57d166c849487acc026ed6",
-  "branch": "chore/lean-b11-protected-pr-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "9aa6fc7ef9325220910eab0a14b1af353fe21898",
+  "branch": "chore/retire-lean-b11-protected-pr-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
