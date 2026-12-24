@@ -940,7 +940,10 @@ function prepareMapContainerForFallback(): void {
   mapContainer.setAttribute("data-map-fallback", "leaflet");
 }
 
-async function startBrowserWithProvider(provider: ResolvedMapProvider) {
+async function startBrowserWithProvider(
+  provider: ResolvedMapProvider,
+  currentDestination: () => MorroPublicDestination | null,
+) {
   mapContainer?.setAttribute("data-map-mode", provider.mode);
   mapContainer?.setAttribute(
     "data-map-provider",
@@ -987,6 +990,7 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
                 provider.sdk,
               );
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
+                currentDestination,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1001,6 +1005,7 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
               if (provider.mode === "leaflet") leafletMap = map;
               setV1MapboxCompatibilityAliases(map);
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
+                currentDestination,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1038,6 +1043,7 @@ async function startBrowserWithProvider(provider: ResolvedMapProvider) {
           fallbackProvider.sdk,
         );
         activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
+          currentDestination,
           map,
           sdk: fallbackProvider.sdk,
           document,
@@ -1076,7 +1082,13 @@ async function start(): Promise<void> {
   if (governed) void application.exploreLocations.loadPublishedLocations();
   manualSearch = createManualPlaceSearch(undefined, resolvedDestination);
   const provider = await resolveMapProvider();
-  const result = await startBrowserWithProvider(provider);
+  const result = await startBrowserWithProvider(provider, () => {
+    if (activeDestination !== resolvedDestination.destination) return null;
+    if (resolvedDestination.source === "destination-owner")
+      return activeDestination;
+    if (resolvedDestination.source !== "static-fallback") return null;
+    return useMorroSnapshot && legacyPage(document) ? activeDestination : null;
+  });
   application.exploreLocations.setGeospatialEngine(
     result.geospatialEngine,
     leafletMap !== undefined,

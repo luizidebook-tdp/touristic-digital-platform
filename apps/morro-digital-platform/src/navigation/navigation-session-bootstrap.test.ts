@@ -1,3 +1,6 @@
+import { createNavigationDomLifecycle } from "./navigation-dom-lifecycle.js";
+import type { PublicDestinationConfig } from "../runtime/public-destination.js";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -392,4 +395,60 @@ describe("navigation session bootstrap", () => {
     expect(context.requestRouteImpl).not.toHaveBeenCalled();
     expect(context.wiringStart).not.toHaveBeenCalled();
   });
+});
+
+it("checks navigation independently of assistant before acquiring location or routing", async () => {
+  const c = setupBrowserAcquisition();
+  c.getCurrentPosition.mockImplementation((success) =>
+    success(browserPosition()),
+  );
+  let current: PublicDestinationConfig | null = null;
+  const lifecycle = createNavigationDomLifecycle({
+    document: {
+      body: { classList: { add() {}, remove() {} } },
+      getElementById: () => null,
+    } as unknown as Document,
+    bootstrap: c.bootstrap,
+    currentDestination: () => current,
+  });
+  const target = { longitude: -38.916, latitude: -13.375 };
+  const morro = morroDeSaoPauloDestination;
+  try {
+    for (const candidate of [
+      null,
+      { ...morro, id: "", modules: { navigation: true } },
+      { ...morro, id: "itacare", modules: { map: true } },
+      {
+        ...morro,
+        id: "ilheus",
+        modules: { map: true, navigation: false, assistant: true },
+      },
+      {
+        ...morro,
+        modules: { navigation: "true" },
+      } as unknown as PublicDestinationConfig,
+    ]) {
+      current = candidate;
+      await expect(lifecycle.start(target)).rejects.toThrow(
+        "NAVIGATION_UNAVAILABLE",
+      );
+    }
+    expect(c.getCurrentPosition).not.toHaveBeenCalled();
+    expect(c.geolocationDriver.watchPosition).not.toHaveBeenCalled();
+    expect(c.requestRouteImpl).not.toHaveBeenCalled();
+    expect(c.createWiring).not.toHaveBeenCalled();
+    current = { ...morro, modules: { ...morro.modules, assistant: false } };
+    await expect(lifecycle.start(target)).resolves.toEqual(routeData());
+    expect(c.getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(c.requestRouteImpl).toHaveBeenCalledTimes(1);
+    expect(c.createWiring).toHaveBeenCalledTimes(1);
+    lifecycle.stop();
+    current = null;
+    await expect(lifecycle.start(target)).rejects.toThrow(
+      "NAVIGATION_UNAVAILABLE",
+    );
+    expect(c.requestRouteImpl).toHaveBeenCalledTimes(1);
+  } finally {
+    lifecycle.destroy();
+  }
 });

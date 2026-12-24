@@ -1,3 +1,4 @@
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { RouteFeatureCollection } from "@touristic/navigation";
@@ -77,6 +78,7 @@ function setup(
   };
 
   const lifecycle = createNavigationDomLifecycle({
+    currentDestination: () => morroDeSaoPauloDestination,
     document: {
       body: { classList: { add() {}, remove() {} } },
       getElementById: () => null,

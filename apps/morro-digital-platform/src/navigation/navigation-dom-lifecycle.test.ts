@@ -1,3 +1,4 @@
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { RouteFeatureCollection } from "@touristic/navigation";
@@ -74,6 +75,7 @@ function setup(eventBridge?: NavigationDomEventBridge) {
     getActiveSessionId: () => 7,
   };
   const lifecycle = createNavigationDomLifecycle({
+    currentDestination: () => morroDeSaoPauloDestination,
     document,
     bootstrap,
     ...(eventBridge ? { eventBridge } : {}),

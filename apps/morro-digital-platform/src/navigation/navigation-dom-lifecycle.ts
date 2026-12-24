@@ -1,5 +1,6 @@
 import type { RouteFeatureCollection } from "@touristic/navigation";
 
+import type { PublicDestinationConfig } from "../runtime/public-destination.js";
 import type { NavigationDomEventBridge } from "./navigation-dom-events.js";
 import type {
   NavigationDestinationInput,
@@ -11,6 +12,7 @@ const END_NAVIGATION_BUTTON_ID = "end-navigation-btn";
 const NAVIGATION_ACTIVE_CLASS = "navigation-active";
 
 export interface NavigationDomLifecycleOptions {
+  readonly currentDestination: () => PublicDestinationConfig | null;
   readonly document: Document;
   readonly bootstrap: NavigationSessionBootstrap;
   readonly eventBridge?: NavigationDomEventBridge;
@@ -107,6 +109,11 @@ export function createNavigationDomLifecycle(
     ): Promise<RouteFeatureCollection> {
       if (destroyed) {
         throw new Error("NAVIGATION_DOM_LIFECYCLE_DESTROYED");
+      }
+
+      const current = options.currentDestination();
+      if (!current?.id || current.modules?.navigation !== true) {
+        throw new Error("NAVIGATION_UNAVAILABLE");
       }
 
       stop("superseded");

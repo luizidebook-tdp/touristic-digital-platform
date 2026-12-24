@@ -167,7 +167,9 @@ describe("browser navigation runtime install", () => {
     const createGuidanceUi = vi.fn(() => guidanceUi);
     const installAssistant = vi.fn(() => assistant);
 
+    const currentDestination = () => null;
     const installed = installBrowserNavigationRuntime({
+      currentDestination,
       map,
       sdk,
       document,
@@ -189,6 +191,7 @@ describe("browser navigation runtime install", () => {
     bootstrapOptions?.onAutoEnd?.();
     expect(lifecycleStop).toHaveBeenCalledWith("arrived");
     expect(createLifecycle).toHaveBeenCalledWith({
+      currentDestination,
       document,
       bootstrap,
       eventBridge: bridge,
