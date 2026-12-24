@@ -18,6 +18,13 @@ concurrency:
 jobs:
   control-center-browser:
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright@sha256:78b0b0dd476f868e443cfdf58a01f747524504f0bdbe0fff9e6a47b334198f19
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     timeout-minutes: 20
     services:
       mysql:
@@ -25,8 +32,6 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: control-center-ci
           MYSQL_DATABASE: control_center_ci
-        ports:
-          - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -pcontrol-center-ci"
           --health-interval=5s
@@ -36,12 +41,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/ci-bootstrap
         with:
-          browser: "true"
+          browser: "false"
       - name: Install deterministic Chromium
         id: ci_command_01
         run: |
+          test "$GITHUB_WORKSPACE" = "$(pwd -P)" && test -d .git || exit 1
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm install --prefix /tmp/pw --no-save playwright@1.54.2 axe-core@4.10.3
-          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { chromium } = require('/tmp/pw/node_modules/playwright');
+          const pkg = require('/tmp/pw/node_modules/playwright/package.json');
+          if (pkg.version !== '1.54.2') throw Error('Playwright version mismatch');
+          const executable = fs.realpathSync(chromium.executablePath());
+          if (!executable.startsWith('/ms-playwright/')) throw Error('Unexpected browser path');
+          fs.accessSync(executable, fs.constants.X_OK);
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            try {
+              console.log('Chromium', browser.version());
+            } finally {
+              await browser.close();
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
       - name: Build Control Center runtime graph
         id: ci_command_02
         run: pnpm -w build
@@ -69,7 +96,7 @@ jobs:
             {id:"support-1",email:"support@example.com",passwordHash:process.argv[3],role:"SUPPORT",businessIds:[]},
             {id:"auditor-1",email:"auditor@example.com",passwordHash:process.argv[4],role:"AUDITOR",businessIds:[]}
           ]))' "$OWNER_HASH" "$BUSINESS_HASH" "$SUPPORT_HASH" "$AUDITOR_HASH")
-          DB_URL="mysql://root:control-center-ci@127.0.0.1:3306/control_center_ci"
+          DB_URL="mysql://root:control-center-ci@mysql:3306/control_center_ci"
           DASHBOARD_AUTH_SECRET="$AUTH_SECRET"           DASHBOARD_USERS_JSON="$USERS"           AUTH_DATABASE_URL="$DB_URL"           CONTROL_CENTER_SUPPORT_SECRET="$SUPPORT_SECRET"           CONTROL_CENTER_STEP_UP_SECRET="$STEP_UP_SECRET"           CONTROL_CENTER_AUDIT_DATABASE_URL="$DB_URL"           CRM_DATABASE_URL="$DB_URL"           PORT="$PORT" HOST="127.0.0.1"             node apps/morro-digital-platform/tooling/dev-server.mjs >/tmp/control-center-server.log 2>&1 &
           echo $! >/tmp/control-center-server.pid
           for _ in $(seq 1 100); do
