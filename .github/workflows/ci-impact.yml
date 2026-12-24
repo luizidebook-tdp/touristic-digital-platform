@@ -6,6 +6,8 @@ on:
     outputs:
       base_sha:
         value: ${{ jobs.impact.outputs.base_sha }}
+      protected_deep:
+        value: ${{ jobs.impact.outputs.protected_deep }}
       quality_profile:
         value: ${{ jobs.impact.outputs.quality_profile }}
       risk:
@@ -47,6 +49,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       base_sha: ${{ steps.base.outputs.sha }}
+      protected_deep: ${{ steps.impact.outputs.protected_deep }}
       quality_profile: ${{ steps.impact.outputs.quality_profile }}
       risk: ${{ steps.impact.outputs.risk }}
       domains: ${{ steps.impact.outputs.domains }}
@@ -99,6 +102,7 @@ jobs:
         id: impact
         shell: bash
         env:
+          CI_PROTECTED_PR: ${{ github.event_name == 'pull_request' && github.workflow == 'Quality Gate' }}
           CI_RELEASE_CANDIDATE: ${{ startsWith(github.ref, 'refs/tags/rc/') }}
         run: node tooling/ci/impact-analyzer.mjs "${{ steps.base.outputs.sha }}" "$GITHUB_SHA" | tee ci-impact-report.json
       - name: Select centrally managed suites

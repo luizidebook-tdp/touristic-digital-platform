@@ -80,7 +80,14 @@ export function changedFiles(baseSha, head = "HEAD") {
 export function workingCandidateFiles(baseSha) {
   const tracked = execFileSync(
     "git",
-    ["diff", "--name-only", "--diff-filter=ACDMRTUXB", "-z", baseSha],
+    [
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "--diff-filter=ACDMRTUXB",
+      "-z",
+      baseSha,
+    ],
     { encoding: "utf8" },
   );
   const untracked = execFileSync(
@@ -505,6 +512,9 @@ if (invokedDirectly) {
         );
         process.exit(0);
       }
+      const { validatePreparePaths } =
+        await import("../../.github/hooks/morro-pretool-guard.mjs");
+      validatePreparePaths(process.cwd(), baseSha, files);
       affectedFormat(files, true);
       diffCheckWorking(baseSha);
       execute("pnpm", ["secret-patterns:check"]);

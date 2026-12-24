@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -13,6 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   authorityForManifestState,
+  validatePreparePaths,
   chooseVerifiedMain,
   classifyBashCommand,
   evaluatePreToolUse,
@@ -62,6 +64,34 @@ test("extract patch targets from add and update patch formats", () => {
     ".github/hooks/example.json",
     "tooling/fabric/claim-guard.mjs",
   ]);
+});
+
+test("move scope includes both sides and rejects an outside destination", (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), "hook-move-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const from = "apps/site/src/old.ts";
+  const to = "services/auth/src/other.ts";
+  const patch = `*** Begin Patch\n*** Update File: ${from}\n*** Move to: ${to}\n*** End Patch`;
+  assert.deepEqual(extractPatchPaths(patch), [from, to]);
+  assert.deepEqual(extractPatchPaths(`rename from ${from}\nrename to ${to}`), [
+    from,
+    to,
+  ]);
+  assert.throws(
+    () =>
+      evaluatePreToolUse(
+        { cwd: root, toolName: "apply_patch", toolArgs: { patch } },
+        {
+          root,
+          branch: "fix/move",
+          validatePaths(paths) {
+            if (paths.some((path) => path !== from))
+              throw new Error("OUTSIDE_SCOPE");
+          },
+        },
+      ),
+    /OUTSIDE_SCOPE/u,
+  );
 });
 
 test("normalize repository-relative path and reject traversal or symlink escape", () => {
@@ -370,4 +400,105 @@ test("push fails closed when admission fails", () => {
     permissionDecision: "deny",
     permissionDecisionReason: "PRE_PUSH_ADMISSION_FAILED",
   });
+});
+
+test("prepare accepts only a committed reanchor and keeps worker scope", (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), "prepare-reanchor-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  const registry = ".github/morro-control/claims.json";
+  const ledger = ".github/morro-control/events.ndjson";
+  const path = ".morro/changesets/MD-WAVE-A-PAN-HARNESS-20261015.json";
+  const manifest = JSON.parse(
+    readFileSync(resolve(here, "../..", path), "utf8"),
+  );
+  const {
+    id,
+    branch,
+    owns: { paths },
+  } = manifest;
+  const put = (file, data) => {
+    mkdirSync(dirname(resolve(root, file)), { recursive: true });
+    writeFileSync(resolve(root, file), JSON.stringify(data) + "\n");
+  };
+  git("init", "-q", "-b", branch);
+  const commit = () => {
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "fixture",
+    );
+    return git("rev-parse", "HEAD");
+  };
+  const claim = {
+    baseSha: commit(),
+    branch,
+    paths,
+    status: "IMPLEMENTING",
+    owner: "fixture",
+    reviewer: "AUTOMATED-INDEPENDENT-PROOF",
+    expiresAt: "2099-01-01T00:00:00Z",
+  };
+  const save = () => {
+    put(registry, {
+      registryAuthority: "ORCHESTRATOR",
+      claims: { [id]: claim },
+    });
+    put(path, { ...manifest, state: "IMPLEMENTING", baseSha: claim.baseSha });
+  };
+  save();
+  writeFileSync(resolve(root, ledger), "");
+  const base = commit();
+  claim.baseSha = base;
+  save();
+  const event = {
+    schemaVersion: 1,
+    eventId: "evt-prepare-reanchor",
+    eventType: "CLAIM_RENEWED",
+    observedAt: "2026-12-24T09:50:44.747Z",
+    actor: "ORCHESTRATOR",
+    entity: id,
+    sourceSha: base,
+    payloadVersion: 1,
+    payload: {
+      currentBaseSha: base,
+      currentBranch: branch,
+      authorityScopeChanged: false,
+    },
+  };
+  put(ledger, event);
+  const prepare = (file = paths[1]) =>
+    validatePreparePaths(root, base, [registry, ledger, path, file]);
+  assert.throws(() => prepare(), /HOOK_REANCHOR_COMMIT_REQUIRED/);
+  put(ledger, { ...event, actor: "WORKER" });
+  commit();
+  assert.throws(() => prepare(), /REANCHOR_EVENT_ACTOR_INVALID/);
+  git("reset", "--soft", base);
+  put(ledger, event);
+  commit();
+  put(paths[1], "dirty");
+  assert.equal(prepare().authority, "WORKER");
+  assert.throws(() => prepare("outside.txt"), /CLAIM_PATH_VIOLATION/);
+  claim.owner = "self";
+  save();
+  assert.throws(() => prepare(), /HOOK_REANCHOR_DIRTY/);
+  git("reset", "--soft", base);
+  git("add", registry);
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "self",
+  );
+  assert.throws(() => prepare(), /REANCHOR_ONLY_TARGET_BASE_MAY_CHANGE/);
 });

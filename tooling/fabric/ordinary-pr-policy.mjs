@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { validateChangeSetV2 } from "../mdctl/changeset-v2.mjs";
 import { execFileSync } from "node:child_process";
 
 export function activeCanonicalClaims(registry, now = Date.now()) {
@@ -347,4 +348,197 @@ export function gitNativeBlobPairs(dir, base, head, paths) {
       ];
     }),
   );
+}
+
+// The caller supplies base policies and an independent plan or the complete
+// --no-renames diff (both sides). This never authorizes editing or merging.
+export function inspectProtectedScope(
+  m,
+  files,
+  baseSha,
+  branch,
+  risk,
+  ownership,
+  phase,
+) {
+  validateChangeSetV2(m);
+  assert.ok(
+    m.objective &&
+      ["IMPLEMENTING", "LOCAL_PROVEN"].includes(phase) &&
+      m.state === phase,
+    "SCOPE_STATE",
+  );
+  assert.ok(
+    m.baseSha === baseSha && m.branch === branch && branch !== "main",
+    "SCOPE_BASE",
+  );
+  const path = ".morro/changesets/" + m.id + ".json";
+  assert.ok(
+    Array.isArray(files) && files.length > 1 && files.includes(path),
+    "SCOPE_MANIFEST",
+  );
+  assert.deepEqual([...m.owns.paths].sort(), [...files].sort(), "SCOPE_DIFF");
+  const paths = files.filter((f) => f !== path);
+  assert.equal(
+    ordinaryPrScope(paths, risk, ownership),
+    false,
+    "SCOPE_ORDINARY",
+  );
+  const contracts = new Set();
+  let floor = "high";
+  for (const f of files) {
+    assert.ok(
+      !f.includes("*") &&
+        !/[\x00-\x1f\\]/u.test(f) &&
+        f.split("/").every((p) => p && p !== "." && p !== ".."),
+      "SCOPE_PATH",
+    );
+    const owners = ownership.domains.filter((d) =>
+      d.pathPrefixes.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
+    );
+    assert.ok(owners.length === 1 && owners[0].id, "SCOPE_OWNER");
+    if (f !== path) {
+      assert.match(f, /^(apps|packages|services)\//u, "SCOPE_AUTHORITY");
+      assert.ok(
+        !/(?:^|[\/_-])(?:\.env[^/]*|secrets?|credentials?|migrations?|production|deploy)(?:[\/._-]|$)/iu.test(
+          f,
+        ),
+        "SCOPE_OPERATION",
+      );
+    }
+    for (const c of owners[0].contracts) contracts.add(c);
+    if (risk.criticalPaths.some((p) => f.startsWith(p))) floor = "critical";
+  }
+  for (const c of contracts)
+    assert.ok(m.owns.contracts.includes(c), "SCOPE_CONTRACT");
+  for (const c of [...m.owns.contracts, ...m.reads.contracts]) {
+    assert.ok(
+      Object.hasOwn(risk.semanticRiskFloor, c) &&
+        ["low", "medium", "high", "critical"].includes(
+          risk.semanticRiskFloor[c],
+        ),
+      "SCOPE_UNKNOWN",
+    );
+    if (risk.semanticRiskFloor[c] === "critical") floor = "critical";
+  }
+  assert.ok(m.risk === floor || m.risk === "critical", "SCOPE_RISK");
+  for (const e of risk.levels[m.risk].required)
+    assert.ok(m.requiredEvidence.includes(e), "SCOPE_EVIDENCE");
+  return Object.freeze({
+    manifestPath: path,
+    phase,
+    risk: m.risk,
+    admitted: false,
+  });
+}
+
+// Structural comparison only. The trusted caller supplies the independent
+// expected path, no-renames Git inventory and both pairs of UTF-8 blobs.
+// No candidate code is evaluated. This does not open inspectProtectedScope.
+export function inspectOwnershipAddition(
+  base,
+  candidate,
+  files,
+  expectedPath,
+  risk,
+) {
+  const registry = ".morro/ownership.json";
+  const test = "tooling/fabric/ownership-path.test.mjs";
+  assert.equal(risk, "critical", "META_RISK");
+  assert.ok(
+    typeof expectedPath === "string" &&
+      /^apps\/[a-z0-9-]+\/(?:src|public)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:js|ts)$/u.test(
+        expectedPath,
+      ),
+    "META_PATH",
+  );
+  assert.ok(
+    Array.isArray(files) &&
+      new Set(files).size === files.length &&
+      [registry, test, expectedPath].every((p) => files.includes(p)),
+    "META_DIFF",
+  );
+  const before = JSON.parse(base[registry]);
+  const after = JSON.parse(candidate[registry]);
+  const owners = (data, f) =>
+    data.domains.filter((d) =>
+      d.pathPrefixes.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)),
+    );
+  const exactAuth = (data, f) =>
+    assert.deepEqual(
+      owners(data, f).map((d) => d.id),
+      ["auth"],
+      "META_OWNER",
+    );
+  assert.equal(owners(before, expectedPath).length, 0, "META_ALREADY_OWNED");
+  for (const f of files) {
+    if (f === registry || f === test) continue;
+    assert.ok(
+      typeof f === "string" &&
+        /^(?:apps\/[a-z0-9-]+\/(?:src|public)|packages\/[a-z0-9-]+\/src)\/[a-zA-Z0-9_./-]+$/u.test(
+          f,
+        ) &&
+        f.split("/").every((p) => p && p !== "." && p !== "..") &&
+        !/(?:^|[\/_-])(?:\.env[^/]*|secrets?|credentials?|migrations?|production|deploy)(?:[\/._-]|$)/iu.test(
+          f,
+        ),
+      "META_SCOPE",
+    );
+    if (f !== expectedPath) exactAuth(before, f);
+    exactAuth(after, f);
+  }
+  const anchor = "apps/admin-crm/public/referrals.js";
+  exactAuth(before, anchor);
+  const expected = structuredClone(before);
+  const auth = owners(expected, anchor)[0];
+  assert.ok(auth.contracts.includes("platform-authz"), "META_AUTH");
+  const i = auth.pathPrefixes.indexOf(anchor);
+  assert.ok(i >= 0, "META_ANCHOR");
+  auth.pathPrefixes.splice(i + 1, 0, expectedPath);
+  assert.deepEqual(after, expected, "META_REGISTRY");
+  // Byte equality also excludes duplicate JSON keys and unrelated edits.
+  for (const [file, indent] of [
+    [registry, "        "],
+    [test, "    "],
+  ]) {
+    const line = indent + JSON.stringify(anchor) + ",\n";
+    const parts = base[file].split(line);
+    assert.equal(parts.length, 2, "META_ANCHOR");
+    if (file === test) {
+      assert.ok(
+        parts[1].startsWith(String.raw`  ];
+  for (const path of paths) {
+    const owners = registry.domains.filter((d) =>
+      d.pathPrefixes.some((p) =>
+        p.endsWith("/") ? path.startsWith(p) : p === path,
+      ),
+    );
+    assert.deepEqual(
+      owners.map((d) => d.id),
+      ["auth"],
+      path,
+    );
+    assert.throws(
+      () => assertOwnershipCoverage([path + ".bak"], registry),
+      /FAST_GATE_OWNERSHIP_UNCOVERED/,
+    );
+  }`),
+        "META_TEST_BASE",
+      );
+    }
+    const wanted =
+      parts[0] +
+      line +
+      indent +
+      JSON.stringify(expectedPath) +
+      ",\n" +
+      parts[1];
+    assert.ok(candidate[file] === wanted, "META_BYTES");
+  }
+  return Object.freeze({
+    path: expectedPath,
+    owner: "auth",
+    risk,
+    admitted: false,
+  });
 }

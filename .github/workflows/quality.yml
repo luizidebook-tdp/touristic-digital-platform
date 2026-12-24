@@ -29,6 +29,9 @@ jobs:
     needs: impact
     if: needs.impact.result == 'success'
     name: Core Quality
+    outputs:
+      deep_id: ${{ steps.deep_upload.outputs.artifact-id }}
+      deep_digest: ${{ steps.deep_upload.outputs.artifact-digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -52,14 +55,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Pin protected candidate before installing dependencies
+        if: needs.impact.outputs.protected_deep == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PROFILE: ${{ needs.impact.outputs.quality_profile }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PROFILE" = DEEP_PROOF
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE $HEAD_SHA"
+          git merge-base --is-ancestor "$BASE" "$HEAD_SHA"
+          git diff --exit-code --quiet "$GITHUB_SHA" "$HEAD_SHA"
+          git diff --exit-code --quiet "$BASE" "$HEAD_SHA" -- .github/workflows/quality.yml .github/workflows/ci-impact.yml tooling/ci/protected-deep.mjs tooling/ci/impact-analyzer.mjs tooling/mdctl/changeset-v2.mjs
+          git switch --detach "$HEAD_SHA"
+          mkdir "$RUNNER_TEMP/deep-source"
+          git archive "$BASE" tooling/ci/protected-deep.mjs tooling/mdctl/changeset-v2.mjs | tar -x -C "$RUNNER_TEMP/deep-source"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
+          cache: ${{ needs.impact.outputs.protected_deep != 'true' && 'pnpm' || '' }}
+          package-manager-cache: false
+      - name: Require working isolation before protected install
+        if: needs.impact.outputs.protected_deep == 'true'
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PROTECTED_DEEP_ISOLATION: "1"
+        run: |
+          set -euo pipefail
+          test -x /usr/bin/bwrap || { echo "::error::PROTECTED_BWRAP_UNAVAILABLE"; exit 1; }
+          git archive "$BASE" tooling/ci/protected-deep.test.mjs tooling/ci/impact-analyzer.mjs tooling/ci/test-impact-manifest.json .morro/changesets/MD-WAVE-A-PAN-HARNESS-20261015.json | tar -x -C "$RUNNER_TEMP/deep-source"
+          cd "$RUNNER_TEMP/deep-source"
+          node --test --test-reporter=tap tooling/ci/protected-deep.test.mjs | tee "$RUNNER_TEMP/deep-isolation.tap"
+          grep -Fxq '# pass 4' "$RUNNER_TEMP/deep-isolation.tap"
+          grep -Fxq '# skipped 0' "$RUNNER_TEMP/deep-isolation.tap"
       - name: Restore shared Turbo proof cache
+        if: needs.impact.outputs.protected_deep != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/turbo-cache
@@ -67,11 +105,39 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'eslint.config.mjs', 'tsconfig.base.json') }}-
       - name: Install dependencies
+        if: needs.impact.outputs.protected_deep != 'true'
         run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Protected exact HEAD pnpm check
+        id: protected_check
+        if: needs.impact.outputs.protected_deep == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          IMPACT_RISK: ${{ needs.impact.outputs.risk }}
+          TURBO_FORCE: "true"
+          CONTENT_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/affiliates_m154_test
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/deep-source/tooling/ci/protected-deep.mjs" --install
+          node "$RUNNER_TEMP/deep-source/tooling/ci/protected-deep.mjs"
+          git switch --detach "$GITHUB_SHA"
+      - name: Preserve protected check evidence
+        id: deep_upload
+        if: needs.impact.outputs.protected_deep == 'true' && steps.protected_check.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-deep-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/deep-evidence/receipt.json
+            ${{ runner.temp }}/deep-evidence/check.log
+          if-no-files-found: error
+          retention-days: 30
       - name: Enforce workflow concurrency policy
         run: node tooling/quality/check-workflow-concurrency.mjs
       - name: Check full formatting
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm format:check
       - name: Check affected formatting
         if: needs.impact.outputs.quality_profile != 'DEEP_PROOF' && needs.impact.outputs.quality_profile != 'CLASSIFICATION_BLOCK'
@@ -85,36 +151,37 @@ jobs:
             pnpm exec prettier --check --ignore-unknown "${changed[@]}"
           fi
       - name: Enforce Stylelint V2 CSS governance
-        if: needs.impact.outputs.needs_visual == 'true'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.needs_visual == 'true')
         run: pnpm css:stylelint
       - name: Enforce humanized public Assistant copy
         if: needs.impact.outputs.quality_profile == 'DEEP_PROOF' || contains(needs.impact.outputs.domains, 'assistant-conversation')
         run: node tooling/quality/check-assistant-public-copy.mjs
       - name: Check architecture boundaries
-        if: needs.impact.outputs.non_runtime != 'true' && needs.impact.outputs.quality_profile != 'CLASSIFICATION_BLOCK'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.non_runtime != 'true' && needs.impact.outputs.quality_profile != 'CLASSIFICATION_BLOCK')
         run: pnpm architecture:check
       - name: Validate Feature Registry
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm features:check
       - name: Reconcile environment inventory
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm environment:check
       - name: Validate release-readiness guardrails
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm release:readiness:check
       - name: Scan tracked content for credential signatures
+        if: needs.impact.outputs.protected_deep != 'true'
         run: pnpm secret-patterns:check
       - name: Validate CI and repository governance contracts
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF' || contains(needs.impact.outputs.domains, 'ci-tooling') || contains(needs.impact.outputs.domains, 'governance') || contains(needs.impact.outputs.domains, 'control-plane')
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF' || contains(needs.impact.outputs.domains, 'ci-tooling') || contains(needs.impact.outputs.domains, 'governance') || contains(needs.impact.outputs.domains, 'control-plane'))
         run: pnpm ci:governance:check
       - name: Validate release deployment target governance
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm release:target-governance:check
       - name: Release gate negative contracts
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm release:gates:negative-check
       - name: Enforce workflow supply chain
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm ci:supply-chain:strict
       - name: Validate CI scheduler governance
         if: needs.impact.outputs.quality_profile == 'DEEP_PROOF' || contains(needs.impact.outputs.domains, 'ci-tooling') || contains(needs.impact.outputs.domains, 'cicd')
@@ -152,18 +219,18 @@ jobs:
           CONTENT_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/affiliates_m154_test
         run: node tooling/ci/affected-quality.mjs "$CI_IMPACT_BASE"
       - name: Lint
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm lint
       - name: Typecheck
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm typecheck
       - name: Test
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         env:
           CONTENT_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/affiliates_m154_test
         run: pnpm test
       - name: Build
-        if: needs.impact.outputs.quality_profile == 'DEEP_PROOF'
+        if: needs.impact.outputs.protected_deep != 'true' && (needs.impact.outputs.quality_profile == 'DEEP_PROOF')
         run: pnpm build
       - name: Validate canonical MySQL matrix
         if: needs.impact.outputs.quality_profile == 'DEEP_PROOF' && needs.impact.outputs.needs_database == 'true'
@@ -344,6 +411,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ needs.impact.outputs.protected_deep == 'true' && 2 || 1 }}
+      - name: Isolate protected aggregate on the trusted base
+        if: needs.impact.outputs.protected_deep == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          for p in .ci-suite-receipts ci-quality-proof.json; do
+            test ! -e "$p" && test ! -L "$p" || exit 1
+          done
+          git worktree add --detach "$RUNNER_TEMP/trusted-quality" "$BASE"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.15.0
@@ -352,6 +433,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Install locked proof dependencies
+        working-directory: ${{ needs.impact.outputs.protected_deep == 'true' && format('{0}/trusted-quality', runner.temp) || github.workspace }}
         run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
       - name: Download selected suite execution receipts
         if: needs.impact.result == 'success' && needs.impact.outputs.scheduled_suites != '[]'
@@ -362,15 +444,36 @@ jobs:
           merge-multiple: false
       - name: Require every selected suite and core gate to succeed
         env:
+          PROTECTED_DEEP: ${{ needs.impact.outputs.protected_deep }}
           CI_SELECTED_SUITES: ${{ needs.impact.outputs.scheduled_suites }}
           CI_JOB_RESULTS: ${{ toJSON(needs) }}
           CI_RECEIPTS_DIR: .ci-suite-receipts
-        run: node tooling/ci/suite-scheduler.mjs --verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PROTECTED_DEEP" = true ]]; then
+            node "$RUNNER_TEMP/trusted-quality/tooling/ci/suite-scheduler.mjs" --verify
+          else
+            node tooling/ci/suite-scheduler.mjs --verify
+          fi
 
       - name: Upload exact-source Quality child proof
+        id: quality_upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ci-quality-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-quality-proof.json
           if-no-files-found: error
           retention-days: 30
+      - name: Bind protected proof ${{ steps.quality_upload.outputs.artifact-id }} sha256:${{ steps.quality_upload.outputs.artifact-digest }} ${{ needs.core-quality.outputs.deep_id }} sha256:${{ needs.core-quality.outputs.deep_digest }}
+        if: needs.impact.outputs.protected_deep == 'true'
+        env:
+          Q_ID: ${{ steps.quality_upload.outputs.artifact-id }}
+          Q_SHA: ${{ steps.quality_upload.outputs.artifact-digest }}
+          D_ID: ${{ needs.core-quality.outputs.deep_id }}
+          D_SHA: ${{ needs.core-quality.outputs.deep_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$Q_ID" =~ ^[1-9][0-9]*$ && "$D_ID" =~ ^[1-9][0-9]*$ && "$Q_ID" != "$D_ID" ]]
+          [[ "$Q_SHA" =~ ^[a-f0-9]{64}$ && "$D_SHA" =~ ^[a-f0-9]{64}$ ]]
