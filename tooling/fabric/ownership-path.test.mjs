@@ -439,6 +439,10 @@ test("assistant and text voice UX ownership uses exact map literals", () => {
   const paths = [
     "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
     "apps/morro-digital-platform/src/browser-entry.ts",
+    "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.ts",
+    "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.test.ts",
+    "apps/morro-digital-platform/src/navigation/navigation-event-state-snapshot.test.ts",
+    "apps/morro-digital-platform/src/navigation/navigation-session-bootstrap.test.ts",
     "apps/morro-digital-platform/src/assistant/assistant-ui-state.ts",
     "apps/morro-digital-platform/src/assistant/browser-assistant-runtime.ts",
     "apps/morro-digital-platform/src/assistant/assistant-shell-ui.ts",
@@ -900,7 +904,11 @@ test("catalog runtime ownership is exact without broadening business or weakenin
     "packages/content/src/public-projection.ts",
     "packages/content/src/public-projection.test.ts",
     "services/content/src/mysql-content-repository.ts",
+    "services/content/src/mysql-integration.test.ts",
+    "apps/morro-digital-platform/tooling/business-api.mjs",
+    "apps/morro-digital-platform/tooling/business-api.test.mjs",
     "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+    "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
     "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
   ];
   const owners = (file, value) =>
