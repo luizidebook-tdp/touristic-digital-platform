@@ -1,3 +1,4 @@
+import { createMoney } from "@touristic/financial";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +8,7 @@ import {
   type OrderRequestKey,
 } from "./index.js";
 import {
+  quoteTicketingCart,
   createTicketingOrderBinding,
   createTicketingReservationOrderApplicationService,
   normalizeTicketingReservationReference,
@@ -204,5 +206,150 @@ describe("Ordering Ticketing reservation binding", () => {
         amount: { minorUnits: 20_000, currency: "BRL" },
       }),
     ).rejects.toThrow("ORDERING_TICKETING_ORDER_CONFLICT");
+  });
+});
+
+describe("single seller cart quote", () => {
+  const scope = {
+    businessId: "b1",
+    placeId: "p1",
+    destinationId: "ilheus",
+    publishedRevision: 4,
+  };
+  const lines = [2, 1].map((n) => ({
+    inventoryId: "inventory-" + n,
+    productId: "product-" + n,
+    offerId: "offer-" + n,
+    quantity: n,
+    pricingVersion: "v2",
+  }));
+  const intent = { requestKey: "attempt-1", publishedRevision: 4, lines };
+  const now = "2030-01-01T12:00:00.000Z";
+  const quotes = lines.map((line) => {
+    const price = line.quantity === 2 ? 12501 : 1700;
+    const unitAmount = createMoney(price, "BRL")!;
+    return {
+      ...scope,
+      ...line,
+      unitAmount,
+      totalAmount: createMoney(price * line.quantity, "BRL")!,
+      availableQuantity: 3,
+      maxPerReservation: 3,
+      observedAt: now,
+      expiresAt: "2030-01-01T12:01:00.000Z",
+      salesEndAt: "2030-01-01T12:30:00.000Z",
+      startsAt: "2030-01-01T13:00:00.000Z",
+    };
+  });
+  const server = { ...scope, now, holderReference: "buyer-1", quotes };
+  const withFirst = (delta: Partial<(typeof quotes)[number]>) => ({
+    ...server,
+    quotes: [{ ...quotes[0]!, ...delta }, quotes[1]!],
+  });
+
+  it("prices two lines and replays a reordered intent without extending time", () => {
+    const prior = quoteTicketingCart(intent, server);
+    expect(prior.amount).toEqual(createMoney(26702, "BRL"));
+    expect(prior.expiresAt).toBe("2030-01-01T12:01:00.000Z");
+    expect(prior.holdCeilingIfStartedNow).toBe("2030-01-01T12:10:00.000Z");
+    expect(
+      quoteTicketingCart(
+        { ...intent, lines: [...lines].reverse() },
+        { ...server, prior, now: "2030-01-01T12:00:10.000Z" },
+      ),
+    ).toEqual(prior);
+    expect(() =>
+      quoteTicketingCart(intent, {
+        ...server,
+        prior,
+        holderReference: "other",
+      }),
+    ).toThrow();
+    expect(() =>
+      quoteTicketingCart(intent, { ...server, prior, now: prior.expiresAt }),
+    ).toThrow();
+  });
+
+  it("limits the entire cart by the earliest session", () => {
+    const quote = quoteTicketingCart(
+      intent,
+      withFirst({ startsAt: "2030-01-01T12:00:40.000Z" }),
+    );
+    expect(quote.expiresAt).toBe("2030-01-01T12:00:39.999Z");
+    expect(quote.holdCeilingIfStartedNow).toBe(quote.expiresAt);
+  });
+
+  it("rejects mixed scope, stale bindings, unavailable stock and invalid totals", () => {
+    for (const delta of [
+      { businessId: "other" },
+      { destinationId: "foreign" },
+      { placeId: "other" },
+      { publishedRevision: 3 },
+      { pricingVersion: "v3" },
+      { offerId: "other" },
+      { inventoryId: "other" },
+      { productId: "other" },
+      { availableQuantity: 1 },
+      { maxPerReservation: 1 },
+      { totalAmount: createMoney(1, "BRL")! },
+      { unitAmount: createMoney(Number.MAX_SAFE_INTEGER, "BRL")! },
+      {
+        unitAmount: createMoney(12501, "USD")!,
+        totalAmount: createMoney(25002, "USD")!,
+      },
+    ])
+      expect(() => quoteTicketingCart(intent, withFirst(delta))).toThrow();
+  });
+
+  it("rejects client amounts, coupons, duplicate stock and invalid revisions", () => {
+    for (const invalid of [
+      { ...intent, amount: 1 },
+      { ...intent, coupon: "UNSUPPORTED" },
+      { ...intent, lines: [{ ...lines[0]!, price: 1 }, lines[1]!] },
+      { ...intent, lines: [lines[0]!, lines[0]!] },
+      { ...intent, publishedRevision: 0 },
+      { ...intent, publishedRevision: 3 },
+    ])
+      expect(() => quoteTicketingCart(invalid, server)).toThrow();
+  });
+  it("rejects sparse selections before mapping", () => {
+    const sparse = lines.slice(0, 1);
+    sparse.length = 2;
+    expect(() =>
+      quoteTicketingCart({ ...intent, lines: sparse }, server),
+    ).toThrow("TICKETING_CART_INVALID");
+  });
+
+  it("rejects sparse or duplicate authoritative inventory", () => {
+    const sparse = quotes.slice(0, 1);
+    sparse.length = 2;
+    for (const invalid of [sparse, [quotes[0]!, quotes[0]!]]) {
+      expect(() =>
+        quoteTicketingCart(intent, { ...server, quotes: invalid }),
+      ).toThrow("TICKETING_CART_INVALID");
+    }
+  });
+
+  it("rejects normalized impossible calendar dates", () => {
+    for (const startsAt of [
+      "2030-02-30T12:00:00.000Z",
+      "2030-02-29T12:00:00Z",
+      "2030-04-31T12:00:00Z",
+      "2030-02-01T24:00:00Z",
+    ]) {
+      expect(() => quoteTicketingCart(intent, withFirst({ startsAt }))).toThrow(
+        "TICKETING_CART_INVALID",
+      );
+    }
+  });
+
+  it("accepts dense inventory in reverse order with a real leap day", () => {
+    const leap = withFirst({ startsAt: "2032-02-29T12:00:00Z" });
+    const quote = quoteTicketingCart(intent, {
+      ...leap,
+      quotes: [...leap.quotes].reverse(),
+    });
+    expect(quote.lines.length).toBe(2);
+    expect(quote.amount).toEqual(createMoney(26702, "BRL"));
   });
 });
