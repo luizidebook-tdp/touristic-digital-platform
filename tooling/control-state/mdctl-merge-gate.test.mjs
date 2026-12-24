@@ -34,6 +34,7 @@ import {
 } from "../fabric/claim-retirement-proof.mjs";
 import { evaluateDependenciesAtMain } from "../mdctl/scheduler-live.mjs";
 import { canonicalJson } from "../mdctl/changeset-v2.mjs";
+import { DEFAULT_SCHEDULER_POLICY } from "../mdctl/scheduler.mjs";
 
 const BASE = "b".repeat(40);
 const HEAD = "c".repeat(40);
@@ -395,8 +396,21 @@ test("merge gate rejects exact-base mismatch", () => {
 });
 
 test("merge gate rejects hard size overflow", () => {
+  const policy = { ...DEFAULT_SCHEDULER_POLICY, hardLines: 1500 };
+  assert.equal(
+    evaluateMergeGate(input({ policy, changedLines: 1500 })).decision,
+    "POLICY_SATISFIED",
+  );
   assert.throws(
-    () => evaluateMergeGate(input({ changedLines: 1501 })),
+    () => evaluateMergeGate(input({ policy, changedLines: 1501 })),
+    /MERGE_GATE_HARD_LINE_LIMIT_EXCEEDED/u,
+  );
+  assert.equal(
+    evaluateMergeGate(input({ changedLines: 2500 })).decision,
+    "POLICY_SATISFIED",
+  );
+  assert.throws(
+    () => evaluateMergeGate(input({ changedLines: 2501 })),
     /MERGE_GATE_HARD_LINE_LIMIT_EXCEEDED/u,
   );
   assert.throws(

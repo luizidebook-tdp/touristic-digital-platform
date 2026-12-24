@@ -6,7 +6,7 @@
   "replanBehindCommits": 20,
   "changeLimits": {
     "hardFiles": 30,
-    "hardLines": 1500
+    "hardLines": 2500
   },
   "objectiveRequiredForDispatch": true,
   "writerStates": [

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   assertCurrentMainUnchanged,
@@ -239,7 +240,7 @@ test("versioned scheduler policy is executable and fail-closed", async () => {
     sameObjectiveLimit: 1,
     replanBehindCommits: 20,
     hardFiles: 30,
-    hardLines: 1500,
+    hardLines: 2500,
     objectiveRequiredForDispatch: true,
     writerStates: [
       "IMPLEMENTING",
@@ -272,6 +273,24 @@ test("versioned scheduler policy is executable and fail-closed", async () => {
       }),
     /SCHEDULER_POLICY_PROPERTY_UNKNOWN/u,
   );
+});
+
+test("scheduler keeps legacy limits and caps the versioned policy", () => {
+  const raw = JSON.parse(readFileSync(".morro/scheduler-policy.json", "utf8"));
+  const integration = JSON.parse(
+    readFileSync(".morro/integration-policy.json", "utf8"),
+  );
+  assert.equal(integration.changeLimits.softLines, 800);
+  assert.equal(integration.changeLimits.hardFiles, 30);
+  assert.equal(integration.changeLimits.hardLines, raw.changeLimits.hardLines);
+  const at = (hardLines) =>
+    validateSchedulerPolicy({
+      ...raw,
+      changeLimits: { hardFiles: 30, hardLines },
+    });
+  assert.equal(at(1500).hardLines, 1500);
+  assert.equal(at(2500).hardLines, 2500);
+  assert.throws(() => at(2501), /SCHEDULER_POLICY_HARD_LINES_INVALID/u);
 });
 
 test("invalid active writer prevents new dispatch", () => {

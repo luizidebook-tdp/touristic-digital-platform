@@ -25,7 +25,7 @@ export const DEFAULT_SCHEDULER_POLICY = Object.freeze({
   sameObjectiveLimit: 1,
   replanBehindCommits: 20,
   hardFiles: 30,
-  hardLines: 1500,
+  hardLines: 2500,
   objectiveRequiredForDispatch: true,
   writerStates: Object.freeze([
     "IMPLEMENTING",
@@ -114,7 +114,7 @@ export function validateSchedulerPolicy(policy) {
   assert.ok(
     Number.isInteger(policy.changeLimits.hardLines) &&
       policy.changeLimits.hardLines >= 1 &&
-      policy.changeLimits.hardLines <= 1500,
+      policy.changeLimits.hardLines <= 2500,
     "SCHEDULER_POLICY_HARD_LINES_INVALID",
   );
   const writerStates = uniquePolicyStates(
