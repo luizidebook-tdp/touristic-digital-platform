@@ -216,9 +216,25 @@ describe("browser navigation runtime install", () => {
   });
 
   it.each([
-    ["unresolved", null, false],
-    ["invalid identity", { ...morro, id: " invalid " }, false],
-    ["missing flag", { ...morro, modules: { navigation: true } }, false],
+    ["unresolved", null, false, false],
+    [
+      "invalid identity",
+      { ...morro, id: " invalid ", modules: { map: true, assistant: false } },
+      false,
+      false,
+    ],
+    [
+      "missing flag",
+      { ...morro, modules: { map: true, navigation: true } },
+      false,
+      false,
+    ],
+    [
+      "no map",
+      { ...morro, modules: { map: false, assistant: false } },
+      false,
+      false,
+    ],
     [
       "map only",
       {
@@ -227,20 +243,25 @@ describe("browser navigation runtime install", () => {
         modules: { map: true, assistant: false, navigation: false },
       },
       false,
+      true,
     ],
     [
       "navigation only",
       { ...morro, modules: { ...morro.modules, assistant: false } },
       false,
+      true,
     ],
     [
       "assistant without navigation",
       { ...morro, modules: { ...morro.modules, navigation: false } },
       true,
+      false,
     ],
   ] as const)(
     "gates assistant startup independently: %s",
-    (_, destination, enabled) => {
+    (_, destination, enabled, languageOnly) => {
+      const settings = { refresh: vi.fn(), destroy: vi.fn() };
+      const installLanguageSettings = vi.fn(() => settings);
       const view = new EventTarget();
       const bootstrap = bootstrapStub();
       const guidance = guidanceUiStub();
@@ -251,12 +272,14 @@ describe("browser navigation runtime install", () => {
       const provider = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("Unexpected network"));
+      const document = { defaultView: view } as unknown as Document;
       try {
         const installed = installBrowserNavigationRuntime({
           currentDestination: () => destination,
+          installLanguageSettings,
           map: { setCenter: vi.fn(), remove: vi.fn() },
           sdk: { accessToken: "", Map: vi.fn(), Marker: vi.fn() },
-          document: { defaultView: view } as unknown as Document,
+          document,
           routingFallbackProvider: null,
           createBootstrap: () => bootstrap,
           createLifecycle: () => lifecycleStub(),
@@ -284,6 +307,17 @@ describe("browser navigation runtime install", () => {
         } finally {
           installed.destroy();
         }
+        installed.destroy();
+        expect(installLanguageSettings).toHaveBeenCalledTimes(
+          Number(languageOnly),
+        );
+        if (languageOnly)
+          expect(installLanguageSettings).toHaveBeenCalledWith({
+            document,
+            voice: null,
+            languageOnly: true,
+          });
+        expect(settings.destroy).toHaveBeenCalledTimes(Number(languageOnly));
         expect(provider).not.toHaveBeenCalled();
       } finally {
         provider.mockRestore();

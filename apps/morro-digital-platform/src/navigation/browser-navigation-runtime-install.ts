@@ -10,6 +10,7 @@ import {
   type RoutingProvider,
 } from "@touristic/navigation";
 
+import { installAssistantVoiceSettings } from "../assistant/assistant-voice-settings.js";
 import {
   installBrowserAssistantRuntime,
   type BrowserAssistantRuntime,
@@ -74,6 +75,7 @@ export interface BrowserNavigationRuntimeInstallOptions {
   readonly createGuidanceUi?: typeof createNavigationGuidanceUi;
   readonly createSpeech?: typeof createNavigationSpeech;
   readonly createContextualSuggestions?: typeof createNavigationContextualSuggestions;
+  readonly installLanguageSettings?: typeof installAssistantVoiceSettings;
   readonly installAssistant?: typeof installBrowserAssistantRuntime;
   readonly installAssistantFeedback?: typeof installAssistantNavigationFeedback;
 }
@@ -374,6 +376,16 @@ export function installBrowserNavigationRuntime(
         ...(explore ? { explore } : {}),
       })
     : null;
+  const languageSettings =
+    isValidDestination(current) &&
+    current.modules.map === true &&
+    current.modules.assistant === false
+      ? (options.installLanguageSettings ?? installAssistantVoiceSettings)({
+          document: options.document,
+          voice: null,
+          languageOnly: true,
+        })
+      : null;
   const assistantFeedback = assistantEnabled
     ? installAssistantFeedback(options.document)
     : null;
@@ -405,6 +417,7 @@ export function installBrowserNavigationRuntime(
       contextualSuggestions?.destroy();
       assistantFeedback?.destroy();
       assistant?.destroy();
+      languageSettings?.destroy();
       requestPort.destroy();
       activeLifecycle.destroy();
       guidanceUi.destroy();
