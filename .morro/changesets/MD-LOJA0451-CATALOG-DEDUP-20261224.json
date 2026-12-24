@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-LOJA0451-CATALOG-DEDUP-20261224",
+  "objective": "deduplicate-destination-scoped-published-catalog-products-and-offers",
+  "baseSha": "cdf8a38add5394b72475f0f5b86bd1dc2537b635",
+  "branch": "fix/loja0451-catalog-dedup-20261224",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "CROSS_DESTINATION",
+  "owns": {
+    "paths": [
+      "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+      "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+      ".morro/changesets/MD-LOJA0451-CATALOG-DEDUP-20261224.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": [
+      "TDP-CONTROL-PLANE-V3.2",
+      "platform-authz",
+      "commerce-offering-identity"
+    ]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "catalog-ownership-and-census",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/itacare-activation-census.test.mjs",
+          "tooling/fabric/ownership-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity",
+      "full-quality",
+      "domain-invariants",
+      "exact-head-release-gates"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
