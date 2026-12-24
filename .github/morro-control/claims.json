@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-CHROMIUM-CC-PILOT-20261224": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/ci-chromium-cc-pilot-20261224",
-      "baseSha": "080235155e461f613c700948eb17d1b4ebccde9a",
-      "paths": [
-        ".github/workflows/control-center-browser-contract.yml",
-        "tooling/ci/workflow-coverage.json",
-        ".morro/changesets/MD-CI-CHROMIUM-CC-PILOT-20261224.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-24T07:22:40.000Z"
-    }
-  }
+  "claims": {}
 }
