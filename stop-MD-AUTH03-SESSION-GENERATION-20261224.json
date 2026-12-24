@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-AUTH03-SESSION-GENERATION-20261224",
+    "executorIdentity": "CHATGPT-PRO-CONTROL",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "dispatch-c4453edd6a59cbab5cb14d41",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "fix/auth03-session-generation-20261224",
+    "headSha": "22ff5ea2bd63b7f0a24aea86028da5a85c5d6cc9",
+    "treeSha": "6a5dfad090ced9362575e33104dfdfd8bb5622e9"
+  },
+  "receipt": {
+    "writerId": "task-MD-AUTH03-SESSION-GENERATION-20261224",
+    "requestedAt": "2026-12-24T08:22:14.430Z",
+    "acknowledgedAt": "2026-12-24T08:22:14.431Z",
+    "drainedAt": "2026-12-24T08:23:07.902Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
