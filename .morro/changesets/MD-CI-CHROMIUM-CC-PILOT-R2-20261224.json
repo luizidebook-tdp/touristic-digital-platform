@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-CHROMIUM-CC-PILOT-R2-20261224",
   "objective": "pilot-pinned-chromium-for-control-center-browser-contract",
-  "baseSha": "8ee0f2ec7958ef1c1188b4052111e4053ce5ddc8",
+  "baseSha": "7b9e466729722591672d223ad58cb1c087d57e21",
   "branch": "fix/ci-chromium-cc-pilot-r2-20261224",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
