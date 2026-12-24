@@ -83,7 +83,7 @@ test("merge-gate workflow shares the required context across PR and merge-group 
   assert.ok(
     source.includes(
       "      - name: Wait for exact-head Trusted Claim Guard\n" +
-        "        if: github.event_name == 'pull_request' && steps.retirement.outputs.eligible != 'true' && steps.native-scope.outputs.ordinary != 'true'\n",
+        "        if: github.event_name == 'pull_request' && steps.retirement.outputs.eligible != 'true' && steps.native-scope.outputs.ordinary != 'true' && needs.protected-route.outputs.manifest == ''\n",
     ),
     "RETIREMENT_BOOTSTRAP_GUARD_MISSING",
   );
