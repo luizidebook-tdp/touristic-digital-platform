@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-AUTH03-ACCESS04-SESSION-CONTAINMENT-R3-20261224",
   "objective": "protect-contextual-business-authentication-and-session-invalidation",
-  "baseSha": "cd9c53f5e850e59cab4b0dab0ea119c300c8ec0b",
-  "branch": "fix/auth03-access04-session-containment-r3-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "d185c58a2585040e90b83602e4aff66d48ba7605",
+  "branch": "chore/retire-auth03-access04-r3-after-480",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "CROSS_DESTINATION",
   "owns": {
