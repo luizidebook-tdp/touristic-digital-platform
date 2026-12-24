@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { validateChangeSetV2 } from "../mdctl/changeset-v2.mjs";
+import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 
 export function activeCanonicalClaims(registry, now = Date.now()) {
@@ -361,6 +361,9 @@ export function inspectProtectedScope(
   ownership,
   phase,
 ) {
+  const { validateChangeSetV2 } = createRequire(import.meta.url)(
+    "../mdctl/changeset-v2.mjs",
+  );
   validateChangeSetV2(m);
   assert.ok(
     m.objective &&
@@ -501,7 +504,8 @@ export function inspectOwnershipAddition(
     [registry, "        "],
     [test, "    "],
   ]) {
-    const line = indent + JSON.stringify(anchor) + ",\n";
+    const pathLine = (path) => indent + JSON.stringify(path) + ",\n";
+    const line = pathLine(anchor);
     const parts = base[file].split(line);
     assert.equal(parts.length, 2, "META_ANCHOR");
     if (file === test) {
@@ -526,13 +530,7 @@ export function inspectOwnershipAddition(
         "META_TEST_BASE",
       );
     }
-    const wanted =
-      parts[0] +
-      line +
-      indent +
-      JSON.stringify(expectedPath) +
-      ",\n" +
-      parts[1];
+    const wanted = parts.join(line + pathLine(expectedPath));
     assert.ok(candidate[file] === wanted, "META_BYTES");
   }
   return Object.freeze({

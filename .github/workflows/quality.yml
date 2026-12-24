@@ -443,21 +443,17 @@ jobs:
           path: .ci-suite-receipts
           merge-multiple: false
       - name: Require every selected suite and core gate to succeed
-        env:
-          PROTECTED_DEEP: ${{ needs.impact.outputs.protected_deep }}
+        if: needs.impact.outputs.protected_deep != 'true'
+        env: &quality-selection
           CI_SELECTED_SUITES: ${{ needs.impact.outputs.scheduled_suites }}
           CI_JOB_RESULTS: ${{ toJSON(needs) }}
           CI_RECEIPTS_DIR: .ci-suite-receipts
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$PROTECTED_DEEP" = true ]]; then
-            node "$RUNNER_TEMP/trusted-quality/tooling/ci/suite-scheduler.mjs" --verify
-          else
-            node tooling/ci/suite-scheduler.mjs --verify
-          fi
+        run: node tooling/ci/suite-scheduler.mjs --verify
 
-      - name: Upload exact-source Quality child proof
+      - if: needs.impact.outputs.protected_deep == 'true'
+        env: *quality-selection
+        run: node "$RUNNER_TEMP/trusted-quality/tooling/ci/suite-scheduler.mjs" --verify
+      - if: needs.impact.outputs.protected_deep == 'true'
         id: quality_upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -477,3 +473,11 @@ jobs:
           set -euo pipefail
           [[ "$Q_ID" =~ ^[1-9][0-9]*$ && "$D_ID" =~ ^[1-9][0-9]*$ && "$Q_ID" != "$D_ID" ]]
           [[ "$Q_SHA" =~ ^[a-f0-9]{64}$ && "$D_SHA" =~ ^[a-f0-9]{64}$ ]]
+      - name: Upload exact-source Quality child proof
+        if: needs.impact.outputs.protected_deep != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-quality-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-quality-proof.json
+          if-no-files-found: error
+          retention-days: 30
