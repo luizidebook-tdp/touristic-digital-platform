@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-PRETOOL-GIT-EPIPE-20261224",
   "objective": "prevent-git-stdin-epipe-in-private-tree-inspection",
-  "baseSha": "b0636876fa6db43c640f719143cb43ee80edc4d2",
-  "branch": "fix/ci-pretool-git-epipe-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "8c8c03f2d84b53c1a9be2558eb34d984a12aab24",
+  "branch": "chore/retire-ci-pretool-git-epipe-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
