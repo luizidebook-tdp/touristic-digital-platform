@@ -1,5 +1,30 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-LOJA-02-CATALOG-AUTHZ-R2-20261224": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/loja-02-catalog-authz-r2-20261224",
+      "baseSha": "a5a039145c6068cbb0fe7e9d12c3e013e2e0c3af",
+      "paths": [
+        "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
+        "packages/business/src/public-place-projection.test.ts",
+        "packages/business/src/public-place-projection.ts",
+        "apps/morro-digital-platform/tooling/itacare-place-destination-http.mysql.mjs",
+        "tooling/ci/scheduled-suites.json",
+        "tooling/ci/suite-scheduler.test.mjs",
+        ".morro/changesets/MD-LOJA-02-CATALOG-AUTHZ-R2-20261224.json"
+      ],
+      "domains": ["business", "auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-24T04:54:18.000Z"
+    }
+  }
 }
