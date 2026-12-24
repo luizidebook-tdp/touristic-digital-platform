@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-LOJA-02-CATALOG-AUTHZ-R2-20261224",
   "objective": "enforce-destination-scoped-readonly-catalog",
-  "baseSha": "b9dae7e2f05439b7fec016948e2f06c1b356c3a2",
-  "branch": "feat/loja-02-catalog-authz-r2-20261224",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c2a8cdd9d9b3f47fc5caebcb3cb4926b8ee8cf0c",
+  "branch": "chore/retire-loja-02-catalog-authz-r2-20261224",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "CROSS_DESTINATION",
   "owns": {
