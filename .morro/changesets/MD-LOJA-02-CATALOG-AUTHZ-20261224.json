@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-LOJA-02-CATALOG-AUTHZ-20261224",
+  "objective": "enforce-destination-scoped-readonly-catalog",
+  "baseSha": "c8c3b10b58b11fd2dfeb6b9a8029a609d499ea7a",
+  "branch": "feat/loja-02-catalog-authz-20261224",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "CROSS_DESTINATION",
+  "owns": {
+    "paths": [
+      "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+      "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+      "apps/morro-digital-platform/tooling/dev-server.mjs",
+      "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
+      "packages/business/src/public-place-projection.test.ts",
+      "packages/business/src/public-place-projection.ts",
+      ".morro/changesets/MD-LOJA-02-CATALOG-AUTHZ-20261224.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "catalog-destination-ownership",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/itacare-activation-census.test.mjs",
+          "tooling/fabric/ownership-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "integration",
+      "automated-independent-proof",
+      "exact-head-identity",
+      "full-quality",
+      "domain-invariants",
+      "exact-head-release-gates"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
