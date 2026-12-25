@@ -1,22 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-CROSS-DOMAIN-COVERAGE-20261225": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/cross-domain-coverage-20261225",
-      "baseSha": "98426d608754c1a69c8af55c3770fbfc6fb82757",
-      "paths": [
-        ".morro/ownership.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        "tooling/ci/test-impact-manifest.json",
-        ".morro/changesets/MD-CI-CROSS-DOMAIN-COVERAGE-20261225.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-25T23:45:24.000Z"
-    }
-  }
+  "claims": {}
 }
