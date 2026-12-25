@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-EDITORIAL-CATALOG-A-20261225-R2",
   "objective": "validate-and-project-destination-scoped-editorial-osm-catalog-a",
-  "baseSha": "f60ec37a317b985e409edf988f2b832110876ed4",
+  "baseSha": "840a1db3154f6724c30139a998e949105f668b0a",
   "branch": "feat/editorial-catalog-a-20261225-r2",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

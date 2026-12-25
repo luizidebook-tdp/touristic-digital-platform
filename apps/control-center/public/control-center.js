@@ -3599,6 +3599,17 @@ function generatedContentSourceReference({ kind, destinationId, token }) {
   );
 }
 
+function contentRevisionInput(doc) {
+  return {
+    id: doc.id,
+    destinationId: doc.destinationId,
+    locale: doc.locale,
+    expectedRevision: doc.version,
+    expectedStatus: doc.status,
+    expectedUpdatedAt: doc.updatedAt,
+  };
+}
+
 let pendingContentCreatePreset = null;
 
 function queueContentCreatePreset(preset) {
@@ -4117,6 +4128,9 @@ async function renderContent(contentId) {
                 <label>Motivo da alteração
                   <textarea id="content-transition-reason" minlength="8" maxlength="240" required></textarea>
                 </label>
+                <label id="content-review-step" hidden>Senha para confirmar a revisão
+                  <input type="password" autocomplete="current-password" disabled>
+                </label>
                 <p id="content-transition-message" role="status" style="margin:0;color:var(--muted)"></p>
                 <div><button class="primary-button" type="submit">Aplicar transição</button></div>
               </form>
@@ -4146,6 +4160,16 @@ async function renderContent(contentId) {
       });
     });
 
+  const revisionInputs = {
+    title: document.querySelector("#content-revise-title"),
+    summary: document.querySelector("#content-revise-summary"),
+    mediaReference: document.querySelector("#content-revise-media-reference"),
+  };
+  const initialValues = Object.entries(revisionInputs).map(([key, input]) => ({
+    key,
+    input,
+    value: input?.value,
+  }));
   document
     .querySelector("#content-revise-form")
     ?.addEventListener("submit", async (event) => {
@@ -4154,21 +4178,21 @@ async function renderContent(contentId) {
       const status = document.querySelector("#content-revise-status");
       if (status) status.textContent = "Salvando…";
       try {
+        const fields = Object.fromEntries(
+          initialValues
+            .filter(({ input, value }) => input && input.value !== value)
+            .map(({ key, input }) => [key, input.value.trim()]),
+        );
+        if (!Object.keys(fields).length) {
+          if (status) status.textContent = "Nenhuma alteração.";
+          return;
+        }
         await api(`/content/${encodeURIComponent(contentId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            fields: {
-              title: document
-                .querySelector("#content-revise-title")
-                ?.value?.trim(),
-              summary: document
-                .querySelector("#content-revise-summary")
-                ?.value?.trim(),
-              mediaReference: document
-                .querySelector("#content-revise-media-reference")
-                ?.value?.trim(),
-            },
+            expected: contentRevisionInput(documentData),
+            fields,
             reason: document
               .querySelector("#content-revise-reason")
               ?.value?.trim(),
@@ -4190,7 +4214,23 @@ async function renderContent(contentId) {
       event.preventDefault();
       const status = document.querySelector("#content-transition-message");
       if (status) status.textContent = "Aplicando…";
+      const review = event.currentTarget.querySelector("#content-review-step");
+      const password = review.querySelector("input");
       try {
+        if (
+          !review.hidden &&
+          event.currentTarget.querySelector("#content-transition-status")
+            .value === "published"
+        ) {
+          const check = auth.captureAuthGuard();
+          const proof = destinationStepUp(password.value);
+          password.value = "";
+          await proof;
+          check();
+          if (!isCurrent()) return;
+          review.hidden = true;
+          password.disabled = true;
+        }
         const target = document.querySelector(
           "#content-transition-status",
         )?.value;
@@ -4206,6 +4246,9 @@ async function renderContent(contentId) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             status: target,
+            expectedRevision: documentData.version,
+            expectedStatus: documentData.status,
+            expectedUpdatedAt: documentData.updatedAt,
             ...(scheduledFor ? { scheduledFor } : {}),
             reason: document
               .querySelector("#content-transition-reason")
@@ -4217,6 +4260,17 @@ async function renderContent(contentId) {
         if (!isCurrent()) return;
       } catch (error) {
         if (!isCurrent()) return;
+        if (
+          error.status === 403 &&
+          error.body?.error === "CONTENT_REVIEW_REQUIRED"
+        ) {
+          review.hidden = false;
+          password.disabled = false;
+          password.focus();
+          status.textContent =
+            "Confirme sua senha e aplique a transição novamente.";
+          return;
+        }
         if (status) status.textContent = error.body?.error || error.message;
       }
     });

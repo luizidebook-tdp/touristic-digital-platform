@@ -1525,7 +1525,13 @@ export function createContentAdminAdapter(contentRuntime) {
       );
     },
 
-    async handle({ request, response, requestUrl }) {
+    async handle({
+      request,
+      response,
+      requestUrl,
+      effectiveUser,
+      contentReviewer,
+    }) {
       const root = `${adminPrefix}/content`;
       const itemMatch = /^\/api\/admin\/v1\/content\/([^/]+)$/u.exec(
         requestUrl.pathname,
@@ -1590,10 +1596,90 @@ export function createContentAdminAdapter(contentRuntime) {
           contentResponse(response, previous);
           return;
         }
-        const result = await contentRuntime.adminTransition(id, {
-          status: parsed.body?.status,
-          scheduledFor: parsed.body?.scheduledFor,
-        });
+        const allowed = [
+          "status",
+          "scheduledFor",
+          "reason",
+          "expectedRevision",
+          "expectedStatus",
+          "expectedUpdatedAt",
+        ];
+        if (Object.keys(parsed.body).some((key) => !allowed.includes(key))) {
+          sendJson(response, 400, { error: "CONTENT_INVALID_INPUT" });
+          return;
+        }
+        const {
+          status,
+          scheduledFor,
+          expectedRevision,
+          expectedStatus,
+          expectedUpdatedAt,
+        } = parsed.body;
+        if (
+          [expectedRevision, expectedStatus, expectedUpdatedAt].some(
+            (v) => v !== undefined,
+          )
+        ) {
+          if (
+            !Number.isSafeInteger(expectedRevision) ||
+            expectedRevision < 1 ||
+            typeof expectedStatus !== "string" ||
+            typeof expectedUpdatedAt !== "string"
+          ) {
+            sendJson(response, 400, { error: "CONTENT_INVALID_INPUT" });
+            return;
+          }
+          if (
+            previous.data.id !== id ||
+            previous.data.version !== expectedRevision ||
+            previous.data.status !== expectedStatus ||
+            previous.data.updatedAt !== expectedUpdatedAt
+          ) {
+            sendJson(response, 409, { error: "CONTENT_CONCURRENT_UPDATE" });
+            return;
+          }
+        }
+        const doc = previous.data;
+        const geographic =
+          (status === "published" || status === "scheduled") &&
+          doc.kind === "place" &&
+          /^osm\s*:/iu.test(doc.sourceReference?.trim() ?? "") &&
+          Object.keys(doc.fields).some((key) =>
+            /^(?:osmGeo.*|(?:osm)?(?:latitude|longitude|lat|lng|lon|coordinates|geometry|verified))$/iu.test(
+              key,
+            ),
+          );
+        let reviewer;
+        if (geographic) {
+          if (effectiveUser || typeof contentReviewer !== "function") {
+            sendJson(response, 403, { error: "CONTENT_REVIEW_DENIED" });
+            return;
+          }
+          if (status === "scheduled") {
+            sendJson(response, 409, { error: "CONTENT_TRANSITION_INVALID" });
+            return;
+          }
+          if (expectedRevision === undefined) {
+            sendJson(response, 400, { error: "CONTENT_INVALID_INPUT" });
+            return;
+          }
+          reviewer = contentReviewer();
+          if (!reviewer) {
+            sendJson(response, 403, { error: "CONTENT_REVIEW_REQUIRED" });
+            return;
+          }
+        }
+        const result = await contentRuntime.adminTransition(
+          id,
+          {
+            status,
+            scheduledFor,
+            expectedRevision,
+            expectedStatus,
+            expectedUpdatedAt,
+          },
+          reviewer,
+        );
         contentResponse(response, result);
         return Object.freeze({
           audit: Object.freeze({
@@ -1629,10 +1715,11 @@ export function createContentAdminAdapter(contentRuntime) {
             contentResponse(response, previous);
             return;
           }
-          const result = await contentRuntime.adminRevise(
-            id,
-            parsed.body?.fields,
-          );
+          const { fields, expected } = parsed.body;
+          const result =
+            expected === undefined
+              ? await contentRuntime.adminRevise(id, fields)
+              : await contentRuntime.adminRevise(id, fields, expected);
           contentResponse(response, result);
           return Object.freeze({
             audit: Object.freeze({
