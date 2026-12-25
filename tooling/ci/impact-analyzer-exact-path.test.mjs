@@ -331,6 +331,7 @@ test("assistant profile and context exact paths inherit existing conversation pr
     "packages/assistant/src/context-manager.test.ts",
     "packages/assistant/src/user-profile.ts",
     "packages/assistant/src/user-profile.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
   ]) {
     assert.equal(domain.paths.filter((rule) => rule === path).length, 1);
     const { files, ...decision } = analyzeFiles([path]);
@@ -462,6 +463,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
       "packages/assistant/src/context-manager.ts",
       "packages/assistant/src/context-manager.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
     ],
     business: [
       ...ownerBusinessPaths,
