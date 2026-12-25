@@ -495,12 +495,25 @@ export function installHomeDiscoverNavigation({
         ?.querySelector<HTMLElement>(`[data-home-nav-action="${manualAction}"]`)
         ?.focus();
   };
+  const destination = () => document.documentElement.dataset.destinationId;
+  let searchDestination = destination();
+  const syncSearchDestination = () => {
+    if (searchDestination === destination()) return;
+    if (!manualPanel.hidden && manualAction === "tours") closeManual();
+    searchDestination = destination();
+    manualSearchDraft = { query: "", category: "" };
+    manualSearchState = undefined;
+    manualOperationSequence += 1;
+  };
   const showManual = (action: string): void => {
     closeProfile();
     closeManual();
+    syncSearchDestination();
+    const panelDestination = searchDestination;
     const panelGeneration = manualPanelGeneration;
     const panelIsCurrent = () =>
       !destroyed &&
+      (action !== "tours" || panelDestination === destination()) &&
       panelGeneration === manualPanelGeneration &&
       !manualPanel.hidden;
     manualAction = action;
@@ -857,6 +870,11 @@ export function installHomeDiscoverNavigation({
             results: displayed,
             ...(state.snapshot.source === "canonical" && {
               refreshOnReturn: async (signal: AbortSignal, placeId: string) => {
+                if (
+                  panelDestination !== destination() ||
+                  state !== manualSearchState
+                )
+                  return () => null;
                 const operation = manualOperationSequence;
                 const previous = state.snapshot;
                 const snapshot = await searchPlaces(
@@ -866,6 +884,7 @@ export function installHomeDiscoverNavigation({
                 );
                 return () => {
                   if (
+                    panelDestination !== destination() ||
                     operation !== manualOperationSequence ||
                     state !== manualSearchState ||
                     state.snapshot !== previous
@@ -1076,12 +1095,13 @@ export function installHomeDiscoverNavigation({
   };
 
   const localeObserver = new MutationObserver(() => {
+    syncSearchDestination();
     renderLocale();
     if (!manualPanel.hidden) refreshManualLocale?.();
   });
   localeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["lang"],
+    attributeFilter: ["lang", "data-destination-id"],
   });
 
   renderLocale();
