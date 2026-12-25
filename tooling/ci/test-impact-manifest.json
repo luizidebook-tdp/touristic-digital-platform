@@ -23,7 +23,8 @@
         "packages/assistant/src/user-profile.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
         "packages/assistant/src/context-manager.ts",
-        "packages/assistant/src/context-manager.test.ts"
+        "packages/assistant/src/context-manager.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts"
       ],
       "risk": "MEDIUM",
       "dependsOn": [
