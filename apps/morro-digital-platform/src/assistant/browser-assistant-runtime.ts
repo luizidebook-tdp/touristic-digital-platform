@@ -31,7 +31,10 @@ import {
   resolveAssistantV1ResidualCommand,
   type AssistantV1MapCommandMap,
 } from "./assistant-v1-residual-command-adapter.js";
-import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import {
+  activeMorroDestination,
+  createAssistantBrowserDomainHandlers,
+} from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantMessageDom } from "./assistant-message-dom.js";
 import {
@@ -872,6 +875,7 @@ export function installBrowserAssistantRuntime(
   });
   const domainHandlers = createAssistantBrowserDomainHandlers({
     profile,
+    currentDestination: managerOptions.currentDestination,
     ...(storage ? { storage } : {}),
     ...(options.document.defaultView?.navigator.geolocation
       ? { geolocation: options.document.defaultView.navigator.geolocation }
@@ -881,6 +885,7 @@ export function installBrowserAssistantRuntime(
   });
   const intelligenceHandlers = createAssistantV1IntelligenceHandlers({
     profile,
+    currentDestination: managerOptions.currentDestination,
     getWeather: async () => {
       try {
         const reading = await fetchMorroWeather(
@@ -1807,9 +1812,15 @@ export function installBrowserAssistantRuntime(
     // Menu routing above can create its own Explore turns. Once the dialog
     // handler starts, any newer shared action supersedes this pending answer.
     const sequence = conversation.issueSequence();
+    const initialMorro = activeMorroDestination(
+      managerOptions.currentDestination,
+    );
     const isCurrentResponse = (): boolean =>
       !destroyed &&
       generation === requestGeneration &&
+      (!initialMorro ||
+        activeMorroDestination(managerOptions.currentDestination) ===
+          initialMorro) &&
       conversation.isCurrentSequence(sequence);
     let response: AssistantDialogResponse;
     try {

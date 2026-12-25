@@ -2,6 +2,7 @@ import {
   sameAssistantProfilePlace,
   createAssistantDomainHandlers,
   createAssistantUserProfileManager,
+  type AssistantContextManagerOptions,
   type AssistantDialogIntentHandler,
   type AssistantDialogResponse,
   type AssistantProfileStorage,
@@ -48,11 +49,45 @@ type AssistantProfileManager = ReturnType<
 type FavoriteOperation = "add" | "remove";
 
 export interface AssistantBrowserDomainAdapterOptions {
+  readonly currentDestination?: AssistantContextManagerOptions["currentDestination"];
   readonly storage?: AssistantProfileStorage;
   readonly profile?: AssistantProfileManager;
   readonly geolocation?: AssistantGeolocationPort;
   readonly fetch?: typeof globalThis.fetch;
   readonly mapboxAccessToken?: string;
+}
+
+export function activeMorroDestination(
+  resolve: AssistantContextManagerOptions["currentDestination"],
+) {
+  try {
+    const active = resolve?.();
+    return active &&
+      (active.source === "destination-owner" ||
+        active.source === "static-fallback") &&
+      active.destination?.id === "morro-de-sao-paulo" &&
+      active.destination.modules?.assistant === true
+      ? active
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function unavailableLocalInformation(
+  language: AssistantWeatherLanguage,
+  domain: "price" | "weather" | "practical_tips",
+): AssistantDialogResponse {
+  const text = {
+    pt: "Não tenho informações locais verificadas para este destino.",
+    en: "I don't have verified local information for this destination.",
+    es: "No tengo información local verificada para este destino.",
+    he: "אין לי מידע מקומי מאומת עבור היעד הזה.",
+  };
+  return {
+    text: text[language],
+    metadata: { domain, state: "destination_unavailable" },
+  };
 }
 
 async function getWeather(
@@ -409,6 +444,8 @@ export function createAssistantBrowserDomainHandlers(
     ports: {
       weather: async (request) => {
         const { language = "pt", weatherTopic } = request.intent.entities;
+        const active = activeMorroDestination(options.currentDestination);
+        if (!active) return unavailableLocalInformation(language, "weather");
         if (weatherTopic === "tide") {
           return {
             text: unavailableTideCopy[language],
@@ -419,7 +456,10 @@ export function createAssistantBrowserDomainHandlers(
             },
           };
         }
-        return getWeather(fetchImplementation, language);
+        const response = await getWeather(fetchImplementation, language);
+        return activeMorroDestination(options.currentDestination) === active
+          ? response
+          : unavailableLocalInformation(language, "weather");
       },
       myLocation: (request) =>
         getCurrentLocation(
@@ -434,6 +474,8 @@ export function createAssistantBrowserDomainHandlers(
         ),
       price: (place, request) => {
         const language = request.intent.entities.language ?? "pt";
+        if (!activeMorroDestination(options.currentDestination))
+          return unavailableLocalInformation(language, "price");
         return {
           text: priceCopy(language, place),
           options: [...placeDetailsOptions(language)],

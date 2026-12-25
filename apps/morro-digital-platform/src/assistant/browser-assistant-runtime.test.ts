@@ -20,7 +20,10 @@ import {
   type AssistantActiveTourContext,
   type AssistantDialogIntentHandler,
 } from "@touristic/assistant";
-import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import {
+  activeMorroDestination,
+  createAssistantBrowserDomainHandlers,
+} from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
 import { resolveAssistantMenuCommand } from "./assistant-menu-command-router.js";
@@ -236,6 +239,7 @@ describe("assistant presentation language at the real handler boundary", () => {
         ),
     );
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination,
       fetch: fetchWeather,
     });
     const f = failureFixture("pt-BR", ensureFeatureStyles, handlers);
@@ -515,6 +519,8 @@ function pendingAssistantFixture(
     category: "beaches",
   });
   const dependencies = {
+    activeMorroDestination,
+    managerOptions: { currentDestination },
     document,
     conversation,
     options: { document, explore: { execute, getState: exploreState } },
