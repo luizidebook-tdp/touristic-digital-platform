@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/editorial-catalog-a-20261225",
-      "baseSha": "d123fad83c10b30fc20e195ed4bab7ddeb19d5b1",
+      "baseSha": "7d1ee2b664124b370a2d4f7c80b828b243610c1c",
       "paths": [
         "apps/control-center/public/control-center.js",
         "apps/morro-digital-platform/src/map/editorial-place-presentation.test.ts",
