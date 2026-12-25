@@ -24,6 +24,7 @@
         "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
         "packages/assistant/src/context-manager.ts",
         "packages/assistant/src/context-manager.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts"
       ],
       "risk": "MEDIUM",
@@ -451,7 +452,10 @@
     },
     "platform-html-server": {
       "risk": "HIGH",
-      "paths": ["apps/morro-digital-platform/tooling/dev-server.mjs"],
+      "paths": [
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs"
+      ],
       "suites": [
         "crm-equivalence-browser-contract.yml",
         "control-center-browser-contract.yml"
@@ -881,7 +885,8 @@
         "apps/morro-digital-platform/tooling/destination-public-templates.test.mjs",
         "apps/morro-digital-platform/tooling/destination-request-resolver.mjs",
         "apps/morro-digital-platform/tooling/destination-request-resolver.test.mjs",
-        "apps/morro-digital-platform/tooling/dev-server.mjs"
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth"],
@@ -902,7 +907,8 @@
         "apps/morro-digital-platform/tooling/dev-server.mjs",
         "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
         "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
-        "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs"
+        "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["business", "auth"],

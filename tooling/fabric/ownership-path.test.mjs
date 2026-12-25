@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildChangeEnvelope } from "../mdctl/change-envelope.mjs";
 import { assertOwnershipCoverage } from "../ci/local-fast-gate.mjs";
+import { matchesOwnershipPath } from "./ownership-path.mjs";
 
 const exact = "packages/design-system/package.json";
 const operationalDocumentRisks = [
@@ -766,6 +767,27 @@ test("staging Blueprint has exact ci-release ownership without aliases", () => {
   }
 });
 
+test("platform operations harness has exact auth ownership", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const path =
+    "apps/morro-digital-platform/tooling/platform-operations.test.mjs";
+  const owners = registry.domains.filter((d) =>
+    d.pathPrefixes.some((prefix) => matchesOwnershipPath(path, prefix)),
+  );
+  assert.deepEqual(
+    owners.map((d) => d.id),
+    ["auth"],
+  );
+  assert.deepEqual(owners[0].contracts, ["platform-authz"]);
+  assertOwnershipCoverage([path], registry);
+  for (const suffix of [".bak", "x", "/nested.mjs"]) {
+    assert.throws(
+      () => assertOwnershipCoverage([path + suffix], registry),
+      /FAST_GATE_OWNERSHIP_UNCOVERED/,
+    );
+  }
+});
+
 test("session recovery paths belong only to auth and do not claim adjacent files", () => {
   const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
@@ -800,13 +822,14 @@ test("session recovery paths belong only to auth and do not claim adjacent files
   }
 });
 
-test("assistant profile, context and V1 ownership adds only five exact map paths", () => {
+test("assistant profile, context and V1 ownership adds only six exact map paths", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
     "packages/assistant/src/context-manager.ts",
     "packages/assistant/src/context-manager.test.ts",
     "packages/assistant/src/user-profile.ts",
     "packages/assistant/src/user-profile.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
   ];
   const owners = (file, registry) =>
