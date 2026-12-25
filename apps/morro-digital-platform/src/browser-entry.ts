@@ -880,7 +880,7 @@ function createFallbackMapProvider(): ResolvedMapProvider {
   }
 
   return Object.freeze({
-    sdk: createDevelopmentMapboxSdk(document),
+    sdk: createDevelopmentMapboxSdk(document, activeDestination.name),
     environment: developmentEnvironment,
     mode: "development" as const,
   });

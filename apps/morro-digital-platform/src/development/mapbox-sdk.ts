@@ -20,7 +20,12 @@ function formatCoordinates(center: [number, number]): string {
 
 export function createDevelopmentMapboxSdk(
   document: DevelopmentMapDocument,
+  destinationName?: string,
 ): MapboxGlModuleLike {
+  const name = destinationName?.trim();
+  const label = name
+    ? `Mapa de desenvolvimento ativo — ${name}`
+    : "Mapa de desenvolvimento ativo";
   class DevelopmentMap implements MapboxGlMapLike {
     readonly #element: DevelopmentMapElement;
     #markerCount = 0;
@@ -63,7 +68,7 @@ export function createDevelopmentMapboxSdk(
         String(this.#markerCount),
       );
       const pointLabel = this.#markerCount === 1 ? "ponto" : "pontos";
-      this.#element.textContent = `Mapa de desenvolvimento ativo — Morro de São Paulo — ${this.#markerCount} ${pointLabel}`;
+      this.#element.textContent = `${label} — ${this.#markerCount} ${pointLabel}`;
     }
 
     registerMarker(): () => void {

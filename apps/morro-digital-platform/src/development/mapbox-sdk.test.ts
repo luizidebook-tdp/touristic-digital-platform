@@ -23,9 +23,12 @@ function createElement(): DevelopmentMapElement & {
 describe("createDevelopmentMapboxSdk", () => {
   it("renders, recenters and removes the development map", () => {
     const element = createElement();
-    const sdk = createDevelopmentMapboxSdk({
-      getElementById: (id) => (id === "map" ? element : null),
-    });
+    const sdk = createDevelopmentMapboxSdk(
+      {
+        getElementById: (id) => (id === "map" ? element : null),
+      },
+      "Morro de São Paulo",
+    );
     const map = new sdk.Map({
       container: "map",
       center: [-38.9167, -13.3833],
@@ -47,6 +50,26 @@ describe("createDevelopmentMapboxSdk", () => {
     expect(element.textContent).toBeNull();
     expect(element.attributes.has("data-development-map")).toBe(false);
     expect(element.attributes.has("data-development-marker-count")).toBe(false);
+  });
+
+  it.each([
+    ["Itacaré", "Mapa de desenvolvimento ativo — Itacaré"],
+    ["Ilhéus", "Mapa de desenvolvimento ativo — Ilhéus"],
+    [undefined, "Mapa de desenvolvimento ativo"],
+    ["   ", "Mapa de desenvolvimento ativo"],
+  ] as const)("uses the fallback label for %s", (name, label) => {
+    const element = createElement();
+    const sdk = createDevelopmentMapboxSdk(
+      { getElementById: () => element },
+      name,
+    );
+    const map = new sdk.Map({ container: "map", center: [0, 0], zoom: 14 });
+    expect(element.textContent).toBe(`${label} — 0 pontos`);
+    const marker = new sdk.Marker().setLngLat([0, 0]).addTo(map);
+    expect(element.textContent).toBe(`${label} — 1 ponto`);
+    marker.remove();
+    expect(element.textContent).toBe(`${label} — 0 pontos`);
+    map.remove();
   });
 
   it("increments and decrements the visible marker count", () => {
