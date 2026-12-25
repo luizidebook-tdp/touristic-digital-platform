@@ -822,7 +822,7 @@ test("session recovery paths belong only to auth and do not claim adjacent files
   }
 });
 
-test("assistant profile, context and V1 ownership adds only six exact map paths", () => {
+test("assistant profile, context, V1 and domain i18n ownership adds only seven exact map paths", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
     "packages/assistant/src/context-manager.ts",
@@ -831,6 +831,7 @@ test("assistant profile, context and V1 ownership adds only six exact map paths"
     "packages/assistant/src/user-profile.test.ts",
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts",
   ];
   const owners = (file, registry) =>
     registry.domains

@@ -25,7 +25,8 @@
         "packages/assistant/src/context-manager.ts",
         "packages/assistant/src/context-manager.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts"
+        "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts"
       ],
       "risk": "MEDIUM",
       "dependsOn": [
