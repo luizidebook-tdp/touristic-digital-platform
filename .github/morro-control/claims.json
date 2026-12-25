@@ -1,23 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-ASSISTANT-V1-COVERAGE-20261225": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/assistant-v1-coverage-20261225",
-      "baseSha": "af65ac49378d3ae18a2c5d233925b2eccc84b925",
-      "paths": [
-        ".morro/ownership.json",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/fabric/ownership-path.test.mjs",
-        ".morro/changesets/MD-CI-ASSISTANT-V1-COVERAGE-20261225.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-25T02:00:57.000Z"
-    }
-  }
+  "claims": {}
 }
