@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/search-context-coverage-20261225",
-      "baseSha": "d19b1786679ed5acec301f06e2aee949cb4f767b",
+      "baseSha": "1d10346f33138bb99693fc1e0dbb476129a1bece",
       "paths": [
         ".github/workflows/search-browser-contract.yml",
         ".morro/ownership.json",
