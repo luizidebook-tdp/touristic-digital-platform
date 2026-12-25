@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-EDITORIAL-CATALOG-COVERAGE-20261225",
   "objective": "register-exact-editorial-catalog-ownership-and-impact-for-runtime-evidence-admin-service-and-map-client-test",
-  "baseSha": "56f66dff9b4747d785d9074cc69f32fdcea6b407",
+  "baseSha": "9a4808197466d5b91eb26d11e9f462a1ea6b59b4",
   "branch": "chore/editorial-catalog-coverage-20261225",
   "state": "IMPLEMENTING",
   "risk": "high",
