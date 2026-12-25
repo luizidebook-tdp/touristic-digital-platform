@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/governed-mapbox-20261225",
-      "baseSha": "05511e5c84be0cf6b207dc05ec6a4fe01a9ee2a3",
+      "baseSha": "e7f02370dab7b7c45453cb9b3657660da54939f1",
       "paths": [
         "apps/morro-digital-platform/src/browser-entry.ts",
         "apps/morro-digital-platform/tooling/dev-server.mjs",
