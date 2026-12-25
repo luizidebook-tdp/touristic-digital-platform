@@ -5,6 +5,7 @@ export const ASSISTANT_CONTEXT_STORAGE_KEY = "assistantContext";
 export const ASSISTANT_CONTEXT_SAVE_DELAY_MS = 300;
 
 export interface AssistantHistoryEntry {
+  readonly destinationId?: string;
   input: string;
   response: string;
   timestamp: number;
@@ -75,6 +76,14 @@ export interface AssistantContextStorage {
 }
 
 export interface AssistantContextManagerOptions {
+  /** Trusted resolver. Return a stable snapshot per activation, never client input. */
+  currentDestination?: () => {
+    readonly source: "destination-owner" | "static-fallback";
+    readonly destination: {
+      readonly id: string;
+      readonly modules: Readonly<Record<string, boolean>>;
+    };
+  } | null;
   storage?: AssistantContextStorage;
   now?: () => number;
   saveDelayMs?: number;
@@ -262,12 +271,56 @@ export function createAssistantContextManager(
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let context = createDefaultAssistantContext(now);
 
+  const resolve = options.currentDestination;
+  const read = () => {
+    try {
+      return resolve?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const initial = read();
+  const id = initial?.destination?.id;
+  const source = initial?.source;
+  const legacy = id === "morro-de-sao-paulo";
+  // Never infer ownership from the original unscoped device key.
+  const storageKey = `${ASSISTANT_CONTEXT_STORAGE_KEY}:${id}`;
+  const serialize = () => JSON.stringify({ ...context, destinationId: id });
+  let invalidated = false;
+  const invalidate = () => {
+    invalidated = true;
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = null;
+    listeners.clear();
+    context = createDefaultAssistantContext(now);
+  };
+  const valid = () => {
+    if (invalidated) return false;
+    if (!resolve && !storage) return true;
+    const active = read();
+    if (
+      active &&
+      active === initial &&
+      active.source === source &&
+      (source === "destination-owner" ||
+        (legacy && source === "static-fallback")) &&
+      typeof id === "string" &&
+      id.length <= 120 &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) &&
+      active.destination?.id === id &&
+      active.destination.modules?.assistant === true
+    )
+      return true;
+    invalidate();
+    return false;
+  };
+
   const scheduleSave = () => {
-    if (!storage) return;
+    if (!storage || !valid()) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       try {
-        storage.setItem(ASSISTANT_CONTEXT_STORAGE_KEY, JSON.stringify(context));
+        if (valid()) storage.setItem(storageKey, serialize());
       } finally {
         saveTimer = null;
       }
@@ -275,15 +328,34 @@ export function createAssistantContextManager(
   };
 
   const load = () => {
-    if (!storage) return;
+    if (!storage || !valid()) return;
 
     try {
-      const raw = storage.getItem(ASSISTANT_CONTEXT_STORAGE_KEY);
+      const raw = storage.getItem(storageKey);
       if (!raw) return;
       const parsed: unknown = JSON.parse(raw);
       if (!isRecord(parsed))
         throw new Error("Invalid assistant context payload");
 
+      if (
+        parsed.destinationId !== id ||
+        (parsed.history !== undefined &&
+          (!Array.isArray(parsed.history) ||
+            !parsed.history.every(
+              (row: unknown) => isRecord(row) && row.destinationId === id,
+            )))
+      )
+        return invalidate();
+
+      // Inspect the original JSON before migration or expiry can discard evidence.
+      const pending: unknown[] = [parsed];
+      while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== "object") continue;
+        if ("destinationId" in item && item.destinationId !== id)
+          return invalidate();
+        for (const child of Object.values(item)) pending.push(child);
+      }
       const saved = migrateAssistantContext(parsed);
       const sessionStart =
         typeof saved.sessionStart === "number" ? saved.sessionStart : 0;
@@ -311,14 +383,14 @@ export function createAssistantContextManager(
     } catch {
       context = createDefaultAssistantContext(now);
       try {
-        storage.removeItem(ASSISTANT_CONTEXT_STORAGE_KEY);
+        if (valid()) storage.removeItem(storageKey);
       } catch {
         // Storage cleanup is best-effort, matching the V1 recovery behavior.
       }
     }
   };
 
-  load();
+  if (valid()) load();
 
   const notify = <K extends keyof AssistantContext>(
     field: K,
@@ -332,15 +404,19 @@ export function createAssistantContextManager(
   };
 
   return {
+    invalidate,
     getContext(): AssistantContext {
+      if (!valid()) return createDefaultAssistantContext(now);
       return cloneValue(context);
     },
 
     updateContext(updates: Partial<AssistantContext>): void {
+      if (!valid()) return;
       for (const key of Object.keys(updates) as Array<keyof AssistantContext>) {
         const newValue = updates[key];
         notify(key, newValue, context[key]);
       }
+      if (!valid()) return;
       context = { ...context, ...updates };
       scheduleSave();
     },
@@ -350,7 +426,9 @@ export function createAssistantContextManager(
       response?: string;
       timestamp?: number;
     }): void {
+      if (!valid()) return;
       const nextEntry: AssistantHistoryEntry = {
+        ...(id ? { destinationId: id } : {}),
         input: typeof entry.input === "string" ? entry.input.trim() : "",
         response: stripHistoryHtml(entry.response ?? ""),
         timestamp: entry.timestamp ?? now(),
@@ -362,6 +440,7 @@ export function createAssistantContextManager(
     },
 
     clearContext(): void {
+      if (!valid()) return;
       const preferences = cloneValue(context.preferences);
       context = {
         ...createDefaultAssistantContext(now),
@@ -371,11 +450,13 @@ export function createAssistantContextManager(
     },
 
     setPreference(key: string, value: unknown): void {
+      if (!valid()) return;
       context.preferences = { ...context.preferences, [key]: value };
       scheduleSave();
     },
 
     getPreference(key: string): unknown {
+      if (!valid()) return undefined;
       return cloneValue(context.preferences[key]);
     },
 
@@ -383,6 +464,7 @@ export function createAssistantContextManager(
       field: K,
       callback: ContextListener<K>,
     ): () => void {
+      if (!valid()) return () => {};
       const callbacks = listeners.get(field) ?? new Set();
       const wrapped = callback as (
         newValue: unknown,
@@ -398,8 +480,8 @@ export function createAssistantContextManager(
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      if (storage) {
-        storage.setItem(ASSISTANT_CONTEXT_STORAGE_KEY, JSON.stringify(context));
+      if (storage && valid()) {
+        storage.setItem(storageKey, serialize());
       }
     },
   };

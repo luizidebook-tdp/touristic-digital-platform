@@ -1,6 +1,6 @@
 import { ensureFeatureStyles } from "../map/feature-styles.js";
 import {
-  ASSISTANT_PROFILE_STORAGE_KEY,
+  type AssistantContextManagerOptions,
   analyzeAssistantIntent,
   normalizeAssistantText,
   sameAssistantProfilePlace,
@@ -83,6 +83,7 @@ interface AssistantRuntimeEnvironmentGlobal {
 }
 
 export interface BrowserAssistantRuntimeOptions {
+  readonly currentDestination?: AssistantContextManagerOptions["currentDestination"];
   readonly document: Document;
   readonly navigation: Pick<NavigationSessionBootstrap, "start" | "stop">;
   readonly explore?: Pick<
@@ -755,28 +756,8 @@ function saveCanonicalPlaceAction(
         category: selected.category,
         savedAt: Date.now(),
       });
-    // The profile manager deliberately swallows storage errors. Persist and
-    // read back before changing its shared in-memory state or reporting success.
-    storage.setItem(
-      ASSISTANT_PROFILE_STORAGE_KEY,
-      JSON.stringify({ ...current, favoritePlaces: favorites }),
-    );
-    const persisted: unknown = JSON.parse(
-      storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY) ?? "null",
-    );
-    if (
-      !persisted ||
-      typeof persisted !== "object" ||
-      !("favoritePlaces" in persisted) ||
-      JSON.stringify(persisted.favoritePlaces) !== JSON.stringify(favorites)
-    )
+    if (!profile.persistFavorites(identity, favorites, storage))
       return response("unavailable");
-    if (adding)
-      profile.addFavoritePlace({
-        ...identity,
-        category: selected.category,
-      });
-    else profile.removeFavoritePlace(identity);
     return response(adding ? "saved" : "removed");
   } catch {
     return response("unavailable");
@@ -870,7 +851,11 @@ export function installBrowserAssistantRuntime(
 ): BrowserAssistantRuntime {
   const storage = resolveStorage(options.document, options.storage);
   const mapboxAccessToken = resolveMapboxAccessToken(options.mapboxAccessToken);
-  const context = createAssistantContextManager(storage ? { storage } : {});
+  const managerOptions = {
+    ...(storage ? { storage } : {}),
+    currentDestination: options.currentDestination ?? (() => null),
+  };
+  const context = createAssistantContextManager(managerOptions);
   context.updateContext({
     navigationState: {
       active: false,
@@ -878,7 +863,7 @@ export function installBrowserAssistantRuntime(
       phase: "idle",
     },
   });
-  const profile = createAssistantUserProfileManager(storage ? { storage } : {});
+  const profile = createAssistantUserProfileManager(managerOptions);
   const messages = createAssistantMessageDom({ document: options.document });
   const conversation = getAssistantConversationOrchestrator(options.document);
   const navigationHandlers = createAssistantNavigationAppHandlers({
@@ -2362,7 +2347,12 @@ export function installBrowserAssistantRuntime(
       voiceSettings.destroy();
       voiceInput?.destroy();
       voice?.destroy();
-      context.flush();
+      try {
+        context.flush();
+      } finally {
+        context.invalidate();
+        profile.invalidate();
+      }
     },
   });
 }

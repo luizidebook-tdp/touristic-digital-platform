@@ -11,6 +11,11 @@ import {
 import { morroV1SearchCatalog } from "@touristic/search";
 import { createAssistantV1IntelligenceHandlers } from "./assistant-v1-intelligence-adapter.js";
 
+const morro = {
+  source: "destination-owner" as const,
+  destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+};
+
 function request(
   intent: AssistantIntent,
   input: string,
@@ -166,7 +171,10 @@ describe("V1 deterministic assistant intelligence adapter", () => {
   });
 
   it("keeps V1 personalized greeting text while weather reprioritizes contextual options", async () => {
-    const profile = createAssistantUserProfileManager({ now: () => 1_000 });
+    const profile = createAssistantUserProfileManager({
+      currentDestination: () => morro,
+      now: () => 1_000,
+    });
     const handlers = createAssistantV1IntelligenceHandlers({
       profile,
       now: () => new Date("2026-09-16T14:00:00-03:00").getTime(),
@@ -221,6 +229,7 @@ describe("V1 deterministic assistant intelligence adapter", () => {
   it("renders the V1 personalized greeting in the request locale even when the profile default is Portuguese", async () => {
     const now = new Date("2026-09-16T14:00:00-03:00").getTime();
     const profile = createAssistantUserProfileManager({
+      currentDestination: () => morro,
       now: () => now,
       getLanguage: () => "pt",
     });

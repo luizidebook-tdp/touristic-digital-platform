@@ -1,4 +1,45 @@
+import type { AssistantContextManagerOptions } from "./context-manager.js";
+
 export const ASSISTANT_PROFILE_STORAGE_KEY = "morro_user_profile";
+function profileKey(id: string) {
+  return `${ASSISTANT_PROFILE_STORAGE_KEY}:${id}`;
+}
+
+// Read-only surfaces never start a profile session or write visit counters.
+export function readSavedPlaces(
+  storage: Pick<AssistantProfileStorage, "getItem">,
+  id: string | undefined,
+) {
+  if (!id || id.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id))
+    throw new Error("Invalid saved destination");
+  const key = profileKey(id);
+  const snapshot = storage.getItem(key);
+  const saved: unknown = snapshot === null ? null : JSON.parse(snapshot);
+  const legacy = id === "morro-de-sao-paulo";
+  const profile =
+    isRecord(saved) && saved.destinationId === id ? saved.profile : null;
+  if (
+    snapshot !== null &&
+    (!isRecord(profile) ||
+      (profile.destinationId !== undefined && profile.destinationId !== id))
+  )
+    throw new Error("Invalid saved profile");
+  const rows: unknown = isRecord(profile) ? profile.favoritePlaces : undefined;
+  const places: AssistantProfilePlace[] = Array.isArray(rows)
+    ? rows.filter(
+        (row: unknown): row is AssistantProfilePlace =>
+          isRecord(row) &&
+          typeof row.name === "string" &&
+          ((legacy &&
+            row.destinationId === undefined &&
+            row.placeId === undefined) ||
+            (row.destinationId === id &&
+              typeof row.placeId === "string" &&
+              row.placeId.trim().length > 0)),
+      )
+    : [];
+  return { key, snapshot, places };
+}
 export const ASSISTANT_PROFILE_MAX_HISTORY = 50;
 export const ASSISTANT_PROFILE_MAX_RECENT_PLACES = 20;
 
@@ -80,7 +121,10 @@ export interface AssistantProfileStorage {
   removeItem?(key: string): void;
 }
 
-export interface AssistantUserProfileOptions {
+export interface AssistantUserProfileOptions extends Pick<
+  AssistantContextManagerOptions,
+  "currentDestination"
+> {
   storage?: AssistantProfileStorage;
   now?: () => number;
   getLanguage?: () => AssistantLanguage;
@@ -432,30 +476,95 @@ export function createAssistantUserProfileManager(
   const getCategoryLabel = options.getCategoryLabel;
   let profile = createDefaultAssistantUserProfile(now);
 
-  const save = () => {
-    if (!storage) return;
+  const resolve = options.currentDestination;
+  const read = () => {
     try {
-      storage.setItem(ASSISTANT_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+      return resolve?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const initial = read();
+  const id = initial?.destination?.id;
+  const source = initial?.source;
+  const legacy = id === "morro-de-sao-paulo";
+  const key = id ? profileKey(id) : "";
+  let invalidated = false;
+  const invalidate = () => {
+    invalidated = true;
+    profile = createDefaultAssistantUserProfile(now);
+  };
+  const valid = () => {
+    if (invalidated) return false;
+    if (!resolve && !storage) return true;
+    const active = read();
+    if (
+      active &&
+      active === initial &&
+      active.source === source &&
+      (source === "destination-owner" ||
+        (legacy && source === "static-fallback")) &&
+      typeof id === "string" &&
+      id.length <= 120 &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) &&
+      active.destination?.id === id &&
+      active.destination.modules?.assistant === true
+    )
+      return true;
+    invalidate();
+    return false;
+  };
+  const accepts = (place: AssistantProfilePlace) =>
+    typeof place?.name === "string" &&
+    place.name.trim().length > 0 &&
+    ((!resolve && !storage) ||
+      (legacy &&
+        place.destinationId === undefined &&
+        place.placeId === undefined) ||
+      (place.destinationId === id &&
+        typeof place.placeId === "string" &&
+        /^[a-z0-9][a-z0-9_-]*$/u.test(place.placeId)));
+
+  const save = () => {
+    if (!valid() || !storage) return;
+    try {
+      storage.setItem(key, JSON.stringify({ destinationId: id, profile }));
     } catch {
       // Quota/storage errors are non-fatal, matching V1 behavior.
     }
   };
 
   const load = () => {
-    if (!storage) return;
+    if (!valid() || !storage) return;
     try {
-      const raw = storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY);
-      if (raw) {
+      const raw = storage.getItem(key);
+      if (raw !== null) {
+        const saved: unknown = JSON.parse(raw);
+        if (
+          !isRecord(saved) ||
+          saved.destinationId !== id ||
+          !isRecord(saved.profile) ||
+          (saved.profile.destinationId !== undefined &&
+            saved.profile.destinationId !== id)
+        )
+          return invalidate();
         profile = deepMerge(
           createDefaultAssistantUserProfile(now),
-          JSON.parse(raw) as unknown,
+          saved.profile,
         );
+        // Never overwrite a mixed record during load or a later flush.
+        if (
+          ![profile.favoritePlaces, profile.recentPlaces].every(
+            (rows) => Array.isArray(rows) && rows.every(accepts),
+          )
+        )
+          return invalidate();
         profile.visitCount = (profile.visitCount || 0) + 1;
         profile.lastVisit = now();
       }
       save();
     } catch {
-      profile = createDefaultAssistantUserProfile(now);
+      invalidate();
     }
   };
 
@@ -485,7 +594,29 @@ export function createAssistantUserProfileManager(
   load();
 
   return {
+    invalidate,
+    persistFavorites(
+      place: AssistantProfilePlace,
+      favorites: AssistantProfilePlace[],
+      port: AssistantProfileStorage,
+    ): boolean {
+      if (
+        !resolve ||
+        !storage ||
+        !valid() ||
+        !accepts(place) ||
+        !favorites.every(accepts)
+      )
+        return false;
+      const next = { ...profile, favoritePlaces: favorites };
+      const raw = JSON.stringify({ destinationId: id, profile: next });
+      port.setItem(key, raw);
+      if (port.getItem(key) !== raw || !valid()) return false;
+      profile = clone(next);
+      return true;
+    },
     getUserProfile(): AssistantUserProfile {
+      if (!valid()) return createDefaultAssistantUserProfile(now);
       return clone(profile);
     },
 
@@ -494,6 +625,7 @@ export function createAssistantUserProfileManager(
       category: AssistantInterestCategory | null = null,
       place: AssistantProfilePlace | null = null,
     ): void {
+      if (!valid() || (place && !accepts(place))) return;
       profile.totalInteractions += 1;
       profile.lastVisit = now();
       profile.language = language();
@@ -539,12 +671,13 @@ export function createAssistantUserProfileManager(
     },
 
     recordSuccessfulNavigation(): void {
+      if (!valid()) return;
       profile.successfulNavigations += 1;
       save();
     },
 
     addFavoritePlace(place: AssistantProfilePlace): void {
-      if (!place?.name) return;
+      if (!valid() || !accepts(place)) return;
       if (
         !profile.favoritePlaces.some((item) =>
           sameAssistantProfilePlace(item, place),
@@ -557,6 +690,7 @@ export function createAssistantUserProfileManager(
 
     removeFavoritePlace(place: AssistantProfilePlace | string): void {
       const target = typeof place === "string" ? { name: place } : place;
+      if (!valid() || !accepts(target)) return;
       profile.favoritePlaces = profile.favoritePlaces.filter(
         (item) => !sameAssistantProfilePlace(item, target),
       );
@@ -564,18 +698,28 @@ export function createAssistantUserProfileManager(
     },
 
     getFavoritePlaces(): AssistantProfilePlace[] {
+      if (!valid()) return [];
       return clone(profile.favoritePlaces);
     },
 
     getRecentPlaces(limit = 5): AssistantProfilePlace[] {
+      if (!valid()) return [];
       return clone(profile.recentPlaces.slice(0, limit));
     },
 
     getTopInterests(limit = 3): AssistantInterestCategory[] {
+      if (!valid()) return [];
       return topInterests(limit);
     },
 
     getPersonalizedSuggestions(languageOverride?: AssistantLanguage) {
+      if (!valid())
+        return {
+          suggestions: [] as string[],
+          greeting: "",
+          context: {} as Record<string, string>,
+          isFirstTimer: true,
+        };
       const lang = languageOverride ?? language();
       const copy = COPY[lang];
       const hour = new Date(now()).getHours();
@@ -653,7 +797,8 @@ export function createAssistantUserProfileManager(
             : copy.greetings[2];
 
       let greeting: string;
-      if (profile.behavior.isResident || profile.userType === "resident") {
+      if (!legacy) greeting = timeGreeting;
+      else if (profile.behavior.isResident || profile.userType === "resident") {
         greeting =
           lang === "pt"
             ? `${timeGreeting}! Olá, morador! O que você precisa hoje na ilha? 🌴`
@@ -683,6 +828,7 @@ export function createAssistantUserProfileManager(
     },
 
     getProfileSummaryForLLM(): string {
+      if (!valid()) return "";
       const lang = language();
       const copy = COPY[lang];
       const interests = topInterests(3).map((interest) => label(interest));
@@ -711,16 +857,19 @@ export function createAssistantUserProfileManager(
     },
 
     setUserType(type: AssistantUserType): void {
+      if (!valid()) return;
       profile.userType = type;
       profile.behavior.isResident = type === "resident";
       save();
     },
 
     getUserType(): AssistantUserType {
+      if (!valid()) return "tourist";
       return profile.userType;
     },
 
     resetProfile(): void {
+      if (!valid()) return;
       profile = createDefaultAssistantUserProfile(now);
       save();
     },

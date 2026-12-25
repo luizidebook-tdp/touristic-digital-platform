@@ -20,7 +20,10 @@ import {
   type AssistantNavigationFeedback,
 } from "../assistant/assistant-navigation-feedback.js";
 import { getMorroDigitalApplication } from "../main.js";
-import { isValidDestination } from "../runtime/public-destination.js";
+import {
+  isValidDestination,
+  type ResolvedPublicDestination,
+} from "../runtime/public-destination.js";
 import type { BrowserLocation } from "./browser-geolocation.js";
 import { NAVIGATION_GUIDANCE_MAX_ACCURACY_METERS } from "./navigation-composition.js";
 import {
@@ -63,6 +66,7 @@ interface NavigationRuntimeEnvironmentGlobal {
 }
 
 export interface BrowserNavigationRuntimeInstallOptions {
+  readonly currentAssistantDestination?: () => ResolvedPublicDestination | null;
   readonly currentDestination?: NavigationDomLifecycleOptions["currentDestination"];
   readonly map: MapboxGlMapLike;
   readonly sdk: MapboxGlModuleLike;
@@ -371,6 +375,14 @@ export function installBrowserNavigationRuntime(
     getMorroDigitalApplication(options.document)?.exploreLocations;
   const assistant = assistantEnabled
     ? installAssistant({
+        currentDestination: () => {
+          const resolved = options.currentAssistantDestination?.();
+          return resolved &&
+            resolved.destination === current &&
+            options.currentDestination?.() === current
+            ? resolved
+            : null;
+        },
         document: options.document,
         navigation: activeLifecycle,
         ...(explore ? { explore } : {}),
