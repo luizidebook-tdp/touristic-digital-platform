@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-ASSISTANT-I18N-COVERAGE-20261225",
   "objective": "register-exact-assistant-domain-i18n-integration-test-ownership-and-impact",
-  "baseSha": "4e241aa014028cc550849b74e656646d4e7d6ebb",
+  "baseSha": "009d9a24ee1ff22f08d21c538440c42683002d4a",
   "branch": "chore/assistant-i18n-coverage-20261225",
   "state": "IMPLEMENTING",
   "risk": "high",
