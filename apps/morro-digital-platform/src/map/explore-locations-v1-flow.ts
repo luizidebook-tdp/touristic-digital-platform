@@ -212,14 +212,19 @@ const SUBCATEGORY_SPECS = Object.freeze({
 export function getV1ExploreSubcategoryOptions(
   category: string,
   locale: AssistantLocale = "pt",
+  destinationId?: string,
 ): readonly V1ExploreOption[] {
   const specs = (
     SUBCATEGORY_SPECS as Readonly<Record<string, readonly FilterSpec[]>>
   )[category];
   if (!specs) return Object.freeze([]);
-  const options: V1ExploreOption[] = specs.map((spec) =>
-    optionFromSpec(spec, locale),
-  );
+  const options: V1ExploreOption[] = specs
+    .filter(
+      (spec) =>
+        spec.key !== "restaurantsGarapua" ||
+        destinationId === "morro-de-sao-paulo",
+    )
+    .map((spec) => optionFromSpec(spec, locale));
   if (category !== "emergencies") {
     options.push(shared("nearby", "nearby", "proximo", "📍", locale));
   }
@@ -430,6 +435,7 @@ export function resolveV1ExploreAppliedResult(
   option: V1ExploreOption,
   locations: readonly MorroV1SearchCatalogItem[],
   position?: Readonly<{ latitude: number; longitude: number }> | null,
+  destinationId?: string,
 ) {
   const categoryCriterion: AppliedExploreCriterion = Object.freeze({
     kind: "category",
@@ -438,7 +444,11 @@ export function resolveV1ExploreAppliedResult(
   let result = locations;
   let applied = false;
   if (option.action === "filter") {
-    const known = getV1ExploreSubcategoryOptions(category, "pt").some(
+    const known = getV1ExploreSubcategoryOptions(
+      category,
+      "pt",
+      destinationId,
+    ).some(
       (candidate) =>
         candidate.action === "filter" && candidate.value === option.value,
     );

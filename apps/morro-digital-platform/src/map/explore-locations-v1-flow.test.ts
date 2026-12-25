@@ -198,3 +198,39 @@ describe("criteria emitted by the actual filter execution", () => {
     ).toEqual([{ kind: "category", value: "restaurants" }]);
   });
 });
+
+describe("destination-scoped restaurant filters", () => {
+  it.each([
+    ["pt", "Em Garapuá"],
+    ["en", "In Garapuá"],
+    ["es", "En Garapuá"],
+  ] as const)("limits Garapuá to Morro in %s", (locale, label) => {
+    const options = (id?: string) =>
+      getV1ExploreSubcategoryOptions("restaurants", locale, id);
+    const morro = options("morro-de-sao-paulo");
+    const local = morro.find((item) => item.value === "garapua");
+    if (!local) throw new Error("Missing Morro filter");
+    expect(local).toEqual({
+      label: "🌴 " + label,
+      value: "garapua",
+      action: "filter",
+    });
+    const generic = morro.filter((item) => item !== local);
+    expect(generic.some((item) => item.value === "pizza")).toBe(true);
+    for (const id of ["itacare", "ilheus", undefined]) {
+      expect(options(id)).toEqual(generic);
+      expect(() =>
+        resolveV1ExploreAppliedResult("restaurants", local, [], null, id),
+      ).toThrow("EXPLORE_FILTER_UNKNOWN");
+    }
+    expect(
+      resolveV1ExploreAppliedResult(
+        "restaurants",
+        local,
+        [],
+        null,
+        "morro-de-sao-paulo",
+      ).applied,
+    ).toBe(false);
+  });
+});

@@ -4819,6 +4819,7 @@ export function installExploreLocationsControl({
         option,
         allLocations,
         position,
+        scope?.destinationId,
       );
       const nearby = appliedResult.locations;
       renderPlaces(
@@ -4841,6 +4842,8 @@ export function installExploreLocationsControl({
       categoryValue,
       option,
       allLocations,
+      undefined,
+      scope?.destinationId,
     );
     const displayed = appliedResult.locations;
     renderPlaces(
@@ -4875,6 +4878,7 @@ export function installExploreLocationsControl({
     const filters = getV1ExploreSubcategoryOptions(
       activeCategory.value,
       currentLocale(),
+      scope?.destinationId,
     );
 
     const first = renderFlow(
@@ -5418,6 +5422,7 @@ export function installExploreLocationsControl({
     const flowOptions = getV1ExploreSubcategoryOptions(
       activeCategory.value,
       currentLocale(),
+      scope?.destinationId,
     );
     if (command.type === "show_nearby") {
       const nearby = flowOptions.find((option) => option.action === "nearby");
