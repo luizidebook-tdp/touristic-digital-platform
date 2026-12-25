@@ -91,6 +91,14 @@ const ownershipAdditions = [
   "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
   "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
 ];
+const editorialAuthority = [
+  "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+  "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+  "services/content/src/content-admin-service.ts",
+];
+const editorialClientTest =
+  "apps/morro-digital-platform/src/map/public-place-map-client-v2.test.ts";
+
 const impactAdditions = [
   "apps/morro-digital-platform/public/assets/brand/itacare-digital-micro-v2.svg",
   "apps/morro-digital-platform/public/assets/brand/itacare-digital-symbol-v2.svg",
@@ -109,6 +117,7 @@ const impactAdditions = [
   "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
   "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
   "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
+  editorialClientTest,
 ];
 const impactDomain = {
   paths: [
@@ -129,6 +138,7 @@ const impactDomain = {
     "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
     "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
     "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
+    editorialClientTest,
   ],
   risk: "CRITICAL",
   dependsOn: ["auth", "business"],
@@ -554,12 +564,14 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
       "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
       "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
+      editorialClientTest,
     ],
     "destination-scoped-public-place": [
       "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
       "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
       "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
       platformHarness,
+      ...editorialAuthority,
     ],
   };
   const mapR7Paths = [
@@ -836,3 +848,38 @@ test("Trivy exception policy is exact-path critical security impact", () => {
     assert.deepEqual(rejected.unknownFiles, [alias]);
   }
 });
+
+for (const file of [...editorialAuthority, editorialClientTest]) {
+  test("editorial catalog authority and impact: " + file, () => {
+    const registry = JSON.parse(
+      readFileSync(
+        new URL("../../.morro/ownership.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const owners = (path) =>
+      registry.domains
+        .filter((d) =>
+          d.pathPrefixes.some((p) => matchesOwnershipPath(path, p)),
+        )
+        .map((d) => d.id);
+    const ui = file === editorialClientTest;
+    const domain = ui
+      ? "destination-public-ui"
+      : "destination-scoped-public-place";
+    const result = analyzeFiles([file]);
+    assert.equal(result.classificationBlocked, false);
+    assert.deepEqual(owners(file), [ui ? "map" : "auth"]);
+    assert.deepEqual(result.domains, [domain]);
+    assert.equal(result.risk, "CRITICAL");
+    assert.equal(result.qualityProfile, "DEEP_PROOF");
+    assert.ok(result.needsFullRegression && result.needsFullSecurity);
+    assert.ok(result.needsBrowser && result.needsDatabase);
+    if (ui) assert.equal(result.needsVisual, true);
+    assert.ok(result.suites.includes("itacare-product-candidate-proof.yml"));
+    for (const alias of nearCollisions(file)) {
+      assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+      if (!ui) assert.deepEqual(owners(alias), [], alias);
+    }
+  });
+}

@@ -245,7 +245,10 @@
         "apps/morro-digital-platform/tooling/portal-read-authority.test.mjs",
         "services/affiliates/src/affiliate-admin-query-service.ts",
         "services/affiliates/src/affiliate-admin-query-service.test.ts",
-        "services/affiliates/src/commercial-mysql-integration.test.ts"
+        "services/affiliates/src/commercial-mysql-integration.test.ts",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+        "services/content/src/content-admin-service.ts"
       ],
       "contracts": ["platform-authz"]
     },
