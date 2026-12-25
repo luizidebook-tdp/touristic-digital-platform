@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-CROSS-DOMAIN-COVERAGE-20261225",
   "objective": "register-exact-ownership-and-test-impact-for-sixteen-cross-domain-paths",
-  "baseSha": "98426d608754c1a69c8af55c3770fbfc6fb82757",
-  "branch": "chore/cross-domain-coverage-20261225",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "0be37dad5002977cac6300b4900031db3d07db81",
+  "branch": "chore/retire-cross-domain-517",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
