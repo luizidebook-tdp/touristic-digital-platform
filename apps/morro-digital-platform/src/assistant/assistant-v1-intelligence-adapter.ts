@@ -944,26 +944,45 @@ export function createAssistantV1IntelligenceHandlers(
     };
   };
 
+  const morroOnly =
+    (
+      domain: Parameters<typeof unavailableLocalInformation>[1],
+      handler: AssistantDialogIntentHandler,
+    ): AssistantDialogIntentHandler =>
+    async (request) => {
+      const active = activeMorroDestination(options.currentDestination);
+      if (!active)
+        return unavailableLocalInformation(languageFor(request), domain);
+      const response = await handler(request);
+      return activeMorroDestination(options.currentDestination) === active
+        ? response
+        : unavailableLocalInformation(languageFor(request), domain);
+    };
+
   const categoryHandlers = Object.fromEntries(
     Object.entries(CATEGORY_BY_INTENT).map(([intent, category]) => [
       intent,
-      (request: AssistantDialogIntentHandlerContext) =>
-        categoryResponse(request, category),
+      morroOnly("category", (request) => categoryResponse(request, category)),
     ]),
-  ) as Partial<Record<string, AssistantDialogIntentHandler>>;
+  );
 
   return {
     ...categoryHandlers,
     greeting,
-    recommendation: async (request) =>
-      catalogRecommendation(request) ??
-      (await smartRecommendation(request, options)),
-    category_filtered: (request) =>
-      categoryFilteredResponse(request) ??
-      smartRecommendation(request, options),
-    compare: (request) => comparisonResponse(request),
-    transport: (request) => transportResponse(request),
-    accessibility: (request) => accessibilityResponse(request),
+    recommendation: morroOnly(
+      "recommendation",
+      (request) =>
+        catalogRecommendation(request) ?? smartRecommendation(request, options),
+    ),
+    category_filtered: morroOnly(
+      "category_filtered",
+      (request) =>
+        categoryFilteredResponse(request) ??
+        smartRecommendation(request, options),
+    ),
+    compare: morroOnly("compare", comparisonResponse),
+    transport: morroOnly("transport", transportResponse),
+    accessibility: morroOnly("accessibility", accessibilityResponse),
     practical_tips: (request) => practicalTipsResponse(request, options),
   };
 }
