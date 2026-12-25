@@ -46,6 +46,7 @@ import {
   type GlobalViewControl,
 } from "./map/global-view-control.js";
 import { legacyPage } from "./map/explore-locations-control.js";
+import { destinationPagePresentation } from "./destinations/destination-page.js";
 import { createV1ExploreMarkerElement } from "./map/explore-marker-element.js";
 import { getV1ExploreUiCopy } from "./map/explore-v1-i18n.js";
 import { initializeMorroBrowserLocale } from "./runtime/browser-locale.js";
@@ -378,7 +379,7 @@ function presentCurrentLocation(
   latitude: number,
   openPopup = false,
 ): void {
-  if (activeRealMap !== map) return;
+  if (activeRealMap !== map && leafletMap !== map) return;
   activeCurrentLocationMarker?.remove();
   const element = document.createElement("div");
   element.className = "md-current-location-marker";
@@ -886,6 +887,9 @@ function createFallbackMapProvider(): ResolvedMapProvider {
   });
 }
 
+const legacyMapPage =
+  legacyPage(document) && !destinationPagePresentation(document);
+
 function hasRealMapboxToken(
   environment?: RuntimeEnvironment,
 ): environment is RuntimeEnvironment {
@@ -907,12 +911,20 @@ function normalizeRealMapboxEnvironment(
 }
 
 async function resolveMapProvider(): Promise<ResolvedMapProvider> {
-  if (activeDestination.id !== morroDeSaoPauloDestination.id) {
-    return createFallbackMapProvider();
-  }
-  const runtimeEnvironment = (
-    globalThis as typeof globalThis & MorroRuntimeGlobal
-  ).__MORRO_RUNTIME_ENV__;
+  const legacy =
+    activeDestination.id === morroDeSaoPauloDestination.id && legacyMapPage;
+  const mapMeta = legacy
+    ? null
+    : document.head.querySelector<HTMLMetaElement>(
+        'meta[name="destination-map"]',
+      );
+  const runtimeEnvironment = legacy
+    ? (globalThis as typeof globalThis & MorroRuntimeGlobal)
+        .__MORRO_RUNTIME_ENV__
+    : mapMeta?.dataset.destination === activeDestination.id
+      ? { VITE_MAPBOX_ACCESS_TOKEN: mapMeta.content }
+      : undefined;
+  mapMeta?.remove();
 
   if (!hasRealMapboxToken(runtimeEnvironment)) {
     return createFallbackMapProvider();
@@ -937,6 +949,29 @@ async function resolveMapProvider(): Promise<ResolvedMapProvider> {
   }
 }
 
+function installGovernedFallbackControls(
+  map: MapboxGlMapLike,
+  sdk: MapboxGlModuleLike,
+) {
+  for (const id of ["toggle-map-layer", "toggle-3d-mode"]) {
+    const button = document.getElementById(id);
+    if (button instanceof HTMLButtonElement) {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+    }
+  }
+  activeGlobalViewControl = installGlobalViewControl({
+    document,
+    map,
+    homeCenter: [
+      activeDestination.center.longitude,
+      activeDestination.center.latitude,
+    ],
+    homeZoom: DISCOVER_HOME_ZOOM,
+  });
+  activeDiscoverRecenterCleanup = installDiscoverRecenterControl(map, sdk);
+}
+
 function prepareMapContainerForFallback(): void {
   clearBrowserNavigationRuntime();
   activeRealMap = undefined;
@@ -953,7 +988,9 @@ function prepareMapContainerForFallback(): void {
 async function startBrowserWithProvider(
   provider: ResolvedMapProvider,
   currentAssistantDestination: () => ResolvedPublicDestination | null,
+  governedMap: typeof installGovernedFallbackControls | undefined,
 ) {
+  const routing = governedMap ? { routingFallbackProvider: null } : {};
   const currentDestination = () =>
     currentAssistantDestination()?.destination ?? null;
   mapContainer?.setAttribute("data-map-mode", provider.mode);
@@ -962,7 +999,6 @@ async function startBrowserWithProvider(
     provider.mode === "real" ? "mapbox" : provider.mode,
   );
   const destination = toCoreDestinationConfig(activeDestination);
-
   try {
     return await startMorroDigitalBrowser({
       sdk: provider.sdk,
@@ -1004,6 +1040,7 @@ async function startBrowserWithProvider(
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
                 currentDestination,
                 currentAssistantDestination,
+                ...routing,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1015,11 +1052,15 @@ async function startBrowserWithProvider(
             onMapCreated: (map: MapboxGlMapLike) => {
               clearBrowserNavigationRuntime();
               application.exploreLocations.setNativeMap(map);
-              if (provider.mode === "leaflet") leafletMap = map;
+              if (provider.mode === "leaflet") {
+                leafletMap = map;
+                governedMap?.(map, provider.sdk);
+              }
               setV1MapboxCompatibilityAliases(map);
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
                 currentDestination,
                 currentAssistantDestination,
+                ...routing,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1050,7 +1091,10 @@ async function startBrowserWithProvider(
       createMarkerElement: createTourMarkerElement,
       onMapCreated: (map: MapboxGlMapLike) => {
         application.exploreLocations.setNativeMap(map);
-        if (fallbackProvider.mode === "leaflet") leafletMap = map;
+        if (fallbackProvider.mode === "leaflet") {
+          leafletMap = map;
+          governedMap?.(map, fallbackProvider.sdk);
+        }
         setV1MapboxCompatibilityAliases(map);
         activeDiscoverPoiCleanup = installDiscoverPoiMarkers(
           map,
@@ -1059,6 +1103,7 @@ async function startBrowserWithProvider(
         activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
           currentDestination,
           currentAssistantDestination,
+          ...routing,
           map,
           sdk: fallbackProvider.sdk,
           document,
@@ -1073,7 +1118,7 @@ async function start(): Promise<void> {
   activeDestination = resolvedDestination.destination;
   const governed = activeDestination.id !== morroDeSaoPauloDestination.id;
   if (
-    governed &&
+    (governed || !legacyMapPage) &&
     (resolvedDestination.source !== "destination-owner" ||
       activeDestination.modules.map !== true)
   )
@@ -1097,15 +1142,34 @@ async function start(): Promise<void> {
   if (governed) void application.exploreLocations.loadPublishedLocations();
   manualSearch = createManualPlaceSearch(undefined, resolvedDestination);
   const provider = await resolveMapProvider();
-  const result = await startBrowserWithProvider(provider, () => {
-    if (activeDestination !== resolvedDestination.destination) return null;
-    if (resolvedDestination.source === "destination-owner")
-      return resolvedDestination;
-    if (resolvedDestination.source !== "static-fallback") return null;
-    return useMorroSnapshot && legacyPage(document)
-      ? resolvedDestination
-      : null;
-  });
+  const result = await startBrowserWithProvider(
+    provider,
+    () => {
+      if (activeDestination !== resolvedDestination.destination) return null;
+      if (resolvedDestination.source === "destination-owner")
+        return resolvedDestination;
+      if (resolvedDestination.source !== "static-fallback") return null;
+      return useMorroSnapshot && legacyPage(document)
+        ? resolvedDestination
+        : null;
+    },
+    governed || !legacyMapPage ? installGovernedFallbackControls : undefined,
+  );
+  // The compatibility SDK also reports "mapbox" through the shared driver.
+  const mode = mapContainer?.getAttribute("data-map-mode");
+  if (mode === "leaflet" || mode === "development") {
+    if (mapContainer?.hasAttribute("data-map-fallback"))
+      mapContainer.setAttribute("data-map-fallback", mode);
+    mapContainer?.setAttribute("data-map-provider", mode);
+    if (mode === "development" && !legacyMapPage) {
+      document
+        .querySelectorAll<HTMLButtonElement>("#globe-map-control button")
+        .forEach((button) => {
+          button.disabled = true;
+          button.setAttribute("aria-disabled", "true");
+        });
+    }
+  }
   setAssistantComposerAvailable(!!activeNavigationRuntimeInstall?.assistant);
   application.exploreLocations.setGeospatialEngine(
     result.geospatialEngine,
@@ -1121,7 +1185,10 @@ async function start(): Promise<void> {
     "data-discover-poi-count",
     String(activeDiscoverPoiMarkers.length),
   );
-  const providerId = result.geospatialEngine?.providerId;
+  const providerId =
+    mode === "leaflet" || mode === "development"
+      ? mode
+      : result.geospatialEngine?.providerId;
   updateStatus({
     kind: "runtime-ready",
     modules: result.startedModules,

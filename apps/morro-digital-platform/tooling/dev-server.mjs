@@ -805,6 +805,7 @@ const server = createServer(async (request, response) => {
     }
     // Serve a governed document only after the destination owner is verified.
     let governedDocument = false;
+    let mapMeta = "";
     const destinationUiRoute =
       requestUrl.pathname === "/" ||
       /^\/d\/[^/]+\/?$/u.test(requestUrl.pathname);
@@ -839,6 +840,14 @@ const server = createServer(async (request, response) => {
           return;
         }
         governedDocument = true;
+        if (
+          /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(page.destinationId) &&
+          destination.modules.map === true
+        ) {
+          const token = getEnvironmentValue("VITE_MAPBOX_ACCESS_TOKEN")?.trim();
+          if (token && /^pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(token))
+            mapMeta = `<meta name="destination-map" data-destination="${page.destinationId}" content="${token}">`;
+        }
       }
     }
     if (
@@ -888,7 +897,11 @@ const server = createServer(async (request, response) => {
       response.statusCode = 200;
       response.setHeader("Content-Type", "text/html; charset=utf-8");
       response.setHeader("Cache-Control", "no-store");
-      response.end(request.method === "HEAD" ? undefined : html);
+      response.end(
+        request.method === "HEAD"
+          ? undefined
+          : html.replace("</head>", `${mapMeta}</head>`),
+      );
       return;
     }
     if (requestUrl.pathname === "/runtime-config.js") {
