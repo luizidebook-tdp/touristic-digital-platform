@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-GOVERNED-MAPBOX-20261225",
   "objective": "restore-authorized-governed-mapbox-without-paid-routing",
-  "baseSha": "e7f02370dab7b7c45453cb9b3657660da54939f1",
-  "branch": "fix/governed-mapbox-20261225",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "d95fece72ca89467ea72adc0c9fcd151d9163afd",
+  "branch": "chore/retire-governed-mapbox-510",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

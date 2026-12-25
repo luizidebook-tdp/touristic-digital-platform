@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-GOVERNED-MAPBOX-20261225": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/governed-mapbox-20261225",
-      "baseSha": "e7f02370dab7b7c45453cb9b3657660da54939f1",
-      "paths": [
-        "apps/morro-digital-platform/src/browser-entry.ts",
-        "apps/morro-digital-platform/tooling/dev-server.mjs",
-        ".morro/changesets/MD-GOVERNED-MAPBOX-20261225.json"
-      ],
-      "domains": ["auth", "map"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-25T21:28:32.000Z"
-    }
-  }
+  "claims": {}
 }
