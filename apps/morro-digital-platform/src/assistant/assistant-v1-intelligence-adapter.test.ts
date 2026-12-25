@@ -38,7 +38,10 @@ function request(
 describe("V1 deterministic assistant intelligence adapter", () => {
   it("ranks a compound beach recommendation from the audited local catalog", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
-    const handlers = createAssistantV1IntelligenceHandlers({ profile });
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile,
+      currentDestination: () => morro,
+    });
     const response = await handlers.recommendation?.(
       request("recommendation", "quero uma praia tranquila para crianças", {
         entities: { language: "pt", category: "beaches" },
@@ -66,7 +69,10 @@ describe("V1 deterministic assistant intelligence adapter", () => {
 
   it("compares only factual catalog candidates and exposes both as follow-up actions", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
-    const handlers = createAssistantV1IntelligenceHandlers({ profile });
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile,
+      currentDestination: () => morro,
+    });
     const response = await handlers.compare?.(
       request("compare", "Primeira Praia ou Segunda Praia?"),
     );
@@ -88,7 +94,10 @@ describe("V1 deterministic assistant intelligence adapter", () => {
 
   it("uses lastPlace as the second comparison candidate when the user names only one", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
-    const handlers = createAssistantV1IntelligenceHandlers({ profile });
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile,
+      currentDestination: () => morro,
+    });
     const comparison = request("compare", "e a Segunda Praia?");
     comparison.context.lastPlace = "Primeira Praia";
 
@@ -101,7 +110,10 @@ describe("V1 deterministic assistant intelligence adapter", () => {
 
   it("executes a filtered category through deterministic typed Explore commands", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
-    const handlers = createAssistantV1IntelligenceHandlers({ profile });
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile,
+      currentDestination: () => morro,
+    });
     const response = await handlers.category_filtered?.(
       request("category_filtered", "quero uma praia tranquila para crianças", {
         entities: { language: "pt", category: "beaches" },
@@ -158,7 +170,10 @@ describe("V1 deterministic assistant intelligence adapter", () => {
 
   it("turns simple category intents into typed category actions", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
-    const handlers = createAssistantV1IntelligenceHandlers({ profile });
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile,
+      currentDestination: () => morro,
+    });
     const response = await handlers.category_beaches?.(
       request("category_beaches", "praias"),
     );
@@ -366,4 +381,75 @@ it("destination parity drops late tips and allows a new Morro request", async ()
   active = { ...morro };
   expect((await ask())?.text).toContain("Morro de São Paulo");
   expect(getWeather).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["transport", "como chegar em Itacaré"],
+  ["recommendation", "quero uma praia tranquila para crianças"],
+  ["category_filtered", "quero uma praia tranquila para crianças"],
+  ["category_beaches", "praias"],
+  ["category_restaurants", "restaurantes"],
+  ["category_hotels", "pousadas"],
+  ["category_shops", "lojas"],
+  ["category_attractions", "atrações"],
+  ["category_nightlife", "vida noturna"],
+  ["category_tours", "passeios"],
+  ["category_emergencies", "emergências"],
+  ["accessibility", "acessível para cadeira de rodas"],
+  ["compare", "Primeira Praia ou Segunda Praia?"],
+] as const)("isolates Morro local guidance for %s", async (intent, input) => {
+  const itacare = {
+    ...morro,
+    destination: { ...morro.destination, id: "itacare" },
+  };
+  for (const active of [itacare, null]) {
+    const currentDestination = () => active;
+    const handlers = createAssistantV1IntelligenceHandlers({
+      profile: createAssistantUserProfileManager({ currentDestination }),
+      currentDestination,
+    });
+    const response = await handlers[intent]?.(
+      request(
+        intent,
+        input,
+        intent === "recommendation" || intent === "category_filtered"
+          ? {
+              entities: { language: "pt", category: "beaches" },
+              modifiers: ["family"],
+            }
+          : {},
+      ),
+    );
+    expect(response).toEqual({
+      text: "Não tenho informações locais verificadas para este destino.",
+      metadata: {
+        domain:
+          intent.startsWith("category_") && intent !== "category_filtered"
+            ? "category"
+            : intent,
+        state: "destination_unavailable",
+      },
+    });
+  }
+});
+
+it("isolates Morro local guidance when a recommendation resolves after a destination change", async () => {
+  let active = morro;
+  const currentDestination = () => active;
+  const handlers = createAssistantV1IntelligenceHandlers({
+    currentDestination,
+    profile: createAssistantUserProfileManager({ currentDestination }),
+    getWeather: async () => {
+      active = {
+        ...morro,
+        destination: { ...morro.destination, id: "itacare" },
+      };
+      return null;
+    },
+  });
+  const response = await handlers.recommendation?.(
+    request("recommendation", "alguma sugestão?"),
+  );
+  expect(active.destination.id).toBe("itacare");
+  expect(response?.metadata?.state).toBe("destination_unavailable");
 });

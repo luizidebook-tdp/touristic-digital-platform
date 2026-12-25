@@ -76,7 +76,16 @@ export function activeMorroDestination(
 
 export function unavailableLocalInformation(
   language: AssistantWeatherLanguage,
-  domain: "price" | "weather" | "practical_tips",
+  domain:
+    | "price"
+    | "weather"
+    | "practical_tips"
+    | "recommendation"
+    | "category"
+    | "category_filtered"
+    | "compare"
+    | "transport"
+    | "accessibility",
 ): AssistantDialogResponse {
   const text = {
     pt: "Não tenho informações locais verificadas para este destino.",
