@@ -139,6 +139,10 @@ const impactDomain = {
     "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
     "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
     editorialClientTest,
+    "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
+    "apps/morro-digital-platform/src/map/editorial-place-presentation.ts",
+    "apps/morro-digital-platform/src/map/editorial-place-presentation.test.ts",
   ],
   risk: "CRITICAL",
   dependsOn: ["auth", "business"],
@@ -615,6 +619,13 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     "apps/morro-digital-platform/src/map/explore-canonical-identity.test.ts",
     "apps/morro-digital-platform/src/map/explore-legacy-identity-projection.ts",
   );
+  additions["assistant-conversation"].push(...detailAdapter);
+  additions["explore-marker-rendering"].push(...editorialPoints);
+  additions["destination-public-ui"].push(...detailAdapter, ...editorialPoints);
+  additions.payments.push(commerceApi, ...commerceGate);
+  additions["destination-host-isolation"].push(...commerceGate);
+  additions.cicd.push(...releaseChecks);
+  additions.database = releaseChecks;
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
     assert.deepEqual(after.domains[domain].paths, [
@@ -882,4 +893,85 @@ for (const file of [...editorialAuthority, editorialClientTest]) {
       if (!ui) assert.deepEqual(owners(alias), [], alias);
     }
   });
+}
+
+const platformRoot = "apps/morro-digital-platform/";
+const pair = (stem, ext) =>
+  [stem + "." + ext, stem + ".test." + ext].map((name) => platformRoot + name);
+const detailAdapter = pair(
+  "src/assistant/assistant-place-details-adapter",
+  "ts",
+);
+const editorialPoints = pair("src/map/editorial-place-presentation", "ts");
+const commerceGate = pair("tooling/destination-commerce-gate", "mjs");
+const commerceApi = platformRoot + "tooling/commerce-api.mjs";
+const releaseChecks = [
+  ...pair("tooling/production-database-predeploy", "mjs"),
+  platformRoot + "tooling/production-runtime-database-predeploy.test.mjs",
+  "tooling/release/production-twin-certificate.mjs",
+  "tooling/release/production-twin-certification.sh",
+];
+const paymentApis = [
+  "payments-api",
+  "payments-card-api",
+  "payments-subscription-api",
+].map((name) => platformRoot + "tooling/" + name + ".mjs");
+const navigationBootstrap =
+  platformRoot + "src/navigation/navigation-session-bootstrap.ts";
+for (const [paths, owner, domains] of [
+  [detailAdapter, "map", ["assistant-conversation", "destination-public-ui"]],
+  [
+    editorialPoints,
+    "map",
+    ["explore-marker-rendering", "destination-public-ui"],
+  ],
+  [[commerceApi], "commerce", ["payments"]],
+  [commerceGate, "commerce", ["payments", "destination-host-isolation"]],
+  [releaseChecks, "ci-release", ["cicd", "database"]],
+  [paymentApis, "payments", ["payments"]],
+  [[navigationBootstrap], "map", ["navigation"]],
+]) {
+  for (const file of paths)
+    test("scoped coverage: " + file, () => {
+      const registry = JSON.parse(
+        readFileSync(
+          new URL("../../.morro/ownership.json", import.meta.url),
+          "utf8",
+        ),
+      );
+      const owners = (path) =>
+        registry.domains
+          .filter((d) =>
+            d.pathPrefixes.some((prefix) => matchesOwnershipPath(path, prefix)),
+          )
+          .map((d) => d.id);
+      const report = analyzeFiles([file]);
+      assert.deepEqual(owners(file), [owner]);
+      assert.equal(report.classificationBlocked, false);
+      assert.deepEqual(report.domains, domains);
+      const navigation = file === navigationBootstrap;
+      assert.equal(report.risk, navigation ? "MEDIUM" : "CRITICAL");
+      assert.equal(
+        report.qualityProfile,
+        navigation ? "UI_BUGFIX_FAST" : "DEEP_PROOF",
+      );
+      if (!navigation)
+        assert.ok(
+          report.needsFullRegression &&
+            report.needsFullSecurity &&
+            report.needsDatabase,
+        );
+      if (owner !== "ci-release") assert.ok(report.needsBrowser);
+      if (owner === "map") assert.ok(report.needsVisual);
+      for (const alias of nearCollisions(file)) {
+        if (paths !== editorialPoints)
+          assert.deepEqual(owners(alias), [], alias);
+        if (!navigation && paths !== paymentApis)
+          assert.equal(
+            analyzeFiles([alias]).classificationBlocked,
+            true,
+            alias,
+          );
+      }
+    });
 }
