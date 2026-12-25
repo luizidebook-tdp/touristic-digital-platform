@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/assistant-i18n-coverage-20261225-r2",
-      "baseSha": "e2b835fcfb5db6c1b0a6a8b6dcf4dd1634854ae8",
+      "baseSha": "3d61b65c0ea0c26a769d1f5301be82b2a95cabc9",
       "paths": [
         ".morro/ownership.json",
         "tooling/ci/impact-analyzer-exact-path.test.mjs",
