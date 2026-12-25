@@ -5,7 +5,7 @@ import {
   type ManualSearchSnapshot,
 } from "./manual-place-search.js";
 import { getMorroDigitalApplication } from "../main.js";
-import { createAssistantUserProfileManager } from "@touristic/assistant";
+import { readSavedPlaces } from "@touristic/assistant";
 const ASSISTANT_CLOSE_REQUEST_EVENT = "morro:assistant-close-request";
 const EXPLORE_RESET_REQUEST_EVENT = "morro:explore-reset-requested";
 
@@ -604,26 +604,18 @@ export function installHomeDiscoverNavigation({
     if (action === "saved") {
       try {
         const storage = document.defaultView?.localStorage;
-        // Profile manager load normally updates visits; prevent writes from this read-only surface.
         if (!storage) throw new Error("Saved storage is unavailable");
-        const snapshot = storage.getItem("morro_user_profile");
-        if (snapshot !== null) {
-          const storedProfile: unknown = JSON.parse(snapshot);
-          if (
-            storedProfile === null ||
-            typeof storedProfile !== "object" ||
-            Array.isArray(storedProfile)
-          ) {
-            throw new Error("Saved profile is unreadable");
-          }
-        }
-        const places = createAssistantUserProfileManager({
-          storage: { getItem: () => snapshot, setItem: () => {} },
-        })
-          .getFavoritePlaces()
-          .filter((place) =>
-            savedPlaceVisible(place, document.documentElement.dataset),
-          );
+        const {
+          key: profileKey,
+          snapshot,
+          places: saved,
+        } = readSavedPlaces(
+          storage,
+          document.documentElement.dataset.destinationId,
+        );
+        const places = saved.filter((place) =>
+          savedPlaceVisible(place, document.documentElement.dataset),
+        );
         showStatus(() => (places.length ? copy[16] : copy[13]));
         places.forEach((place) =>
           addRow({
@@ -719,7 +711,7 @@ export function installHomeDiscoverNavigation({
                     page.destinationSource !== source ||
                     page.destinationState === "unavailable" ||
                     !storage ||
-                    storage.getItem("morro_user_profile") !== snapshot ||
+                    storage.getItem(profileKey) !== snapshot ||
                     storage.getItem(key) !== raw
                   )
                     return failed();

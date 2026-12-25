@@ -52,6 +52,7 @@ import { initializeMorroBrowserLocale } from "./runtime/browser-locale.js";
 import {
   loadPublicDestination,
   type MorroPublicDestination,
+  type ResolvedPublicDestination,
 } from "./runtime/public-destination.js";
 import { loadMapboxGlSdk } from "./runtime/mapbox-sdk-loader.js";
 import { createMapStyleReadinessTracker } from "./runtime/map-style-readiness.js";
@@ -951,8 +952,10 @@ function prepareMapContainerForFallback(): void {
 
 async function startBrowserWithProvider(
   provider: ResolvedMapProvider,
-  currentDestination: () => MorroPublicDestination | null,
+  currentAssistantDestination: () => ResolvedPublicDestination | null,
 ) {
+  const currentDestination = () =>
+    currentAssistantDestination()?.destination ?? null;
   mapContainer?.setAttribute("data-map-mode", provider.mode);
   mapContainer?.setAttribute(
     "data-map-provider",
@@ -1000,6 +1003,7 @@ async function startBrowserWithProvider(
               );
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
                 currentDestination,
+                currentAssistantDestination,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1015,6 +1019,7 @@ async function startBrowserWithProvider(
               setV1MapboxCompatibilityAliases(map);
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
                 currentDestination,
+                currentAssistantDestination,
                 map,
                 sdk: provider.sdk,
                 document,
@@ -1053,6 +1058,7 @@ async function startBrowserWithProvider(
         );
         activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
           currentDestination,
+          currentAssistantDestination,
           map,
           sdk: fallbackProvider.sdk,
           document,
@@ -1094,9 +1100,11 @@ async function start(): Promise<void> {
   const result = await startBrowserWithProvider(provider, () => {
     if (activeDestination !== resolvedDestination.destination) return null;
     if (resolvedDestination.source === "destination-owner")
-      return activeDestination;
+      return resolvedDestination;
     if (resolvedDestination.source !== "static-fallback") return null;
-    return useMorroSnapshot && legacyPage(document) ? activeDestination : null;
+    return useMorroSnapshot && legacyPage(document)
+      ? resolvedDestination
+      : null;
   });
   setAssistantComposerAvailable(!!activeNavigationRuntimeInstall?.assistant);
   application.exploreLocations.setGeospatialEngine(

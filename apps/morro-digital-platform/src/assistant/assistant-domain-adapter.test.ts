@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   ASSISTANT_PROFILE_STORAGE_KEY,
+  createAssistantUserProfileManager,
   analyzeAssistantIntent,
   createDefaultAssistantContext,
   type AssistantDialogIntentHandlerContext,
+  type AssistantProfileStorage,
 } from "@touristic/assistant";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
 
@@ -66,22 +68,56 @@ describe("assistant browser domain adapter", () => {
     });
   });
 
+  const morro = "morro-de-sao-paulo";
+  function scoped(storage: AssistantProfileStorage, id = morro) {
+    const context = {
+      source: "destination-owner" as const,
+      destination: { id, modules: { assistant: true } },
+    };
+    return createAssistantBrowserDomainHandlers({
+      storage,
+      profile: createAssistantUserProfileManager({
+        storage,
+        currentDestination: () => context,
+      }),
+    });
+  }
+  it("rejects name-only saves in Itacare without announcing success", async () => {
+    const store = new Map<string, string>();
+    const handlers = scoped(
+      {
+        getItem: (key) => store.get(key) ?? null,
+        setItem: (key, value) => void store.set(key, value),
+      },
+      "itacare",
+    );
+    const before = [...store];
+    const result = await handlers.favorites?.(
+      request("favorites", "Farol", "adicionar aos favoritos"),
+    );
+    expect(result?.metadata?.state).toBe("awaiting_place");
+    expect(result?.text).toBe("Qual local você quer adicionar aos favoritos?");
+    expect([...store]).toEqual(before);
+  });
   it("reads persisted favorites from the V2 profile", async () => {
     const store = new Map<string, string>();
     store.set(
-      ASSISTANT_PROFILE_STORAGE_KEY,
+      ASSISTANT_PROFILE_STORAGE_KEY + ":" + morro,
       JSON.stringify({
-        favoritePlaces: [
-          { name: "Toca do Morcego" },
-          { name: "Segunda Praia" },
-        ],
+        destinationId: morro,
+        profile: {
+          favoritePlaces: [
+            { name: "Toca do Morcego" },
+            { name: "Segunda Praia" },
+          ],
+        },
       }),
     );
     const storage = {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => void store.set(key, value),
     };
-    const handlers = createAssistantBrowserDomainHandlers({ storage });
+    const handlers = scoped(storage);
     const response = await handlers.favorites?.(request("favorites"));
     expect(response).toEqual({
       text: "Seus favoritos: Toca do Morcego, Segunda Praia.",
@@ -95,24 +131,25 @@ describe("assistant browser domain adapter", () => {
 
   it("does not remove ambiguous canonical homonyms by name", async () => {
     let value = JSON.stringify({
-      favoritePlaces: [
-        { name: "Farol", placeId: "a", destinationId: "morro-de-sao-paulo" },
-        { name: "Farol", placeId: "b", destinationId: "morro-de-sao-paulo" },
-      ],
+      destinationId: morro,
+      profile: {
+        favoritePlaces: [
+          { name: "Farol", placeId: "a", destinationId: "morro-de-sao-paulo" },
+          { name: "Farol", placeId: "b", destinationId: "morro-de-sao-paulo" },
+        ],
+      },
     });
-    const handlers = createAssistantBrowserDomainHandlers({
-      storage: {
-        getItem: () => value,
-        setItem: (_key, next) => {
-          value = next;
-        },
+    const handlers = scoped({
+      getItem: () => value,
+      setItem: (_key, next) => {
+        value = next;
       },
     });
     const response = await handlers.favorites?.(
       request("favorites", "Farol", "remover dos favoritos"),
     );
     expect(response?.metadata?.state).toBe("awaiting_place");
-    expect(JSON.parse(value).favoritePlaces).toHaveLength(2);
+    expect(JSON.parse(value).profile.favoritePlaces).toHaveLength(2);
   });
 
   it("adds, lists and removes a favorite through the same profile instance", async () => {
@@ -121,7 +158,7 @@ describe("assistant browser domain adapter", () => {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => void store.set(key, value),
     };
-    const handlers = createAssistantBrowserDomainHandlers({ storage });
+    const handlers = scoped(storage);
 
     const added = await handlers.favorites?.(
       request("favorites", "primeira praia", "adicionar aos favoritos"),
@@ -183,7 +220,7 @@ describe("assistant browser domain adapter", () => {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => void store.set(key, value),
     };
-    const handlers = createAssistantBrowserDomainHandlers({ storage });
+    const handlers = scoped(storage);
     const followUp = request("favorites", "Primeira Praia", "Primeira Praia");
     followUp.context.awaiting = {
       type: "awaiting_place",

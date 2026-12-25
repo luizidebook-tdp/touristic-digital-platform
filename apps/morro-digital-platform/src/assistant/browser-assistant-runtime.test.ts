@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import {
   ASSISTANT_PROFILE_STORAGE_KEY,
+  readSavedPlaces,
   sameAssistantProfilePlace,
   createAssistantUserProfileManager,
   createAssistantContextManager,
@@ -1023,9 +1024,15 @@ const compose = compileFunction(body, [
   "profile",
 ]) as (...args: unknown[]) => (hint?: string) => void;
 
+const morroSnapshot = {
+  source: "static-fallback" as const,
+  destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+};
+const currentDestination = () => morroSnapshot;
 function fixture() {
   const stored = new Map<string, string>();
   const context = createAssistantContextManager({
+    currentDestination,
     storage: {
       getItem: (key) => stored.get(key) ?? null,
       setItem: (key, value) => {
@@ -1078,7 +1085,7 @@ describe("actual browser runtime Explore context transitions", () => {
       expect(result.awaiting).toBeNull();
       expect(result.navigationState).toEqual(navigation);
       const persisted = JSON.parse(
-        f.stored.get("assistantContext") ?? "null",
+        f.stored.get("assistantContext:morro-de-sao-paulo") ?? "null",
       ) as { lastPlace: string | null };
       expect(persisted.lastPlace).toBeNull();
     },
@@ -1444,6 +1451,8 @@ describe("actual assistant turn waits for feature styles", () => {
 });
 
 describe("canonical saved place action", () => {
+  const morroKey =
+    ASSISTANT_PROFILE_STORAGE_KEY + ":" + morroSnapshot.destination.id;
   function fixture() {
     const values = new Map<string, string>();
     const storage = {
@@ -1452,7 +1461,10 @@ describe("canonical saved place action", () => {
         values.set(key, value);
       },
     };
-    const profile = createAssistantUserProfileManager({ storage });
+    const profile = createAssistantUserProfileManager({
+      currentDestination,
+      storage,
+    });
     const javascript = ts.transpileModule(
       runtimeFunction("saveCanonicalPlaceAction"),
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
@@ -1499,6 +1511,7 @@ describe("canonical saved place action", () => {
       expect(response?.text).not.toContain("place-action:");
       expect(
         createAssistantUserProfileManager({
+          currentDestination,
           storage: f.storage,
         }).getFavoritePlaces(),
       ).toContainEqual(
@@ -1509,8 +1522,7 @@ describe("canonical saved place action", () => {
       );
       f.profile.recordInteraction("next prompt");
       expect(
-        JSON.parse(f.storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY)!)
-          .favoritePlaces,
+        JSON.parse(f.storage.getItem(morroKey)!).profile.favoritePlaces,
       ).toHaveLength(1);
       f.save(
         "place-action:save:place-a:add",
@@ -1573,11 +1585,30 @@ describe("canonical saved place action", () => {
       placeId: "place-b",
       destinationId: f.state.destinationId,
     });
-    f.profile.addFavoritePlace({
-      name: f.state.place,
-      placeId: "place-a",
-      destinationId: "itacare",
+    const active = {
+      source: "destination-owner" as const,
+      destination: { id: "itacare", modules: { assistant: true } },
+    };
+    const foreign = createAssistantUserProfileManager({
+      storage: f.storage,
+      currentDestination: () => active,
     });
+    const itacare = { ...f.state, destinationId: "itacare" };
+    expect(
+      f.save("place-action:save:place-a:add", itacare, foreign, f.storage, "pt")
+        ?.metadata?.state,
+    ).toBe("saved");
+    const before = readSavedPlaces(f.storage, "itacare");
+    expect(before.places).toHaveLength(1);
+    expect(
+      f.save(
+        "place-action:save:place-a:add",
+        itacare,
+        f.profile,
+        f.storage,
+        "pt",
+      )?.metadata?.state,
+    ).toBe("unavailable");
     expect(
       f.save(
         "place-action:save:place-a:add",
@@ -1587,7 +1618,7 @@ describe("canonical saved place action", () => {
         "pt",
       )?.metadata?.state,
     ).toBe("saved");
-    expect(f.profile.getFavoritePlaces()).toHaveLength(4);
+    expect(f.profile.getFavoritePlaces()).toHaveLength(3);
     expect(
       f.save(
         "place-action:save:place-a:remove",
@@ -1597,12 +1628,42 @@ describe("canonical saved place action", () => {
         "pt",
       )?.metadata?.state,
     ).toBe("removed");
-    expect(f.profile.getFavoritePlaces()).toHaveLength(3);
+    expect(f.profile.getFavoritePlaces()).toHaveLength(2);
+    expect(readSavedPlaces(f.storage, "itacare")).toEqual(before);
+    expect(
+      readSavedPlaces(f.storage, morroSnapshot.destination.id).places,
+    ).toEqual(f.profile.getFavoritePlaces());
     expect(
       createAssistantUserProfileManager({
+        currentDestination,
         storage: f.storage,
       }).getFavoritePlaces(),
     ).toEqual(f.profile.getFavoritePlaces());
+  });
+  it("cannot overwrite mixed legacy favorites via a direct save", () => {
+    const f = fixture();
+    const seed = JSON.stringify({
+      favoritePlaces: [
+        { name: "local" },
+        { ...f.state, name: "foreign", destinationId: "itacare" },
+      ],
+    });
+    f.storage.setItem(ASSISTANT_PROFILE_STORAGE_KEY, seed);
+    const mixed = JSON.stringify({
+      destinationId: morroSnapshot.destination.id,
+      profile: JSON.parse(seed) as unknown,
+    });
+    f.storage.setItem(morroKey, mixed);
+    const profile = createAssistantUserProfileManager({
+      currentDestination,
+      storage: f.storage,
+    });
+    expect(
+      f.save("place-action:save:place-a:add", f.state, profile, f.storage, "pt")
+        ?.metadata?.state,
+    ).toBe("unavailable");
+    expect(f.storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY)).toBe(seed);
+    expect(f.storage.getItem(morroKey)).toBe(mixed);
   });
   it("removes the selected place and preserves other favorites", () => {
     const f = fixture();
@@ -1633,7 +1694,7 @@ describe("canonical saved place action", () => {
     { destinationId: null },
   ])("refuses stale or noncanonical context %j", (change) => {
     const f = fixture();
-    const before = f.storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY);
+    const before = f.storage.getItem(morroKey);
     expect(
       f.save(
         "place-action:save:place-a:add",
@@ -1643,7 +1704,7 @@ describe("canonical saved place action", () => {
         "pt",
       )?.metadata?.state,
     ).toBe("stale");
-    expect(f.storage.getItem(ASSISTANT_PROFILE_STORAGE_KEY)).toBe(before);
+    expect(f.storage.getItem(morroKey)).toBe(before);
     expect(f.profile.getFavoritePlaces()).toEqual([]);
   });
   it.each([

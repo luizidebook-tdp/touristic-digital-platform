@@ -9,7 +9,10 @@ import {
   type NavigationRuntimeSnapshot,
 } from "@touristic/navigation";
 
-import type { BrowserAssistantRuntime } from "../assistant/browser-assistant-runtime.js";
+import type {
+  BrowserAssistantRuntime,
+  BrowserAssistantRuntimeOptions,
+} from "../assistant/browser-assistant-runtime.js";
 import { morroDeSaoPauloDestination as morro } from "../config/destination.js";
 import type { NavigationContextualSuggestions } from "./navigation-contextual-suggestions.js";
 import type { NavigationDomEventBridge } from "./navigation-dom-events.js";
@@ -166,11 +169,16 @@ describe("browser navigation runtime install", () => {
     >(() => requestPort);
     const createEventBridge = vi.fn(() => bridge);
     const createGuidanceUi = vi.fn(() => guidanceUi);
-    const installAssistant = vi.fn(() => assistant);
+    const installAssistant = vi.fn<
+      (options: BrowserAssistantRuntimeOptions) => BrowserAssistantRuntime
+    >(() => assistant);
 
-    const currentDestination = () => morro;
+    const snapshot = { destination: morro, source: "static-fallback" as const };
+    let active: typeof morro | null = morro;
+    const currentDestination = () => active;
     const installed = installBrowserNavigationRuntime({
       currentDestination,
+      currentAssistantDestination: () => snapshot,
       map,
       sdk,
       document,
@@ -203,7 +211,13 @@ describe("browser navigation runtime install", () => {
     expect(requestPortOptions?.document).toBe(document);
     expect(requestPortOptions?.lifecycle).toBe(lifecycle);
     expect(typeof requestPortOptions?.onError).toBe("function");
+    const resolve = installAssistant.mock.calls[0]?.[0].currentDestination;
+    expect(resolve?.()).toBe(snapshot);
+    active = null;
+    expect(resolve?.()).toBeNull();
+    active = morro;
     expect(installAssistant).toHaveBeenCalledWith({
+      currentDestination: resolve,
       document,
       navigation: lifecycle,
     });

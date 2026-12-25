@@ -29,6 +29,7 @@ import {
 } from "./public-place-catalog-presentation.js";
 import { groupProjectedMarkers } from "./explore-marker-grouping.js";
 import {
+  readSavedPlaces,
   getAssistantMainMenu,
   normalizeAssistantVoiceLanguage,
   type AssistantLocale,
@@ -3725,22 +3726,10 @@ export function installExploreLocationsControl({
     ) {
       let saved = false;
       try {
-        const stored: unknown = JSON.parse(
-          document.defaultView?.localStorage?.getItem("morro_user_profile") ??
-            "null",
-        );
-        if (
-          stored &&
-          typeof stored === "object" &&
-          "favoritePlaces" in stored &&
-          Array.isArray(stored.favoritePlaces)
-        )
-          saved = stored.favoritePlaces.some(
-            (place: unknown) =>
-              place &&
-              typeof place === "object" &&
-              "placeId" in place &&
-              "destinationId" in place &&
+        const storage = document.defaultView?.localStorage;
+        if (storage)
+          saved = readSavedPlaces(storage, selected.destinationId).places.some(
+            (place) =>
               place.placeId === selected.placeId &&
               place.destinationId === selected.destinationId,
           );

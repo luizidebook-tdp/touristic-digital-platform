@@ -1,4 +1,5 @@
 import {
+  sameAssistantProfilePlace,
   createAssistantDomainHandlers,
   createAssistantUserProfileManager,
   type AssistantDialogIntentHandler,
@@ -491,19 +492,56 @@ export function createAssistantBrowserDomainHandlers(
           }
           const existing = matches[0];
 
-          if (operation === "add") {
-            if (existing) {
-              return {
-                text: favoriteMutationText(language, "already", existing.name),
-                metadata: {
-                  domain: "favorites",
-                  state: "already_saved",
-                  place: existing.name,
-                  count: favorites.length,
-                },
-              };
-            }
-            profile.addFavoritePlace({ name: place });
+          if (operation === "add" && existing) {
+            return {
+              text: favoriteMutationText(language, "already", existing.name),
+              metadata: {
+                domain: "favorites",
+                state: "already_saved",
+                place: existing.name,
+                count: favorites.length,
+              },
+            };
+          }
+          if (operation === "remove" && !existing) {
+            return {
+              text: favoriteMutationText(language, "missing", place),
+              metadata: {
+                domain: "favorites",
+                state: "not_found",
+                place,
+                count: favorites.length,
+              },
+            };
+          }
+
+          const target = existing ?? { name: place };
+          const next = existing
+            ? favorites.filter(
+                (item) => !sameAssistantProfilePlace(item, target),
+              )
+            : [...favorites, { name: place, savedAt: Date.now() }];
+          let persisted = false;
+          try {
+            persisted =
+              !!options.storage &&
+              profile.persistFavorites(target, next, options.storage);
+          } catch {
+            // Storage can deny the write or its verification read.
+          }
+          if (!persisted)
+            return {
+              text: favoriteMutationText(
+                language,
+                operation === "add" ? "ask_add" : "ask_remove",
+              ),
+              metadata: {
+                domain: "favorites",
+                state: "awaiting_place",
+                operation,
+              },
+            };
+          if (!existing) {
             return {
               text: favoriteMutationText(language, "added", place),
               options: [{ label: place, value: place }],
@@ -516,18 +554,6 @@ export function createAssistantBrowserDomainHandlers(
             };
           }
 
-          if (!existing) {
-            return {
-              text: favoriteMutationText(language, "missing", place),
-              metadata: {
-                domain: "favorites",
-                state: "not_found",
-                place,
-                count: favorites.length,
-              },
-            };
-          }
-          profile.removeFavoritePlace(existing);
           return {
             text: favoriteMutationText(language, "removed", existing.name),
             metadata: {

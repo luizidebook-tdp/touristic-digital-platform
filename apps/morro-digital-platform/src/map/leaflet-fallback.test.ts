@@ -159,16 +159,23 @@ it.each([false, true])(
     ) => {
       start(
         input: typeof provider,
-        currentDestination: () => typeof morroDeSaoPauloDestination,
+        currentAssistantDestination: () => {
+          source: "static-fallback";
+          destination: typeof morroDeSaoPauloDestination;
+        },
       ): Promise<{ ready: boolean }>;
       aliases: { mapboxPrimaryInstance?: typeof map };
     };
     const runtime = execute(dependencies);
-    const currentDestination = () => morroDeSaoPauloDestination;
+    const resolved = {
+      source: "static-fallback" as const,
+      destination: morroDeSaoPauloDestination,
+    };
+    const currentAssistantDestination = () => resolved;
     await expect(
       runtime.start(
         failedReal ? { ...provider, mode: "real" } : provider,
-        currentDestination,
+        currentAssistantDestination,
       ),
     ).resolves.toEqual({ ready: true });
     if (projection) {
@@ -179,8 +186,20 @@ it.each([false, true])(
     }
     expect(setNativeMap).toHaveBeenCalledExactlyOnceWith(map);
     expect(runtime.aliases.mapboxPrimaryInstance).toBe(map);
+    const [installed] = installBrowserNavigationRuntime.mock
+      .calls[0] as unknown as [
+      {
+        currentDestination: () => unknown;
+        currentAssistantDestination: () => unknown;
+      },
+    ];
+    expect(installed.currentDestination()).toBe(resolved.destination);
+    expect(installed.currentAssistantDestination()).toBe(resolved);
     expect(installBrowserNavigationRuntime).toHaveBeenCalledExactlyOnceWith({
-      currentDestination,
+      currentAssistantDestination,
+      currentDestination: expect.any(
+        Function,
+      ) as () => typeof morroDeSaoPauloDestination,
       map,
       sdk: provider.sdk,
       document: expect.any(Object) as object,

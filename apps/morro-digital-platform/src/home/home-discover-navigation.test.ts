@@ -209,8 +209,10 @@ async function fixture(
           };
         if (name === "@touristic/assistant")
           return {
-            createAssistantUserProfileManager: () => ({
-              getFavoritePlaces: () => saved,
+            readSavedPlaces: () => ({
+              key: "morro_user_profile",
+              snapshot: null,
+              places: saved,
             }),
           };
         throw new Error("Unexpected import: " + name);

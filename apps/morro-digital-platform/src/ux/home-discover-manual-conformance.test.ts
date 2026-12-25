@@ -140,7 +140,7 @@ describe("Home / Discover UX V2 manual conformance", () => {
     expect(controller).toContain('"morro:explore-reset-requested"');
     expect(controller).not.toContain('"morro:assistant-option-selected"');
     expect(controller).toContain("createManualPlaceSearch()");
-    expect(controller).toContain("getFavoritePlaces()");
+    expect(controller).toContain("readSavedPlaces(");
     expect(controller).toContain('type: "show_search_results"');
     expect(controller).toContain("openPrivacyPreferences()");
     expect(controller).not.toContain("profile.html");
@@ -407,8 +407,21 @@ describe("saved places read feedback", () => {
       { exports: managerExports },
     );
     const storage = {
-      getItem: () => {
+      getItem: (key: string) => {
+        if (key !== "morro_user_profile:" + morroPage.destinationId)
+          throw new Error("Unexpected key");
         if (denied) throw new Error("Storage denied");
+        if (snapshot === null) return null;
+        try {
+          const profile: unknown = JSON.parse(snapshot);
+          if (profile && typeof profile === "object" && !Array.isArray(profile))
+            return JSON.stringify({
+              destinationId: morroPage.destinationId,
+              profile,
+            });
+        } catch {
+          /* Preserve malformed bytes. */
+        }
         return snapshot;
       },
       setItem: () => {
@@ -419,7 +432,7 @@ describe("saved places read feedback", () => {
       transpileModule(
         `${home.slice(copyStart, copyEnd)}
 const copy = MANUAL_COPY[locale];
-const createAssistantUserProfileManager = managerExports.createAssistantUserProfileManager;
+const readSavedPlaces = managerExports.readSavedPlaces;
 function consumeSaved() { const action = "saved"; ${home.slice(start, end)} }
 consumeSaved();`,
         {},
