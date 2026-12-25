@@ -159,6 +159,22 @@ test("visual migration retains trigger union and selects classified legacy paths
 test("visual migration cannot conceal existing unclassified runtime paths", () => {
   for (const file of [
     "services/destinations/src/index.ts",
+    "services/destinations/src/index.test.ts",
+  ]) {
+    const report = analyzeFiles([file]);
+    assert.equal(report.classificationBlocked, false, file);
+    assert.deepEqual(report.domains, ["destination-host-isolation"]);
+    assert.equal(report.risk, "CRITICAL");
+    assert.equal(report.qualityProfile, "DEEP_PROOF");
+    assert.ok(report.needsFullSecurity && report.needsFullRegression);
+    assert.deepEqual(
+      selectSuites(report),
+      suiteManifest.suites.map((suite) => suite.workflow),
+    );
+  }
+  for (const file of [
+    "services/destinations/src/index.ts.bak",
+    "services/destinations/src/index.test.tsx",
     "services/destinations/src/schema.ts",
     "packages/auth-browser/src/unclassified.ts",
   ]) {

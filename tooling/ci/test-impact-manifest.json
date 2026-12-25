@@ -887,7 +887,9 @@
         "apps/morro-digital-platform/tooling/destination-request-resolver.mjs",
         "apps/morro-digital-platform/tooling/destination-request-resolver.test.mjs",
         "apps/morro-digital-platform/tooling/dev-server.mjs",
-        "apps/morro-digital-platform/tooling/platform-operations.test.mjs"
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
+        "services/destinations/src/index.ts",
+        "services/destinations/src/index.test.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth"],
@@ -952,7 +954,9 @@
     "leaflet-map-fallback": {
       "paths": [
         "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
-        "apps/morro-digital-platform/src/map/leaflet-fallback.test.ts"
+        "apps/morro-digital-platform/src/map/leaflet-fallback.test.ts",
+        "apps/morro-digital-platform/src/development/mapbox-sdk.ts",
+        "apps/morro-digital-platform/src/development/mapbox-sdk.test.ts"
       ],
       "risk": "HIGH",
       "dependsOn": [],

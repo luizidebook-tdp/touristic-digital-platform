@@ -455,6 +455,49 @@ test("affiliate portal markup stays blocked until its browser proof is routed", 
   }
 });
 
+const mapFallback = [
+  "apps/morro-digital-platform/src/development/mapbox-sdk.ts",
+  "apps/morro-digital-platform/src/development/mapbox-sdk.test.ts",
+];
+const destinationEntries = [
+  "services/destinations/src/index.ts",
+  "services/destinations/src/index.test.ts",
+];
+
+test("map fallback and destination entries inherit exact proof and reject aliases", () => {
+  for (const [paths, reference] of [
+    [
+      mapFallback,
+      "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
+    ],
+    [
+      destinationEntries,
+      "apps/morro-digital-platform/tooling/destination-request-resolver.mjs",
+    ],
+  ]) {
+    const expected = analyzeFiles([reference]);
+    assert.equal(expected.classificationBlocked, false);
+    for (const path of paths) {
+      assert.deepEqual(analyzeFiles([path]), { ...expected, files: [path] });
+      for (const alias of nearCollisions(path))
+        assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+    }
+  }
+  for (const files of [
+    [...mapFallback, ...destinationEntries],
+    [...destinationEntries, ...mapFallback],
+  ]) {
+    const report = analyzeFiles(files);
+    assert.equal(report.classificationBlocked, false);
+    assert.equal(report.risk, "CRITICAL");
+    assert.equal(report.qualityProfile, "DEEP_PROOF");
+    assert.ok(
+      report.needsBrowser && report.needsVisual && report.needsDatabase,
+    );
+    assert.ok(report.needsFullSecurity && report.needsFullRegression);
+  }
+});
+
 test("catalog and owner panel impact additions preserve all prior rules and coverage", () => {
   const before = JSON.parse(
     execFileSync(
@@ -474,7 +517,8 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
   );
   const additions = {
     "platform-html-server": [platformHarness],
-    "destination-host-isolation": [platformHarness],
+    "destination-host-isolation": [platformHarness, ...destinationEntries],
+    "leaflet-map-fallback": mapFallback,
     "ux-text-voice": [
       "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
     ],
