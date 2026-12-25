@@ -6,6 +6,8 @@
       "pathPrefixes": [
         "apps/morro-digital-platform/src/map/",
         "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
+        "apps/morro-digital-platform/src/development/mapbox-sdk.ts",
+        "apps/morro-digital-platform/src/development/mapbox-sdk.test.ts",
         "apps/morro-digital-platform/public/",
         "apps/morro-digital-platform/src/browser-entry.ts",
         "apps/morro-digital-platform/src/layouts/app-shell.ts",
@@ -203,6 +205,8 @@
         "apps/morro-digital-platform/tooling/destination-public-templates.test.mjs",
         "apps/morro-digital-platform/tooling/destination-request-resolver.mjs",
         "apps/morro-digital-platform/tooling/destination-request-resolver.test.mjs",
+        "services/destinations/src/index.ts",
+        "services/destinations/src/index.test.ts",
         "apps/control-center/public/control-center.js",
         "apps/control-center/public/control-center-business-cms.js",
         "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",

@@ -439,6 +439,8 @@ test("assistant and text voice UX ownership uses exact map literals", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
     "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
+    "apps/morro-digital-platform/src/development/mapbox-sdk.ts",
+    "apps/morro-digital-platform/src/development/mapbox-sdk.test.ts",
     "apps/morro-digital-platform/src/browser-entry.ts",
     "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.ts",
     "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.test.ts",
@@ -764,6 +766,29 @@ test("staging Blueprint has exact ci-release ownership without aliases", () => {
       () => assertOwnershipCoverage([alias], canonical),
       /FAST_GATE_OWNERSHIP_UNCOVERED/,
     );
+  }
+});
+
+test("destination service entry points retain exclusive auth ownership", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  for (const path of [
+    "services/destinations/src/index.ts",
+    "services/destinations/src/index.test.ts",
+  ]) {
+    const owners = registry.domains.filter((domain) =>
+      domain.pathPrefixes.some((prefix) => matchesOwnershipPath(path, prefix)),
+    );
+    assert.deepEqual(
+      owners.map((owner) => owner.id),
+      ["auth"],
+    );
+    assert.deepEqual(owners[0].contracts, ["platform-authz"]);
+    assertOwnershipCoverage([path], registry);
+    for (const suffix of [".bak", "x", "/nested.ts"])
+      assert.throws(
+        () => assertOwnershipCoverage([path + suffix], registry),
+        /FAST_GATE_OWNERSHIP_UNCOVERED/,
+      );
   }
 });
 
