@@ -1,5 +1,34 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-EDITORIAL-CATALOG-A-20261225-R2": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/editorial-catalog-a-20261225-r2",
+      "baseSha": "f60ec37a317b985e409edf988f2b832110876ed4",
+      "paths": [
+        "apps/control-center/public/control-center.js",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.test.ts",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.ts",
+        "apps/morro-digital-platform/src/map/public-place-map-client-v2.test.ts",
+        "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
+        "apps/morro-digital-platform/tooling/admin-api.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "packages/content/src/public-projection.test.ts",
+        "packages/content/src/public-projection.ts",
+        "services/content/src/content-admin-service.ts",
+        "services/content/src/mysql-content-repository.ts",
+        "services/content/src/mysql-integration.test.ts",
+        ".morro/changesets/MD-EDITORIAL-CATALOG-A-20261225-R2.json"
+      ],
+      "domains": ["auth", "business", "map"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T03:15:18.000Z"
+    }
+  }
 }
