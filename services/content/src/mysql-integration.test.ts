@@ -9,6 +9,68 @@ import {
 
 const databaseUrl = process.env.CONTENT_DATABASE_URL ?? "";
 
+it("reads one published OSM identity without a commercial lookup", async () => {
+  const input = {
+    destinationId: "sample-73",
+    sourceReference: "osm:relation:101",
+    locale: "pt_BR",
+  };
+  const at = "2026-01-01T00:00:00.000Z";
+  const row = {
+    id: "document-a",
+    destination_id: input.destinationId,
+    source_reference: input.sourceReference,
+    locale: "pt-BR",
+    kind: "place",
+    status: "published",
+    version: 3,
+    fields_json: { title: "Manual", description: null, note: "private" },
+    created_at: at,
+    updated_at: at,
+    published_at: at,
+    archived_at: null,
+    scheduled_for: null,
+  };
+  const other = { ...row, id: "document-b", destination_id: "sample-74" };
+  const read = (rows: unknown[]) =>
+    new MySqlContentRepository({
+      async execute(sql: string, params: string[]) {
+        expect(params).toEqual([
+          input.destinationId,
+          input.sourceReference,
+          "pt-br",
+        ]);
+        expect(sql).toContain(
+          "CAST(destination_id AS BINARY) = CAST(? AS BINARY)",
+        );
+        expect(sql).toContain(
+          "CAST(source_reference AS BINARY) = CAST(? AS BINARY)",
+        );
+        expect(sql).toContain("status = 'published'");
+        expect(sql).not.toMatch(/LIKE|LIMIT|business_/iu);
+        return [rows];
+      },
+    } as unknown as ReturnType<typeof createContentPool>).getPublishedOsmPlace(
+      input,
+    );
+  const result = await read([row]);
+  expect(result?.version).toBe(3);
+  expect(result?.fields).toEqual({
+    title: "Manual",
+    description: null,
+    attribution: "© OpenStreetMap contributors",
+    license: "ODbL-1.0",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+  });
+  expect(await read([other])).toBeNull();
+  expect(await read([row, { ...row, id: "document-c" }])).toBeNull();
+  expect(await read([{ ...row, status: "draft" }])).toBeNull();
+  expect(await read([{ ...row, locale: "pt-PT" }])).toBeNull();
+  expect(
+    await read([{ ...row, source_reference: "osm:relation:1010" }]),
+  ).toBeNull();
+});
+
 describe.skipIf(!databaseUrl)("Content owner MySQL acceptance", () => {
   if (!databaseUrl) return;
 

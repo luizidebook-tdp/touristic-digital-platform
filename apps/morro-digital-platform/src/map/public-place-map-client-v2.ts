@@ -1,3 +1,4 @@
+import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 import type {
   PublicPlaceDetail,
   PublicPlaceMapItem,
@@ -153,4 +154,158 @@ export function createPublicPlaceMapClient(
       return body;
     },
   });
+}
+
+// Keep one loader per map. Abort its lifetime signal when the active context changes.
+export function createEditorialMapLoader(fetchImpl: typeof fetch = fetch) {
+  let active: AbortController | undefined;
+  return async function load(
+    context: ResolvedPublicDestination | null,
+    language: string,
+    bbox: Parameters<PublicPlaceMapClient["listMap"]>[0]["bbox"],
+    lifetime: AbortSignal,
+    limit = 100,
+  ) {
+    const prior = active;
+    active = new AbortController();
+    const controller = active;
+    prior?.abort();
+    const signal = AbortSignal.any([controller.signal, lifetime]);
+    signal.throwIfAborted();
+    const d = context?.destination;
+    const locale = language.replaceAll("_", "-").toLowerCase();
+    if (
+      !d ||
+      context.source !== "destination-owner" ||
+      d.modules?.map !== true ||
+      typeof d.id !== "string" ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(d.id) ||
+      d.id.length > 120 ||
+      !Number.isSafeInteger(d.radiusMeters) ||
+      d.radiusMeters < 100 ||
+      d.radiusMeters > 100000 ||
+      !Number.isFinite(d.center?.latitude) ||
+      Math.abs(d.center.latitude) > 89 ||
+      !Number.isFinite(d.center?.longitude) ||
+      Math.abs(d.center.longitude) > 180 ||
+      !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(locale) ||
+      locale.length > 40 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100 ||
+      bbox.length !== 4 ||
+      !Array.from(bbox).every(Number.isFinite) ||
+      bbox[0] < -180 ||
+      bbox[2] > 180 ||
+      bbox[1] < -90 ||
+      bbox[3] > 90 ||
+      bbox[0] >= bbox[2] ||
+      bbox[1] >= bbox[3]
+    )
+      throw new Error("EDITORIAL_INVALID_SCOPE");
+    const {
+      id,
+      radiusMeters,
+      center: { latitude, longitude },
+    } = d;
+    const [west, south, east, north] = bbox;
+    function check() {
+      if (
+        context?.destination !== d ||
+        context?.source !== "destination-owner" ||
+        d?.id !== id ||
+        d?.modules?.map !== true ||
+        d.radiusMeters !== radiusMeters ||
+        d.center?.latitude !== latitude ||
+        d.center?.longitude !== longitude
+      )
+        controller.abort();
+      signal.throwIfAborted();
+    }
+    const params = new URLSearchParams({
+      destinationId: id,
+      projection: "editorial",
+      locale,
+      bbox: bbox.join(","),
+      limit: String(limit),
+    });
+    try {
+      const pages: unknown[] = [];
+      let collectionVersion: string | undefined;
+      let previous = "",
+        count = 0;
+      const invalid = () => new Error("EDITORIAL_INVALID_PAGE");
+      for (;;) {
+        check();
+        const response = await fetchImpl(
+          `/d/${id}/api/places/v1/map?${params}`,
+          {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            redirect: "error",
+            cache: "no-store",
+            credentials: "omit",
+            signal,
+          },
+        );
+        check();
+        if (response.status !== 200)
+          throw new Error(`EDITORIAL_HTTP_${response.status}`);
+        const page: unknown = await response.json();
+        check();
+        if (
+          !isRecord(page) ||
+          !Array.isArray(page.items) ||
+          page.items.length > limit ||
+          (page.nextCursor !== null && page.items.length !== limit)
+        )
+          throw invalid();
+        for (const item of page.items) {
+          if (
+            ++count > 250 ||
+            !isRecord(item) ||
+            item.destinationId !== id ||
+            item.locale !== locale ||
+            typeof item.sourceReference !== "string" ||
+            item.sourceReference.length > 240 ||
+            !/^osm:(node|way|relation):[1-9][0-9]*$/u.test(
+              item.sourceReference,
+            ) ||
+            item.sourceReference <= previous ||
+            typeof item.latitude !== "number" ||
+            !(item.latitude >= south && item.latitude <= north) ||
+            typeof item.longitude !== "number" ||
+            !(item.longitude >= west && item.longitude <= east)
+          )
+            throw invalid();
+          previous = item.sourceReference;
+        }
+        if (pages.length || page.nextCursor !== null) {
+          const version = page.collectionVersion;
+          if (typeof version !== "string" || !/^[0-9a-f]{64}$/u.test(version))
+            throw invalid();
+          if (collectionVersion !== undefined && collectionVersion !== version)
+            throw new Error("EDITORIAL_COLLECTION_CHANGED");
+          collectionVersion = version;
+        }
+        pages.push(page);
+        if (page.nextCursor === null) break;
+        if (
+          count >= 250 ||
+          page.nextCursor !== ["editorial1", id, locale, previous].join("|")
+        )
+          throw invalid();
+        params.set("cursor", page.nextCursor);
+      }
+      const { editorialPlaces } =
+        await import("./editorial-place-presentation.js");
+      check();
+      const result = editorialPlaces(context, locale, pages, signal);
+      if (!result) throw invalid();
+      return result;
+    } catch (error) {
+      check();
+      throw error;
+    }
+  };
 }

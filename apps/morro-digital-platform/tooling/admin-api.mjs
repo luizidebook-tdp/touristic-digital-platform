@@ -654,7 +654,7 @@ export function createAdminApi({
     return true;
   }
 
-  function supportContext(request, actor) {
+  function signedSupportSession(request, actor) {
     if (!actor || supportSecret.length < 32) return null;
     const cookies = parseCookies(firstHeader(request.headers?.cookie));
     const payload = verifySupportToken(
@@ -662,6 +662,12 @@ export function createAdminApi({
       supportSecret,
     );
     if (!payload || payload.actorSessionId !== actor.sessionId) return null;
+    return payload;
+  }
+
+  function supportContext(request, actor) {
+    const payload = signedSupportSession(request, actor);
+    if (!payload) return null;
     const effectiveUser = authApi.findConfiguredUser(payload.effectiveUserId);
     if (!effectiveUser) return null;
     return Object.freeze({
@@ -2668,6 +2674,33 @@ export function createAdminApi({
         }
 
         const adapterOutcome = await adapter.handle({
+          ...(namespace === "content" &&
+          mutation &&
+          !support &&
+          !signedSupportSession(request, actor)
+            ? {
+                contentReviewer: () => {
+                  const role = canonicalAuthRole(actor.role);
+                  if (
+                    (role !== "PLATFORM_OWNER" && role !== "PLATFORM_ADMIN") ||
+                    typeof actor.subject !== "string" ||
+                    !actor.subject ||
+                    !actor.sessionId ||
+                    !Number.isSafeInteger(actor.expiresAt) ||
+                    actor.expiresAt <= Math.floor(Date.now() / 1000) ||
+                    !stepUpContext(request, actor)
+                  )
+                    return undefined;
+                  return Object.freeze({
+                    reviewerSubject: actor.subject,
+                    reviewerRole: role,
+                    capability: "content.manage",
+                    delegated: false,
+                    stepUp: "confirmed",
+                  });
+                },
+              }
+            : {}),
           request,
           response,
           requestUrl,

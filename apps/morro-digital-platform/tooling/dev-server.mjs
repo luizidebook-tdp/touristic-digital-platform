@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { readFile, stat, lstat } from "node:fs/promises";
+import { readFile, stat, lstat, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -389,7 +389,72 @@ ticketingRuntimeReady = await ticketingApi.start();
 commerceApi = createCommerceApi({ authApi, getEnvironmentValue });
 await commerceApi.start();
 
-contentAdminRuntime = createContentAdminRuntime({ getEnvironmentValue });
+async function resolveEditorialSource(key) {
+  try {
+    const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");
+    if (
+      config?.policy !== "authorized-bindings-v1" ||
+      config.directory?.startsWith("/") !== true
+    )
+      return null;
+    const { directory } = config;
+    if ((await realpath(directory)) !== directory || directory === "/")
+      return null;
+    const media = String(
+      getEnvironmentValue("MEDIA_STORAGE_BASE_PATH") ?? "",
+    ).trim();
+    const roots = [repositoryRoot, await realpath(repositoryRoot), "/media"];
+    if (media) roots.push(resolve(media), await realpath(resolve(media)));
+    for (const root of roots) {
+      if (
+        isWithinStaticRoot(directory, root) ||
+        isWithinStaticRoot(root, directory)
+      )
+        return null;
+    }
+    const id = key.destinationId;
+    if (!Object.hasOwn(destinationPublicTemplates, id)) return null;
+    const template = destinationPublicTemplates[id];
+    if (template?.id !== id) return null;
+    if (Object.hasOwn(key, "locale")) {
+      const bindings = config.published.filter(
+        (b) =>
+          b.destinationId === id &&
+          b.locale.toLowerCase().replaceAll("_", "-") === key.locale,
+      );
+      if (!bindings.length || bindings.some((b) => !b.publishedAt)) return null;
+      return { directory, bindings };
+    }
+    const bindings = config.review.filter(
+      (b) =>
+        b.destinationId === id &&
+        b.documentId === key.documentId &&
+        b.revision === key.revision,
+    );
+    if (bindings.length !== 1 || Object.hasOwn(bindings[0], "publishedAt"))
+      return null;
+    const destination = await resolvePublicDestination(
+      destinationRuntime,
+      template,
+      {
+        requireOwner: true,
+      },
+    );
+    if (destination?.modules.map !== true) return null;
+    return {
+      directory,
+      bindings,
+      scope: { source: "destination-owner", destination },
+    };
+  } catch {
+    return null;
+  }
+}
+
+contentAdminRuntime = createContentAdminRuntime({
+  getEnvironmentValue,
+  resolveEditorialSource,
+});
 await contentAdminRuntime.start();
 
 placePlatformRuntime = createPlacePlatformRuntime({
@@ -944,6 +1009,20 @@ const server = createServer(async (request, response) => {
       if (handled) return;
     }
     if (requestUrl.pathname.startsWith("/api/places/v1/")) {
+      if (
+        requestUrl.pathname === "/api/places/v1/map" &&
+        requestUrl.searchParams.has("projection")
+      ) {
+        await contentAdminRuntime.editorialMap(
+          request,
+          response,
+          requestUrl,
+          trustedPlace?.scope,
+          destinationRuntime,
+          destinationPublicTemplates[trustedPlace?.scope?.destinationId],
+        );
+        return;
+      }
       const handled = await placePlatformRuntime.handlePublic(
         request,
         response,
