@@ -911,7 +911,10 @@
         "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
         "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
         "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
-        "apps/morro-digital-platform/tooling/platform-operations.test.mjs"
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+        "services/content/src/content-admin-service.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["business", "auth"],
@@ -940,7 +943,8 @@
         "apps/morro-digital-platform/src/runtime/public-destination.ts",
         "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
         "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
-        "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts"
+        "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
+        "apps/morro-digital-platform/src/map/public-place-map-client-v2.test.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth", "business"],
