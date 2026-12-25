@@ -46,6 +46,21 @@ describe("Destination owner service", () => {
     });
   });
 
+  it("rejects stale versions on replace and setStatus after an intervening update", async () => {
+    const service = new DestinationAdminService(
+      new MemoryDestinationRepository(),
+    );
+    await service.create(fixture);
+    const saved = await service.setStatus(fixture.id, "suspended", 1);
+    expect(saved).toMatchObject({ status: "updated", data: { version: 2 } });
+    const conflict = { status: "conflict", error: "DESTINATION_STALE_VERSION" };
+    expect(await service.replace(fixture.id, fixture, 1)).toEqual(conflict);
+    expect(await service.setStatus(fixture.id, "active", 1)).toEqual(conflict);
+    expect(await service.read(fixture.id)).toMatchObject({
+      data: { version: 2, status: "suspended" },
+    });
+  });
+
   it("rejects duplicate creation and invalid identifiers", async () => {
     const service = new DestinationAdminService(
       new MemoryDestinationRepository(),

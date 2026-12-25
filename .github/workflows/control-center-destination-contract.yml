@@ -102,6 +102,7 @@ jobs:
           BUSINESS_HASH=$(node --input-type=module -e "import('./services/auth/dist/credentials.js').then(m => console.log(m.hashPassword(process.argv[1], Buffer.alloc(16, 32))))" "$PASSWORD")
           USERS=$(node -e 'console.log(JSON.stringify([
             {id:"destination-owner",email:"destination-owner@example.com",passwordHash:process.argv[1],role:"PLATFORM_OWNER",businessIds:[]},
+            {id:"destination-admin",email:"destination-admin@example.com",passwordHash:process.argv[1],role:"PLATFORM_ADMIN",businessIds:[]},
             {id:"destination-business",email:"destination-business@example.com",passwordHash:process.argv[2],role:"BUSINESS_OWNER",businessIds:["fixture-business"]}
           ]))' "$OWNER_HASH" "$BUSINESS_HASH")
           DASHBOARD_AUTH_SECRET="destination-auth-secret-0123456789abcdef" \
@@ -170,21 +171,51 @@ jobs:
               await page.locator('input[name="tagline"]').fill('Destino governado de teste');
               await page.locator('input[name="lat"]').fill('-13.38');
               await page.locator('input[name="lng"]').fill('-38.91');
-              await page.locator('textarea[name="modules"]').fill('map, assistant');
+              const modules = ['map', 'navigation', 'assistant', 'businessPortal', 'adminCrm', 'unknown-name'];
+              await page.locator('textarea[name="modules"]').fill('map, navigation\nassistant, businessPortal,\n adminCrm, unknown-name');
               await page.locator('textarea[name="featureFlags"]').fill('{"map":true,"assistant":true}');
               await page.locator('textarea[name="reason"]').fill('Criacao E2E governada do destino');
               await page.locator('input[name="password"]').fill(password);
               await page.getByRole('button', { name: 'Criar destino governado' }).click();
               await page.getByText('Destino E2E', { exact: true }).waitFor({ timeout: 15000 });
 
+              const url = origin + '/api/admin/v1/destinations/e2e-destination';
+              const read = async () => {
+                const response = await owner.request.get(url);
+                if (response.status() !== 200) throw new Error('DESTINATION_READ_FAILED');
+                return (await response.json()).data;
+              };
+              const first = await read();
+              if (first.version !== 1 || JSON.stringify(first.modules) !== JSON.stringify(modules)) throw new Error('DESTINATION_MODULES_CORRUPTED');
               await page.locator('input[name="tagline"]').fill('Destino E2E atualizado');
               await page.locator('textarea[name="reason"]').fill('Edicao E2E governada do destino');
               await page.locator('input[name="password"]').fill(password);
+              const saving = page.waitForResponse(response => response.url() === url && response.request().method() === 'PUT', { timeout: 15000 });
               await page.getByRole('button', { name: 'Salvar configuração governada' }).click();
-              await page.waitForResponse(async response => response.url().includes('/api/admin/v1/destinations/e2e-destination') && response.request().method() === 'PUT' && response.status() === 200, { timeout: 15000 });
+              const saved = await saving;
+              if (saved.status() !== 200 || saved.request().postDataJSON().expectedVersion !== first.version) throw new Error('DESTINATION_EDIT_VERSION_MISSING');
               await page.waitForFunction(() => document.querySelector('input[name="tagline"]')?.value === 'Destino E2E atualizado', null, { timeout: 15000 });
-              const persisted = await owner.request.get(origin + '/api/admin/v1/destinations/e2e-destination');
-              if (persisted.status() !== 200 || (await persisted.json()).data?.branding?.tagline !== 'Destino E2E atualizado') throw new Error('DESTINATION_EDIT_NOT_DURABLE');
+              const persisted = await read();
+              if (persisted.version !== 2 || persisted.branding.tagline !== 'Destino E2E atualizado' || JSON.stringify(persisted.modules) !== JSON.stringify(modules)) throw new Error('DESTINATION_EDIT_NOT_DURABLE');
+              const reason = 'Destination version protection';
+              async function reject(client, key, token, data, status, error) {
+                const response = await client.request.put(url, {
+                  headers: { ...headers, 'Idempotency-Key': 'cc:e2e:destination:' + key, 'X-CSRF-Token': token },
+                  data: { destination: first, reason, ...data },
+                });
+                const body = await response.json();
+                if (response.status() !== status || body.error !== error) throw new Error('DESTINATION_GUARD_FAILED:' + key);
+                if (JSON.stringify(await read()) !== JSON.stringify(persisted)) throw new Error('DESTINATION_CHANGED:' + key);
+                return body;
+              }
+              await reject(owner, 'missing-version', auth.csrfToken, {}, 400, 'DESTINATION_VERSION_REQUIRED');
+              await reject(owner, 'stale-version', auth.csrfToken, { expectedVersion: first.version }, 409, 'DESTINATION_STALE_VERSION');
+              await reject(owner, 'invalid-csrf', 'invalid', { expectedVersion: persisted.version }, 403, 'INVALID_CSRF');
+              const admin = await browser.newContext();
+              const adminAuth = await login(admin, 'destination-admin@example.com');
+              const blocked = await reject(admin, 'no-manage', adminAuth.csrfToken, { expectedVersion: persisted.version }, 403, 'CAPABILITY_DENIED');
+              if (blocked.capability !== 'system.manage') throw new Error('DESTINATION_WRONG_CAPABILITY');
+              await admin.close();
               await page.reload();
               await page.locator('#app:not([hidden])').waitFor({ state: 'visible', timeout: 15000 });
               await page.goto(origin + '/apps/control-center/public/index.html#destinations:e2e-destination');
@@ -192,6 +223,7 @@ jobs:
               await page.locator('input[name="tagline"]').waitFor({ timeout: 15000 });
               if (await page.locator('input[name="tagline"]').inputValue() !== 'Destino E2E atualizado') throw new Error('DESTINATION_EDIT_NOT_RENDERED_AFTER_RELOAD');
 
+              if (await page.locator('textarea[name="modules"]').inputValue() !== modules.join(', ')) throw new Error('DESTINATION_MODULES_NOT_RENDERED');
               for (const viewport of [{width:768,height:1024},{width:390,height:844}]) {
                 await page.setViewportSize(viewport);
                 const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);

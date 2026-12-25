@@ -65,12 +65,15 @@ export class DestinationAdminService {
   public async replace(
     id: unknown,
     input: Readonly<Record<string, unknown>>,
+    expectedVersion?: number,
   ): Promise<DestinationAdminResult> {
     const normalized = sanitizeDestinationId(id);
     if (!normalized)
       return { status: "invalid", error: "DESTINATION_INVALID_ID" };
     const current = await this.repository.get(normalized);
     if (!current) return { status: "not_found" };
+    if (expectedVersion !== undefined && current.version !== expectedVersion)
+      return { status: "conflict", error: "DESTINATION_STALE_VERSION" };
     const clean = sanitizeDestinationInput({ ...input, id: normalized });
     if (!clean)
       return { status: "invalid", error: "DESTINATION_INVALID_REQUEST" };
@@ -89,13 +92,18 @@ export class DestinationAdminService {
   public async setStatus(
     id: unknown,
     status: DestinationStatus,
+    expectedVersion?: number,
   ): Promise<DestinationAdminResult> {
     const normalized = sanitizeDestinationId(id);
     if (!normalized)
       return { status: "invalid", error: "DESTINATION_INVALID_ID" };
     const current = await this.repository.get(normalized);
     if (!current) return { status: "not_found" };
-    return this.replace(normalized, { ...current, status });
+    return this.replace(
+      normalized,
+      { ...current, status },
+      expectedVersion === undefined ? current.version : expectedVersion,
+    );
   }
 }
 

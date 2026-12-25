@@ -785,6 +785,71 @@ describe("Control Center Destination owner adapter", () => {
     };
   }
 
+  it("rejects a stale destination editor without changing either destination", async () => {
+    const { DestinationAdminService, MemoryDestinationRepository } =
+      await import("@touristic/destinations-server");
+    const service = new DestinationAdminService(
+      new MemoryDestinationRepository(),
+    );
+    const adapter = createDestinationAdminAdapter({ service });
+    const [morro] = await destinationService().list();
+    await service.create(morro);
+    await service.create({ ...morro, id: "itacare" });
+    const original = await service.read(morro.id);
+    const requestUrl = new URL(
+      "http://localhost/api/admin/v1/destinations/itacare",
+    );
+    async function send(method, payload) {
+      const response = responseCapture();
+      const req = Object.assign(request(method), {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(
+            JSON.stringify({ ...payload, reason: "Revisão de módulos" }),
+          );
+        },
+      });
+      await adapter.handle({ request: req, response, requestUrl });
+      return { code: response.statusCode, body: JSON.parse(response.payload) };
+    }
+    const first = (await send("GET")).body.data;
+    const second = (await send("GET")).body.data;
+    expect([first.version, second.version]).toEqual([1, 1]);
+    const saved = await send("PUT", {
+      destination: { ...first, modules: ["navigation", "assistant"] },
+      expectedVersion: first.version,
+    });
+    expect(saved).toMatchObject({ code: 200, body: { data: { version: 2 } } });
+    const conflict = {
+      code: 409,
+      body: { error: "DESTINATION_STALE_VERSION" },
+    };
+    expect(
+      await send("PUT", {
+        destination: second,
+        expectedVersion: second.version,
+      }),
+    ).toMatchObject(conflict);
+    expect(
+      await send("PATCH", {
+        status: "suspended",
+        expectedVersion: second.version,
+      }),
+    ).toMatchObject(conflict);
+    for (const expectedVersion of [undefined, null, "2", 0, -1, 2.5, 2 ** 53]) {
+      expect(
+        (await send("PATCH", { status: "suspended", expectedVersion })).code,
+      ).toBe(400);
+    }
+    expect((await send("GET")).body.data).toEqual(saved.body.data);
+    expect(await service.read(morro.id)).toEqual(original);
+    expect(
+      await send("PATCH", { status: "suspended", expectedVersion: 2 }),
+    ).toMatchObject({
+      code: 200,
+      body: { data: { status: "suspended", version: 3 } },
+    });
+  });
+
   it("lists through the Destination owner service", async () => {
     const service = destinationService();
     const adapter = createDestinationAdminAdapter({ service });
@@ -833,6 +898,7 @@ describe("Control Center Destination owner adapter", () => {
         yield Buffer.from(
           JSON.stringify({
             status: "suspended",
+            expectedVersion: 1,
             reason: "Manutenção programada",
           }),
         );
