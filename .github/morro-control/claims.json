@@ -1,25 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-DESTINATIONS-B09-20261225": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/cc-destinations-b09-20261225",
-      "baseSha": "b2f40f61b18ff24fddcb69c8369664240d41f92b",
-      "paths": [
-        ".github/workflows/control-center-destination-contract.yml",
-        "apps/control-center/public/control-center.js",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
-        "services/destinations/src/index.test.ts",
-        "services/destinations/src/index.ts",
-        ".morro/changesets/MD-CC-DESTINATIONS-B09-20261225.json"
-      ],
-      "domains": ["auth", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-25T19:29:27.000Z"
-    }
-  }
+  "claims": {}
 }
