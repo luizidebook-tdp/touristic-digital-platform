@@ -125,7 +125,12 @@ jobs:
                     : null;
                   if (value) globalThis.__searchContract.selectedValues.push(value);
                 });
+                const morroSnapshot = {
+                  source: 'static-fallback',
+                  destination: { id: 'morro-de-sao-paulo', modules: { assistant: true } },
+                };
                 globalThis.__searchRuntime = runtimeModule.installBrowserAssistantRuntime({
+                  currentDestination: () => morroSnapshot,
                   document,
                   navigation: {
                     async start(destination) {

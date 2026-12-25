@@ -187,6 +187,22 @@ test("Itacare public UI exact paths retain critical runtime proof and reject nea
   );
 });
 
+const platformHarness =
+  "apps/morro-digital-platform/tooling/platform-operations.test.mjs";
+
+test("platform operations harness inherits exact dev-server impact", () => {
+  const server = "apps/morro-digital-platform/tooling/dev-server.mjs";
+  const { files, ...expected } = analyzeFiles([server]);
+  assert.equal(expected.classificationBlocked, false);
+  assert.equal(expected.risk, "CRITICAL");
+  assert.equal(expected.qualityProfile, "DEEP_PROOF");
+  for (const paths of [[platformHarness], [server, platformHarness]]) {
+    assert.deepEqual(analyzeFiles(paths), { ...expected, files: paths });
+  }
+  for (const alias of nearCollisions(platformHarness))
+    assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+});
+
 test("Itacare app ownership is exact and preserves trusted server ownership", () => {
   const ownership = JSON.parse(
     readFileSync(
@@ -331,6 +347,7 @@ test("assistant profile and context exact paths inherit existing conversation pr
     "packages/assistant/src/context-manager.test.ts",
     "packages/assistant/src/user-profile.ts",
     "packages/assistant/src/user-profile.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
   ]) {
     assert.equal(domain.paths.filter((rule) => rule === path).length, 1);
@@ -455,6 +472,8 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     ),
   );
   const additions = {
+    "platform-html-server": [platformHarness],
+    "destination-host-isolation": [platformHarness],
     "ux-text-voice": [
       "apps/morro-digital-platform/src/layouts/app-shell.contract.test.ts",
     ],
@@ -463,6 +482,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
       "packages/assistant/src/context-manager.ts",
       "packages/assistant/src/context-manager.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
       "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
     ],
     business: [
@@ -493,6 +513,7 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
       "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
       "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
       "apps/morro-digital-platform/tooling/media-publication-snapshot.mjs",
+      platformHarness,
     ],
   };
   const mapR7Paths = [
