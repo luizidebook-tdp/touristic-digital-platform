@@ -50,14 +50,78 @@ function normalizedLocale(value: string): string {
   return value.trim().replace(/_/gu, "-").toLowerCase();
 }
 
+// Stable selection key only. Resolve against the current scoped public list.
+export function editorialPlaceKey(
+  destinationId: string,
+  locale: string,
+  sourceReference: string,
+): string | null {
+  if (
+    typeof destinationId !== "string" ||
+    destinationId.length > 120 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId) ||
+    typeof locale !== "string" ||
+    locale.length > 40 ||
+    !/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/u.test(locale) ||
+    typeof sourceReference !== "string" ||
+    sourceReference.length > 240 ||
+    !/^osm:(node|way|relation):[1-9][0-9]*$/u.test(sourceReference)
+  )
+    return null;
+  return [
+    "editorial",
+    destinationId,
+    normalizedLocale(locale),
+    sourceReference,
+  ].join(":");
+}
+
 function baseLanguage(value: string): string {
   return normalizedLocale(value).split("-", 1)[0] ?? "";
+}
+
+function osmPlace(
+  doc: Pick<PublicContentDocument, "kind" | "sourceReference">,
+) {
+  return doc.kind === "place" && doc.sourceReference?.startsWith("osm:");
+}
+
+function publicFields(
+  doc: Pick<PublicContentDocument, "kind" | "sourceReference" | "fields">,
+) {
+  if (!osmPlace(doc)) {
+    // Never fall back to unrestricted fields for misclassified OSM data.
+    if (
+      /^osm\s*:/iu.test(doc.sourceReference?.trim() ?? "") ||
+      Object.keys(doc.fields).some((key) =>
+        /^osm(?:Geo|Latitude|Longitude|Version|Provider|ObjectId|Type|Timestamp)/iu.test(
+          key,
+        ),
+      )
+    )
+      return null;
+    return doc.fields;
+  }
+  if (!/^osm:(node|way|relation):[1-9][0-9]*$/u.test(doc.sourceReference ?? ""))
+    return null;
+  const { title, description } = doc.fields;
+  if (typeof title !== "string" || !title.trim()) return null;
+  if (description != null && typeof description !== "string") return null;
+  return Object.freeze({
+    title,
+    ...(description !== undefined ? { description } : {}),
+    attribution: "© OpenStreetMap contributors",
+    license: "ODbL-1.0",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+  });
 }
 
 export function projectPublicContent(
   document: ContentDocument,
 ): PublicContentDocument | null {
   if (
+    (osmPlace(document) &&
+      (!Number.isSafeInteger(document.version) || document.version < 1)) ||
     document.status !== "published" ||
     document.publishedAt === undefined ||
     !isIsoTimestamp(document.publishedAt)
@@ -65,6 +129,8 @@ export function projectPublicContent(
     return null;
   }
 
+  const fields = publicFields(document);
+  if (!fields) return null;
   return Object.freeze({
     id: document.id,
     destinationId: document.destinationId,
@@ -74,7 +140,7 @@ export function projectPublicContent(
       ? { sourceReference: document.sourceReference }
       : {}),
     version: document.version,
-    fields: document.fields,
+    fields,
     publishedAt: document.publishedAt,
   });
 }
@@ -123,6 +189,12 @@ export function selectLocalizedPublicContent(
       (document) =>
         document.destinationId === query.destinationId &&
         document.kind === query.kind &&
+        (!osmPlace(document) ||
+          (query.sourceReference !== undefined &&
+            query.preferredLocales.some(
+              (locale) =>
+                normalizedLocale(locale) === normalizedLocale(document.locale),
+            ))) &&
         sameSourceReference(document, query.sourceReference),
     )
     .map((document) => ({
@@ -146,7 +218,7 @@ export function selectLocalizedPublicContent(
   if (
     first &&
     query.kind === "place" &&
-    query.sourceReference?.startsWith("place:")
+    (query.sourceReference?.startsWith("place:") || osmPlace(first))
   ) {
     const locale = normalizedLocale(first.locale);
     if (
@@ -159,6 +231,21 @@ export function selectLocalizedPublicContent(
       return null;
   }
   return first ?? null;
+}
+
+function uniqueOsmPlaces(documents: readonly PublicContentDocument[]) {
+  const seen = new Set<string>();
+  for (const doc of documents) {
+    if (!osmPlace(doc)) continue;
+    const key = JSON.stringify([
+      doc.destinationId,
+      doc.sourceReference,
+      normalizedLocale(doc.locale),
+    ]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
 }
 
 function publicOfflineDocument(
@@ -216,6 +303,7 @@ export function createOfflineContentSnapshot(
       ),
   );
 
+  if (!uniqueOsmPlaces(projected)) return null;
   return Object.freeze({
     schemaVersion: "1",
     destinationId: input.destinationId.trim(),
@@ -281,7 +369,18 @@ function parsePublicOfflineDocument(
       ? value.sourceReference.trim()
       : undefined;
   if (value.sourceReference !== undefined && !sourceReference) return null;
+  if (
+    sourceReference?.startsWith("osm:") &&
+    value.sourceReference !== sourceReference
+  )
+    return null;
 
+  const safeFields = publicFields({
+    kind: kind as OfflineContentKind,
+    ...(sourceReference ? { sourceReference } : {}),
+    fields: Object.freeze({ ...fields }) as ContentFields,
+  });
+  if (!safeFields) return null;
   return Object.freeze({
     id,
     destinationId,
@@ -289,7 +388,7 @@ function parsePublicOfflineDocument(
     locale,
     ...(sourceReference ? { sourceReference } : {}),
     version: Number(version),
-    fields: Object.freeze({ ...fields }) as ContentFields,
+    fields: safeFields,
     publishedAt,
   });
 }
@@ -331,6 +430,7 @@ export function parseOfflineContentSnapshot(
     parsed.push(document);
   }
 
+  if (!uniqueOsmPlaces(parsed)) return null;
   return Object.freeze({
     schemaVersion: "1",
     destinationId,

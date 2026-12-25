@@ -265,3 +265,130 @@ describe("offline content snapshot", () => {
     ).toBeNull();
   });
 });
+
+it("isolates published OSM places and sanitizes offline copies", () => {
+  const sourceReference = "osm:relation:101";
+  const doc = published({ id: "osm-a", locale: "pt-BR", sourceReference });
+  const row = {
+    ...doc,
+    destinationId: "itacare",
+    fields: {
+      title: "Manual",
+      description: null,
+      _editorial: "private",
+      note: "internal",
+    },
+  };
+  const query = {
+    destinationId: row.destinationId,
+    kind: "place" as const,
+    sourceReference,
+    preferredLocales: ["pt_BR"],
+  };
+  const fields = {
+    title: "Manual",
+    description: null,
+    attribution: "© OpenStreetMap contributors",
+    license: "ODbL-1.0",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+  };
+  const duplicate = { ...row, id: "osm-b", locale: "pt_BR" };
+  expect(selectLocalizedPublicContent([row, duplicate], query)).toBeNull();
+  expect(selectLocalizedPublicContent([doc, row], query)?.fields).toEqual(
+    fields,
+  );
+  expect(
+    selectLocalizedPublicContent([{ ...row, locale: "pt-PT" }], query),
+  ).toBeNull();
+  expect(projectPublicContent({ ...row, status: "preview" })).toBeNull();
+  expect(projectPublicContent({ ...row, version: 0 })).toBeNull();
+  expect(
+    projectPublicContent({ ...row, sourceReference: "osm:way:01" }),
+  ).toBeNull();
+  expect(projectPublicContent(doc)?.fields).not.toHaveProperty("description");
+  const input = {
+    destinationId: row.destinationId,
+    generatedAt: "2026-09-21T00:00:00.000Z",
+    expiresAt: "2026-09-22T00:00:00.000Z",
+  };
+  expect(createOfflineContentSnapshot([row, duplicate], input)).toBeNull();
+  const snapshot = createOfflineContentSnapshot([row], input);
+  expect(snapshot?.documents[0]?.fields).toEqual(fields);
+  const legacy = { ...snapshot, documents: [row] };
+  expect(parseOfflineContentSnapshot(legacy)?.documents[0]?.fields).toEqual(
+    fields,
+  );
+  expect(
+    parseOfflineContentSnapshot({ ...legacy, documents: [row, duplicate] }),
+  ).toBeNull();
+  const commercial = { ...row, sourceReference: "place:p-01" };
+  expect(projectPublicContent(commercial)?.fields).toEqual(row.fields);
+});
+
+describe("ITA40 editorial origin boundary", () => {
+  const legacy = published({
+    id: "fixture-legacy",
+    locale: "pt-BR",
+    sourceReference: "place:fixture",
+    fields: { title: "Fixture", summary: "Legacy" },
+  });
+  const osm = {
+    ...legacy,
+    destinationId: "fixture-73",
+    sourceReference: "osm:node:910",
+    fields: {
+      title: "Fixture",
+      osmVersion: 7,
+      osmGeoReceipt: "PRIVATE",
+      osmLatitude: 1,
+    },
+  };
+
+  it("rejects misclassified receipts before public and offline exposure", () => {
+    for (const sourceReference of [
+      "OSM:node:910",
+      " osm:node:910",
+      "osm :node:910",
+      "place:fixture",
+    ]) {
+      const bad = { ...osm, sourceReference };
+      expect(projectPublicContent(bad)).toBeNull();
+      expect(
+        parseOfflineContentSnapshot({
+          schemaVersion: "1",
+          destinationId: osm.destinationId,
+          generatedAt: "2026-09-21T00:00:00.000Z",
+          expiresAt: "2026-09-22T00:00:00.000Z",
+          documents: [bad],
+        }),
+      ).toBeNull();
+    }
+    const { sourceReference: _ref, ...missing } = osm;
+    void _ref;
+    expect(projectPublicContent(missing)).toBeNull();
+  });
+  it("keeps the ODbL credit on exact editorial selection and preserves ordinary Morro", () => {
+    const query = {
+      destinationId: osm.destinationId,
+      kind: "place" as const,
+      preferredLocales: ["pt-BR"],
+      sourceReference: osm.sourceReference,
+    };
+    const result = selectLocalizedPublicContent([legacy, osm], query);
+    expect(result?.fields).toEqual({
+      title: "Fixture",
+      attribution: "© OpenStreetMap contributors",
+      license: "ODbL-1.0",
+      attributionUrl: "https://www.openstreetmap.org/copyright",
+    });
+    expect(result?.version).toBe(legacy.version);
+    expect(result?.sourceReference).toBe(osm.sourceReference);
+    expect(
+      selectLocalizedPublicContent([legacy, osm], {
+        ...query,
+        destinationId: legacy.destinationId,
+      }),
+    ).toBeNull();
+    expect(projectPublicContent(legacy)?.fields).toEqual(legacy.fields);
+  });
+});

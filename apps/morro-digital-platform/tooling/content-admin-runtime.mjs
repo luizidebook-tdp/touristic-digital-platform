@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { shouldApplyRuntimeSchema } from "./database-schema-mode.mjs";
 function unavailable() {
   return Object.freeze({ status: "unavailable", data: null });
@@ -35,6 +36,7 @@ function mappedError(error) {
 }
 
 export function createContentAdminRuntime({
+  resolveEditorialSource,
   getEnvironmentValue = (key) => process.env[key] ?? "",
 } = {}) {
   const databaseUrl = String(
@@ -42,6 +44,7 @@ export function createContentAdminRuntime({
   ).trim();
   let pool = null;
   let service = null;
+  let repository = null;
   let startAttempted = false;
   let startError = databaseUrl ? "CONTENT_ADMIN_NOT_STARTED" : null;
 
@@ -64,9 +67,8 @@ export function createContentAdminRuntime({
       if (shouldApplyRuntimeSchema()) {
         await applyContentM156Schema(pool);
       }
-      service = new ContentAdminApplicationService(
-        new MySqlContentRepository(pool),
-      );
+      repository = new MySqlContentRepository(pool);
+      service = new ContentAdminApplicationService(repository);
       startError = null;
       return true;
     } catch (error) {
@@ -77,6 +79,7 @@ export function createContentAdminRuntime({
       if (pool) await pool.end().catch(() => undefined);
       pool = null;
       service = null;
+      repository = null;
       return false;
     }
   }
@@ -85,6 +88,7 @@ export function createContentAdminRuntime({
     const activePool = pool;
     pool = null;
     service = null;
+    repository = null;
     startAttempted = false;
     if (activePool) await activePool.end();
   }
@@ -132,30 +136,208 @@ export function createContentAdminRuntime({
     }
   }
 
-  async function adminRevise(id, fields) {
+  async function adminRevise(id, fields, expected) {
     if (!service) return unavailable();
     try {
-      const data = await service.revise(id, fields);
+      const data = await service.revise(id, fields, expected);
       return Object.freeze({ status: "updated", data });
     } catch (error) {
       return mappedError(error);
     }
   }
 
-  async function adminTransition(id, input) {
+  async function adminTransition(id, input, reviewer) {
+    let review;
+    if (reviewer !== undefined) {
+      const denied = Object.freeze({
+        status: "unavailable",
+        data: null,
+        error: "CONTENT_REVIEW_EVIDENCE_UNAVAILABLE",
+      });
+      if (
+        !service ||
+        !reviewer ||
+        typeof reviewer !== "object" ||
+        "evidence" in reviewer ||
+        typeof resolveEditorialSource !== "function"
+      )
+        return denied;
+      try {
+        const doc = await service.read(id);
+        if (
+          !doc ||
+          doc.id !== id ||
+          doc.version !== input.expectedRevision ||
+          doc.status !== input.expectedStatus ||
+          doc.updatedAt !== input.expectedUpdatedAt
+        )
+          return mappedError(new Error("CONTENT_CONCURRENT_UPDATE"));
+        // Only the server resolves the source. Do not derive bindings from request fields.
+        const source = await resolveEditorialSource(
+          Object.freeze({
+            destinationId: doc.destinationId,
+            documentId: doc.id,
+            revision: doc.version,
+          }),
+        );
+        if (!source) return denied;
+        const { openEditorialEvidence } =
+          await import("./content-osm-evidence.mjs");
+        const reader = await openEditorialEvidence(
+          source.directory,
+          source.bindings,
+          source.scope,
+        );
+        review = reader?.forReview(doc, reviewer);
+        if (!review) return denied;
+      } catch {
+        return denied;
+      }
+    }
     if (!service) return unavailable();
     try {
-      const data = await service.transition(id, input);
+      const data = await service.transition(id, input, review);
       return Object.freeze({ status: "updated", data });
     } catch (error) {
       return mappedError(error);
     }
   }
 
+  // Called only after the existing Place host gate. No implicit legacy scope.
+  async function editorialMap(request, response, url, scope, owner, template) {
+    function reply(status, data = { error: "PLACE_NOT_FOUND" }) {
+      if (response.destroyed) return;
+      response.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      response.end(JSON.stringify(data));
+    }
+    const id = scope?.destinationId;
+    const params = url.searchParams;
+    if (
+      request.method !== "GET" ||
+      !id ||
+      template?.id !== id ||
+      request.url.split("?")[0] !== "/d/" + id + "/api/places/v1/map" ||
+      params.get("destinationId") !== id ||
+      params.get("projection") !== "editorial"
+    )
+      return reply(404);
+    const allowed = [
+      "projection",
+      "destinationId",
+      "locale",
+      "bbox",
+      "limit",
+      "cursor",
+      "zoom",
+    ];
+    for (const key of params.keys()) {
+      if (!allowed.includes(key) || params.getAll(key).length !== 1)
+        return reply(400);
+    }
+    const locale = params.get("locale");
+    if (
+      !locale ||
+      !params
+        .get("bbox")
+        ?.split(",")
+        .every((v) => v.trim() !== "") ||
+      locale.length > 40 ||
+      !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(locale) ||
+      (params.has("limit") &&
+        !/^(?:[1-9][0-9]?|100)$/u.test(params.get("limit"))) ||
+      (params.has("cursor") &&
+        (!params.get("cursor") ||
+          params.get("cursor").trim() !== params.get("cursor")))
+    )
+      return reply(400);
+    try {
+      const { parsePublicPlaceMapQuery } = await import("@touristic/business");
+      const { projectPublicDestination } =
+        await import("./destination-public-projection.mjs");
+      const query = parsePublicPlaceMapQuery({
+        limit: 100,
+        ...Object.fromEntries(params),
+      });
+      async function current() {
+        if (
+          owner?.state !== "configured" ||
+          !owner.service ||
+          response.destroyed
+        )
+          return null;
+        const result = await owner.service.read(id);
+        const doc = result?.destination ?? result?.data ?? result;
+        const flags = doc?.featureFlags;
+        if (
+          !Number.isFinite(doc?.center?.lat) ||
+          !Number.isFinite(doc?.center?.lng) ||
+          (flags !== undefined &&
+            (!flags ||
+              typeof flags !== "object" ||
+              Array.isArray(flags) ||
+              (Object.hasOwn(flags, "map") && typeof flags.map !== "boolean")))
+        )
+          return null;
+        const dest = projectPublicDestination(doc, template);
+        return dest?.modules.map === true ? dest : null;
+      }
+      const destination = await current();
+      if (!destination) return reply(404);
+      if (!repository || typeof resolveEditorialSource !== "function")
+        return reply(503);
+      const source = await resolveEditorialSource(
+        Object.freeze({ destinationId: id, locale }),
+      );
+      if (!source || response.destroyed) return reply(503);
+      const { openEditorialEvidence } =
+        await import("./content-osm-evidence.mjs");
+      const reader = await openEditorialEvidence(
+        source.directory,
+        source.bindings,
+        { source: "destination-owner", destination },
+      );
+      const evidence = reader?.forMap(query.bbox);
+      if (!evidence || response.destroyed) return reply(503);
+      const page = await repository.listPublishedOsmPoints(
+        { destinationId: id, locale, limit: query.limit, cursor: query.cursor },
+        evidence,
+        Date.now(),
+        (items) =>
+          createHash("sha256")
+            .update(
+              JSON.stringify([
+                id,
+                locale,
+                destination.center,
+                destination.radiusMeters,
+                query.bbox,
+                items,
+              ]),
+            )
+            .digest("hex"),
+      );
+      if (!page) return reply(503);
+      if (JSON.stringify(await current()) !== JSON.stringify(destination))
+        return reply(404);
+      return reply(200, page);
+    } catch (error) {
+      return reply(
+        /^PUBLIC_PLACE_INVALID_|^CONTENT_INVALID_OSM_CURSOR$/u.test(
+          error?.message,
+        )
+          ? 400
+          : 503,
+      );
+    }
+  }
   return Object.freeze({
     start,
     stop,
     readinessCheck,
+    editorialMap,
     adminList,
     adminRead,
     adminCreate,
