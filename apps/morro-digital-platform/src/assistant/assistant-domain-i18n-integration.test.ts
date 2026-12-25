@@ -89,7 +89,13 @@ describe("assistant domain i18n integration", () => {
   });
 
   it("localizes Hebrew price guidance while preserving the existing price contract", async () => {
-    const handlers = createAssistantBrowserDomainHandlers();
+    const morroSnapshot = {
+      source: "static-fallback" as const,
+      destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+    };
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => morroSnapshot,
+    });
 
     const response = await handlers.price?.(
       request("price", "he", { place: "Segunda Praia" }),

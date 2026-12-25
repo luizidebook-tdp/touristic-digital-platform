@@ -1,5 +1,6 @@
 import * as canonicalIdentity from "./explore-canonical-identity.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
+import { activeMorroDestination } from "../assistant/assistant-domain-adapter.js";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
   publicPlaceCatalogText,
@@ -1782,7 +1783,13 @@ function actualConversationRuntime(
   const messages: Array<{ sender: string; html: string }> = [];
   const uiStates: string[] = [];
   const voice = { speak: vi.fn() };
+  const morroSnapshot = {
+    source: "static-fallback" as const,
+    destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+  };
   const dependencies = {
+    activeMorroDestination,
+    managerOptions: { currentDestination: () => morroSnapshot },
     resolveExplorePlaceIdentity,
     mergeExplorePlaceCatalog,
     uniqueExplorePlaceIdentities,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createAssistantUserProfileManager,
@@ -123,6 +123,7 @@ describe("V1 deterministic assistant intelligence adapter", () => {
   it("keeps V1 transport, accessibility and practical tips deterministic before LLM", async () => {
     const profile = createAssistantUserProfileManager({ now: () => 1_000 });
     const handlers = createAssistantV1IntelligenceHandlers({
+      currentDestination: () => morro,
       profile,
       now: () => new Date("2026-09-16T18:30:00-03:00").getTime(),
       getWeather: async () => ({ temp: 31, precipprob: 70, condition: "rain" }),
@@ -176,6 +177,7 @@ describe("V1 deterministic assistant intelligence adapter", () => {
       now: () => 1_000,
     });
     const handlers = createAssistantV1IntelligenceHandlers({
+      currentDestination: () => morro,
       profile,
       now: () => new Date("2026-09-16T14:00:00-03:00").getTime(),
       getWeather: async () => ({ temp: 27, precipprob: 85, condition: "rain" }),
@@ -304,4 +306,64 @@ describe("V1 deterministic assistant intelligence adapter", () => {
       "Last time you explored <b>beaches</b>. Can I help with anything else?",
     );
   });
+});
+
+it.each([
+  ["pt", "Não tenho informações locais verificadas para este destino."],
+  ["en", "I don't have verified local information for this destination."],
+  ["es", "No tengo información local verificada para este destino."],
+  ["he", "אין לי מידע מקומי מאומת עבור היעד הזה."],
+] as const)(
+  "destination parity localizes practical tips in %s",
+  async (language, expected) => {
+    for (const id of ["itacare", "ilheus", null]) {
+      const active = id
+        ? { ...morro, destination: { id, modules: { assistant: true } } }
+        : null;
+      const currentDestination = () => active;
+      const profile = createAssistantUserProfileManager({ currentDestination });
+      const getWeather = vi.fn(async () => null);
+      const handlers = createAssistantV1IntelligenceHandlers({
+        profile,
+        currentDestination,
+        getWeather,
+      });
+      const response = await handlers.practical_tips?.(
+        request("practical_tips", "dicas", { entities: { language } }),
+      );
+      expect(response?.text).toBe(expected);
+      expect(response?.metadata?.state).toBe("destination_unavailable");
+      await handlers.greeting?.(request("greeting", "olá"));
+      expect(getWeather).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it("destination parity drops late tips and allows a new Morro request", async () => {
+  let active = morro;
+  const currentDestination = () => active;
+  const profile = createAssistantUserProfileManager({ currentDestination });
+  let finish!: (value: null) => void;
+  const pending = new Promise<null>((resolve) => {
+    finish = resolve;
+  });
+  const getWeather = vi.fn(() => pending);
+  const handlers = createAssistantV1IntelligenceHandlers({
+    profile,
+    currentDestination,
+    getWeather,
+  });
+  const ask = () =>
+    handlers.practical_tips?.(request("practical_tips", "dicas"));
+  const old = ask();
+  expect(getWeather).toHaveBeenCalledTimes(1);
+  active = {
+    ...morro,
+    destination: { id: "ilheus", modules: { assistant: true } },
+  };
+  finish(null);
+  expect((await old)?.metadata?.state).toBe("destination_unavailable");
+  active = { ...morro };
+  expect((await ask())?.text).toContain("Morro de São Paulo");
+  expect(getWeather).toHaveBeenCalledTimes(2);
 });

@@ -16,6 +16,11 @@ function fetchInputUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+const parityMorro = {
+  source: "destination-owner" as const,
+  destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+};
+
 function request(
   intent: AssistantDialogIntentHandlerContext["intent"]["intent"],
   place?: string,
@@ -306,6 +311,7 @@ describe("assistant browser domain adapter", () => {
         },
       );
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
 
@@ -352,6 +358,7 @@ describe("assistant browser domain adapter", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
     const englishRequest = request("weather");
@@ -375,6 +382,7 @@ describe("assistant browser domain adapter", () => {
         headers: { "Content-Type": "application/json" },
       });
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
 
@@ -595,7 +603,9 @@ describe("assistant browser domain adapter", () => {
   });
 
   it("preserves the audited V1 price guidance for a contextual place", async () => {
-    const handlers = createAssistantBrowserDomainHandlers();
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
+    });
     const response = await handlers.price?.(request("price", "Segunda Praia"));
 
     expect(response).toEqual({
@@ -630,7 +640,10 @@ describe("weather and tides", () => {
     ["תחזית הגאות", "he", "אין לי נתוני גאות ושפל מקומיים מאומתים"],
   ])("answers %s without a weather request", async (input, language, copy) => {
     const fetch = vi.fn<typeof globalThis.fetch>();
-    const handlers = createAssistantBrowserDomainHandlers({ fetch });
+    const handlers = createAssistantBrowserDomainHandlers({
+      fetch,
+      currentDestination: () => parityMorro,
+    });
     const intent = analyzeAssistantIntent(input);
     expect(intent.intent).toBe("weather");
     const response = await handlers.weather?.({
@@ -645,4 +658,52 @@ describe("weather and tides", () => {
     });
     expect(response?.options).toBeUndefined();
   });
+});
+
+it.each(["itacare", "ilheus", null])(
+  "destination parity blocks Morro data for %s",
+  async (id) => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const active = id
+      ? { ...parityMorro, destination: { id, modules: { assistant: true } } }
+      : null;
+    const handlers = createAssistantBrowserDomainHandlers({
+      fetch,
+      currentDestination: () => active,
+    });
+    const tide = request("weather");
+    tide.intent.entities.weatherTopic = "tide";
+    for (const response of [
+      await handlers.price?.(request("price", "Local sintético")),
+      await handlers.weather?.(request("weather")),
+      await handlers.weather?.(tide),
+    ]) {
+      expect(response?.metadata?.state).toBe("destination_unavailable");
+      expect(response?.text).toBe(
+        "Não tenho informações locais verificadas para este destino.",
+      );
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+it("destination parity discards a late climate fallback", async () => {
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(pending);
+  let active = parityMorro;
+  const handlers = createAssistantBrowserDomainHandlers({
+    fetch,
+    currentDestination: () => active,
+  });
+  const old = handlers.weather?.(request("weather"));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  active = {
+    ...parityMorro,
+    destination: { id: "itacare", modules: { assistant: true } },
+  };
+  finish(new Response(null, { status: 503 }));
+  expect((await old)?.metadata?.state).toBe("destination_unavailable");
 });

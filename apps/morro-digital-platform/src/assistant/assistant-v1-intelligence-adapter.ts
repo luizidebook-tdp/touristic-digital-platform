@@ -4,6 +4,7 @@ import {
   getAssistantContextualMenu,
   getAssistantMainMenu,
   getAssistantSmartRecommendation,
+  type AssistantContextManagerOptions,
   type AssistantDialogIntentHandler,
   type AssistantDialogIntentHandlerContext,
   type AssistantDialogResponse,
@@ -16,11 +17,17 @@ import {
   type MorroV1SearchCatalogItem,
 } from "@touristic/search";
 
+import {
+  activeMorroDestination,
+  unavailableLocalInformation,
+} from "./assistant-domain-adapter.js";
+
 type AssistantProfileManager = ReturnType<
   typeof createAssistantUserProfileManager
 >;
 
 export interface AssistantV1IntelligenceAdapterOptions {
+  readonly currentDestination?: AssistantContextManagerOptions["currentDestination"];
   readonly profile: Pick<
     AssistantProfileManager,
     | "getUserProfile"
@@ -343,9 +350,13 @@ const CATEGORY_BY_INTENT: Readonly<Record<string, string>> = Object.freeze({
 async function resolveWeather(
   options: AssistantV1IntelligenceAdapterOptions,
 ): Promise<AssistantProactiveWeather | null> {
-  if (!options.getWeather) return null;
+  const active = activeMorroDestination(options.currentDestination);
+  if (!active || !options.getWeather) return null;
   try {
-    return await options.getWeather();
+    const reading = await options.getWeather();
+    return activeMorroDestination(options.currentDestination) === active
+      ? reading
+      : null;
   } catch {
     return null;
   }
@@ -542,10 +553,14 @@ async function practicalTipsResponse(
   options: AssistantV1IntelligenceAdapterOptions,
 ): Promise<AssistantDialogResponse> {
   const locale = languageFor(request);
+  const active = activeMorroDestination(options.currentDestination);
+  if (!active) return unavailableLocalInformation(locale, "practical_tips");
   const profile = options.profile.getUserProfile();
   const now = options.now?.() ?? Date.now();
   const hour = new Date(now).getHours();
   const weather = await resolveWeather(options);
+  if (activeMorroDestination(options.currentDestination) !== active)
+    return unavailableLocalInformation(locale, "practical_tips");
   const tips: Record<AssistantLocale, string[]> = {
     pt: [],
     en: [],
