@@ -26,7 +26,9 @@
         "packages/assistant/src/context-manager.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts"
+        "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts"
       ],
       "risk": "MEDIUM",
       "dependsOn": [
@@ -92,7 +94,10 @@
         "apps/morro-digital-platform/public/ticketing.js",
         "apps/morro-digital-platform/public/tickets.html",
         "apps/morro-digital-platform/public/tour-booking.html",
-        "apps/morro-digital-platform/public/experience.js"
+        "apps/morro-digital-platform/public/experience.js",
+        "apps/morro-digital-platform/tooling/commerce-api.mjs",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["assistant-conversation", "commerce", "security"],
@@ -168,7 +173,12 @@
         "tooling/ci/merged-retirement-",
         "turbo.json",
         "tooling/ci/turbo-entry-css-cache.test.mjs",
-        ".trivyignore.yaml"
+        ".trivyignore.yaml",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
+        "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+        "tooling/release/production-twin-certificate.mjs",
+        "tooling/release/production-twin-certification.sh"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["release-governance", "security"],
@@ -206,7 +216,12 @@
         "packages/**/src/*mysql*",
         "services/**/src/*mysql*",
         "docker-compose",
-        "Dockerfile"
+        "Dockerfile",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
+        "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+        "tooling/release/production-twin-certificate.mjs",
+        "tooling/release/production-twin-certification.sh"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["security"],
@@ -588,7 +603,9 @@
         "apps/morro-digital-platform/src/map/place-bottom-sheet.ts",
         "apps/morro-digital-platform/src/map/explore-canonical-identity.ts",
         "apps/morro-digital-platform/src/map/explore-canonical-identity.test.ts",
-        "apps/morro-digital-platform/src/map/explore-legacy-identity-projection.ts"
+        "apps/morro-digital-platform/src/map/explore-legacy-identity-projection.ts",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.ts",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.test.ts"
       ],
       "risk": "HIGH",
       "dependsOn": [],
@@ -889,7 +906,9 @@
         "apps/morro-digital-platform/tooling/dev-server.mjs",
         "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
         "services/destinations/src/index.ts",
-        "services/destinations/src/index.test.ts"
+        "services/destinations/src/index.test.ts",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth"],
@@ -944,7 +963,11 @@
         "apps/morro-digital-platform/src/map/public-place-map-client-v2.ts",
         "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.test.ts",
         "apps/morro-digital-platform/src/ux/tourist-experience-snapshot.ts",
-        "apps/morro-digital-platform/src/map/public-place-map-client-v2.test.ts"
+        "apps/morro-digital-platform/src/map/public-place-map-client-v2.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.ts",
+        "apps/morro-digital-platform/src/map/editorial-place-presentation.test.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth", "business"],

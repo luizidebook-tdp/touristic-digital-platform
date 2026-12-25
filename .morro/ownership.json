@@ -102,13 +102,22 @@
         "apps/morro-digital-platform/src/runtime/shell-v1-i18n.ts",
         "apps/morro-digital-platform/src/runtime/shell-v1-i18n.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.test.ts"
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
+        "apps/morro-digital-platform/src/navigation/navigation-session-bootstrap.ts"
       ],
       "contracts": []
     },
     {
       "id": "commerce",
-      "pathPrefixes": ["packages/commerce/", "services/commerce/"],
+      "pathPrefixes": [
+        "packages/commerce/",
+        "services/commerce/",
+        "apps/morro-digital-platform/tooling/commerce-api.mjs",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
+      ],
       "contracts": ["commerce-offering-identity", "reservation-capacity"]
     },
     {
@@ -135,7 +144,10 @@
       "pathPrefixes": [
         "packages/financial/",
         "services/financial/",
-        "tooling/payments/"
+        "tooling/payments/",
+        "apps/morro-digital-platform/tooling/payments-api.mjs",
+        "apps/morro-digital-platform/tooling/payments-card-api.mjs",
+        "apps/morro-digital-platform/tooling/payments-subscription-api.mjs"
       ],
       "contracts": ["verified-payment-outcome"]
     },
@@ -322,7 +334,10 @@
         "docs/operations/workspace-lifecycle.md",
         "docs/operations/PRODUCTION-RELEASE-READINESS.md",
         "docs/operations/PRODUCTION-GO-CHECKLIST.md",
-        "turbo.json"
+        "turbo.json",
+        "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+        "tooling/release/production-twin-certificate.mjs",
+        "tooling/release/production-twin-certification.sh"
       ],
       "contracts": []
     }
