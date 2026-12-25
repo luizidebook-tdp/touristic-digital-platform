@@ -1084,7 +1084,7 @@ function destinationPayload(form, id) {
     throw new Error("Feature flags aceitam somente valores booleanos.");
   }
   const modules = String(values.get("modules") || "")
-    .split(/[\\n,]+/u)
+    .split(/[\r\n,]+/u)
     .map((value) => value.trim())
     .filter(Boolean);
   return {
@@ -1230,7 +1230,11 @@ async function renderDestinations(destinationId) {
           {
             method: selected ? "PUT" : "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ destination, reason }),
+            body: JSON.stringify({
+              destination,
+              reason,
+              expectedVersion: selected?.version,
+            }),
           },
         );
         if (!isCurrent()) return;

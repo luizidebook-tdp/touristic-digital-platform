@@ -2114,14 +2114,26 @@ export function createDestinationAdminAdapter(destinationRuntime) {
         sendJson(response, 400, { error: "REASON_REQUIRED" });
         return;
       }
+      const { expectedVersion } = payload;
+      if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+        sendJson(response, 400, { error: "DESTINATION_VERSION_REQUIRED" });
+        return;
+      }
       const before = await service.read(id);
       if (before.status !== "found") {
         sendJson(response, before.status === "not_found" ? 404 : 400, before);
         return;
       }
+      if (before.data.version !== expectedVersion) {
+        sendJson(response, 409, {
+          status: "conflict",
+          error: "DESTINATION_STALE_VERSION",
+        });
+        return;
+      }
       const result = payload.status
-        ? await service.setStatus(id, payload.status)
-        : await service.replace(id, payload.destination ?? {});
+        ? await service.setStatus(id, payload.status, expectedVersion)
+        : await service.replace(id, payload.destination ?? {}, expectedVersion);
       const statusCode =
         result.status === "updated"
           ? 200

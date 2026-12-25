@@ -785,6 +785,71 @@ describe("Control Center Destination owner adapter", () => {
     };
   }
 
+  it("forwards exact versions and rejects stale or invalid edits before mutation", async () => {
+    const service = destinationService();
+    const adapter = createDestinationAdminAdapter({ service });
+    const requestUrl = new URL(
+      "http://localhost/api/admin/v1/destinations/morro-de-sao-paulo",
+    );
+    async function send(method, payload) {
+      const response = responseCapture();
+      const req = Object.assign(request(method), {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(
+            JSON.stringify({ ...payload, reason: "Revisão de módulos" }),
+          );
+        },
+      });
+      await adapter.handle({ request: req, response, requestUrl });
+      return { code: response.statusCode, body: JSON.parse(response.payload) };
+    }
+    const first = (await send("GET")).body.data;
+    const second = (await send("GET")).body.data;
+    expect([first.version, second.version]).toEqual([1, 1]);
+    const saved = await send("PUT", {
+      destination: { ...first, modules: ["navigation", "assistant"] },
+      expectedVersion: first.version,
+    });
+    expect(saved).toMatchObject({ code: 200, body: { data: { version: 2 } } });
+    const conflict = {
+      code: 409,
+      body: { error: "DESTINATION_STALE_VERSION" },
+    };
+    expect(
+      await send("PUT", {
+        destination: second,
+        expectedVersion: second.version,
+      }),
+    ).toMatchObject(conflict);
+    expect(
+      await send("PATCH", {
+        status: "suspended",
+        expectedVersion: second.version,
+      }),
+    ).toMatchObject(conflict);
+    for (const expectedVersion of [undefined, null, "2", 0, -1, 2.5, 2 ** 53]) {
+      expect(
+        (await send("PATCH", { status: "suspended", expectedVersion })).code,
+      ).toBe(400);
+    }
+    expect((await send("GET")).body.data).toEqual(saved.body.data);
+    expect(service.replace).toHaveBeenCalledTimes(1);
+    expect(service.replace).toHaveBeenCalledWith(
+      first.id,
+      { ...first, modules: ["navigation", "assistant"] },
+      1,
+    );
+    expect(service.setStatus).not.toHaveBeenCalled();
+    expect(
+      await send("PATCH", { status: "suspended", expectedVersion: 2 }),
+    ).toMatchObject({
+      code: 200,
+      body: { data: { status: "suspended", version: 3 } },
+    });
+    expect(service.setStatus).toHaveBeenCalledTimes(1);
+    expect(service.setStatus).toHaveBeenCalledWith(first.id, "suspended", 2);
+  });
+
   it("lists through the Destination owner service", async () => {
     const service = destinationService();
     const adapter = createDestinationAdminAdapter({ service });
@@ -833,6 +898,7 @@ describe("Control Center Destination owner adapter", () => {
         yield Buffer.from(
           JSON.stringify({
             status: "suspended",
+            expectedVersion: 1,
             reason: "Manutenção programada",
           }),
         );

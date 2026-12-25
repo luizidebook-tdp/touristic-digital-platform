@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-DESTINATIONS-B09-20261225",
   "objective": "preserve-destination-modules-and-reject-stale-editor-writes",
-  "baseSha": "c64464c3fa77dd47a70f1c0846bb2d42907d1740",
+  "baseSha": "b2f40f61b18ff24fddcb69c8369664240d41f92b",
   "branch": "fix/cc-destinations-b09-20261225",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
