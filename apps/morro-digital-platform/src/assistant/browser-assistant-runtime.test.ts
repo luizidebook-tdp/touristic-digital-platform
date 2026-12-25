@@ -22,8 +22,10 @@ import {
 } from "@touristic/assistant";
 import {
   activeMorroDestination,
+  unavailableLocalInformation,
   createAssistantBrowserDomainHandlers,
 } from "./assistant-domain-adapter.js";
+import { createAssistantNavigationAppHandlers } from "./assistant-navigation-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
 import { resolveAssistantMenuCommand } from "./assistant-menu-command-router.js";
@@ -64,6 +66,10 @@ function failureFixture(
       throw new Error("handler failed");
     },
   },
+  destinationId = "morro-de-sao-paulo",
+  navigation = true,
+  name = destinationId,
+  source: "destination-owner" | "static-fallback" = "destination-owner",
 ) {
   class Input {
     value = "ajuda";
@@ -89,8 +95,20 @@ function failureFixture(
     documentElement: { lang: language },
     querySelector: () => null,
   };
+  const active = {
+    source,
+    destination: {
+      name,
+      id: destinationId,
+      modules: { assistant: true, navigation },
+    },
+  };
+  const resolveDestination = vi.fn(() => null);
+  const start = vi.fn();
   const dependencies = {
-    options: { document },
+    options: { document, currentDestination: () => active },
+    unavailableLocalInformation,
+    activeMorroDestination,
     ensureFeatureStyles: styleLoader,
     assistantUiStateStatus,
     createAssistantDialogController,
@@ -109,7 +127,10 @@ function failureFixture(
     profile: undefined,
     domainHandlers,
     intelligenceHandlers: {},
-    navigationHandlers: {},
+    navigationHandlers: createAssistantNavigationAppHandlers({
+      resolver: { resolveDestination },
+      navigation: { start, stop: vi.fn() },
+    }),
     dispatchAssistantUiState: (_: unknown, value: string) => events.push(value),
     appendStandardMessage: (_: unknown, text: string) => messages.push(text),
     input,
@@ -204,6 +225,8 @@ function failureFixture(
   const runtime = createRuntime(...Object.values(dependencies));
   return {
     ...runtime,
+    start,
+    resolveDestination,
     input,
     events,
     messages,
@@ -219,6 +242,76 @@ const failedResponse: AssistantDialogResponse = {
   text: "failed",
   metadata: { domain: "assistant_runtime", state: "error" },
 };
+
+describe("explicit arrival question", () => {
+  it.each([
+    ["itacare", "Itacaré", "como chegar em Itacaré", true],
+    ["itacare", "Itacaré", "como chegar em Itacaré", false],
+    ["ilheus-ba", "Ilhéus", "Como chegar em ILHEUS?", false],
+    ["ilheus-ba", "Ilhéus", "como chegar em Ilhéus", true],
+    ["ilheus-ba", "Ilhéus", "como chegar em ilheus-ba", true],
+  ] as const)(
+    "answers for %s (%s) without routing %s (navigation %s)",
+    async (id, name, input, navigation) => {
+      const f = failureFixture(
+        "pt-BR",
+        ensureFeatureStyles,
+        {},
+        id,
+        navigation,
+        name,
+      );
+      const response = await f.processInput(input);
+      expect(response.metadata).toEqual({
+        domain: "transport",
+        state: "destination_unavailable",
+      });
+      expect(response.text).toBe(
+        "Não tenho informações locais verificadas para este destino.",
+      );
+      expect(f.resolveDestination).not.toHaveBeenCalled();
+      expect(f.start).not.toHaveBeenCalled();
+      expect(f.llm).not.toHaveBeenCalled();
+    },
+  );
+  it("does not treat a fallback as destination authority", async () => {
+    const f = failureFixture(
+      "pt-BR",
+      ensureFeatureStyles,
+      {},
+      "ilheus",
+      true,
+      "Ilhéus",
+      "static-fallback",
+    );
+    expect(
+      (await f.processInput("como chegar em Ilhéus")).metadata?.navigation,
+    ).toBe("awaiting_destination");
+  });
+  it.each([
+    ["itacare", "como chegar"],
+    ["itacare", "como chegar em Ilhéus"],
+    ["morro-de-sao-paulo", "como chegar em Morro de São Paulo"],
+    ["morro-de-sao-paulo", "como chegar em morro-de-sao-paulo"],
+    ["morro-de-sao-paulo", "como chegar em Itacaré"],
+    ["morro-de-sao-paulo", "como chegar a Segunda Praia"],
+    ["itacare", "como chegar em Itacaré centro"],
+  ])("keeps navigation in %s for %s", async (id, input) => {
+    const f = failureFixture(
+      "pt-BR",
+      ensureFeatureStyles,
+      {},
+      id,
+      true,
+      id === "itacare" ? "Itacaré" : "Morro de São Paulo",
+    );
+    const response = await f.processInput(input);
+    expect(response.metadata?.navigation).toMatch(
+      /^destination_not_found$|^awaiting_destination$/,
+    );
+    expect(f.start).not.toHaveBeenCalled();
+  });
+});
 
 describe("assistant presentation language at the real handler boundary", () => {
   it("keeps Portuguese weather text and actions for a Portuguese question with shared words", async () => {

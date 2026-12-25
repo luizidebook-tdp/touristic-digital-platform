@@ -33,6 +33,7 @@ import {
 } from "./assistant-v1-residual-command-adapter.js";
 import {
   activeMorroDestination,
+  unavailableLocalInformation,
   createAssistantBrowserDomainHandlers,
 } from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
@@ -949,6 +950,46 @@ export function installBrowserAssistantRuntime(
             ...domainHandlers,
             ...intelligenceHandlers,
             ...navigationHandlers,
+            navigate: (
+              request: Parameters<AssistantDialogIntentHandler>[0],
+            ) => {
+              // Arrival in the active town is not a request to route to a POI.
+              const arrival = /^como chegar em (.+?)\??$/iu.exec(
+                request.input.trim(),
+              )?.[1];
+              if (arrival) {
+                const active = options.currentDestination?.();
+                const destination = active?.destination;
+                if (
+                  active?.source === "destination-owner" &&
+                  destination?.modules.assistant === true &&
+                  !activeMorroDestination(() => active)
+                ) {
+                  const fold = (value: string) =>
+                    value
+                      .trim()
+                      .toLowerCase()
+                      .normalize("NFD")
+                      .replace(/[\u0300-\u036f]/gu, "");
+                  const name =
+                    "name" in destination &&
+                    typeof destination.name === "string"
+                      ? destination.name
+                      : "";
+                  if (
+                    arrival.toLowerCase() === destination.id ||
+                    (name && fold(arrival) === fold(name))
+                  )
+                    return unavailableLocalInformation(
+                      normalizeAssistantVoiceLanguage(
+                        options.document.documentElement.lang,
+                      ),
+                      "transport",
+                    );
+                }
+              }
+              return navigationHandlers.navigate(request);
+            },
           }).map(([intent, handler]) => [
             intent,
             handler ? withPresentationLanguage(handler) : undefined,
