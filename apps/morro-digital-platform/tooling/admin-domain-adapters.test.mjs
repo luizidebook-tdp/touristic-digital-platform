@@ -785,19 +785,11 @@ describe("Control Center Destination owner adapter", () => {
     };
   }
 
-  it("rejects a stale destination editor without changing either destination", async () => {
-    const { DestinationAdminService, MemoryDestinationRepository } =
-      await import("@touristic/destinations-server");
-    const service = new DestinationAdminService(
-      new MemoryDestinationRepository(),
-    );
+  it("forwards exact versions and rejects stale or invalid edits before mutation", async () => {
+    const service = destinationService();
     const adapter = createDestinationAdminAdapter({ service });
-    const [morro] = await destinationService().list();
-    await service.create(morro);
-    await service.create({ ...morro, id: "itacare" });
-    const original = await service.read(morro.id);
     const requestUrl = new URL(
-      "http://localhost/api/admin/v1/destinations/itacare",
+      "http://localhost/api/admin/v1/destinations/morro-de-sao-paulo",
     );
     async function send(method, payload) {
       const response = responseCapture();
@@ -841,13 +833,21 @@ describe("Control Center Destination owner adapter", () => {
       ).toBe(400);
     }
     expect((await send("GET")).body.data).toEqual(saved.body.data);
-    expect(await service.read(morro.id)).toEqual(original);
+    expect(service.replace).toHaveBeenCalledTimes(1);
+    expect(service.replace).toHaveBeenCalledWith(
+      first.id,
+      { ...first, modules: ["navigation", "assistant"] },
+      1,
+    );
+    expect(service.setStatus).not.toHaveBeenCalled();
     expect(
       await send("PATCH", { status: "suspended", expectedVersion: 2 }),
     ).toMatchObject({
       code: 200,
       body: { data: { status: "suspended", version: 3 } },
     });
+    expect(service.setStatus).toHaveBeenCalledTimes(1);
+    expect(service.setStatus).toHaveBeenCalledWith(first.id, "suspended", 2);
   });
 
   it("lists through the Destination owner service", async () => {

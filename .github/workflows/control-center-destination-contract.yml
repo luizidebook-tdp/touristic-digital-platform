@@ -180,12 +180,16 @@ jobs:
               await page.getByText('Destino E2E', { exact: true }).waitFor({ timeout: 15000 });
 
               const url = origin + '/api/admin/v1/destinations/e2e-destination';
-              const read = async () => {
-                const response = await owner.request.get(url);
+              const read = async (target = url) => {
+                const response = await owner.request.get(target);
                 if (response.status() !== 200) throw new Error('DESTINATION_READ_FAILED');
                 return (await response.json()).data;
               };
+              const morroUrl = origin + '/api/admin/v1/destinations/morro-de-sao-paulo';
+              const morro = await read(morroUrl);
               const first = await read();
+              const second = await read();
+              if (second.version !== 1) throw new Error('DESTINATION_SECOND_READ_FAILED');
               if (first.version !== 1 || JSON.stringify(first.modules) !== JSON.stringify(modules)) throw new Error('DESTINATION_MODULES_CORRUPTED');
               await page.locator('input[name="tagline"]').fill('Destino E2E atualizado');
               await page.locator('textarea[name="reason"]').fill('Edicao E2E governada do destino');
@@ -211,6 +215,15 @@ jobs:
               await reject(owner, 'missing-version', auth.csrfToken, {}, 400, 'DESTINATION_VERSION_REQUIRED');
               await reject(owner, 'stale-version', auth.csrfToken, { expectedVersion: first.version }, 409, 'DESTINATION_STALE_VERSION');
               await reject(owner, 'invalid-csrf', 'invalid', { expectedVersion: persisted.version }, 403, 'INVALID_CSRF');
+              async function changeStatus(key, expectedVersion) {
+                return owner.request.patch(url, {
+                  headers: { ...headers, 'Idempotency-Key': 'cc:e2e:destination:' + key },
+                  data: { status: 'suspended', expectedVersion, reason },
+                });
+              }
+              const stale = await changeStatus('stale-status', second.version);
+              if (stale.status() !== 409 || (await stale.json()).error !== 'DESTINATION_STALE_VERSION') throw new Error('DESTINATION_STATUS_NOT_GUARDED');
+              if (JSON.stringify(await read()) !== JSON.stringify(persisted)) throw new Error('DESTINATION_STATUS_CHANGED');
               const admin = await browser.newContext();
               const adminAuth = await login(admin, 'destination-admin@example.com');
               const blocked = await reject(admin, 'no-manage', adminAuth.csrfToken, { expectedVersion: persisted.version }, 403, 'CAPABILITY_DENIED');
@@ -230,6 +243,15 @@ jobs:
                 if (overflow) throw new Error('DESTINATION_UI_HORIZONTAL_OVERFLOW:' + viewport.width);
               }
 
+              for (const [i, version] of [undefined, null, "2", 0, -1, 2.5, 2 ** 53].entries()) {
+                const invalid = await changeStatus('invalid-status-' + i, version);
+                if (invalid.status() !== 400 || (await invalid.json()).error !== 'DESTINATION_VERSION_REQUIRED') throw new Error('DESTINATION_INVALID_VERSION_ACCEPTED');
+              }
+              if (JSON.stringify(await read()) !== JSON.stringify(persisted)) throw new Error('DESTINATION_CHANGED_AFTER_INVALID_VERSION');
+              const changed = await changeStatus('valid-status', persisted.version);
+              if (changed.status() !== 200) throw new Error('DESTINATION_STATUS_FAILED');
+              const final = await read();
+              if (final.version !== 3 || final.status !== 'suspended' || JSON.stringify(await read(morroUrl)) !== JSON.stringify(morro)) throw new Error('DESTINATION_SCOPE_FAILED');
               const business = await browser.newContext();
               await login(business, 'destination-business@example.com');
               const forbidden = await business.request.get(origin + '/api/admin/v1/destinations');
