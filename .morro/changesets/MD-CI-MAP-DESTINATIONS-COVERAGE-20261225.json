@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-MAP-DESTINATIONS-COVERAGE-20261225",
   "objective": "register-exact-mapbox-sdk-and-destinations-entry-ownership-and-impact",
-  "baseSha": "68c7e9ae4cd33da5abbb50fc915c2da67e1d1511",
+  "baseSha": "504beae013dc0a45d39d5bc087eaa18aba8d7178",
   "branch": "chore/map-destinations-coverage-20261225",
   "state": "IMPLEMENTING",
   "risk": "high",
