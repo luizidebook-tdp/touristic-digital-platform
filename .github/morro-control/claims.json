@@ -1,5 +1,24 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-SEARCH-CONTEXT-COVERAGE-20261225": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/search-context-coverage-20261225",
+      "baseSha": "d19b1786679ed5acec301f06e2aee949cb4f767b",
+      "paths": [
+        ".github/workflows/search-browser-contract.yml",
+        ".morro/ownership.json",
+        "tooling/ci/impact-analyzer-exact-path.test.mjs",
+        "tooling/ci/test-impact-manifest.json",
+        "tooling/fabric/ownership-path.test.mjs",
+        ".morro/changesets/MD-CI-SEARCH-CONTEXT-COVERAGE-20261225.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-25T04:07:14.000Z"
+    }
+  }
 }
