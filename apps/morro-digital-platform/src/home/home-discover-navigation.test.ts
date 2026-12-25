@@ -259,6 +259,10 @@ async function fixture(
     submit,
     rows,
     close,
+    destination: (id: string) => {
+      document.documentElement.dataset.destinationId = id;
+      localeChanged();
+    },
     locale: (lang: string) => {
       document.documentElement.lang = lang;
       localeChanged();
@@ -356,6 +360,34 @@ describe("Home search return context", () => {
     expect(f.field("input").attributes.get("aria-label")).toBe("Place name");
     expect(f.rows()).toHaveLength(20);
     expect(f.search).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops results and late callbacks across destinations in one document", async () => {
+    const f = await fixture();
+    f.open();
+    await f.submit("Morro");
+    expect(f.rows().length).toBeGreaterThan(0);
+    f.close();
+    f.document.documentElement.dataset.destinationId = "itacare";
+    f.open();
+    await settle();
+    expect(f.field("input").value).toBe("");
+    expect(f.field("select").value).toBe("");
+    expect(f.rows()).toHaveLength(0);
+
+    const pending = deferred<{ source: string; results: typeof places }>();
+    f.search.mockImplementationOnce(() => pending.promise);
+    await f.submit("Itacaré");
+    const signal = f.search.mock.calls[1]![2];
+    f.destination("ilheus");
+    expect(signal.aborted).toBe(true);
+    expect(f.panel().hidden).toBe(true);
+    f.open();
+    pending.resolve({ source: "map", results: places });
+    await settle();
+    expect(f.field("input").value).toBe("");
+    expect(f.rows()).toHaveLength(0);
+    expect(f.search).toHaveBeenCalledTimes(2);
   });
 
   it("aborts an in-flight search on close and ignores its later result", async () => {
