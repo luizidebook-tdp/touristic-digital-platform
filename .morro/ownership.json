@@ -92,6 +92,7 @@
         "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-weather-copy.ts",
         "apps/morro-digital-platform/src/assistant/assistant-weather-copy.test.ts",
         "apps/morro-digital-platform/src/config/tour-catalog.ts",
