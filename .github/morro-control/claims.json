@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-EDITORIAL-CATALOG-COVERAGE-20261225": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/editorial-catalog-coverage-20261225",
+      "baseSha": "56f66dff9b4747d785d9074cc69f32fdcea6b407",
+      "paths": [
+        ".morro/ownership.json",
+        "tooling/ci/impact-analyzer-exact-path.test.mjs",
+        "tooling/ci/test-impact-manifest.json",
+        ".morro/changesets/MD-CI-EDITORIAL-CATALOG-COVERAGE-20261225.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-25T23:01:08.000Z"
+    }
+  }
 }
