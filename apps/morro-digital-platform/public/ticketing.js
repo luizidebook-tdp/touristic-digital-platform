@@ -295,7 +295,7 @@ function quoteCurrent(quote) {
   );
 }
 
-function samePrice(accepted, value) {
+function quoteIdentityMatches(accepted, value) {
   return (
     value?.inventoryId === accepted.inventoryId &&
     value.quantity === accepted.quantity &&
@@ -1198,7 +1198,7 @@ async function loadReservations({ recover = false } = {}) {
     !state.quotePaused &&
     ["cancelled", "expired", "confirmed"].includes(tracked.status) &&
     pending.reservation.unitAmount &&
-    samePrice(pending.reservation, tracked)
+    quoteIdentityMatches(pending.reservation, tracked)
   ) {
     clearPendingCheckout();
     syncReserveAction();
@@ -1293,7 +1293,7 @@ function canResume(pending, row = pending?.reservation) {
     !row.reconciliationPending &&
     row.expiresAt === saved.expiresAt &&
     Date.parse(row.expiresAt) > Date.now() &&
-    samePrice(saved, row) &&
+    quoteIdentityMatches(saved, row) &&
     row.product?.kind === saved.product?.kind &&
     row.product?.reference === saved.product?.reference
   );
@@ -1509,7 +1509,9 @@ async function createCheckout(reservationPayload) {
 
 async function submitReservation(event, walletId = null) {
   event.preventDefault();
-  if (!paymentsEnabled || state.submitting || state.recoveredHold) return;
+  if (!paymentsEnabled) return;
+  if (state.submitting) return;
+  if (state.recoveredHold) return;
   if (state.quotePaused || !bookingRoute()) {
     resetQuote();
     updatePurchaseSummary();
@@ -1612,7 +1614,7 @@ async function submitReservation(event, walletId = null) {
       setMessage(copy.static.quoteExpired, true);
       return;
     }
-    if (!samePrice(accepted, freshQuote)) {
+    if (!quoteIdentityMatches(accepted, freshQuote)) {
       setMessage(copy.static.priceChanged, true);
       return;
     }
@@ -1642,7 +1644,7 @@ async function submitReservation(event, walletId = null) {
     const reservation = payload.data.reservation;
     if (
       reservation.status !== "held" ||
-      !samePrice(accepted, reservation) ||
+      !quoteIdentityMatches(accepted, reservation) ||
       reservation.destinationId !== offer.destinationId ||
       reservation.product?.kind !== offer.product?.kind ||
       reservation.product?.reference !== offer.product?.reference ||
