@@ -18,6 +18,7 @@ export interface AuthSqlConnection {
   readonly commit: () => Promise<void>;
   readonly rollback: () => Promise<void>;
   readonly release: () => void;
+  readonly destroy: () => void;
 }
 
 export interface AuthSqlPool {
@@ -80,7 +81,20 @@ export interface ClaimAuthAdminMutationReplayInput {
   readonly nowMs?: number;
 }
 
+export interface ActiveMembership {
+  readonly membershipId: string;
+  readonly subject: string;
+  readonly businessId: string;
+  readonly placeId: string;
+  readonly destinationId: string;
+  readonly role: "BUSINESS_OWNER" | "BUSINESS_MANAGER" | "BUSINESS_VIEWER";
+  readonly status: "active";
+}
+
 export interface AuthSecurityState {
+  readonly readActiveMemberships: (
+    subject: string,
+  ) => Promise<readonly ActiveMembership[]>;
   readonly initialize: () => Promise<void>;
   readonly consumeLoginAttempt: (
     key: string,
@@ -174,8 +188,52 @@ export const authSecuritySchemaStatements = Object.freeze([
     role_override VARCHAR(64) NULL,
     updated_at BIGINT UNSIGNED NOT NULL,
     updated_by VARCHAR(191) NOT NULL,
+    authority_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
     INDEX idx_auth_principal_admin_state_status (status, updated_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS auth_business_memberships (
+    membership_id VARCHAR(191) NOT NULL PRIMARY KEY,
+    actor_subject VARCHAR(191) NOT NULL,
+    business_id VARCHAR(191) NOT NULL,
+    place_id VARCHAR(191) NOT NULL,
+    destination_id VARCHAR(191) NOT NULL,
+    role VARCHAR(32) NOT NULL CONSTRAINT auth_business_memberships_role_v2 CHECK (role IN ('BUSINESS_OWNER', 'BUSINESS_MANAGER', 'BUSINESS_VIEWER')),
+    status ENUM('pending','active','revoked','expired') NOT NULL DEFAULT 'pending',
+    consumed_at BIGINT UNSIGNED NULL,
+    invite_kind ENUM('first','additional') NULL,
+    invite_digest BINARY(32) NULL UNIQUE,
+    invite_binding BINARY(32) NULL,
+    issue_digest BINARY(32) NULL,
+    invite_email VARCHAR(160) NULL,
+    expires_at BIGINT UNSIGNED NULL,
+    issuer_subject VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NULL,
+    grant_version BIGINT UNSIGNED NULL,
+    issue_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    accepted_issue_digest BINARY(32) NULL,
+    CONSTRAINT auth_business_memberships_receipt CHECK (accepted_issue_digest IS NULL OR
+      (consumed_at IS NOT NULL AND issue_digest IS NULL AND status <> 'pending')),
+    CONSTRAINT auth_business_memberships_grant CHECK ((issue_digest IS NULL AND accepted_issue_digest IS NULL) OR
+      (issuer_subject IS NOT NULL AND CHAR_LENGTH(issuer_subject)>0 AND
+       grant_version IS NOT NULL AND grant_version>0 AND issue_epoch>0)),
+    CONSTRAINT auth_business_memberships_consumed CHECK (consumed_at IS NULL OR (consumed_at > 0 AND status <> 'pending' AND invite_digest IS NULL)),
+    INDEX pending_expiry(status,expires_at),
+    CONSTRAINT auth_business_memberships_invite CHECK (
+   (invite_digest IS NULL AND invite_kind IS NULL AND invite_binding IS NULL AND
+    issue_digest IS NULL AND invite_email IS NULL AND expires_at IS NULL)
+   OR (status='pending' AND invite_digest IS NOT NULL AND invite_kind IS NOT NULL AND
+    invite_binding IS NOT NULL AND issue_digest IS NOT NULL AND invite_email IS NOT NULL AND expires_at IS NOT NULL)
+ ),
+    UNIQUE KEY auth_owner_context (actor_subject, business_id, place_id, destination_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin`,
+  `CREATE TABLE IF NOT EXISTS auth_personal_identities (
+ actor_subject VARCHAR(191) PRIMARY KEY,
+ email_normalized VARCHAR(160) NOT NULL UNIQUE,
+ password_hash VARCHAR(116) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ verified_at BIGINT UNSIGNED NULL,
+ CHECK (CHAR_LENGTH(email_normalized)>0 AND email_normalized=TRIM(email_normalized)),
+ CHECK ((password_hash IS NULL AND verified_at IS NULL) OR
+        (password_hash IS NOT NULL AND CHAR_LENGTH(password_hash)=116 AND verified_at IS NOT NULL AND verified_at>0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin`,
   `CREATE TABLE IF NOT EXISTS auth_admin_mutation_replay_guard (
     replay_key CHAR(64) NOT NULL PRIMARY KEY,
     actor_subject VARCHAR(191) NOT NULL,
@@ -191,6 +249,8 @@ export const authSecurityTableNames = Object.freeze([
   "auth_login_rate_limits",
   "auth_session_registry",
   "auth_principal_admin_state",
+  "auth_business_memberships",
+  "auth_personal_identities",
   "auth_admin_mutation_replay_guard",
 ]);
 
@@ -561,6 +621,10 @@ export function createInMemoryAuthSecurityState(): AuthSecurityState {
     registerSession,
     listSessions,
     revokeSessionHandle,
+    async readActiveMemberships(subject: string) {
+      normalizedSubject(subject);
+      return Promise.resolve(Object.freeze([]));
+    },
     getPrincipalAdminState,
     setPrincipalAdminState,
     claimAdminMutationReplay,
@@ -761,8 +825,17 @@ export function createSqlAuthSecurityState(
     const now = normalizedEpochSeconds(nowInput);
     const connection = await pool.getConnection();
 
+    let inTransaction = false;
+    let committed = false;
+    async function commit() {
+      inTransaction = false;
+      await connection.commit();
+      committed = true;
+    }
+
     try {
       await connection.beginTransaction();
+      inTransaction = true;
       const [result] = await connection.execute(
         `SELECT session_key, actor_subject, issued_at, expires_at, revoked_at
            FROM auth_session_registry
@@ -772,7 +845,7 @@ export function createSqlAuthSecurityState(
       );
       const row = rowsFromResult<SessionRegistryRow>(result)[0];
       if (!row) {
-        await connection.commit();
+        await commit();
         return Object.freeze({ found: false, alreadyRevoked: false });
       }
 
@@ -793,14 +866,72 @@ export function createSqlAuthSecurityState(
           WHERE session_key = ? AND actor_subject = ?`,
         [now, handle, subject],
       );
-      await connection.commit();
+      await commit();
       return Object.freeze({ found: true, alreadyRevoked });
     } catch (error) {
-      await rollbackQuietly(connection);
+      // A rejected BEGIN or COMMIT leaves the server outcome unknown.
+      let rolledBack = false;
+      if (inTransaction) {
+        try {
+          await connection.rollback();
+          rolledBack = true;
+        } catch {
+          // Discard below. Never retry a revocation here.
+        }
+      }
+      try {
+        if (rolledBack) connection.release();
+        else connection.destroy();
+      } catch {
+        // Preserve the original error. Release may already have transferred ownership.
+      }
       throw error;
     } finally {
-      connection.release();
+      if (committed) connection.release();
     }
+  }
+
+  async function readActiveMemberships(
+    input: string,
+  ): Promise<readonly ActiveMembership[]> {
+    const subject = normalizedSubject(input);
+    await initialize();
+    const [result] = await pool.execute(
+      `SELECT membership_id AS membershipId, actor_subject AS subject,
+              business_id AS businessId, place_id AS placeId,
+              destination_id AS destinationId, role, status
+         FROM auth_business_memberships
+        WHERE actor_subject = ? AND status = 'active'
+          AND role IN ('BUSINESS_OWNER', 'BUSINESS_MANAGER', 'BUSINESS_VIEWER')
+        ORDER BY destination_id, business_id, place_id, membership_id`,
+      [subject],
+    );
+    if (!Array.isArray(result)) throw new Error("Invalid membership result");
+    return Object.freeze(
+      rowsFromResult<ActiveMembership>(result).map((row) => {
+        if (
+          row.subject !== subject ||
+          row.status !== "active" ||
+          (row.role !== "BUSINESS_OWNER" &&
+            row.role !== "BUSINESS_MANAGER" &&
+            row.role !== "BUSINESS_VIEWER") ||
+          ![
+            row.membershipId,
+            row.businessId,
+            row.placeId,
+            row.destinationId,
+          ].every(
+            (id) =>
+              typeof id === "string" &&
+              id.length > 0 &&
+              id.trim() === id &&
+              !containsControlCharacter(id),
+          )
+        )
+          throw new Error("Invalid membership row");
+        return Object.freeze({ ...row });
+      }),
+    );
   }
 
   async function getPrincipalAdminState(
@@ -835,6 +966,9 @@ export function createSqlAuthSecurityState(
         (actor_subject, status, role_override, updated_at, updated_by)
        VALUES (?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
+         authority_version = authority_version + IF(
+           status = VALUES(status) AND
+           (BINARY role_override <=> BINARY VALUES(role_override)), 0, 1),
          status = VALUES(status),
          role_override = VALUES(role_override),
          updated_at = VALUES(updated_at),
@@ -934,21 +1068,54 @@ export function createSqlAuthSecurityState(
     await initialize();
     const now = normalizedEpochSeconds(undefined);
     const handle = hashedKey("session", session.sessionId);
-    await pool.execute(
-      `INSERT INTO auth_session_revocations
-        (session_key, expires_at, revoked_at)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         expires_at = GREATEST(expires_at, VALUES(expires_at)),
-         revoked_at = VALUES(revoked_at)`,
-      [handle, session.expiresAt, now],
-    );
-    await pool.execute(
-      `UPDATE auth_session_registry
-          SET revoked_at = COALESCE(revoked_at, ?)
-        WHERE session_key = ?`,
-      [now, handle],
-    );
+    const connection = await pool.getConnection();
+    let inTransaction = false;
+    try {
+      await connection.beginTransaction();
+      inTransaction = true;
+      // Match revokeSessionHandle lock order, even on repeated logout.
+      await connection.execute(
+        `SELECT session_key FROM auth_session_registry
+          WHERE session_key = ? FOR UPDATE`,
+        [handle],
+      );
+      await connection.execute(
+        `INSERT INTO auth_session_revocations
+          (session_key, expires_at, revoked_at)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           expires_at = GREATEST(expires_at, VALUES(expires_at)),
+           revoked_at = VALUES(revoked_at)`,
+        [handle, session.expiresAt, now],
+      );
+      await connection.execute(
+        `UPDATE auth_session_registry
+            SET revoked_at = COALESCE(revoked_at, ?)
+          WHERE session_key = ?`,
+        [now, handle],
+      );
+      inTransaction = false;
+      await connection.commit();
+    } catch (error) {
+      // A rejected BEGIN or COMMIT leaves the server outcome unknown.
+      let rolledBack = false;
+      if (inTransaction) {
+        try {
+          await connection.rollback();
+          rolledBack = true;
+        } catch {
+          // Discard below. Never retry a revocation here.
+        }
+      }
+      try {
+        if (rolledBack) connection.release();
+        else connection.destroy();
+      } catch {
+        // Preserve the original error. Release may already have transferred ownership.
+      }
+      throw error;
+    }
+    connection.release();
   }
 
   async function close(): Promise<void> {
@@ -962,6 +1129,7 @@ export function createSqlAuthSecurityState(
     registerSession,
     listSessions,
     revokeSessionHandle,
+    readActiveMemberships,
     getPrincipalAdminState,
     setPrincipalAdminState,
     claimAdminMutationReplay,

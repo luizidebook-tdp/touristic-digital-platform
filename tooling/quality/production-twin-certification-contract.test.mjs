@@ -51,13 +51,13 @@ function evidence(overrides = {}) {
       runId: identity.imageRunId,
       immutable: true,
     },
-    productionSample: { schemaCount: 13, totalTables: 95, businessTables: 15 },
+    productionSample: { schemaCount: 13, totalTables: 97, businessTables: 15 },
     twin: {
       noEgress: true,
       runtimeProbe: "docker-exec-loopback",
       syntheticReleaseIdentity: true,
       healthyReadiness: true,
-      runtimePredeploy: { status: "pass", domainCount: 13, totalTables: 95 },
+      runtimePredeploy: { status: "pass", domainCount: 13, totalTables: 97 },
       paymentsPredeploy: { status: "pass", checkoutMode: "test" },
     },
     persistence: {

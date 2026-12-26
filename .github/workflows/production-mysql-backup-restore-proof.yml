@@ -533,10 +533,10 @@ jobs:
             .toolSha == $tool and
             .sourceSha == $source and
             .source.schemaCount == 13 and
-            .source.totalTables == 95 and
+            .source.totalTables == 97 and
             .source.stableDuringBackup == true and
             .restore.schemaCount == 13 and
-            .restore.totalTables == 95 and
+            .restore.totalTables == 97 and
             .restore.businessTables == 15 and
             .restore.financialTables == 14 and
             .restore.canonicalDestinationCount == 1 and

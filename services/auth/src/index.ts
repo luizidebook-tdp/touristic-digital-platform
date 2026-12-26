@@ -7,6 +7,11 @@ import {
   type AuthSessionIdentity,
 } from "@touristic/auth";
 
+import type {
+  AuthSecurityState,
+  RegisterableAuthSession,
+} from "./security-state.js";
+
 export * from "./credentials.js";
 export * from "./revocation.js";
 export * from "./security-state.js";
@@ -270,4 +275,122 @@ export function safeDashboardReturnPath(value: unknown): string {
   if (!allowed) return fallback;
 
   return `${pathname}${parsed.search}${parsed.hash}`;
+}
+
+type VerifiedTraveler = {
+  readonly subject: string;
+  readonly verifiedAt: number;
+};
+type TravelerRow = VerifiedTraveler & RegisterableAuthSession;
+
+// Request-scoped server ports. Never source either projection from the browser.
+export function createTravelerSessions(
+  secretInput: unknown,
+  ports: Pick<AuthSecurityState, "registerSession" | "isRevoked" | "revoke"> & {
+    readonly authenticate: () => Promise<VerifiedTraveler | null>;
+    readonly readActive: (sessionId: string) => Promise<TravelerRow | null>;
+  },
+) {
+  const secret = normalizedSecret(secretInput);
+  if (!secret) throw Error("Traveler session unavailable");
+  const name = "__Host-md_traveler";
+  const valid = (p: VerifiedTraveler | null): p is VerifiedTraveler =>
+    !!p &&
+    typeof p.subject === "string" &&
+    p.subject.length > 0 &&
+    p.subject.length <= 191 &&
+    safeString(p.subject, 191) === p.subject &&
+    Number.isSafeInteger(p.verifiedAt) &&
+    p.verifiedAt > 0 &&
+    p.verifiedAt <= Date.now();
+  const key = (nonce: string) => signPart("traveler/session/" + nonce, secret);
+  const proof = (r: TravelerRow) =>
+    signPart(
+      "traveler/v1/" +
+        encodePayload([
+          r.sessionId,
+          r.subject,
+          r.verifiedAt,
+          r.issuedAt,
+          r.expiresAt,
+        ]),
+      secret,
+    );
+  async function current(sessionId: string, signature: string) {
+    const r = await ports.readActive(sessionId);
+    if (
+      !r ||
+      r.sessionId !== sessionId ||
+      !valid(r) ||
+      !Number.isSafeInteger(r.issuedAt) ||
+      !Number.isSafeInteger(r.expiresAt) ||
+      !timingSafeTextEqual(proof(r), signature)
+    )
+      return null;
+    const snapshot = Object.freeze({
+      subject: r.subject,
+      sessionId,
+      issuedAt: r.issuedAt,
+      expiresAt: r.expiresAt,
+    });
+    if ((await ports.isRevoked(sessionId)) !== false) return null;
+    const now = Math.floor(Date.now() / 1000);
+    return snapshot.issuedAt <= now && now < snapshot.expiresAt
+      ? snapshot
+      : null;
+  }
+  async function read(header: string | null | undefined) {
+    if (
+      !header ||
+      header
+        .split(";")
+        .filter(
+          (v) => v.includes("=") && v.slice(0, v.indexOf("=")).trim() === name,
+        ).length !== 1
+    )
+      return null;
+    const value = parseCookies(header)[name];
+    const match =
+      value && /^([a-f0-9-]{36})\.([A-Za-z0-9_-]{43})$/u.exec(value);
+    if (!match || !match[1] || !match[2]) return null;
+    return current(key(match[1]), match[2]);
+  }
+  return Object.freeze({
+    async issue() {
+      const person = await ports.authenticate();
+      if (!valid(person)) return null;
+      const issuedAt = Math.floor(Date.now() / 1000);
+      const nonce = randomUUID();
+      const row = {
+        subject: person.subject,
+        sessionId: key(nonce),
+        issuedAt,
+        expiresAt: issuedAt + defaultSessionTtlSeconds,
+      };
+      const signature = proof({ ...row, verifiedAt: person.verifiedAt });
+      await ports.registerSession(row);
+      if (!(await current(row.sessionId, signature))) return null;
+      return (
+        name +
+        "=" +
+        nonce +
+        "." +
+        signature +
+        "; Path=/; Secure; HttpOnly; SameSite=Strict"
+      );
+    },
+    async resolve(header: string | null | undefined) {
+      const row = await read(header);
+      return row ? Object.freeze({ subject: row.subject }) : null;
+    },
+    async logout(header: string | null | undefined) {
+      const row = await read(header);
+      if (!row) return false;
+      await ports.revoke({
+        sessionId: row.sessionId,
+        expiresAt: row.expiresAt,
+      });
+      return true;
+    },
+  });
 }

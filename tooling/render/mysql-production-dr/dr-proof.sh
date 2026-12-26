@@ -9,7 +9,7 @@ CONTRACT_VERSION=1
 MANIFEST="/opt/morro-dr/canonical-manifest.tsv"
 SOURCE_HOST="${SOURCE_MYSQL_HOST:-morro-digital-v2-production-mysql}"
 SOURCE_PORT="${SOURCE_MYSQL_PORT:-3306}"
-EXPECTED_TABLES=95
+EXPECTED_TABLES=97
 EXPECTED_SCHEMAS=13
 WORK_ROOT="${DR_WORK_ROOT:-/tmp/morro-production-mysql-dr}"
 RESTORE_PORT=3307
@@ -131,7 +131,7 @@ run_restore_readback() {
     .status == "pass" and
     .schemaOwners == 13 and
     .crossDomainDenied == 156 and
-    .totalTables == 95
+    .totalTables == 97
   ' >/dev/null || fail "RESTORE_LEAST_PRIVILEGE_READBACK_FAILED"
 }
 
@@ -154,8 +154,36 @@ capture_source_tables() {
   LC_ALL=C sort -o "$output" "$output"
 }
 
+# Compare raw batch output before any sorting. The restore connection has no default schema.
+capture_auth_metadata() {
+  local prefix="$1" suffix="$2"
+  shift 2
+  local file
+  file="$WORK_ROOT/$prefix-auth-checks$suffix.tsv"
+  "$@" "SELECT t.TABLE_NAME,t.CONSTRAINT_NAME,t.ENFORCED,HEX(c.CHECK_CLAUSE) AS CHECK_CLAUSE_HEX
+       FROM information_schema.TABLE_CONSTRAINTS t
+       JOIN information_schema.CHECK_CONSTRAINTS c
+         ON c.CONSTRAINT_SCHEMA=t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME=t.CONSTRAINT_NAME
+      WHERE t.TABLE_SCHEMA='morro_auth' AND t.CONSTRAINT_SCHEMA='morro_auth'
+        AND t.TABLE_NAME IN ('auth_business_memberships','auth_personal_identities')
+        AND t.CONSTRAINT_TYPE='CHECK'
+      ORDER BY BINARY t.TABLE_NAME,BINARY t.CONSTRAINT_NAME;" >"$file" || fail "AUTH_CHECKS_QUERY_FAILED"
+  printf '%s  %s\n' '66868eacbbd92e34551c78f986d7d39bb54aee4e137fa3503f4c6c9922a2a33a' "$file" | sha256sum -c --status - || fail "AUTH_CHECKS_INVALID"
+  file="$WORK_ROOT/$prefix-auth-columns$suffix.tsv"
+  "$@" "SELECT HEX(TABLE_NAME),ORDINAL_POSITION,HEX(COLUMN_NAME),HEX(COLUMN_TYPE),HEX(IS_NULLABLE),HEX(COLUMN_DEFAULT),HEX(EXTRA),HEX(CHARACTER_SET_NAME),HEX(COLLATION_NAME),HEX(GENERATION_EXPRESSION) FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA='morro_auth' AND TABLE_NAME IN ('auth_business_memberships','auth_personal_identities','auth_principal_admin_state')
+      ORDER BY BINARY TABLE_NAME,ORDINAL_POSITION;" >"$file" || fail "AUTH_COLUMNS_QUERY_FAILED"
+  printf '%s  %s\n' '335bb185ac3435a19f0f6a7e5dc6a42d7f16b62673f7031e8b05588a98dc732d' "$file" | sha256sum -c --status - || fail "AUTH_COLUMNS_INVALID"
+  file="$WORK_ROOT/$prefix-auth-indexes$suffix.tsv"
+  "$@" "SELECT HEX(TABLE_NAME),HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,HEX(COLUMN_NAME),HEX(COLLATION),SUB_PART,HEX(INDEX_TYPE),HEX(IS_VISIBLE),HEX(EXPRESSION) FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA='morro_auth' AND TABLE_NAME IN ('auth_business_memberships','auth_personal_identities','auth_principal_admin_state')
+      ORDER BY BINARY TABLE_NAME,BINARY INDEX_NAME,SEQ_IN_INDEX;" >"$file" || fail "AUTH_INDEXES_QUERY_FAILED"
+  printf '%s  %s\n' '37bd445c0dd1984f7a8c9b43cd2cd61ba30f3cd7349168b31025a388f29493c8' "$file" | sha256sum -c --status - || fail "AUTH_INDEXES_INVALID"
+}
+
 capture_source_metadata() {
   local suffix="$1"
+  capture_auth_metadata source "-$suffix" source_mysql AUTH morro_auth
   local columns="$WORK_ROOT/source-columns-${suffix}.tsv"
   local indexes="$WORK_ROOT/source-indexes-${suffix}.tsv"
   local primary="$WORK_ROOT/source-primary-${suffix}.tsv"
@@ -177,7 +205,7 @@ capture_source_metadata() {
       "SELECT TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION,HEX(COLUMN_NAME),HEX(COLUMN_TYPE),IS_NULLABLE,COALESCE(HEX(COLUMN_DEFAULT),'NULL'),HEX(EXTRA),COALESCE(HEX(GENERATION_EXPRESSION),''),COALESCE(HEX(COLLATION_NAME),'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${schema}' ORDER BY TABLE_NAME,ORDINAL_POSITION;" >>"$columns"
 
     source_mysql "$domain" "$schema" \
-      "SELECT TABLE_SCHEMA,TABLE_NAME,HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,COALESCE(HEX(COLUMN_NAME),''),COALESCE(COLLATION,''),COALESCE(SUB_PART,0),NULLABLE,INDEX_TYPE,COALESCE(HEX(EXPRESSION),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='${schema}' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;" >>"$indexes"
+      "SELECT TABLE_SCHEMA,TABLE_NAME,HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,COALESCE(HEX(COLUMN_NAME),''),COALESCE(COLLATION,''),COALESCE(SUB_PART,0),NULLABLE,INDEX_TYPE,IS_VISIBLE,COALESCE(HEX(EXPRESSION),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='${schema}' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;" >>"$indexes"
 
     source_mysql "$domain" "$schema" \
       "SELECT TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION,HEX(COLUMN_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='${schema}' AND CONSTRAINT_NAME='PRIMARY' ORDER BY TABLE_NAME,ORDINAL_POSITION;" >>"$primary"
@@ -225,8 +253,9 @@ capture_source_counts() {
 }
 
 capture_restore_metadata() {
+  capture_auth_metadata restore "" restore_mysql
   restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION,HEX(COLUMN_NAME),HEX(COLUMN_TYPE),IS_NULLABLE,COALESCE(HEX(COLUMN_DEFAULT),'NULL'),HEX(EXTRA),COALESCE(HEX(GENERATION_EXPRESSION),''),COALESCE(HEX(COLLATION_NAME),'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION;" >"$WORK_ROOT/restore-columns.tsv"
-  restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,COALESCE(HEX(COLUMN_NAME),''),COALESCE(COLLATION,''),COALESCE(SUB_PART,0),NULLABLE,INDEX_TYPE,COALESCE(HEX(EXPRESSION),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TABLE_SCHEMA,TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;" >"$WORK_ROOT/restore-indexes.tsv"
+  restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,COALESCE(HEX(COLUMN_NAME),''),COALESCE(COLLATION,''),COALESCE(SUB_PART,0),NULLABLE,INDEX_TYPE,IS_VISIBLE,COALESCE(HEX(EXPRESSION),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TABLE_SCHEMA,TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;" >"$WORK_ROOT/restore-indexes.tsv"
   restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION,HEX(COLUMN_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' AND CONSTRAINT_NAME='PRIMARY' ORDER BY TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION;" >"$WORK_ROOT/restore-primary.tsv"
   restore_mysql "SELECT k.TABLE_SCHEMA,k.TABLE_NAME,HEX(k.CONSTRAINT_NAME),k.ORDINAL_POSITION,HEX(k.COLUMN_NAME),k.REFERENCED_TABLE_SCHEMA,k.REFERENCED_TABLE_NAME,HEX(k.REFERENCED_COLUMN_NAME),r.UPDATE_RULE,r.DELETE_RULE FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME WHERE k.TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_SCHEMA,k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION;" >"$WORK_ROOT/restore-foreign.tsv"
   restore_mysql "SELECT TRIGGER_SCHEMA,EVENT_OBJECT_TABLE,HEX(TRIGGER_NAME),ACTION_TIMING,EVENT_MANIPULATION,HEX(ACTION_STATEMENT) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TRIGGER_SCHEMA,EVENT_OBJECT_TABLE,TRIGGER_NAME;" >"$WORK_ROOT/restore-triggers.tsv"
@@ -373,7 +402,7 @@ capture_source_checksums "$source_checksums_after"
 capture_source_counts "$source_counts"
 
 cmp -s "$source_tables_before" "$source_tables_after" || fail "SOURCE_SCHEMA_CHANGED_DURING_BACKUP"
-for kind in columns indexes primary foreign triggers; do
+for kind in columns indexes primary foreign triggers auth-checks auth-columns auth-indexes; do
   cmp -s "$WORK_ROOT/source-${kind}-before.tsv" "$WORK_ROOT/source-${kind}-after.tsv" || fail "SOURCE_METADATA_CHANGED_DURING_BACKUP"
 done
 cmp -s "$source_checksums_before" "$source_checksums_after" || fail "SOURCE_DATA_CHANGED_DURING_BACKUP"
@@ -420,7 +449,7 @@ stage="restore-validation"
 capture_restore_metadata
 capture_restore_checksums_and_counts
 
-for kind in columns indexes primary foreign triggers; do
+for kind in columns indexes primary foreign triggers auth-checks auth-columns auth-indexes; do
   cmp -s "$WORK_ROOT/source-${kind}-after.tsv" "$WORK_ROOT/restore-${kind}.tsv" || fail "RESTORE_METADATA_MISMATCH"
 done
 cmp -s "$source_checksums_after" "$restore_checksums" || fail "RESTORE_CHECKSUM_MISMATCH"
@@ -485,9 +514,9 @@ jq -nc \
   '{
     contract:$contract,contractVersion:$contractVersion,status:"pass",
     toolSha:$toolSha,sourceSha:$sourceSha,
-    source:{service:"morro-digital-v2-production-mysql",schemaCount:13,totalTables:95,stableDuringBackup:true,allCanonicalTablesInnoDb:true,routines:0,events:0,canonicalDestinationCount:1},
+    source:{service:"morro-digital-v2-production-mysql",schemaCount:13,totalTables:97,stableDuringBackup:true,allCanonicalTablesInnoDb:true,routines:0,events:0,canonicalDestinationCount:1},
     backup:{format:"mysqldump-logical",consistency:"least-privilege single-transaction per schema plus pre/post checksum and metadata stability",startedAt:$backupStartedAt,completedAt:$backupCompletedAt,durationSeconds:$backupDurationSeconds,plaintextBytes:$plainBytes,plaintextSha256:$plainSha256,encryption:"gzip+AES-256-CBC/PBKDF2-SHA256/200000",encryptionKeyId:$encryptionKeyId,encryptedBytes:$encryptedBytes,encryptedSha256:$encryptedSha256,payloadChunks:$payloadChunks},
-    restore:{target:"ephemeral-render-one-off-job-local-mysql-8.4",persistentDisk:false,startedAt:$restoreStartedAt,importCompletedAt:$restoreCompletedAt,validationCompletedAt:$validationCompletedAt,restoreDurationSeconds:$restoreDurationSeconds,observedRtoSeconds:$observedRtoSeconds,schemaCount:13,totalTables:95,businessTables:15,financialTables:14,canonicalDestinationCount:1,rowCountsMatch:true,checksumsMatch:true,columnsMatch:true,primaryKeysMatch:true,indexesMatch:true,foreignKeysMatch:true,triggersMatch:true,leastPrivilegeReadback:true,schemaOwners:$restoreSchemaOwners,crossDomainDenied:$restoreCrossDomainDenied,primaryKeyEntries:$primaryKeyEntries,foreignKeyEntries:$foreignKeyEntries,indexEntries:$indexEntries,triggerEntries:$triggerEntries},
-    scopePolicy:{verified:true,manifestSha256:$manifestSha256,canonicalRows:95},
+    restore:{target:"ephemeral-render-one-off-job-local-mysql-8.4",persistentDisk:false,startedAt:$restoreStartedAt,importCompletedAt:$restoreCompletedAt,validationCompletedAt:$validationCompletedAt,restoreDurationSeconds:$restoreDurationSeconds,observedRtoSeconds:$observedRtoSeconds,schemaCount:13,totalTables:97,businessTables:15,financialTables:14,canonicalDestinationCount:1,rowCountsMatch:true,checksumsMatch:true,columnsMatch:true,primaryKeysMatch:true,indexesMatch:true,foreignKeysMatch:true,triggersMatch:true,leastPrivilegeReadback:true,schemaOwners:$restoreSchemaOwners,crossDomainDenied:$restoreCrossDomainDenied,primaryKeyEntries:$primaryKeyEntries,foreignKeyEntries:$foreignKeyEntries,indexEntries:$indexEntries,triggerEntries:$triggerEntries},
+    scopePolicy:{verified:true,manifestSha256:$manifestSha256,canonicalRows:97},
     rpo:{productionMeasured:false,reason:"PRE_CUTOVER_SOURCE_STABLE_DURING_BACKUP"}
   }'

@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   createSessionToken,
+  createTravelerSessions,
+  createInMemoryAuthSecurityState,
+  hashPassword,
+  verifyPassword,
+  type RegisterableAuthSession,
   csrfTokenForSession,
   isSameOriginAllowed,
   parseCookies,
@@ -174,5 +179,93 @@ describe("M48 auth server security primitives", () => {
     expect(safeDashboardReturnPath("/api/admin/v1/system")).toBe(
       "/dashboard/index-v3-improved.html",
     );
+  });
+});
+
+describe("traveler purpose", () => {
+  function fixture() {
+    const state = createInMemoryAuthSecurityState();
+    const person = { subject: "synthetic-a", verifiedAt: Date.now() - 10000 };
+    const synthetic = "fixture-only-test";
+    const hash = hashPassword(synthetic, Buffer.alloc(16, 3));
+    const rows: RegisterableAuthSession[] = [];
+    let unavailable = false;
+    const auth = createTravelerSessions(secret, {
+      registerSession: async (s: RegisterableAuthSession) => {
+        await state.registerSession(s);
+        rows.push(s);
+      },
+      isRevoked: state.isRevoked,
+      revoke: state.revoke,
+      authenticate: async () =>
+        verifyPassword(synthetic, hash) ? { ...person } : null,
+      readActive: async (sessionId: string) => {
+        if (unavailable) throw Error("unavailable");
+        const row = rows.find((r) => r.sessionId === sessionId);
+        return row ? { ...row, ...person } : null;
+      },
+    });
+    return {
+      auth,
+      state,
+      person,
+      rows,
+      fail: () => {
+        unavailable = true;
+      },
+    };
+  }
+  it("denies R3 in both directions and only projects the subject", async () => {
+    const { auth, person } = fixture();
+    const cookie = await auth.issue();
+    expect(cookie).toMatch(/^__Host-md_traveler=/);
+    expect(await auth.resolve(cookie)).toEqual({ subject: person.subject });
+    const dashboard = createSessionToken(principal, secret)!;
+    expect(await auth.resolve(sessionCookieName + "=" + dashboard)).toBeNull();
+    expect(await auth.resolve("__Host-md_traveler=" + dashboard)).toBeNull();
+    expect(
+      verifySessionToken(cookie!.split("=")[1]!.split(";")[0], secret),
+    ).toBeNull();
+  });
+  it("rejects an unverified person before registration", async () => {
+    const { auth, person, rows } = fixture();
+    person.verifiedAt = 0;
+    expect(await auth.issue()).toBeNull();
+    expect(rows).toHaveLength(0);
+  });
+  it("binds the exact holder and verification instant", async () => {
+    const { auth, person } = fixture();
+    const cookie = await auth.issue();
+    expect(cookie).toBeTruthy();
+    person.subject = "synthetic-b";
+    expect(await auth.resolve(cookie)).toBeNull();
+    person.subject = "synthetic-a";
+    person.verifiedAt++;
+    expect(await auth.resolve(cookie)).toBeNull();
+  });
+  it("rejects a revoked session and retains a fresh session of the same holder", async () => {
+    const { auth, state, rows, person } = fixture();
+    const old = await auth.issue();
+    const fresh = await auth.issue();
+    await state.revoke(rows[0]!);
+    expect(await auth.resolve(old)).toBeNull();
+    expect(await auth.resolve(fresh)).toEqual({ subject: person.subject });
+  });
+  it("propagates unavailable state without granting a session", async () => {
+    const { auth, fail } = fixture();
+    const cookie = await auth.issue();
+    fail();
+    await expect(auth.resolve(cookie)).rejects.toThrow("unavailable");
+    await expect(auth.issue()).rejects.toThrow("unavailable");
+  });
+  it("rejects ambiguous cookies and revokes only the signed session on logout", async () => {
+    const { auth, person } = fixture();
+    const a = await auth.issue(),
+      b = await auth.issue();
+    expect(await auth.logout(a + "; __Host-md_traveler =bad")).toBe(false);
+    expect(await auth.resolve(a)).toEqual({ subject: person.subject });
+    expect(await auth.logout(a)).toBe(true);
+    expect(await auth.resolve(a)).toBeNull();
+    expect(await auth.resolve(b)).toEqual({ subject: person.subject });
   });
 });
