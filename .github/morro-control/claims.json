@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/ci-morro-build-20261226",
-      "baseSha": "0af888f30d3d69e88c1d13443a851ee82e12737d",
+      "baseSha": "e6b13bffd82baaa82a0ca1a8dbe0537099203030",
       "paths": [
         "package.json",
         "apps/morro-digital-platform/package.json",

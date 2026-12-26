@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-MORRO-BUILD-20261226",
   "objective": "keep-compiled-test-outputs-out-of-morro-runtime",
-  "baseSha": "0af888f30d3d69e88c1d13443a851ee82e12737d",
+  "baseSha": "e6b13bffd82baaa82a0ca1a8dbe0537099203030",
   "branch": "fix/ci-morro-build-20261226",
   "state": "IMPLEMENTING",
   "risk": "high",
