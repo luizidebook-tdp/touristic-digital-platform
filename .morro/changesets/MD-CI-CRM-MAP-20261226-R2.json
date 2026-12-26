@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-CRM-MAP-20261226-R2",
   "objective": "preserve-crm-csrf-arguments-and-measure-settled-tour-filter-geometry",
-  "baseSha": "a8362f2f37d9362c2a37a8548e5d168439f3b97b",
-  "branch": "chore/ci-crm-map-20261226-r2",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "0607ca720addfd0470591c91fabd8a1092025f75",
+  "branch": "chore/retire-ci-crm-map-r2-563",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

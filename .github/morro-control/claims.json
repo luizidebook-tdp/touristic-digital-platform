@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-CRM-MAP-20261226-R2": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "chore/ci-crm-map-20261226-r2",
-      "baseSha": "a8362f2f37d9362c2a37a8548e5d168439f3b97b",
-      "paths": [
-        ".github/workflows/crm-platform-auth-integration-contract.yml",
-        ".github/workflows/map-tour-browser-regression.yml",
-        ".morro/changesets/MD-CI-CRM-MAP-20261226-R2.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-26T16:07:18.000Z"
-    }
-  }
+  "claims": {}
 }
