@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -46,6 +47,66 @@ describe("M48 auth server security primitives", () => {
       expiresAt: now + 600,
       sessionId: "session-1",
     });
+  });
+
+  it("signs exact authority versions without changing legacy token semantics", () => {
+    const token = createSessionToken(principal, secret, {
+      nowEpochSeconds: now,
+      sessionId: "authority-test",
+      authorityVersion: "18446744073709551615",
+    });
+    expect(token).toBeTruthy();
+    expect(verifySessionToken(token, secret, now + 1)).toMatchObject({
+      authorityVersion: "18446744073709551615",
+    });
+    for (const authorityVersion of [
+      "01",
+      "-1",
+      "18446744073709551616",
+      "",
+      1 as unknown as string,
+    ]) {
+      expect(
+        createSessionToken(principal, secret, {
+          nowEpochSeconds: now,
+          authorityVersion,
+        }),
+      ).toBeNull();
+    }
+    const legacy = createSessionToken(principal, secret, {
+      nowEpochSeconds: now,
+      sessionId: "legacy",
+    });
+    expect(verifySessionToken(legacy, secret, now + 1)).not.toHaveProperty(
+      "authorityVersion",
+    );
+  });
+
+  it("denies signed malformed authority or contextual envelopes in the foundation", () => {
+    const token = createSessionToken(principal, secret, {
+      nowEpochSeconds: now,
+      sessionId: "authority-test",
+    });
+    const payload = JSON.parse(
+      Buffer.from(token!.split(".")[0], "base64url").toString("utf8"),
+    );
+    const sign = (data: object) => {
+      const part = Buffer.from(JSON.stringify(data)).toString("base64url");
+      return (
+        part +
+        "." +
+        createHmac("sha256", secret).update(part).digest("base64url")
+      );
+    };
+    for (const claims of [
+      { ...payload, av: 1 },
+      { ...payload, av: "01" },
+      { ...payload, av: "18446744073709551616" },
+      { ...payload, unit: { placeId: "fixture" } },
+      { ...payload, v: 1, context: payload },
+    ]) {
+      expect(verifySessionToken(sign(claims), secret, now + 1)).toBeNull();
+    }
   });
 
   it("fails closed for undersized secrets", () => {

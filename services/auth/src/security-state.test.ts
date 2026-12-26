@@ -460,13 +460,24 @@ describe("Auth security state", () => {
     ).resolves.toEqual({ found: true, alreadyRevoked: false });
 
     expect(connectionExecute.mock.calls[0]?.[0]).toContain("FOR UPDATE");
-    expect(connectionExecute.mock.calls[0]?.[1]).toEqual([handle, "user-1"]);
+    expect(connectionExecute.mock.calls[0]?.[0]).toContain(
+      "BINARY actor_subject = BINARY ?",
+    );
+    expect(connectionExecute.mock.calls[0]?.[1]).toEqual([
+      handle,
+      "user-1",
+      "user-1",
+    ]);
     expect(connectionExecute.mock.calls[1]?.[1]).toEqual([handle, 100, 30]);
     expect(connectionExecute.mock.calls[2]?.[1]).toEqual([
       30,
       handle,
       "user-1",
+      "user-1",
     ]);
+    expect(connectionExecute.mock.calls[2]?.[0]).toContain(
+      "BINARY actor_subject = BINARY ?",
+    );
     expect(commit).toHaveBeenCalledTimes(1);
     expect(rollback).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledTimes(1);
@@ -506,4 +517,278 @@ describe("Auth security state", () => {
     expect(connection.release).toHaveBeenCalledTimes(1);
     expect(connection.destroy).not.toHaveBeenCalled();
   });
+});
+
+describe("Authority-version foundation", () => {
+  it("rejects stale registration and preserves exact idempotent policy version", async () => {
+    const state = createInMemoryAuthSecurityState();
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const session = (sessionId: string, authorityVersion: string) => ({
+      subject: "fixture-owner",
+      sessionId,
+      authorityVersion,
+      issuedAt,
+      expiresAt: issuedAt + 600,
+    });
+    await state.registerSession(session("before", "0"));
+    const input = {
+      subject: "fixture-owner",
+      status: "active" as const,
+      roleOverride: null,
+      updatedBy: "fixture-admin",
+      expectedAuthorityVersion: "0",
+    };
+    await expect(state.setPrincipalAdminState(input)).resolves.toMatchObject({
+      authorityVersion: "1",
+      revokedSessions: 1,
+    });
+    await expect(state.isRevoked("before", issuedAt)).resolves.toBe(true);
+    await expect(state.registerSession(session("stale", "0"))).rejects.toThrow(
+      "AUTH_AUTHORITY_CHANGED",
+    );
+    await state.registerSession(session("current", "1"));
+    await expect(
+      state.setPrincipalAdminState({ ...input, expectedAuthorityVersion: "1" }),
+    ).resolves.toMatchObject({
+      authorityVersion: "1",
+      revokedSessions: 1,
+    });
+    await expect(state.isRevoked("current", issuedAt)).resolves.toBe(true);
+    await expect(
+      state.setPrincipalAdminState({ ...input, status: "blocked" }),
+    ).rejects.toThrow("AUTH_AUTHORITY_CHANGED");
+    await expect(
+      state.setPrincipalAdminState({
+        ...input,
+        status: "blocked",
+        expectedAuthorityVersion: "1",
+      }),
+    ).resolves.toMatchObject({
+      authorityVersion: "2",
+    });
+    await expect(
+      state.registerSession(session("blocked", "2")),
+    ).rejects.toThrow("AUTH_AUTHORITY_CHANGED");
+  });
+
+  function authorityFixture(
+    scenario:
+      | "changed"
+      | "same"
+      | "stale"
+      | "rollback"
+      | "uncertain"
+      | "register"
+      | "register-stale",
+  ) {
+    const calls: string[] = [];
+    const before = {
+      actor_subject: "fixture-owner",
+      status: "active",
+      role_override: null,
+      authority_version: "7",
+      updated_at: 100,
+      updated_by: "fixture-admin",
+    };
+    const changedStatus = scenario !== "same";
+    const after = {
+      ...before,
+      status: changedStatus ? "blocked" : "active",
+      authority_version: changedStatus ? "8" : "7",
+      updated_at: 101,
+    };
+    let principalReads = 0;
+    const connection: AuthSqlConnection = {
+      async beginTransaction() {
+        calls.push("begin");
+      },
+      async execute(sql, values = []) {
+        if (sql === "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ") {
+          calls.push("rr");
+          return [[], []];
+        }
+        if (sql.includes("SELECT actor_subject, status, role_override")) {
+          expect(sql).toContain("CAST(authority_version AS CHAR)");
+          expect(sql).toContain("FOR UPDATE");
+          expect(values).toEqual(["fixture-owner"]);
+          calls.push("principal");
+          return [[principalReads++ === 0 ? before : after], []];
+        }
+        if (sql.includes("INSERT INTO auth_principal_admin_state")) {
+          expect(sql).toContain("authority_version = authority_version + IF(");
+          expect(sql).toContain(
+            "BINARY role_override <=> BINARY VALUES(role_override)",
+          );
+          expect(values).toEqual([
+            "fixture-owner",
+            after.status,
+            null,
+            101,
+            "fixture-admin",
+          ]);
+          calls.push("policy");
+          return [{ affectedRows: 1 }, []];
+        }
+        if (sql.includes("UPDATE auth_session_registry")) {
+          expect(sql).toContain("BINARY actor_subject = BINARY ?");
+          expect(values.slice(1, 3)).toEqual([
+            "fixture-owner",
+            "fixture-owner",
+          ]);
+          calls.push("registry");
+          return [{ affectedRows: 2 }, []];
+        }
+        if (sql.includes("INSERT INTO auth_session_revocations")) {
+          expect(sql).toContain(
+            "SELECT session_key, expires_at, revoked_at FROM auth_session_registry",
+          );
+          expect(values.slice(0, 2)).toEqual([
+            "fixture-owner",
+            "fixture-owner",
+          ]);
+          calls.push("revocation");
+          if (scenario === "rollback")
+            throw new Error("fixture revocation failed");
+          return [{ affectedRows: 2 }, []];
+        }
+        if (sql.includes("INSERT INTO auth_session_registry")) {
+          calls.push("register");
+          return [{ affectedRows: 1 }, []];
+        }
+        throw new Error("Unexpected fixture SQL");
+      },
+      async commit() {
+        calls.push("commit");
+        if (scenario === "uncertain")
+          throw new Error("fixture commit uncertain");
+      },
+      async rollback() {
+        calls.push("rollback");
+      },
+      release() {
+        calls.push("release");
+      },
+      destroy() {
+        calls.push("destroy");
+      },
+    };
+    const pool: AuthSqlPool = {
+      async query() {
+        return [[], []];
+      },
+      async execute() {
+        throw new Error("unexpected independent pool SQL");
+      },
+      async getConnection() {
+        return connection;
+      },
+      async end() {},
+    };
+    return {
+      state: createSqlAuthSecurityState(pool, { applySchema: false }),
+      calls,
+    };
+  }
+
+  it.each(["changed", "same", "stale", "rollback", "uncertain"] as const)(
+    "SQL principal policy single-connection CAS, registry-first revocation: %s",
+    async (scenario) => {
+      const { state, calls } = authorityFixture(scenario);
+      const op = () =>
+        state.setPrincipalAdminState({
+          subject: "fixture-owner",
+          status: scenario === "same" ? "active" : "blocked",
+          expectedAuthorityVersion: scenario === "stale" ? "6" : "7",
+          roleOverride: null,
+          updatedAt: 101,
+          updatedBy: "fixture-admin",
+        });
+      if (scenario === "stale") {
+        await expect(op()).rejects.toThrow("AUTH_AUTHORITY_CHANGED");
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "rollback",
+          "release",
+        ]);
+      } else if (scenario === "rollback") {
+        await expect(op()).rejects.toThrow("fixture revocation failed");
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "policy",
+          "principal",
+          "registry",
+          "revocation",
+          "rollback",
+          "release",
+        ]);
+      } else if (scenario === "uncertain") {
+        await expect(op()).rejects.toThrow("fixture commit uncertain");
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "policy",
+          "principal",
+          "registry",
+          "revocation",
+          "commit",
+          "destroy",
+        ]);
+      } else {
+        await expect(op()).resolves.toMatchObject({
+          authorityVersion: scenario === "same" ? "7" : "8",
+          revokedSessions: 2,
+        });
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "policy",
+          "principal",
+          "registry",
+          "revocation",
+          "commit",
+          "release",
+        ]);
+      }
+    },
+  );
+  it.each(["register", "register-stale"] as const)(
+    "SQL registration locks and checks the same authority before write: %s",
+    async (scenario) => {
+      const { state, calls } = authorityFixture(scenario);
+      const op = () =>
+        state.registerSession({
+          subject: "fixture-owner",
+          sessionId: "fixture-session",
+          issuedAt: 100,
+          expiresAt: 200,
+          authorityVersion: scenario === "register" ? "7" : "6",
+        });
+      if (scenario === "register") {
+        await expect(op()).resolves.toBeUndefined();
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "register",
+          "commit",
+          "release",
+        ]);
+      } else {
+        await expect(op()).rejects.toThrow("AUTH_AUTHORITY_CHANGED");
+        expect(calls).toEqual([
+          "rr",
+          "begin",
+          "principal",
+          "rollback",
+          "release",
+        ]);
+      }
+    },
+  );
 });
