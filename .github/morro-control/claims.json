@@ -1,5 +1,32 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC13-DESTINATIONS-20261226-R3": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/cc13-destinations-20261226-r3",
+      "baseSha": "103d2eefe93da42dfc33155dde3dd5c0e1df10f9",
+      "paths": [
+        ".github/workflows/control-center-destination-contract.yml",
+        "apps/control-center/public/control-center-shell-v1.js",
+        "apps/control-center/public/control-center.js",
+        "apps/morro-digital-platform/tooling/admin-api.mjs",
+        "apps/morro-digital-platform/tooling/admin-api.test.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
+        "apps/morro-digital-platform/tooling/destination-public-projection.mjs",
+        "apps/morro-digital-platform/tooling/destination-request-resolver.test.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "packages/destinations/src/index.ts",
+        "services/destinations/src/index.test.ts",
+        "services/destinations/src/index.ts",
+        ".morro/changesets/MD-CC13-DESTINATIONS-20261226-R3.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T10:42:32.000Z"
+    }
+  }
 }
