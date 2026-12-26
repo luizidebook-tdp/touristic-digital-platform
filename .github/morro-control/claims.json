@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "chore/ci-crm-map-20261226-r2",
-      "baseSha": "4e7f1754d4dc8f2097ff9396dd81ee7b8833c9d3",
+      "baseSha": "a8362f2f37d9362c2a37a8548e5d168439f3b97b",
       "paths": [
         ".github/workflows/crm-platform-auth-integration-contract.yml",
         ".github/workflows/map-tour-browser-regression.yml",
