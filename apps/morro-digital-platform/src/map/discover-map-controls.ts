@@ -265,9 +265,7 @@ export function installDiscoverLocation({
     status.show(key);
     button.removeAttribute("aria-busy");
   };
-  const click = async () => {
-    if (destroyed) return;
-    const request = ++generation;
+  const recenter = async (request: number) => {
     onRequest?.();
     map?.removeAttribute("data-geolocation-state");
     const nav = document.defaultView?.navigator;
@@ -311,6 +309,14 @@ export function installDiscoverLocation({
       },
       { enableHighAccuracy: true, maximumAge: 15000, timeout: 8000 },
     );
+  };
+  const click = () => {
+    if (destroyed) return;
+    const request = ++generation;
+    void recenter(request).catch(() => {
+      if (!destroyed && request === generation)
+        report("error", "locationError");
+    });
   };
   button.addEventListener("click", click);
   return () => {
