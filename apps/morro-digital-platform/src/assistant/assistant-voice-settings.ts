@@ -182,6 +182,18 @@ export function installAssistantVoiceSettings(
     panel.setAttribute("aria-hidden", "true");
     configButton.setAttribute("aria-expanded", "false");
     options.document.dispatchEvent(new Event("morro:voice-settings-closed"));
+    const { activeElement, body } = options.document;
+    if (
+      !destroyed &&
+      (activeElement === body || panel.contains(activeElement))
+    ) {
+      const target = configButton.closest(
+        '[aria-hidden="true"], [hidden], .hidden',
+      )
+        ? options.document.getElementById("home-profile-button")
+        : configButton;
+      target?.focus({ preventScroll: true });
+    }
   };
 
   const onConfigClick = (): void => {

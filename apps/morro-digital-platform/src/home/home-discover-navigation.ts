@@ -1,3 +1,4 @@
+import type { editorialPlaces } from "../map/editorial-place-presentation.js";
 import { createFeatureStyleGate } from "../map/feature-styles.js";
 import {
   createManualPlaceSearch,
@@ -270,7 +271,9 @@ export interface HomeDiscoverNavigationOptions {
   readonly searchPlaces?: ReturnType<typeof createManualPlaceSearch>;
 }
 
+type Editorial = NonNullable<ReturnType<typeof editorialPlaces>>;
 export interface HomeDiscoverNavigationController {
+  setEditorial(catalog: Editorial | null): (key: string) => void;
   closeProfile(): void;
   destroy(): void;
 }
@@ -313,6 +316,7 @@ export function installHomeDiscoverNavigation({
   const configButton = document.getElementById(
     "configButton",
   ) as HTMLButtonElement | null;
+  const categoryRail = document.getElementById("assistant-category-rail");
   const composer = document.getElementById("assistant-input-area");
   const assistantInput = document.getElementById(
     "assistantInput",
@@ -481,9 +485,16 @@ export function installHomeDiscoverNavigation({
     | undefined;
   const manualCopy = () =>
     MANUAL_COPY[normalizeLocale(document.documentElement.lang || "pt")];
+  let editorial: Editorial | null = null;
+  let refreshEditorial: (() => void) | undefined;
+  let showingEditorial = false;
   const closeManual = (restoreFocus = false): void => {
     captureManualDraft?.();
     captureManualDraft = undefined;
+    if (showingEditorial || (refreshEditorial && editorial))
+      manualPanel.replaceChildren();
+    refreshEditorial = undefined;
+    showingEditorial = false;
     featureStyles.cancel();
     manualPanelGeneration += 1;
     refreshManualLocale = undefined;
@@ -505,7 +516,7 @@ export function installHomeDiscoverNavigation({
     manualSearchState = undefined;
     manualOperationSequence += 1;
   };
-  const showManual = (action: string): void => {
+  const showManual = (action: string, editorialKey?: string): void => {
     closeProfile();
     closeManual();
     syncSearchDestination();
@@ -546,6 +557,14 @@ export function installHomeDiscoverNavigation({
     const list = document.createElement("ul");
     manualPanel.append(heading, close, status, list);
     manualPanel.hidden = false;
+    if (editorialKey) {
+      showingEditorial = true;
+      const detail = document.createElement("section");
+      if (!editorial?.render(detail, editorialKey, true)) return closeManual();
+      manualPanel.append(detail);
+      close.focus();
+      return;
+    }
     if (action === "promotions" || action === "cart") {
       refreshManualLocale = () => {
         heading.textContent = currentCopy()[action];
@@ -812,6 +831,35 @@ export function installHomeDiscoverNavigation({
     pager.append(previous, next);
     pager.hidden = true;
     manualPanel.append(pager);
+    const editorialList = document.createElement("ul");
+    editorialList.setAttribute("aria-label", "OpenStreetMap");
+    const editorialCount = () => editorialList.children.length;
+    const refreshStatus = () => {
+      status.textContent = statusText();
+    };
+    const showMatches = (query: string, category: string) => {
+      refreshEditorial = () => {
+        editorialList.remove();
+        editorialList.replaceChildren();
+        refreshStatus();
+        const catalog = editorial;
+        if (!catalog || category || !panelIsCurrent()) return;
+        for (const item of catalog.search(query)) {
+          if (item.destinationId !== destination()) continue;
+          const row = document.createElement("li");
+          if (!catalog.render(row, item.editorialKey)) continue;
+          row.querySelector("a")?.addEventListener("click", (event) => {
+            event.preventDefault();
+            if (panelIsCurrent() && row.parentNode === editorialList)
+              openEditorial(catalog, item.editorialKey);
+          });
+          editorialList.append(row);
+        }
+        if (editorialCount()) manualPanel.append(editorialList);
+        refreshStatus();
+      };
+      refreshEditorial();
+    };
     const refreshCommonLocale = refreshManualLocale;
     let refreshResultLabels: (() => void) | undefined;
     // Keep the live draft DOM and in-flight request separate from submitted results.
@@ -921,9 +969,10 @@ export function installHomeDiscoverNavigation({
         return;
       }
       if (!pageIsCurrent()) return;
-      showStatus(
-        () =>
-          `${copy[{ canonical: 9, local: 10, map: 19 }[state.snapshot.source]]} · ${displayed.length ? start + 1 : 0}–${start + displayed.length} / ${valid.length}${displayed.length ? "" : ` · ${copy[11]}`}${ready ? "" : ` · ${copy[14]}`}`,
+      showStatus(() =>
+        !displayed.length && editorialCount()
+          ? `OpenStreetMap · ${editorialCount()}`
+          : `${copy[{ canonical: 9, local: 10, map: 19 }[state.snapshot.source]]} · ${displayed.length ? start + 1 : 0}–${start + displayed.length} / ${valid.length}${displayed.length ? "" : ` · ${copy[11]}`}${ready ? "" : ` · ${copy[14]}`}`,
       );
       const rows = displayed.map((place) => ({ place, button: addRow(place) }));
       refreshResultLabels = () => {
@@ -957,6 +1006,7 @@ export function installHomeDiscoverNavigation({
       searchAbort = abort;
       const query = input.value;
       const selectedCategory = category.value;
+      showMatches(query, selectedCategory);
       manualSearchState = undefined;
       showStatus(() => copy[8]);
       refreshResultLabels = undefined;
@@ -979,6 +1029,7 @@ export function installHomeDiscoverNavigation({
         });
     };
     if (manualSearchState) {
+      showMatches(manualSearchState.query, manualSearchState.category);
       const abort = new AbortController();
       searchAbort = abort;
       void renderPage(manualSearchState.page, abort);
@@ -1008,6 +1059,15 @@ export function installHomeDiscoverNavigation({
     composer.dataset.homeAssistantEntry = "persistent";
   };
 
+  const onCategoryFocusIn = (event: FocusEvent): void => {
+    if (
+      event.target === document.activeElement &&
+      profilePanel &&
+      !profilePanel.classList.contains("hidden")
+    )
+      closeProfile();
+  };
+
   const onComposerFocusIn = (): void => {
     if (
       document
@@ -1032,6 +1092,18 @@ export function installHomeDiscoverNavigation({
     }, 120);
   };
 
+  const openEditorial = (catalog: Editorial, key: string) => {
+    const current = () =>
+      !destroyed &&
+      editorial === catalog &&
+      document.documentElement.dataset.destinationState !== "unavailable" &&
+      !!destination() &&
+      catalog.select(key)?.destinationId === destination();
+    if (current())
+      featureStyles.run(() => {
+        if (current()) showManual("tours", key);
+      });
+  };
   const openManual = (action: string): void =>
     featureStyles.run(() => {
       if (!destroyed) showManual(action);
@@ -1114,12 +1186,21 @@ export function installHomeDiscoverNavigation({
   profilePanel?.addEventListener("click", onProfileAction);
   privacyButton?.addEventListener("click", onPrivacyClick);
   configButton?.addEventListener("click", onConfigClick);
+  categoryRail?.addEventListener("focusin", onCategoryFocusIn);
   composer?.addEventListener("focusin", onComposerFocusIn);
   composer?.addEventListener("focusout", onComposerFocusOut);
   document.addEventListener("keydown", onKeyDown, true);
 
   return Object.freeze({
     closeProfile,
+    setEditorial(catalog: Editorial | null) {
+      if (showingEditorial) closeManual();
+      editorial = catalog;
+      refreshEditorial?.();
+      return (key: string) => {
+        if (catalog) openEditorial(catalog, key);
+      };
+    },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
@@ -1141,6 +1222,7 @@ export function installHomeDiscoverNavigation({
       profilePanel?.removeEventListener("click", onProfileAction);
       privacyButton?.removeEventListener("click", onPrivacyClick);
       configButton?.removeEventListener("click", onConfigClick);
+      categoryRail?.removeEventListener("focusin", onCategoryFocusIn);
       composer?.removeEventListener("focusin", onComposerFocusIn);
       composer?.removeEventListener("focusout", onComposerFocusOut);
       document.removeEventListener("keydown", onKeyDown, true);

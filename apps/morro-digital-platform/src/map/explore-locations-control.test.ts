@@ -211,6 +211,8 @@ function actualDatasetProducer() {
     "syncLocationCounts",
     "installDataset",
     "updateMapState",
+    "loadHybridGlobalMarkers",
+    "restoreCategoryRail",
     "renderMapOnlyLocations",
   ]);
   const methods = ["prepareExternalTour", "setGeospatialEngine"];
@@ -242,16 +244,32 @@ function actualDatasetProducer() {
     const geometryElement={setAttribute:(k,v)=>attributes.set(k,v),removeAttribute:k=>attributes.delete(k),get dataset(){return {exploreState:attributes.get("data-explore-state")}}};
     const document={getElementById:()=>geometryElement};
     const placeCamera={invalidate(){}};
-    const removeAssistantFlowResults=()=>{}, resetCategoryTriggerState=()=>{}, restoreCategoryRail=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{},emitStateChange=()=>{syncLocationCounts();};
-    const exploreFlowBottomSheet={hide(){}},immersiveTourController={destroy(){}};
+    const removeAssistantFlowResults=()=>{}, resetCategoryTriggerState=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{},emitStateChange=()=>{syncLocationCounts();};
+    const exploreFlowBottomSheet={hide(){},hideContextualControls(){}},immersiveTourController={destroy(){}};
+    let contextualRailEpoch=0;
+    const currentCategories=()=>[{value:"beaches"},{value:"restaurants"}];
+    const categoryRailTemplate={childNodes:[]},contextualRailBack=null;
+    const contextualRail={dataset:{},removeAttribute(){},setAttribute(){}};
+    const pressed=new Map();
+    const contextualRailScroll={
+      replaceChildren(){pressed.clear();},
+      querySelector(selector){
+        const value=selector.split('"')[1];
+        return {querySelector(){},setAttribute(key,state){if(key==="aria-pressed")pressed.set(value,state);}};
+      }
+    };
     let geospatialEngine={initialized:true,replaceMarkers:async()=>{}};
-    const loadHybridGlobalMarkers=()=>{};
+    let destination, published=[];
+    const canonicalPlaceRuntimeAvailable=()=>true, loadPublishedLocations=async()=>{};
+    const context=()=>destination, runtimeLocations=()=>published;
     const clearTourPresentation=()=>{},renderAppliedFilters=()=>{};
-    const renderLocationsOnMap=async(locations,category,_open,_camera,criteria=datasetCriteria)=>{installDataset(locations,category,criteria);updateMapState(locations.length,category,"ready");};
+    const renderLocationsOnMap=async(locations,category,_open,_camera,criteria=category?[{kind:"category",value:category}]:[])=>{installDataset(locations,category,criteria);updateMapState(locations.length,category,"ready");};
     ${actual("categoryBounds", ts.SyntaxKind.FunctionDeclaration)}
     ${declarations.join("\n")}
     const producer={${methods.map((name) => actual(name, ts.SyntaxKind.MethodDeclaration)).join(",")}};
     return {install:(records,category,criteria=[])=>installDataset(records,category,criteria),publish:publishDatasetGeometry,prepare:()=>producer.prepareExternalTour(),mapOnly:renderMapOnlyLocations,
+      initial:(id,records)=>{destination=id;published=records;return loadHybridGlobalMarkers();},
+      restoreRail:restoreCategoryRail,pressed:value=>pressed.get(value),
       regroup:()=>updateMapState(visibleLocations.length,datasetCategory,"ready"),
       recover:async()=>{producer.setGeospatialEngine({initialized:true,replaceMarkers:async()=>{}});await markerQueue;},
       subset:members=>{activeMarkerMembers=members;syncLocationCounts();},
@@ -269,6 +287,9 @@ function actualDatasetProducer() {
       category: string,
       criteria?: readonly object[],
     ): void;
+    initial(id: string | undefined, records: readonly object[]): Promise<void>;
+    restoreRail(): void;
+    pressed(category: string): string | undefined;
     mapOnly(records: readonly object[], category?: string): Promise<boolean>;
     recover(): Promise<void>;
     prepare(): Promise<ExternalTourMapPreparation | null>;
@@ -292,6 +313,33 @@ describe("actual dataset geometry and external ownership lifecycle", () => {
     { name: "West", latitude: -13, longitude: -39 },
     { name: "East", latitude: -12, longitude: -38 },
   ]);
+  it("keeps editorial discovery visible when the governed menu has no business places", async () => {
+    const empty = actualDatasetProducer();
+    await empty.initial("itacare", []);
+    expect(empty.attribute("data-explore-stage")).toBe("menu");
+    expect(empty.attribute("data-map-marker-count")).toBe("0");
+    expect(empty.attribute("data-explore-category")).toBeUndefined();
+    const populated = actualDatasetProducer();
+    await populated.initial("itacare", records);
+    expect(populated.attribute("data-explore-category")).toBe("places");
+    const legacy = actualDatasetProducer();
+    await legacy.initial(undefined, []);
+    expect(legacy.attribute("data-explore-category")).toBe("places");
+  });
+  it("reflects the retained category alone when the menu rail returns", async () => {
+    const producer = actualDatasetProducer();
+    const criteria = [
+      { kind: "category", value: "beaches" },
+      { kind: "search", value: "restaurants" },
+    ];
+    producer.install(records, "search", criteria);
+    producer.restoreRail();
+    expect(producer.pressed("beaches")).toBe("true");
+    expect(producer.pressed("restaurants")).toBe("false");
+    expect(producer.snapshot().criteria).toEqual(criteria);
+    await producer.mapOnly(records);
+    expect(producer.pressed("beaches")).toBe("false");
+  });
   it("preserves the absent show-all category through regroup and subset return without losing an explicit map filter", async () => {
     const producer = actualDatasetProducer();
     expect(await producer.mapOnly(records, "beaches")).toBe(true);
@@ -459,6 +507,7 @@ interface PlaceDetailConsumer {
   presenter(): Record<string, string>;
   media(): { state: string; src?: string } | undefined;
   detailOrder(): string[];
+  sheetCategory(): string | undefined;
   detailTags(): string[];
   catalogCards(): { id: string; productId: string; text: string }[];
   overviewCards(): { id: string; productId: string; text: string }[];
@@ -824,6 +873,7 @@ function actualPlaceDetailConsumer(
         simulateHeadingAnchor:()=>{anchorOnVisualInsert=true;},
         returnFromSection:()=>{const button=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className?.includes("md-place-section-return"));if(!button)throw Error("Missing section return");button.listeners.get("click")?.();},
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
+        sheetCategory:()=>bindingRequest?.categoryLabel,
         detailTags:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-meta")?.children.map(n=>n.textContent)??[],
         overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
         catalogCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
@@ -1066,6 +1116,102 @@ describe("canonical command lookup causality", () => {
     expect(await pending).toBe(true);
     expect(consumer.snapshot().detailRequests).toBe(1);
   });
+  it("rebinds Back on a locale change without repeating the empty surf filter", () => {
+    const ast = ts.createSourceFile(
+      "explore-locations-control.ts",
+      readFileSync(
+        new URL("./explore-locations-control.ts", import.meta.url),
+        "utf8",
+      ),
+      ts.ScriptTarget.Latest,
+    );
+    const declarations: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        [
+          "renderContextualRail",
+          "renderFlow",
+          "renderPlaces",
+          "localeObserver",
+        ].includes(node.name.getText(ast))
+      )
+        declarations.push(`const ${node.getText(ast)};`);
+      if (ts.isFunctionDeclaration(node) && node.name?.text === "renderFilters")
+        declarations.push(node.getText(ast));
+      ts.forEachChild(node, visit);
+    };
+    visit(ast);
+    const dependencies = {
+      normalizeAssistantVoiceLanguage,
+      getV1ExploreLabel,
+      getV1ExploreUiCopy,
+      getV1ExploreSubcategoryOptions,
+    };
+    const body = `
+    const noop = () => {};
+    class Node {
+      dataset = {};
+      classList = { add: noop, remove: noop };
+      isConnected = true;
+      children = [];
+      setAttribute(name, value) { this[name] = value; }
+      removeAttribute(name) { delete this[name]; }
+      appendChild(el) { this.children.push(el); }
+      replaceChildren(...els) { this.children = els; }
+      addEventListener() {}
+      querySelector() { return null; }
+      focus() {}
+    }
+    const HTMLElement = Node, area = new Node();
+    const document = { documentElement: { lang: "pt-BR" }, createElement: () => new Node(), getElementById: () => null };
+    const MutationObserverCtor = class { constructor(cb) { this.change = cb; } };
+    const currentLocale = () => normalizeAssistantVoiceLanguage(document.documentElement.lang);
+    const scope = { destinationId: "itacare" };
+    const contextualRailBack = new Node(), contextualRailScroll = new Node(), contextualRail = new Node();
+    contextualRail.lastElementChild = contextualRailBack;
+    const ASSISTANT_FLOW_RESULTS_ID = "results", ASSISTANT_FLOW_MESSAGE_ID = "message";
+    const assistantMessagesArea = () => area, runtimeLocations = () => [];
+    const hideMainMenu = noop, clearExploreRuntimeStatus = noop, emitStateChange = noop, focusPlaceList = noop;
+    const bindContextualSheet = noop, returnPremiumDetailActions = noop, layoutPremiumDetailActions = noop;
+    const refreshCategoryPresentation = noop, destroyed = false;
+    const activeCategory = { value: "beaches", label: "Praias" };
+    let placeReturnLocations, placeReturnCriteria, placeReturnMessage, placeReturnIsSearch, refreshSearchPage;
+    let activeStage, activePlace, activePlaceLocation, activePlaceActionValues, restoreCurrentFlow, markerReturn;
+    let contextualRailEpoch = 0, interactionGeneration = 0, refreshMarkerList, exploreRuntimeStatusDescriptor;
+    let mapWrites = 0;
+    const renderLocationsOnMap = () => { mapWrites++; };
+    ${declarations.join("\n")}
+    renderPlaces([], "Para surf", [{ kind: "category", value: "beaches" }, { kind: "filter", value: "surf" }]);
+    const event = { stopImmediatePropagation: noop };
+    const old = contextualRailBack.onclick;
+    document.documentElement.lang = "he-IL";
+    localeObserver.change([{ attributeName: "lang" }]);
+    old(event);
+    const before = { stage: activeStage, writes: mapWrites, back: contextualRailBack.title };
+    contextualRailBack.onclick(event);
+    return { before, stage: activeStage, category: activeCategory.value,
+      options: contextualRailScroll.children.map(b => b.dataset.value), writes: mapWrites };`;
+    const js = ts.transpileModule(body, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const run = compileFunction(js, Object.keys(dependencies)) as (
+      ...values: unknown[]
+    ) => unknown;
+    expect(run(...Object.values(dependencies))).toEqual({
+      before: {
+        stage: "places",
+        writes: 1,
+        back: getV1ExploreLabel("back", "he"),
+      },
+      stage: "filters",
+      category: "beaches",
+      options: getV1ExploreSubcategoryOptions("beaches", "he", "itacare")
+        .filter(({ action }) => action !== "back-menu")
+        .map(({ value }) => value),
+      writes: 2,
+    });
+  });
   it("applies the native all filter to the completed published catalog", async () => {
     const consumer = catalogConsumer();
     expect(
@@ -1169,6 +1315,31 @@ describe("canonical place action projection fails closed", () => {
     expect(consumer.rails.at(-1)?.map(({ value }) => value)).toContain(
       "como chegar",
     );
+  });
+
+  it("keeps unavailable photos out of local learn-more options without moving focus", async () => {
+    const consumer = actualPlaceDetailConsumer("pt", () => null);
+    const place = morroV1SearchCatalog.find(
+      (item) => item.name === "Primeira Praia",
+    )!;
+    await consumer.select(place);
+    const trigger = consumer.document.createElement("button");
+    trigger.dataset.value = "saiba mais";
+    trigger.focus();
+    consumer.clickRail("saiba mais");
+
+    const event = consumer.events.find(
+      ({ type }) => type === "morro:assistant-option-selected",
+    );
+    expect(event?.detail.value).toBe("saiba mais");
+    expect(event?.detail.suppressOptionValues).toEqual(
+      expect.arrayContaining(["ver fotos"]),
+    );
+    expect(consumer.document.activeElement).toBe(trigger);
+    const actions = consumer.rails.at(-1)?.map(({ value }) => value);
+    expect(actions).not.toContain("ver fotos");
+    expect(actions).toContain("como chegar");
+    expect(actions).toContain("__back_to_places__");
   });
 });
 
@@ -2554,6 +2725,36 @@ describe("explicit details across actual runtime async boundaries", () => {
     expect(consumer.getFramedLocations()).toEqual([first]);
     expect(consumer.getLocations()).toEqual([first, second]);
     expect(consumer.getRenderedLocations()).toHaveLength(2);
+  });
+  it("waits for published classification without changing the discovery category", async () => {
+    const pending = deferredDetail();
+    const consumer = actualPlaceDetailConsumer("pt", () => pending.promise);
+    const selection = consumer.select({
+      name: "Toca do Morcego",
+      category: "attractions",
+      area: "praia",
+      latitude: -13.3766787,
+      longitude: -38.9172057,
+      source: "local",
+    });
+    expect(consumer.presenter().placeDetailLoadState).toBe("loading");
+    expect(consumer.sheetCategory()).toBe("");
+    expect(consumer.detailOrder()).not.toContain(
+      "md-assistant-place-detail-meta",
+    );
+
+    const detail = canonicalDetail("place-toca-do-morcego");
+    detail.profile.name = "Toca do Morcego";
+    detail.profile.categoryId = "nightlife";
+    detail.actions.businessId = "toca-do-morcego";
+    pending.resolve(detail);
+    await selection;
+    const label = getExploreLocationsCategories("pt").find(
+      (row) => row.value === "nightlife",
+    )!.label;
+    expect(consumer.sheetCategory()).toBe(label);
+    expect(consumer.detailTags()).toEqual([label]);
+    expect(consumer.presenter().category).toBe("attractions");
   });
   it("keeps a mapped local search identity unique and restores its cluster", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>

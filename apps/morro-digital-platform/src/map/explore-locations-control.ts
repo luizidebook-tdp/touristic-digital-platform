@@ -1868,12 +1868,19 @@ export function installExploreLocationsControl({
       ...(stage === "detail"
         ? {
             categoryLabel:
-              activePlaceDetail?.categoryLabel?.trim() ||
-              currentCategories().find(
-                (category) => category.value === location?.category,
-              )?.label ||
-              activeCategory?.label ||
-              "",
+              location &&
+              "source" in location &&
+              location.source === "canonical"
+                ? (currentCategories().find(
+                    ({ value }) =>
+                      activePlaceDetail?.location === location &&
+                      value === activePlaceDetail.publishedLocation?.category,
+                  )?.label ?? "")
+                : currentCategories().find(
+                    (category) => category.value === location?.category,
+                  )?.label ||
+                  activeCategory?.label ||
+                  "",
             onDismiss: () => {
               if (isCurrent()) void returnFromPlaceDetail();
             },
@@ -1921,7 +1928,13 @@ export function installExploreLocationsControl({
         ".md-assistant-category-label",
       );
       if (label) label.textContent = category.label;
-      button?.setAttribute("aria-pressed", "false");
+      const applied =
+        activeStage === "menu" &&
+        visibleLocations.length > 0 &&
+        datasetCriteria.some(
+          (item) => item.kind === "category" && item.value === category.value,
+        );
+      button?.setAttribute("aria-pressed", String(applied));
     }
     contextualRailScroll.scrollLeft = 0;
     return contextualRailScroll.querySelector<HTMLButtonElement>(
@@ -2516,9 +2529,11 @@ export function installExploreLocationsControl({
       visibleLocations.length > 0
     )
       return;
+    const locations = runtimeLocations();
+    // An empty governed menu has no active filter to hide its editorial markers.
     await renderLocationsOnMap(
-      runtimeLocations(),
-      "places",
+      locations,
+      context() && locations.length === 0 ? undefined : "places",
       false,
       false,
       undefined,
@@ -2663,7 +2678,13 @@ export function installExploreLocationsControl({
 
     const meta = document.createElement("span");
     meta.className = "md-assistant-place-detail-meta";
-    const tags = [displayCategory, displayLocation.area]
+    const awaitingClassification =
+      "source" in location &&
+      location.source === "canonical" &&
+      displayLocation === location;
+    const tags = (
+      awaitingClassification ? [] : [displayCategory, displayLocation.area]
+    )
       .filter((label): label is string => typeof label === "string")
       .map((label) => label.trim())
       .filter(Boolean);
@@ -3627,7 +3648,12 @@ export function installExploreLocationsControl({
           }
         : {
             value,
-            suppressOptionValues: activePlaceActionValues,
+            suppressOptionValues:
+              normalized === "saiba mais" &&
+              location &&
+              (!("source" in location) || location.source !== "canonical")
+                ? [...activePlaceActionValues, "ver fotos"]
+                : activePlaceActionValues,
           };
     document.dispatchEvent(
       new CustomEvent("morro:assistant-option-selected", { detail }),
@@ -4983,8 +5009,9 @@ export function installExploreLocationsControl({
     activeStage = "menu";
     clearExploreRuntimeStatus();
     showMainMenu();
+    const rendering = renderLocationsOnMap(locations, category);
     restoreCategoryRail();
-    await renderLocationsOnMap(locations, category);
+    await rendering;
     return (
       generation === interactionGeneration &&
       document.getElementById("map")?.dataset.exploreState === "ready"
@@ -5666,7 +5693,8 @@ export function installExploreLocationsControl({
         if (activeStage === "menu") restoreCategoryRail();
         if (exploreRuntimeStatusDescriptor) renderExploreRuntimeStatus();
         if (activeStage === "filters" && activeCategory) renderFilters();
-        if (activeStage === "places" && refreshMarkerList) refreshMarkerList();
+        if (activeStage === "places")
+          (refreshMarkerList ?? restoreCurrentFlow)?.();
         if (activeStage === "detail" && activePlace) {
           const location =
             activePlaceLocation ??
