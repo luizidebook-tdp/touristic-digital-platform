@@ -105,6 +105,128 @@ describe("assistant conversation orchestrator", () => {
     });
   });
 
+  it.each([
+    ["category", "currentCategory", "beaches", null],
+    ["place", "currentPlace", "Segunda Praia", null],
+    ["activeDestination", "activeDestination", "itacare", null],
+    ["currentBusiness", "currentBusiness", "business-9", null],
+    ["commerceIntent", "commerceIntent", "restaurant_order", null],
+    [
+      "mapContext",
+      "mapContext",
+      {
+        mode: "discover",
+        activeCategory: "beaches",
+        selectedPlaceId: "place-42",
+      },
+      null,
+    ],
+    ["filters", "currentFilters", ["nearby"], []],
+    ["search", "currentSearch", "Segunda Praia", null],
+    ["resultCount", "resultCount", 4, null],
+    ["journey", "currentJourney", "explore", null],
+    ["journeyStep", "currentJourneyStep", "results", null],
+    ["navigationDestination", "navigationDestination", "place-42", null],
+    ["navigationPhase", "navigationPhase", "active", null],
+    ["locationPermission", "locationPermission", "granted", null],
+    ["paymentState", "paymentState", "pending", null],
+  ] as const)(
+    "distinguishes an omitted %s from an explicit clear with identical copy",
+    (field, stateField, filled, clear) => {
+      const orchestrator = createAssistantConversationOrchestrator({
+        sessionId: "clear-" + field,
+        now: () => 700,
+      });
+      const input = {
+        cause: "assistant_response",
+        messageKey: "assistant_response",
+        renderedText: "Certo.",
+      };
+      orchestrator.transition({
+        ...input,
+        messageKey: "seed",
+        [field]: filled,
+      });
+      const omitted = orchestrator.transition(input);
+      expect(omitted.nextState[stateField]).toEqual(filled);
+
+      const pending = orchestrator.issueSequence();
+      const clearInput = { ...input, [field]: clear };
+      const cleared = orchestrator.transition(clearInput);
+      expect(cleared.id).not.toBe(omitted.id);
+      expect(cleared.nextState[stateField]).toEqual(
+        field === "mapContext"
+          ? { mode: null, activeCategory: null, selectedPlaceId: null }
+          : clear,
+      );
+      expect(orchestrator.isCurrentSequence(pending)).toBe(false);
+
+      const sequence = orchestrator.observability().asyncSequence;
+      expect(orchestrator.transition({ ...clearInput }).id).toBe(cleared.id);
+      expect(orchestrator.isCurrentSequence(sequence)).toBe(true);
+      const omittedAgain = orchestrator.transition(input);
+      expect(omittedAgain.id).not.toBe(cleared.id);
+      expect(orchestrator.transition({ ...input }).id).toBe(omittedAgain.id);
+      expect(orchestrator.observability()).toMatchObject({
+        turnsCreated: 4,
+        duplicateAttempts: 2,
+      });
+    },
+  );
+
+  it("preserves partial map-context updates while clearing a selected place", () => {
+    const orchestrator = createAssistantConversationOrchestrator();
+    const input = {
+      cause: "assistant_response",
+      messageKey: "assistant_response",
+      renderedText: "Certo.",
+    };
+    orchestrator.transition({
+      ...input,
+      mapContext: {
+        mode: "discover",
+        activeCategory: "beaches",
+        selectedPlaceId: "place-42",
+      },
+    });
+    const omitted = orchestrator.transition({
+      ...input,
+      mapContext: { mode: "discover" },
+    });
+    const cleared = orchestrator.transition({
+      ...input,
+      mapContext: { mode: "discover", selectedPlaceId: null },
+    });
+    expect(omitted.nextState.mapContext.selectedPlaceId).toBe("place-42");
+    expect(cleared.id).not.toBe(omitted.id);
+    expect(cleared.nextState.mapContext).toEqual({
+      mode: "discover",
+      activeCategory: "beaches",
+      selectedPlaceId: null,
+    });
+  });
+
+  it("keeps deduplication of equivalent presentation defaults", () => {
+    const orchestrator = createAssistantConversationOrchestrator();
+    const input = {
+      cause: "assistant_response",
+      messageKey: "assistant_response",
+      renderedText: "Certo.",
+    } as const;
+    const first = orchestrator.transition(input);
+    const equivalent = orchestrator.transition({
+      ...input,
+      entities: {},
+      actions: [],
+      priority: "contextual",
+    });
+    expect(equivalent.id).toBe(first.id);
+    expect(orchestrator.observability()).toMatchObject({
+      turnsCreated: 1,
+      duplicateAttempts: 1,
+    });
+  });
+
   it("keeps cumulative turn metrics beyond the bounded recent-turn buffer", () => {
     const orchestrator = createAssistantConversationOrchestrator({
       sessionId: "metrics-session",

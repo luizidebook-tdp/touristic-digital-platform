@@ -523,6 +523,70 @@ export interface ExploreSearchResult {
   readonly tags?: readonly string[];
 }
 
+// Canonical share links contain only an explicit public place ID. Never carry
+// the current query/fragment or manufacture an ID from a name or local key.
+function publicSharePath(pathname: string, destinationId: string): boolean {
+  return (
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId) &&
+    (pathname === `/d/${destinationId}` ||
+      pathname === `/d/${destinationId}/` ||
+      (destinationId === CANONICAL_MAP_DESTINATION_ID &&
+        (pathname === "/" || pathname === "/index.html")))
+  );
+}
+
+export function publicPlaceShareUrl(
+  href: string,
+  published?: Pick<ExploreSearchResult, "source" | "placeId" | "destinationId">,
+): string | undefined {
+  try {
+    const url = new URL(href);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
+      return undefined;
+    if (!published) return `${url.origin}${url.pathname}`;
+    const { source, placeId, destinationId } = published;
+    if (
+      source !== "canonical" ||
+      !placeId ||
+      !/^[a-z0-9][a-z0-9_-]{0,159}$/u.test(placeId) ||
+      !destinationId ||
+      !publicSharePath(url.pathname, destinationId)
+    )
+      return undefined;
+    const target = new URL(url.pathname, url.origin);
+    target.searchParams.set("placeId", placeId);
+    return target.href;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readPublicPlaceShareId(
+  href: string,
+  destinationId: string,
+): string | undefined {
+  try {
+    const url = new URL(href);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !publicSharePath(url.pathname, destinationId) ||
+      url.searchParams.size !== 1
+    )
+      return undefined;
+    const id = url.searchParams.get("placeId");
+    return id && /^[a-z0-9][a-z0-9_-]{0,159}$/u.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type ExploreMapLocation = MorroV1SearchCatalogItem | ExploreSearchResult;
 
 type ExploreRuntimeStatusDescriptor =
@@ -546,7 +610,11 @@ export type ExploreLocationsCommand =
       place: string;
       category?: string;
     }>
-  | Readonly<{ type: "select_place_id"; placeId: string; origin?: "marker" }>
+  | Readonly<{
+      type: "select_place_id";
+      placeId: string;
+      origin?: "marker" | "share";
+    }>
   | Readonly<{ type: "map_filter_category"; category: string }>
   | Readonly<{ type: "show_all_locations" }>
   | Readonly<{
@@ -3137,17 +3205,19 @@ export function installExploreLocationsControl({
     const shareText = [location.name, location.area]
       .filter(Boolean)
       .join(" · ");
-    const shareUrl = (() => {
-      try {
-        const url = new URL(view.location.href);
-        // Share the public page, never transient session/referral query or hash.
-        return url.protocol === "https:" || url.protocol === "http:"
-          ? `${url.origin}${url.pathname}`
-          : undefined;
-      } catch {
-        return undefined;
-      }
-    })();
+    const detail = activePlaceDetail;
+    const published =
+      detail &&
+      detail.location === location &&
+      detail.locale === currentLocale() &&
+      detail.revisionId &&
+      detail.publishedLocation?.source === "canonical" &&
+      detail.publishedLocation.placeId === detail.placeId &&
+      detail.publishedLocation.destinationId === scope?.destinationId &&
+      canonicalPlaceRuntimeAvailable()
+        ? detail.publishedLocation
+        : undefined;
+    const shareUrl = publicPlaceShareUrl(view.location.href, published);
     const navigator = view.navigator as Navigator & {
       share?: (data: ShareData) => Promise<void>;
       clipboard?: Clipboard;
@@ -5286,26 +5356,41 @@ export function installExploreLocationsControl({
         handlePlaceAction(command.value, command.inputPhotoAction, resolve);
       });
     }
-    const findCanonicalLocation = (placeId: string) =>
-      [
-        ...visibleLocations,
-        ...(activeStage === "menu" && !visibleLocations.length
-          ? initialLocations
-          : []),
-        ...runtimeLocations(),
-      ].find(
+    const findCanonicalLocation = (placeId: string, shared = false) =>
+      (shared
+        ? publishedLocations
+        : [
+            ...visibleLocations,
+            ...(activeStage === "menu" && !visibleLocations.length
+              ? initialLocations
+              : []),
+            ...runtimeLocations(),
+          ]
+      ).find(
         (candidate) =>
           inScope(candidate, scope) &&
           "source" in candidate &&
           candidate.source === "canonical" &&
           "placeId" in candidate &&
-          candidate.placeId?.trim() === placeId.trim(),
+          (shared
+            ? canonicalPlaceRuntimeAvailable() &&
+              "destinationId" in candidate &&
+              candidate.destinationId === scope?.destinationId &&
+              candidate.placeId === placeId
+            : candidate.placeId?.trim() === placeId.trim()),
       );
     if (command.type === "select_place_id") {
-      const known = findCanonicalLocation(command.placeId);
+      const shared = command.origin === "share";
+      if (shared && !/^[a-z0-9][a-z0-9_-]{0,159}$/u.test(command.placeId))
+        return false;
+      const known = findCanonicalLocation(command.placeId, shared);
       if (known) {
         catalogCommandGeneration += 1;
-        await selectLocation(known, "selection", command.origin);
+        await selectLocation(
+          known,
+          "selection",
+          command.origin === "marker" ? "marker" : undefined,
+        );
         return true;
       }
     }
@@ -5435,9 +5520,16 @@ export function installExploreLocationsControl({
     }
 
     if (command.type === "select_place_id") {
-      const location = findCanonicalLocation(command.placeId);
+      const location = findCanonicalLocation(
+        command.placeId,
+        command.origin === "share",
+      );
       if (!location) return false;
-      await selectLocation(location, "selection", command.origin);
+      await selectLocation(
+        location,
+        "selection",
+        command.origin === "marker" ? "marker" : undefined,
+      );
       return true;
     }
 

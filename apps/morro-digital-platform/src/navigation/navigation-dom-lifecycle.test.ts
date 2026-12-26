@@ -42,6 +42,9 @@ function setup(eventBridge?: NavigationDomEventBridge) {
     },
   } as unknown as HTMLElement;
   const document = {
+    documentElement: {
+      dataset: { destinationId: morroDeSaoPauloDestination.id },
+    },
     body: {
       classList: {
         add(value: string) {
