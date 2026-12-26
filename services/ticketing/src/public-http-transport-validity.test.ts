@@ -44,6 +44,9 @@ function transportWithQuote(
   const sellable = overrides.sellable ?? true;
   const dependencies = {
     enabled: true,
+    destinationId: inventory.destinationId,
+    allowCommerce: vi.fn().mockResolvedValue(true),
+    audit: { record: vi.fn() },
     authorization: {
       authorize: vi.fn().mockResolvedValue({
         allowed: true,
@@ -156,6 +159,22 @@ describe("Ticketing presentation quote authority", () => {
         expiresAt: "2026-09-20T02:01:00.000Z",
       }),
     );
+  });
+
+  it("requires the displayed quote before attempting a public hold", async () => {
+    const result = await transportWithQuote().handle({
+      method: "POST",
+      pathname: "/api/ticketing/v1/reservations",
+      headers: { "idempotency-key": "quote_required_01" },
+      body: {
+        inventoryId: "tin_quote_contract_0001",
+        quantity: 2,
+        holder: { name: "Fixture Test", email: "fixture@example.invalid" },
+        returnUrl: "https://example.invalid/return",
+      },
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toBe("TICKETING_QUOTE_CONFLICT");
   });
 
   it("fails closed for sold-out inventory and over-limit quantity", async () => {

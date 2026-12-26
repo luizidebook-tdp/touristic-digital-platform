@@ -175,6 +175,8 @@ const TICKETING_COPY: Readonly<
     soldOut: "Esgotado",
     status: Object.freeze({
       held: "Aguardando pagamento",
+      reconciliationPending:
+        "Prazo vencido. Pagamento indisponível. Conciliação pendente.",
       confirmed: "Confirmada",
       expired: "Expirada",
       cancelled: "Cancelada",
@@ -305,6 +307,7 @@ const TICKETING_COPY: Readonly<
     soldOut: "Sold out",
     status: Object.freeze({
       held: "Awaiting payment",
+      reconciliationPending: "Payment window closed. Reconciliation pending.",
       confirmed: "Confirmed",
       expired: "Expired",
       cancelled: "Cancelled",
@@ -436,6 +439,8 @@ const TICKETING_COPY: Readonly<
     soldOut: "Agotado",
     status: Object.freeze({
       held: "Esperando pago",
+      reconciliationPending:
+        "Plazo vencido. Pago no disponible. Conciliación pendiente.",
       confirmed: "Confirmada",
       expired: "Expirada",
       cancelled: "Cancelada",
@@ -560,6 +565,7 @@ const TICKETING_COPY: Readonly<
     soldOut: "אזל",
     status: Object.freeze({
       held: "ממתין לתשלום",
+      reconciliationPending: "מועד התשלום חלף. לא ניתן לשלם. ממתינים להתאמה.",
       confirmed: "מאושרת",
       expired: "פגה",
       cancelled: "בוטלה",

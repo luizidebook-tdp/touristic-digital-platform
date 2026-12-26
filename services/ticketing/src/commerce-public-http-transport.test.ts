@@ -22,6 +22,8 @@ import {
 } from "./commerce-public-http-transport.js";
 import {
   MySqlTicketingBusinessInventoryRepository,
+  MySqlTicketingPublicReadRepository,
+  MySqlTicketHolderProfileRepository,
   applyTicketingPublicApiSchema,
   applyTicketingM150ReservationSchema,
   createTicketingMySqlPoolFromEnvironment,
@@ -240,6 +242,142 @@ describe("TicketingCommerceHttpTransport security boundary", () => {
     );
     expect(result.status).toBe(200);
     expect(result.body.data).toEqual([]);
+  });
+
+  it.each(["morro-de-sao-paulo", "itacare"])(
+    "public inventory in %s excludes foreign stock before maintenance",
+    async (destinationId) => {
+      const morro = quoteInventory(
+        "morro-de-sao-paulo",
+        "tin_scope_morro_0001",
+      );
+      const itacare = quoteInventory("itacare", "tin_scope_itacare_0001");
+      const own = destinationId === morro.destinationId ? morro : itacare;
+      const foreign = own === morro ? itacare : morro;
+      const deps = dependencies();
+      const listInventory = vi.fn().mockResolvedValue([morro, itacare]);
+      const availability = vi.fn(async (inventoryId: string) => ({
+        inventoryId,
+        remainingQuantity: 4,
+        sellable: true,
+        observedAt: now,
+      }));
+      const transport = new TicketingCommerceHttpTransport({
+        ...deps,
+        destinationId,
+        reads: { ...deps.reads, listInventory },
+        reservations: { ...deps.reservations, availability },
+      } as unknown as TicketingCommerceHttpTransportDependencies);
+      const result = await transport.handle(
+        request(
+          "/api/ticketing/v1/inventory",
+          "GET",
+          {},
+          {
+            destinationId: foreign.destinationId,
+          },
+        ),
+      );
+      expect(result.status).toBe(200);
+      expect(result.body.data).toEqual([
+        expect.objectContaining({ id: own.id, destinationId }),
+      ]);
+      expect(availability).toHaveBeenCalledTimes(1);
+      expect(availability).toHaveBeenCalledWith(own.id, now);
+    },
+  );
+
+  it("returns no stock for a configured destination with only foreign rows", async () => {
+    const deps = dependencies();
+    const availability = vi.fn();
+    const transport = new TicketingCommerceHttpTransport({
+      ...deps,
+      destinationId: "ilheus",
+      reads: {
+        ...deps.reads,
+        listInventory: vi.fn().mockResolvedValue([quoteInventory()]),
+      },
+      reservations: { ...deps.reservations, availability },
+    } as unknown as TicketingCommerceHttpTransportDependencies);
+    const result = await transport.handle(
+      request("/api/ticketing/v1/inventory", "GET"),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body.data).toEqual([]);
+    expect(availability).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "", " ", "morro/dest", 42])(
+    "does not read or maintain inventory for invalid direct scope %s",
+    async (destinationId) => {
+      const deps = dependencies({
+        authorize: vi.fn().mockResolvedValue({
+          allowed: true,
+          actor: { subject: "public:catalog", role: "viewer" },
+        }),
+      });
+      const listInventory = vi.fn().mockResolvedValue([quoteInventory()]);
+      const availability = vi.fn();
+      const transport = new TicketingPublicHttpTransport({
+        ...deps,
+        destinationId: destinationId as unknown as string,
+        reads: { ...deps.reads, listInventory },
+        reservations: { ...deps.reservations, availability },
+      } as unknown as TicketingCommerceHttpTransportDependencies);
+      const result = await transport.handle(
+        request("/api/ticketing/v1/inventory", "GET"),
+      );
+      expect(result.status).toBe(503);
+      expect(result.body.error).toBe("TICKETING_UNAVAILABLE");
+      expect(listInventory).not.toHaveBeenCalled();
+      expect(availability).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves omitted legacy inventory scope without accepting caller scope", async () => {
+    const morro = quoteInventory("morro-de-sao-paulo", "tin_scope_morro_0001");
+    const itacare = quoteInventory("itacare", "tin_scope_itacare_0001");
+    const { destinationId, ...legacy } = dependencies({
+      authorize: vi.fn().mockResolvedValue({
+        allowed: true,
+        actor: { subject: "public:catalog", role: "viewer" },
+      }),
+    });
+    expect(destinationId).toBe(morro.destinationId);
+    const listInventory = vi.fn().mockResolvedValue([morro, itacare]);
+    const availability = vi.fn(async (inventoryId: string) => ({
+      inventoryId,
+      remainingQuantity: 4,
+      sellable: true,
+      observedAt: now,
+    }));
+    const transport = new TicketingPublicHttpTransport({
+      ...legacy,
+      reads: { ...legacy.reads, listInventory },
+      reservations: { ...legacy.reservations, availability },
+    } as unknown as TicketingCommerceHttpTransportDependencies);
+    const result = await transport.handle(
+      request(
+        "/api/ticketing/v1/inventory",
+        "GET",
+        {},
+        {
+          destinationId: itacare.destinationId,
+        },
+      ),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body.data).toEqual([
+      expect.objectContaining({
+        id: morro.id,
+        destinationId: morro.destinationId,
+      }),
+      expect.objectContaining({
+        id: itacare.id,
+        destinationId: itacare.destinationId,
+      }),
+    ]);
+    expect(availability).toHaveBeenCalledTimes(2);
   });
 
   it("fails closed for cross-tenant Morro Pro inventory reads", async () => {
@@ -1232,6 +1370,199 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
     expect(availability).not.toHaveBeenCalled();
     expect(await snapshot()).toEqual(before);
     expect(scenario.commercialEffect).not.toHaveBeenCalled();
+  });
+
+  it("recovers an own guest attempt without another hold or commercial effect", async () => {
+    await applyTicketingPublicApiSchema(pool);
+    const repository = new MySqlTicketReservationRepository(pool);
+    const holders = new MySqlTicketHolderProfileRepository(pool);
+    const inventory = {
+      ...quoteInventory("morro-de-sao-paulo", localId),
+      capacity: 1,
+      maxPerReservation: 1,
+    };
+    await repository.saveInventory(inventory);
+    let clock = now;
+    const order = vi.fn(async () => ({
+      order: { id: "ord_guest_lookup_fixture" },
+      replayed: false,
+    }));
+    const handoff = vi.fn((input: object) => ({
+      ...input,
+      token: "fixture-only",
+    }));
+    const holdSpy = vi.spyOn(repository, "hold");
+    const deps = {
+      ...dependencies(),
+      reservations: repository,
+      holders,
+      reads: new MySqlTicketingPublicReadRepository(pool),
+      clock: { now: () => clock },
+      allowCommerce: async (id: string, action: string) =>
+        id === inventory.destinationId && action === "ticketing",
+      reservationOrders: { placeReservationOrder: order },
+      checkoutHandoffs: { issue: handoff },
+    } as unknown as TicketingCommerceHttpTransportDependencies;
+    const local = new TicketingCommerceHttpTransport(deps);
+    const foreign = new TicketingCommerceHttpTransport({
+      ...deps,
+      destinationId: "itacare",
+    });
+    const guest = await issueQuoteSession(local);
+    const same = await local.handle(
+      request(
+        "/api/ticketing/v1/consumer-session",
+        "POST",
+        quoteHeaders(guest),
+        {},
+      ),
+    );
+    expect(same.status).toBe(200);
+    expect(sessionCookie(String(same.headers["Set-Cookie"]))).toBe(
+      guest.cookie,
+    );
+    const subject = String((same.body.data as { subject: string }).subject);
+    expect(subject).toMatch(/^guest:[a-f0-9]{32}$/u);
+    const other = await issueQuoteSession(local);
+    expect(other.cookie).not.toBe(guest.cookie);
+    const reference = "web_guest_lookup_01";
+    const attempt = (
+      transport: TicketingCommerceHttpTransport,
+      cookie: string,
+      selection = `${localId}:1`,
+    ) =>
+      transport.handle(
+        request("/api/ticketing/v1/reservations", "GET", {
+          cookie,
+          "idempotency-key": reference,
+          "x-ticketing-selection": selection,
+        }),
+      );
+    const profile = () => holders.findByHolderReference(subject);
+    try {
+      const quoteRequest = () =>
+        local.handle(
+          request("/api/ticketing/v1/quote", "POST", quoteHeaders(guest), {
+            inventoryId: localId,
+            quantity: 1,
+          }),
+        );
+      const quote = await quoteRequest();
+      expect(quote.status).toBe(200);
+      // A lost successful response must not be needed to recover the attempt.
+      const created = await local.handle(
+        request(
+          "/api/ticketing/v1/reservations",
+          "POST",
+          { ...quoteHeaders(guest), "idempotency-key": reference },
+          {
+            inventoryId: localId,
+            quantity: 1,
+            expectedQuote: {
+              ...(quote.body.data as object),
+              destinationId: inventory.destinationId,
+              product: inventory.product,
+            },
+            holder: {
+              name: "Fixture Guest",
+              email: "guest-lookup@example.invalid",
+            },
+            returnUrl: "https://morro.example/tickets.html",
+          },
+        ),
+      );
+      expect(created.status).toBe(201);
+      const before = await snapshot();
+      const identity = await profile();
+      expect(identity).toMatchObject({
+        holderReference: subject,
+        email: "guest-lookup@example.invalid",
+      });
+      expect(before.reservations).toEqual([
+        expect.objectContaining({
+          holder_reference: subject,
+          status: "held",
+          quantity: 1,
+          order_id: null,
+          payment_id: null,
+        }),
+      ]);
+      expect(before.events).toEqual([
+        expect.objectContaining({
+          event_type: "held",
+          actor_reference: subject,
+        }),
+      ]);
+      const id = before.reservations[0]?.reservation_id;
+      expect(id).toMatch(/^trv_[a-f0-9]{32}$/u);
+      const soldOut = await quoteRequest();
+      expect(soldOut.status).toBe(409);
+      expect(await snapshot()).toEqual(before);
+
+      const proveRead = async (status: string, pending = false) => {
+        const beforeRead = await snapshot();
+        const own = await attempt(local, guest.cookie);
+        expect(own.status).toBe(200);
+        expect(own.body.attempt).toMatchObject({
+          id,
+          inventoryId: localId,
+          destinationId: inventory.destinationId,
+          quantity: 1,
+          status,
+        });
+        expect(
+          (own.body.attempt as Record<string, unknown>).reconciliationPending,
+        ).toBe(pending ? true : undefined);
+        for (const denied of [
+          await attempt(local, other.cookie),
+          await attempt(foreign, guest.cookie),
+          await attempt(local, guest.cookie, `${localId}:2`),
+          await attempt(local, guest.cookie, `${foreignId}:1`),
+        ]) {
+          expect(denied.status).toBe(200);
+          expect(denied.body.attempt).toBeNull();
+        }
+        expect(await snapshot()).toEqual(beforeRead);
+        expect(await profile()).toEqual(identity);
+        expect(holdSpy).toHaveBeenCalledTimes(1);
+        expect(order).toHaveBeenCalledTimes(1);
+        expect(handoff).toHaveBeenCalledTimes(1);
+      };
+      await proveRead("held");
+      const detailPath = `/api/ticketing/v1/reservations/${id}`;
+      const ownDetail = await local.handle(
+        request(detailPath, "GET", { cookie: guest.cookie }),
+      );
+      expect(ownDetail.status).toBe(200);
+      expect(ownDetail.body.data).toMatchObject({ id, status: "held" });
+      const beforeForeign = await snapshot();
+      const foreignDetail = await foreign.handle(
+        request(detailPath, "GET", { cookie: guest.cookie }),
+      );
+      const foreignTicket = await foreign.handle(
+        request(`${detailPath}/ticket`, "GET", { cookie: guest.cookie }),
+      );
+      const foreignCancel = await foreign.handle(
+        request(`${detailPath}/cancel`, "POST", quoteHeaders(guest), {}),
+      );
+      for (const denied of [foreignDetail, foreignTicket, foreignCancel]) {
+        expect(denied.status).toBe(404);
+        expect(denied.body.error).toBe("RESERVATION_NOT_FOUND");
+      }
+      expect(await snapshot()).toEqual(beforeForeign);
+      clock = "2026-09-17T22:10:01.000Z";
+      await proveRead("held", true);
+      // Explicit maintenance, not the GET, transitions the elapsed hold.
+      await repository.availability(localId, clock);
+      await proveRead("expired");
+      expect((await snapshot()).events).toHaveLength(2);
+    } finally {
+      await cleanup();
+      await pool.execute(
+        "DELETE FROM ticketing_holder_profiles WHERE holder_reference = ?",
+        [subject],
+      );
+    }
   });
 
   it("denies invalid session, CSRF and origin before any inventory read or SQL maintenance", async () => {

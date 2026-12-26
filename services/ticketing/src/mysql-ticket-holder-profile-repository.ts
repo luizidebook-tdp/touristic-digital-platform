@@ -121,6 +121,7 @@ export async function bindReservationHolder(
   holderReference: string,
   candidate: TicketHolderProfile,
   replay: boolean,
+  beforeInsert?: () => void,
 ): Promise<void> {
   const profile = normalizeTicketHolderProfile(candidate);
   if (
@@ -140,6 +141,7 @@ export async function bindReservationHolder(
   };
   let current = await readLocked();
   if (!current && !replay) {
+    beforeInsert?.();
     const [added] = await connection.execute<ResultSetHeader>(
       `INSERT INTO ticketing_holder_profiles (
          holder_reference, holder_name, email, phone, document, created_at, updated_at
