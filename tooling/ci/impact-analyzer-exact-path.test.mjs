@@ -641,16 +641,48 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     authPolicyTest,
   ];
   additions.auth = [authPolicyTest];
+  // These paths are registered at their exact positions, not appended.
+  const positionalAdditions = {
+    "assistant-conversation": {
+      index: 14,
+      paths: ["tests/browser/search-canonical-place-browser-contract.mjs"],
+    },
+    "staging-infra": {
+      index: 10,
+      paths: [
+        "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+        "tooling/render/staging-auth-migrate.mjs",
+        "tooling/render/staging-auth-migrate.test.mjs",
+      ],
+    },
+  };
+  additions["staging-infra"] = [];
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
-    assert.deepEqual(after.domains[domain].paths, [
-      ...before.domains[domain].paths,
-      ...paths,
-    ]);
+    const expected = [...before.domains[domain].paths, ...paths];
+    const insertion = positionalAdditions[domain];
+    if (insertion) {
+      expected.splice(insertion.index, 0, ...insertion.paths);
+      restored.domains[domain].paths.splice(
+        insertion.index,
+        insertion.paths.length,
+      );
+    }
+    assert.deepEqual(after.domains[domain].paths, expected);
     restored.domains[domain].paths = restored.domains[domain].paths.filter(
       (path) => !paths.includes(path),
     );
   }
+  assert.deepEqual(restored.domains["commerce-restaurant-reservation"], {
+    risk: "CRITICAL",
+    paths: ["services/commerce/src/mysql-restaurant-reservation-repository.ts"],
+    suites: ["quality.yml"],
+    needsBrowser: false,
+    needsVisual: false,
+    needsDatabase: true,
+  });
+  delete restored.domains["commerce-restaurant-reservation"];
   delete restored.domains["control-center-contextual-portals"];
   assert.deepEqual(restored, before);
 });
