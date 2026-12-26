@@ -36,6 +36,7 @@ const AUTHORITY_STATES = new Map([
 const AUTHORITIES = new Set(AUTHORITY_STATES.keys());
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const reanchorCertificates = new WeakMap();
+const LEDGER_MAX_BUFFER = 16 * 1024 * 1024;
 
 // Registry maintenance is an orchestrator capability, not persistent worker
 // ownership. Issue an in-process certificate only from an exact Git transition.
@@ -69,6 +70,7 @@ export function buildClaimReanchorProof(
   const read = (sha, path) =>
     execFileSync("git", ["-C", root, "show", `${sha}:${path}`], {
       encoding: "utf8",
+      ...(path === ledgerPath ? { maxBuffer: LEDGER_MAX_BUFFER } : {}),
     });
   const canonical = JSON.parse(read(baseSha, registryPath));
   const candidate = JSON.parse(read(headSha, registryPath));
@@ -1213,7 +1215,7 @@ export function buildClaimGuardProof(root, env = process.env) {
       const canonicalLedger = execFileSync(
         "git",
         ["-C", targetRoot, "show", `${expectedBase}:${ledgerPath}`],
-        { encoding: "utf8" },
+        { encoding: "utf8", maxBuffer: LEDGER_MAX_BUFFER },
       );
       const candidateLedger = readFileSync(
         resolveCandidatePath(targetRoot, ledgerPath),
