@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-ITA30-OSM-PREPARE-20261226",
   "objective": "prepare-destination-scoped-osm-draft-and-identity-checks-without-migration-or-publication",
-  "baseSha": "72988e4d7b57ed07288d68d6f8fb964bebcbeb51",
-  "branch": "feat/ita30-osm-prepare-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "16048515e9ac59c96b6e2623d2f6e92a22a1b9df",
+  "branch": "chore/retire-ita30-osm-531",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
