@@ -612,11 +612,7 @@ export interface ExploreLocationsControl {
   getState(): ExploreLocationsStateSnapshot;
   refreshSavedPlaceActions?(): void;
   close(): void;
-  setPlaceDestination(
-    d: Parameters<typeof exploreScope>[0] & {
-      readonly modules?: Readonly<Record<string, boolean>>;
-    },
-  ): void;
+  setPlaceDestination(d: Parameters<typeof exploreScope>[0]): void;
   loadPublishedLocations(): Promise<void>;
   categories(locale: AssistantLocale): readonly ExploreLocationsCategory[];
   setGeospatialEngine(
@@ -5836,6 +5832,27 @@ export function installExploreLocationsControl({
   );
   document.addEventListener("morro:tour-stop-requested", onTourStopRequested);
 
+  const catalog = {
+    setPlaceDestination(d: Parameters<typeof exploreScope>[0]) {
+      const next = exploreScope(d);
+      const expected = document.documentElement.dataset.destinationId;
+      if (
+        (expected && expected !== next.destinationId) ||
+        (scope && scope !== next)
+      )
+        throw new Error("EXPLORE_SCOPE_CHANGED");
+      scope = next;
+    },
+  };
+  const onPlaceDestination = (
+    d: Parameters<typeof exploreScope>[0] & {
+      readonly modules?: Readonly<Record<string, boolean>>;
+    },
+  ): void => {
+    catalog.setPlaceDestination(d);
+    ticketModules = d.modules;
+  };
+
   return Object.freeze({
     async prepareExternalTour() {
       if (destroyed) return null;
@@ -5944,21 +5961,7 @@ export function installExploreLocationsControl({
       scope === morroScope
         ? getExploreLocationsCategories(locale)
         : currentCategories(locale),
-    setPlaceDestination(
-      d: Parameters<typeof exploreScope>[0] & {
-        readonly modules?: Readonly<Record<string, boolean>>;
-      },
-    ) {
-      const next = exploreScope(d);
-      const expected = document.documentElement.dataset.destinationId;
-      if (
-        (expected && expected !== next.destinationId) ||
-        (scope && scope !== next)
-      )
-        throw new Error("EXPLORE_SCOPE_CHANGED");
-      scope = next;
-      ticketModules = d.modules;
-    },
+    setPlaceDestination: onPlaceDestination,
     setGeospatialEngine(
       engine: GeospatialEngine | undefined,
       isLeaflet = false,
