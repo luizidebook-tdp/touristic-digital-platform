@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-B-20261226-R3",
   "objective": "bind-ticketing-holds-to-accepted-quotes-and-recover-guest-attempts-without-duplicate-commercial-effects",
-  "baseSha": "9452f9ed123fcdd232072447c84331f2e8635ca4",
+  "baseSha": "1cb429fd31b69d356bc2d0b8e59e6aaa1c392cb3",
   "branch": "feat/commerce-b-20261226-r3",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

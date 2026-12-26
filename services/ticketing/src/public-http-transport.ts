@@ -21,6 +21,7 @@ import {
 import { renderTicketQrSvg } from "@touristic/ticketing/qr-svg";
 import {
   createTicketReservationRequestKey,
+  isTicketReservationExpired,
   normalizeTicketReservationId,
   type TicketInventoryAvailability,
   type TicketInventoryOffer,
@@ -223,6 +224,78 @@ function holdExpiry(inventory: TicketInventoryOffer, heldAt: string): string {
   return new Date(expiry).toISOString();
 }
 
+function quoteDeadline(
+  inventory: TicketInventoryOffer,
+  observed: number,
+): number {
+  return Math.min(
+    observed + 60_000,
+    Date.parse(inventory.salesEndAt),
+    Date.parse(inventory.startsAt) - 1,
+  );
+}
+
+class RepricedHoldConflict extends Error {
+  constructor(readonly existingReservationId: string) {
+    super("TICKETING_QUOTE_CONFLICT");
+  }
+}
+
+// A client expectation is a precondition only. Inventory supplies the price.
+function assertAcceptedQuote(
+  expected: Record<string, unknown>,
+  locked: TicketInventoryOffer,
+  replay: TicketReservation | null,
+  quantity: unknown,
+  now: string,
+): void {
+  const unit = record(expected.unitAmount);
+  const total = record(expected.totalAmount);
+  const product = record(expected.product);
+  const observed =
+    typeof expected.observedAt === "string"
+      ? Date.parse(expected.observedAt)
+      : NaN;
+  const deadline = quoteDeadline(locked, observed);
+  const current = Date.parse(now);
+  const amount = locked.unitAmount;
+  if (
+    expected.inventoryId !== locked.id ||
+    expected.destinationId !== locked.destinationId ||
+    product?.kind !== locked.product.kind ||
+    product.reference !== locked.product.reference ||
+    expected.pricingVersion !== locked.pricingVersion ||
+    typeof quantity !== "number" ||
+    expected.quantity !== quantity ||
+    unit?.minorUnits !== amount.minorUnits ||
+    unit.currency !== amount.currency ||
+    !Number.isSafeInteger(amount.minorUnits * quantity) ||
+    total?.minorUnits !== amount.minorUnits * quantity ||
+    total.currency !== amount.currency ||
+    !(observed <= current && current < deadline) ||
+    expected.observedAt !== new Date(observed).toISOString() ||
+    expected.expiresAt !== new Date(deadline).toISOString() ||
+    (replay &&
+      replay.status === "held" &&
+      (replay.destinationId !== locked.destinationId ||
+        replay.product.kind !== locked.product.kind ||
+        replay.product.reference !== locked.product.reference))
+  ) {
+    throw new Error("TICKETING_QUOTE_CONFLICT");
+  }
+  // Only after replay identity, holder and the current quote were verified.
+  if (
+    replay?.status === "held" &&
+    (replay.pricingVersion !== locked.pricingVersion ||
+      replay.unitAmount.minorUnits !== amount.minorUnits ||
+      replay.unitAmount.currency !== amount.currency)
+  ) {
+    if (!(Date.parse(replay.expiresAt) > current))
+      throw new Error("TICKETING_QUOTE_CONFLICT");
+    throw new RepricedHoldConflict(replay.id);
+  }
+}
+
 function publicInventory(
   inventory: TicketInventoryOffer,
   availability: TicketInventoryAvailability,
@@ -248,6 +321,7 @@ function publicInventory(
 
 function publicReservation(
   reservation: TicketReservation,
+  observedAt?: string,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze({
     id: reservation.id,
@@ -258,6 +332,10 @@ function publicReservation(
     pricingVersion: reservation.pricingVersion,
     quantity: reservation.quantity,
     status: reservation.status,
+    // A read can close the payment window, never the persisted reservation.
+    ...(observedAt && isTicketReservationExpired(reservation, observedAt)
+      ? { reconciliationPending: true }
+      : {}),
     expiresAt: reservation.expiresAt,
     validUntil: reservation.validUntil,
     orderId: reservation.orderId,
@@ -312,7 +390,19 @@ async function loadOwnReservation(
   const id = normalizeTicketReservationId(idInput);
   if (!id) return null;
   const reservation = await dependencies.reservations.findReservationById(id);
-  return reservation && ownReservation(reservation, actor) ? reservation : null;
+  if (!reservation || !ownReservation(reservation, actor)) return null;
+  // Direct legacy transports may omit the destination.
+  // A configured scope never falls back.
+  const destination = dependencies.destinationId;
+  if (
+    destination !== undefined &&
+    (typeof destination !== "string" ||
+      !destination ||
+      reservation.destinationId !== destination)
+  ) {
+    return null;
+  }
+  return reservation;
 }
 
 function checkoutDescriptor(
@@ -465,10 +555,24 @@ export class TicketingPublicHttpTransport {
 
     try {
       if (relative === "/inventory" && method === "GET") {
+        // Direct legacy transports may omit a destination. A configured
+        // scope is authoritative and must never fall back to unscoped stock.
+        const destination = this.dependencies.destinationId;
+        if (
+          destination !== undefined &&
+          (typeof destination !== "string" ||
+            !/^[A-Za-z0-9:_-]{2,120}$/u.test(destination))
+        ) {
+          return response(503, { error: "TICKETING_UNAVAILABLE" }, correlation);
+        }
         const now = canonicalNow(this.dependencies.clock);
         const inventory = await this.dependencies.reads.listInventory();
+        const scopedInventory =
+          destination === undefined
+            ? inventory
+            : inventory.filter((offer) => offer.destinationId === destination);
         const data = await Promise.all(
-          inventory.map(async (offer) =>
+          scopedInventory.map(async (offer) =>
             publicInventory(
               offer,
               await this.dependencies.reservations.availability(offer.id, now),
@@ -541,11 +645,7 @@ export class TicketingPublicHttpTransport {
         if (!totalAmount || !Number.isSafeInteger(totalMinorUnits)) {
           throw new Error("TICKETING_QUOTE_AMOUNT_INVALID");
         }
-        const expiresMs = Math.min(
-          Date.parse(now) + 60_000,
-          Date.parse(inventory.salesEndAt),
-          Date.parse(inventory.startsAt) - 1,
-        );
+        const expiresMs = quoteDeadline(inventory, Date.parse(now));
         const expiresAt =
           Number.isFinite(expiresMs) && expiresMs > Date.parse(now)
             ? new Date(expiresMs).toISOString()
@@ -570,13 +670,53 @@ export class TicketingPublicHttpTransport {
       }
 
       if (relative === "/reservations" && method === "GET") {
-        const reservations =
+        const reference = header(request, "idempotency-key");
+        const selection = header(request, "x-ticketing-selection");
+        const destination = this.dependencies.destinationId;
+        if (reference || selection) {
+          const [inventoryId] = selection.split(":");
+          const key = createTicketReservationRequestKey(inventoryId, reference);
+          if (!destination || !key || !IDEMPOTENCY_REFERENCE.test(reference))
+            return response(200, { attempt: null }, correlation);
+          const id = reservationId(actor.subject, key);
+          const row = await loadOwnReservation(this.dependencies, id, actor);
+          const match =
+            row &&
+            row.id === id &&
+            row.requestKey === key &&
+            row.destinationId === destination &&
+            selection === `${row.inventoryId}:${row.quantity}`;
+          return response(
+            200,
+            {
+              attempt:
+                match && row
+                  ? publicReservation(
+                      row,
+                      canonicalNow(this.dependencies.clock),
+                    )
+                  : null,
+            },
+            correlation,
+          );
+        }
+        const reservations = (
           await this.dependencies.reads.listReservationsByHolderReference(
             actor.subject,
-          );
+          )
+        ).filter(
+          (row) =>
+            ownReservation(row, actor) &&
+            (!destination || row.destinationId === destination),
+        );
+        const observedAt = canonicalNow(this.dependencies.clock);
         return response(
           200,
-          { data: Object.freeze(reservations.map(publicReservation)) },
+          {
+            data: Object.freeze(
+              reservations.map((row) => publicReservation(row, observedAt)),
+            ),
+          },
           correlation,
         );
       }
@@ -629,6 +769,9 @@ export class TicketingPublicHttpTransport {
             { error: "INVALID_IDEMPOTENCY_KEY" },
             correlation,
           );
+        const expected = record(body?.expectedQuote);
+        if (!expected || inventoryId !== inventory.id)
+          throw new Error("TICKETING_QUOTE_CONFLICT");
         const profile = normalizeTicketHolderProfile({
           holderReference: actor.subject,
           holderName: holderInput.name,
@@ -651,6 +794,20 @@ export class TicketingPublicHttpTransport {
             inventoryId: inventory.id,
             holderReference: actor.subject,
             holderProfile: profile,
+            assertQuote: (locked, replay) => {
+              if (
+                locked.id !== inventory.id ||
+                locked.destinationId !== inventory.destinationId
+              )
+                throw new Error("TICKETING_QUOTE_CONFLICT");
+              assertAcceptedQuote(
+                expected,
+                locked,
+                replay,
+                quantity,
+                canonicalNow(this.dependencies.clock),
+              );
+            },
             quantity,
             heldAt: now,
             expiresAt: holdExpiry(inventory, now),
@@ -666,9 +823,21 @@ export class TicketingPublicHttpTransport {
             Date.parse(canonicalNow(this.dependencies.clock))
           )
         ) {
+          const attemptClosed =
+            held.replayed &&
+            held.reservation.id === reservationId(actor.subject, requestKey) &&
+            held.reservation.holderReference === actor.subject &&
+            held.reservation.inventoryId === inventory.id &&
+            held.reservation.destinationId === inventory.destinationId &&
+            ["cancelled", "expired", "confirmed"].includes(
+              held.reservation.status,
+            );
           return response(
             409,
-            { error: "RESERVATION_NOT_PAYABLE" },
+            {
+              error: "RESERVATION_NOT_PAYABLE",
+              ...(attemptClosed ? { attemptClosed: true } : {}),
+            },
             correlation,
           );
         }
@@ -761,7 +930,12 @@ export class TicketingPublicHttpTransport {
         if (action === "read" && method === "GET") {
           return response(
             200,
-            { data: publicReservation(reservation) },
+            {
+              data: publicReservation(
+                reservation,
+                canonicalNow(this.dependencies.clock),
+              ),
+            },
             correlation,
           );
         }
@@ -923,6 +1097,16 @@ export class TicketingPublicHttpTransport {
         correlationId: correlation,
         reservationId: null,
       });
+      if (error instanceof RepricedHoldConflict) {
+        return response(
+          409,
+          {
+            error: mapped.code,
+            existingReservationId: error.existingReservationId,
+          },
+          correlation,
+        );
+      }
       return response(mapped.status, { error: mapped.code }, correlation);
     }
   }

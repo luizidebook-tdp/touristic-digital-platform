@@ -718,6 +718,26 @@ async function verifyManualNavigation(page) {
   }));
   const mapRoute = async (route) => {
     const url = new URL(route.request().url());
+    // Owner locale changes refresh the editorial layer independently of manual search.
+    const id = "morro-de-sao-paulo";
+    const root = new URL(BASE_URL);
+    const locale = url.searchParams.get("locale");
+    if (
+      ["127.0.0.1", "localhost", "[::1]"].includes(root.hostname) &&
+      root.href === root.origin + "/" &&
+      route.request().method() === "GET" &&
+      route.request().frame() === page.mainFrame() &&
+      route.request().frame().url() === root.href &&
+      url.origin === root.origin &&
+      url.pathname === `/d/${id}/api/places/v1/map` &&
+      url.searchParams.size === 5 &&
+      url.searchParams.get("destinationId") === id &&
+      url.searchParams.get("projection") === "editorial" &&
+      url.searchParams.get("bbox") === "-39.05,-13.5,-38.89,-13.35" &&
+      url.searchParams.get("limit") === "100" &&
+      ["pt-br", "en-us", "es-es", "he-il"].includes(locale)
+    )
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     requests.push({
       category: url.searchParams.get("category"),
       cursor: url.searchParams.get("cursor"),
@@ -1743,6 +1763,50 @@ try {
       "ASSISTANT_RECOVERY_FIXTURE = PASS; HOME_MANUAL_CONFORMANCE = NOT_RUN",
     );
   } else {
+    // The manual profile contract exercises the enabled Morro owner on local Home only.
+    async function installHomeOwnerFixture(page) {
+      const base = new URL(BASE_URL);
+      if (
+        !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) ||
+        base.href !== base.origin + "/"
+      )
+        return;
+      await page.route(base.origin + "/api/runtime/destination", (route) => {
+        const request = route.request();
+        if (
+          request.method() !== "GET" ||
+          request.frame() !== page.mainFrame() ||
+          request.frame().url() !== base.href
+        )
+          return route.fallback();
+        return route.fulfill({
+          json: {
+            source: "destination-owner",
+            destination: {
+              id: "morro-de-sao-paulo",
+              name: "Morro de São Paulo",
+              countryCode: "BR",
+              timezone: "America/Bahia",
+              currency: "BRL",
+              center: { latitude: -13.3833, longitude: -38.9167 },
+              radiusMeters: 15000,
+              modules: {
+                marketplace: true,
+                map: true,
+                navigation: true,
+                assistant: true,
+                businessPortal: true,
+                adminCrm: true,
+                booking: true,
+                payments: false,
+                affiliates: false,
+              },
+            },
+          },
+        });
+      });
+    }
+
     for (const viewport of viewports) {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
@@ -1757,6 +1821,7 @@ try {
       const page = await context.newPage();
       const pageErrors = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
+      await installHomeOwnerFixture(page);
       await page.route("**/api/weather", (route) =>
         route.fulfill({
           status: 200,

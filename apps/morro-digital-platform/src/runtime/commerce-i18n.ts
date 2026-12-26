@@ -138,8 +138,7 @@ const TICKETING_COPY: Readonly<
         "Tente novamente em instantes ou volte ao mapa para escolher outra experiência.",
       priceChanged:
         "Preço ou disponibilidade mudou. Revise o resumo atualizado antes de finalizar.",
-      quoteExpired:
-        "A cotação expirou. Atualizamos o valor; revise antes de finalizar.",
+      quoteExpired: "A cotação expirou. Confira o valor antes de finalizar.",
       currencyMismatch:
         "Não foi possível confirmar a moeda desta reserva. Atualize e tente novamente.",
       priceUpdated: "Preço e disponibilidade atualizados.",
@@ -175,6 +174,8 @@ const TICKETING_COPY: Readonly<
     soldOut: "Esgotado",
     status: Object.freeze({
       held: "Aguardando pagamento",
+      reconciliationPending:
+        "Prazo vencido. Pagamento indisponível. Conciliação pendente.",
       confirmed: "Confirmada",
       expired: "Expirada",
       cancelled: "Cancelada",
@@ -268,8 +269,7 @@ const TICKETING_COPY: Readonly<
         "Try again shortly or return to the map to choose another experience.",
       priceChanged:
         "Price or availability changed. Review the updated summary before completing.",
-      quoteExpired:
-        "The quote expired. We refreshed the value; review it before completing.",
+      quoteExpired: "The quote expired. Check the price before completing.",
       currencyMismatch:
         "We could not confirm the currency for this reservation. Refresh and try again.",
       priceUpdated: "Price and availability updated.",
@@ -305,6 +305,7 @@ const TICKETING_COPY: Readonly<
     soldOut: "Sold out",
     status: Object.freeze({
       held: "Awaiting payment",
+      reconciliationPending: "Payment window closed. Reconciliation pending.",
       confirmed: "Confirmed",
       expired: "Expired",
       cancelled: "Cancelled",
@@ -400,7 +401,7 @@ const TICKETING_COPY: Readonly<
       priceChanged:
         "El precio o la disponibilidad cambiaron. Revisa el resumen actualizado antes de finalizar.",
       quoteExpired:
-        "La cotización venció. Actualizamos el valor; revísalo antes de finalizar.",
+        "La cotización venció. Revisa el precio antes de finalizar.",
       currencyMismatch:
         "No se pudo confirmar la moneda de esta reserva. Actualiza e inténtalo de nuevo.",
       priceUpdated: "Precio y disponibilidad actualizados.",
@@ -436,6 +437,8 @@ const TICKETING_COPY: Readonly<
     soldOut: "Agotado",
     status: Object.freeze({
       held: "Esperando pago",
+      reconciliationPending:
+        "Plazo vencido. Pago no disponible. Conciliación pendiente.",
       confirmed: "Confirmada",
       expired: "Expirada",
       cancelled: "Cancelada",
@@ -527,7 +530,7 @@ const TICKETING_COPY: Readonly<
       emptyHelp: "נסו שוב בעוד רגע או חזרו למפה כדי לבחור חוויה אחרת.",
       priceChanged:
         "המחיר או הזמינות השתנו. בדקו את הסיכום המעודכן לפני הסיום.",
-      quoteExpired: "תוקף הצעת המחיר פג. המחיר עודכן; בדקו אותו לפני הסיום.",
+      quoteExpired: "תוקף הצעת המחיר פג. בדקו את המחיר לפני הסיום.",
       currencyMismatch: "לא ניתן לאמת את מטבע ההזמנה. רעננו ונסו שוב.",
       priceUpdated: "המחיר והזמינות עודכנו.",
       pendingReservationAttempt:
@@ -560,6 +563,7 @@ const TICKETING_COPY: Readonly<
     soldOut: "אזל",
     status: Object.freeze({
       held: "ממתין לתשלום",
+      reconciliationPending: "מועד התשלום חלף. לא ניתן לשלם. ממתינים להתאמה.",
       confirmed: "מאושרת",
       expired: "פגה",
       cancelled: "בוטלה",
