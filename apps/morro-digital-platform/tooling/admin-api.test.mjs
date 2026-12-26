@@ -136,6 +136,7 @@ function fixture(session = platformOwner, options = {}) {
     },
     findConfiguredUser(id) {
       options.onAuthCall?.("findConfiguredUser");
+      if (options.orphanedSupport && id === "business-owner") return null;
       return users.find((user) => user.id === id) ?? null;
     },
     async listAdminUsers() {
@@ -2510,4 +2511,44 @@ describe("SUPPORT revocation with real Auth and Admin composition", () => {
       await f.auth.stop();
     }
   });
+});
+
+it("denies delegated and orphaned signed support even with the owner's step-up", async () => {
+  const options = {
+    domainAdapters: {
+      destinations: {
+        handle() {
+          throw new Error("must not write");
+        },
+      },
+    },
+  };
+  const { api } = fixture(platformOwner, options);
+  async function call(path, body, cookie = "") {
+    const target = "/api/admin/v1/" + path;
+    const response = responseRecorder();
+    await api.handle(
+      request(target, { method: "POST", headers: { cookie }, body }),
+      response,
+      new URL("http://localhost" + target),
+    );
+    return response;
+  }
+  const support = await call("support/session", {
+    effectiveUserId: "business-owner",
+    reason: "Verificação delegada de destino",
+  });
+  expect(support.statusCode).toBe(201);
+  const step = await call("step-up", { password: "fixture-secret" });
+  const cookie = [support, step]
+    .map((r) => String(r.headers.get("set-cookie")).split(";", 1)[0])
+    .join("; ");
+  for (const orphaned of [false, true]) {
+    options.orphanedSupport = orphaned;
+    const denied = await call("destinations", {}, cookie);
+    expect(denied.statusCode).toBe(403);
+    expect(JSON.parse(denied.body).error).toBe(
+      "DESTINATION_PERSONAL_OWNER_REQUIRED",
+    );
+  }
 });

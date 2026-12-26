@@ -6,6 +6,16 @@ export interface DestinationCenter {
   readonly lat: number;
   readonly lng: number;
   readonly zoom: number;
+  /** Stored with the geographic settings in the existing center_json. */
+  readonly publication?: {
+    readonly countryCode: string;
+    readonly radiusMeters: number;
+    readonly binding: Readonly<{
+      host: string;
+      destinationId: string;
+      version: number;
+    }> | null;
+  };
 }
 
 export interface DestinationBranding {
@@ -60,6 +70,40 @@ export function sanitizeDestinationId(value: unknown): string | null {
   return clean && ID_PATTERN.test(clean) ? clean : null;
 }
 
+function readPublication(raw: unknown, id: string) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { countryCode, radiusMeters, binding } = raw as Record<string, unknown>;
+  if (
+    typeof countryCode !== "string" ||
+    !/^[A-Z]{2}$/u.test(countryCode) ||
+    typeof radiusMeters !== "number" ||
+    !Number.isSafeInteger(radiusMeters) ||
+    radiusMeters < 100 ||
+    radiusMeters > 100000
+  )
+    return null;
+  if (binding === null)
+    return Object.freeze({ countryCode, radiusMeters, binding: null });
+  if (!binding || typeof binding !== "object" || Array.isArray(binding))
+    return null;
+  const { host, destinationId, version } = binding as Record<string, unknown>;
+  if (
+    destinationId !== id ||
+    typeof host !== "string" ||
+    host.length > 253 ||
+    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/u.test(host) ||
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 2
+  )
+    return null;
+  return Object.freeze({
+    countryCode,
+    radiusMeters,
+    binding: Object.freeze({ host, destinationId: id, version }),
+  });
+}
+
 export function sanitizeDestinationInput(
   value: Readonly<Record<string, unknown>>,
 ): Omit<DestinationDocument, "version" | "createdAt" | "updatedAt"> | null {
@@ -104,6 +148,15 @@ export function sanitizeDestinationInput(
   const shortName = cleanText(branding.shortName, 80);
   const tagline = cleanText(branding.tagline, 240);
   const center = centerValue as Readonly<Record<string, unknown>>;
+  const publication = readPublication(center.publication, id);
+  if (
+    "publication" in center &&
+    (!publication ||
+      !Number.isFinite(center.lat) ||
+      !Number.isFinite(center.lng) ||
+      !Number.isFinite(center.zoom))
+  )
+    return null;
   const lat = Number(center.lat);
   const lng = Number(center.lng);
   const zoom = Number(center.zoom);
@@ -149,7 +202,12 @@ export function sanitizeDestinationInput(
     timezone,
     currency,
     branding: Object.freeze({ name, shortName, tagline }),
-    center: Object.freeze({ lat, lng, zoom }),
+    center: Object.freeze({
+      lat,
+      lng,
+      zoom,
+      ...(publication ? { publication } : {}),
+    }),
     modules: Object.freeze(modules),
     featureFlags: Object.freeze(featureFlags),
   });

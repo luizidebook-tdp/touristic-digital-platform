@@ -22,6 +22,43 @@ export type DestinationAdminResult =
   | Readonly<{ status: "conflict"; error: string }>
   | Readonly<{ status: "invalid"; error: string }>;
 
+// Keep the repository decoder permissive for historical documents.
+function sanitizeWrite(input: Readonly<Record<string, unknown>>) {
+  const center = input.center as Record<string, unknown> | null;
+  if (
+    !Number.isFinite(center?.lat) ||
+    !Number.isFinite(center?.lng) ||
+    !Number.isFinite(center?.zoom)
+  )
+    return null;
+  const clean = sanitizeDestinationInput(input);
+  if (!clean || Math.abs(clean.center.lat) > 89) return null;
+  if (clean.center.publication) {
+    if (clean.id !== input.id || clean.center.publication.binding) return null;
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: clean.timezone });
+    } catch {
+      return null;
+    }
+  }
+  for (const key of [
+    "marketplace",
+    "map",
+    "navigation",
+    "assistant",
+    "businessPortal",
+    "adminCrm",
+    "booking",
+    "payments",
+    "affiliates",
+  ]) {
+    const flag = clean.featureFlags[key];
+    if (typeof flag === "boolean" && flag !== clean.modules.includes(key))
+      return null;
+  }
+  return clean;
+}
+
 export class DestinationAdminService {
   public constructor(
     private readonly repository: DestinationRepository,
@@ -47,8 +84,8 @@ export class DestinationAdminService {
   public async create(
     input: Readonly<Record<string, unknown>>,
   ): Promise<DestinationAdminResult> {
-    const clean = sanitizeDestinationInput(input);
-    if (!clean)
+    const clean = sanitizeWrite(input);
+    if (!clean || (clean.center.publication && clean.status !== "suspended"))
       return { status: "invalid", error: "DESTINATION_INVALID_REQUEST" };
     const now = this.clock.now();
     const document: DestinationDocument = Object.freeze({
@@ -66,6 +103,7 @@ export class DestinationAdminService {
     id: unknown,
     input: Readonly<Record<string, unknown>>,
     expectedVersion?: number,
+    sharedHost?: string,
   ): Promise<DestinationAdminResult> {
     const normalized = sanitizeDestinationId(id);
     if (!normalized)
@@ -74,12 +112,50 @@ export class DestinationAdminService {
     if (!current) return { status: "not_found" };
     if (expectedVersion !== undefined && current.version !== expectedVersion)
       return { status: "conflict", error: "DESTINATION_STALE_VERSION" };
-    const clean = sanitizeDestinationInput({ ...input, id: normalized });
-    if (!clean)
+    const clean = sanitizeWrite({ ...input, id: normalized });
+    if (
+      !clean ||
+      current.id !== normalized ||
+      (input.id !== undefined && input.id !== normalized)
+    )
       return { status: "invalid", error: "DESTINATION_INVALID_REQUEST" };
+    const publication = clean.center.publication;
+    if (publication || current.center.publication || sharedHost !== undefined) {
+      if (
+        !publication ||
+        !Number.isSafeInteger(expectedVersion) ||
+        !Number.isSafeInteger(current.version + 1) ||
+        (clean.status === "active"
+          ? !sharedHost || !clean.modules.includes("map")
+          : sharedHost !== undefined)
+      )
+        return { status: "invalid", error: "DESTINATION_PUBLICATION_REQUIRED" };
+      // The administrator supplies geography. Only the server can bind a host.
+      const binding = sharedHost
+        ? {
+            host: sharedHost,
+            destinationId: normalized,
+            version: current.version + 1,
+          }
+        : null;
+      const bound = sanitizeDestinationInput({
+        ...clean,
+        center: { ...clean.center, publication: { ...publication, binding } },
+      });
+      if (!bound)
+        return { status: "invalid", error: "DESTINATION_PUBLICATION_INVALID" };
+      return this.save(current, bound);
+    }
+    return this.save(current, clean);
+  }
+
+  private async save(
+    current: DestinationDocument,
+    clean: Omit<DestinationDocument, "version" | "createdAt" | "updatedAt">,
+  ): Promise<DestinationAdminResult> {
     const next: DestinationDocument = Object.freeze({
       ...clean,
-      id: normalized,
+      id: current.id,
       version: current.version + 1,
       createdAt: current.createdAt,
       updatedAt: this.clock.now(),
@@ -99,6 +175,25 @@ export class DestinationAdminService {
       return { status: "invalid", error: "DESTINATION_INVALID_ID" };
     const current = await this.repository.get(normalized);
     if (!current) return { status: "not_found" };
+    if (expectedVersion !== undefined && current.version !== expectedVersion)
+      return { status: "conflict", error: "DESTINATION_STALE_VERSION" };
+    if (current.id !== normalized)
+      return { status: "invalid", error: "DESTINATION_INVALID_ID" };
+    const publication = current.center.publication;
+    if (
+      publication &&
+      (status !== "suspended" || !Number.isSafeInteger(expectedVersion))
+    )
+      return { status: "invalid", error: "DESTINATION_PUBLICATION_REQUIRED" };
+    if (status === "suspended") {
+      const center = publication
+        ? Object.freeze({
+            ...current.center,
+            publication: Object.freeze({ ...publication, binding: null }),
+          })
+        : current.center;
+      return this.save(current, { ...current, center, status });
+    }
     return this.replace(
       normalized,
       { ...current, status },
