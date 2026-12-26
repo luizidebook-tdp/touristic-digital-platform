@@ -19,6 +19,10 @@ on:
       - tooling/render/staging-crm-credentials.test.mjs
       - tooling/render/staging-crm-migrate.mjs
       - tooling/render/staging-crm-migrate.test.mjs
+      - apps/morro-digital-platform/tooling/staging-predeploy.mjs
+      - apps/morro-digital-platform/tooling/staging-predeploy.test.mjs
+      - tooling/render/staging-auth-migrate.mjs
+      - tooling/render/staging-auth-migrate.test.mjs
       - tooling/render/with-staging-mysql-env.mjs
       - tooling/render/with-staging-mysql-env.test.mjs
       - tooling/render/wait-for-staging-mysql.mjs
@@ -83,6 +87,27 @@ jobs:
 
       - name: Validate bounded staging MySQL readiness wait
         run: node --test tooling/render/wait-for-staging-mysql.test.mjs
+      - name: Validate staging Auth 97.3 migration when implemented
+        shell: bash
+        run: |
+          set -euo pipefail
+          runner=tooling/render/staging-auth-migrate.mjs
+          proof=tooling/render/staging-auth-migrate.test.mjs
+          predeploy=apps/morro-digital-platform/tooling/staging-predeploy.mjs
+          test -f "$predeploy"
+          if [ ! -e "$runner" ] && [ ! -e "$proof" ]; then
+            history="$(git log --format=%H -1 HEAD -- "$runner" "$proof")"
+            if [ -n "$history" ] || grep -Fq "$runner" "$predeploy"; then
+              echo "::error::STAGING_AUTH97_MIGRATION_DELETED"
+              exit 1
+            fi
+            echo "STAGING_AUTH97_MIGRATION_NOT_RUN_IMPLEMENTATION_ABSENT"
+          else
+            test -f "$runner" && test -f "$proof" || { echo "::error::STAGING_AUTH97_MIGRATION_INCOMPLETE"; exit 1; }
+            node --test tooling/render/staging-auth-migrate.test.mjs
+            echo "STAGING_AUTH97_MIGRATION_ACTUAL_TESTS_PASS"
+          fi
+
       - name: Validate historical publication markers and staging CI trigger selection
         run: node --test tooling/quality/legacy-commercial-publication-marker-contract.test.mjs tooling/quality/staging-batch-workflow-trigger-contract.test.mjs
       - name: Validate staging provider acceptance runner

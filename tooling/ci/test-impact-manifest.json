@@ -19,6 +19,7 @@
         "packages/assistant/src/dialog-controller.presentation-language.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.ts",
         "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.test.ts",
+        "tests/browser/search-canonical-place-browser-contract.mjs",
         "packages/assistant/src/user-profile.ts",
         "packages/assistant/src/user-profile.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-search-adapter.ts",
@@ -209,6 +210,16 @@
         "tooling/ci/entry-css-manifest",
         "tooling/ci/turbo-entry-css-cache"
       ]
+    },
+    "commerce-restaurant-reservation": {
+      "risk": "CRITICAL",
+      "paths": [
+        "services/commerce/src/mysql-restaurant-reservation-repository.ts"
+      ],
+      "suites": ["quality.yml"],
+      "needsBrowser": false,
+      "needsVisual": false,
+      "needsDatabase": true
     },
     "database": {
       "paths": [
@@ -461,6 +472,10 @@
         "tooling/render/staging-crm-credentials.test.mjs",
         "tooling/render/staging-crm-migrate.mjs",
         "tooling/render/staging-crm-migrate.test.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+        "tooling/render/staging-auth-migrate.mjs",
+        "tooling/render/staging-auth-migrate.test.mjs",
         "tooling/render/with-staging-mysql-env.mjs",
         "tooling/render/with-staging-mysql-env.test.mjs",
         "tooling/render/wait-for-staging-mysql.mjs",
