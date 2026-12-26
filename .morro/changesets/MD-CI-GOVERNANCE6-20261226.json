@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-GOVERNANCE6-20261226",
   "objective": "align-search-payments-and-staging-ci-coverage-and-require-restaurant-mysql-proof",
-  "baseSha": "dfb37789e5ddd0fc4ea62513709bb7a45301a166",
-  "branch": "chore/ci-governance6-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "1d66bbf62b888b744c41a2f41d3859ff7c78e539",
+  "branch": "chore/retire-ci-governance6-557",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
