@@ -171,7 +171,10 @@ describe("owner write policy", () => {
   });
   it("preserves historical suspension and checks CAS before reactivation", async () => {
     const repo = new MemoryDestinationRepository();
-    const service = new DestinationAdminService(repo);
+    const suspendedAt = "2026-12-26T00:00:00.000Z";
+    const service = new DestinationAdminService(repo, {
+      now: () => suspendedAt,
+    });
     const legacy = {
       ...fixture,
       modules: ["map"],
@@ -197,7 +200,7 @@ describe("owner write policy", () => {
         ...legacy,
         version: 2,
         status: "suspended",
-        updatedAt: expect.any(String),
+        updatedAt: suspendedAt,
       },
     });
   });
