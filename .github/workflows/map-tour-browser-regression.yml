@@ -587,6 +587,25 @@ jobs:
               timeout: 10000,
             });
             const markerProof = await assertCatalogMarkerMembership(page, 'tours', 4);
+            // The category click replaces the rail beneath the mouse. Measure
+            // the settled target geometry, not a transient hover transform.
+            await page.mouse.move(0, 0);
+            await page.waitForFunction(() => {
+              const rail = document.querySelector(
+                '#assistant-category-rail[data-rail-stage="filters"][data-context-category="tours"]',
+              );
+              if (!rail || rail.matches(':hover') || typeof DOMMatrixReadOnly !== 'function') return false;
+              const buttons = Array.from(rail.querySelectorAll('[data-context-rail-option="true"]'));
+              if (buttons.length < 3) return false;
+              return buttons.every(button => {
+                if (typeof button.getAnimations !== 'function') return false;
+                const transform = getComputedStyle(button).transform;
+                return !button.matches(':hover') &&
+                  (transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity) &&
+                  button.getAnimations().every(animation => !animation.pending &&
+                    (animation.playState === 'idle' || animation.playState === 'finished'));
+              });
+            }, undefined, { timeout: 10000 });
             const state = await page.evaluate(() => {
               const legacySheet = document.querySelector('#explore-flow-bottom-sheet');
               const rail = document.querySelector(
