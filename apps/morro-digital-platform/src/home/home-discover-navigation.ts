@@ -159,6 +159,7 @@ const MANUAL_COPY = {
     "Descer",
     "Remover",
     "Não foi possível atualizar o roteiro. Reabra a aba.",
+    "Hotéis",
   ],
   en: [
     "Find places",
@@ -187,6 +188,7 @@ const MANUAL_COPY = {
     "Move down",
     "Remove",
     "Could not update itinerary. Reopen the tab.",
+    "Hotels",
   ],
   es: [
     "Buscar lugares",
@@ -215,6 +217,7 @@ const MANUAL_COPY = {
     "Bajar",
     "Quitar",
     "No se pudo actualizar el itinerario. Abre la pestaña de nuevo.",
+    "Hoteles",
   ],
   he: [
     "חיפוש מקומות",
@@ -243,6 +246,7 @@ const MANUAL_COPY = {
     "הזזה למטה",
     "הסרה",
     "לא ניתן לעדכן את המסלול. יש לפתוח מחדש את הלשונית.",
+    "מלונות",
   ],
 } as const;
 
@@ -803,12 +807,15 @@ export function installHomeDiscoverNavigation({
     input.placeholder = copy[1];
     const category = document.createElement("select");
     category.setAttribute("aria-label", copy[2]);
-    ["", "beaches", "restaurants", "tours"].forEach((value, index) => {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = copy[index + 2] ?? copy[2];
-      category.append(option);
-    });
+    ["", "beaches", "restaurants", "tours", "hotels"].forEach(
+      (value, index) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent =
+          option.value === "hotels" ? copy[26] : (copy[index + 2] ?? copy[2]);
+        category.append(option);
+      },
+    );
     input.value = manualSearchDraft.query;
     category.value = manualSearchDraft.category;
     captureManualDraft = () => {
@@ -843,8 +850,8 @@ export function installHomeDiscoverNavigation({
         editorialList.replaceChildren();
         refreshStatus();
         const catalog = editorial;
-        if (!catalog || category || !panelIsCurrent()) return;
-        for (const item of catalog.search(query)) {
+        if (!catalog || !panelIsCurrent()) return;
+        for (const item of catalog.search(query, category)) {
           if (item.destinationId !== destination()) continue;
           const row = document.createElement("li");
           if (!catalog.render(row, item.editorialKey)) continue;
@@ -870,7 +877,8 @@ export function installHomeDiscoverNavigation({
       input.placeholder = copy[1];
       category.setAttribute("aria-label", copy[2]);
       Array.from(category.options).forEach((option, index) => {
-        option.textContent = copy[index + 2] ?? copy[2];
+        option.textContent =
+          option.value === "hotels" ? copy[26] : (copy[index + 2] ?? copy[2]);
       });
       submit.textContent = copy[6];
       previous.textContent = copy[17];

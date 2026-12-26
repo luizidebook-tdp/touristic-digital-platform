@@ -4,7 +4,9 @@ import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { createEditorialMapLoader } from "../map/public-place-map-client-v2.js";
 import { createV1ExploreMarkerElement } from "../map/explore-marker-element.js";
+import { readPublicPlaceShareId } from "../map/explore-locations-control.js";
 import { exploreScope } from "../map/explore-canonical-identity.js";
+import type { HomeDiscoverNavigationController } from "./home-discover-navigation.js";
 import { manualSearchResultLabel } from "./manual-place-search.js";
 
 class ElementFixture {
@@ -858,6 +860,299 @@ it("editorial discovery isolates marker, direct link and search across owners an
   }
 });
 
+it("filters published editorial categories without commercial map results", async () => {
+  const f = await fixture();
+  const destinationId = "itacare";
+  f.destination(destinationId);
+  f.search.mockResolvedValue({ source: "map", results: [] });
+  const categories = ["beaches", "restaurants", "hotels"] as const;
+  const point = { latitude: -14.28, longitude: -38.99 };
+  const load = createEditorialMapLoader(async () =>
+    Response.json({
+      nextCursor: null,
+      items: categories.map((category, index) => {
+        const sourceReference = "osm:node:" + String(91 + index);
+        return {
+          destinationId,
+          ...point,
+          kind: "editorial",
+          category,
+          role: "representative",
+          locale: "pt-br",
+          revision: 1,
+          osmVersion: 1,
+          sourceReference,
+          editorialKey:
+            "editorial:" + destinationId + ":pt-br:" + sourceReference,
+          creditText: "© OpenStreetMap contributors · ODbL-1.0",
+          fields: {
+            title: "Local " + category,
+            attributionUrl: "https://www.openstreetmap.org/copyright",
+            license: "ODbL-1.0",
+            attribution: "© OpenStreetMap contributors",
+          },
+        };
+      }),
+    }),
+  );
+  const context = {
+    source: "destination-owner",
+    destination: {
+      id: destinationId,
+      name: "Itacaré",
+      countryCode: "BR",
+      timezone: "America/Bahia",
+      currency: "BRL",
+      center: point,
+      radiusMeters: 3000,
+      modules: { map: true },
+    },
+  } satisfies Parameters<typeof load>[0];
+  const abort = new AbortController();
+  const controller =
+    f.controller as unknown as HomeDiscoverNavigationController;
+  try {
+    const catalog = await load(
+      context,
+      "pt-BR",
+      [-39.01, -14.3, -38.97, -14.26],
+      abort.signal,
+    );
+    controller.setEditorial(catalog);
+    f.open();
+    const names = () =>
+      f
+        .panel()
+        .querySelectorAll("ul")
+        .find((list) => list.attributes.get("aria-label") === "OpenStreetMap")
+        ?.children.map((row) => row.children[0]?.textContent) ?? [];
+    expect(f.field("select").children.map((option) => option.value)).toEqual([
+      "",
+      "beaches",
+      "restaurants",
+      "tours",
+      "hotels",
+    ]);
+    for (const category of categories) {
+      await f.submit("Local", category);
+      expect(names()).toEqual(["Local " + category]);
+      expect(f.execute.mock.calls.at(-1)?.[0]).toMatchObject({
+        type: "show_search_results",
+        results: [],
+      });
+      expect(f.field("p").textContent).toBe("OpenStreetMap · 1");
+    }
+    await f.submit("Local", "tours");
+    expect(names()).toEqual([]);
+    await f.submit("Local", "");
+    expect(names()).toEqual(categories.map((category) => "Local " + category));
+    f.locale("en");
+    expect(f.field("select").children.at(-1)?.textContent).toBe("Hotels");
+  } finally {
+    abort.abort();
+    controller.destroy();
+  }
+});
+
+it("filters editorial markers without mixing legacy or commercial results", async () => {
+  const f = await fixture();
+  const root = f.document.documentElement;
+  const destinationId = "itacare";
+  Object.assign(root.dataset, {
+    destinationId,
+    destinationSource: "destination-owner",
+  });
+  f.document.body.dataset.mdMode = "discover";
+  const mapContainer = new ElementFixture("DIV");
+  const point = { latitude: -14.28, longitude: -38.99 };
+  const owner = {
+    source: "destination-owner",
+    destination: {
+      id: destinationId,
+      center: point,
+      radiusMeters: 3000,
+      modules: { map: true },
+    },
+  };
+  const items = [
+    { editorialKey: "hotel", name: "Memtawai", category: "hotels" },
+    { editorialKey: "restaurant", name: "Café", category: "restaurants" },
+  ].map((item) => ({
+    ...item,
+    ...point,
+    creditText: "© OpenStreetMap contributors · ODbL-1.0",
+  }));
+  let sync = () => {};
+  let refresh = () => {};
+  const created = new Map<string, ElementFixture>();
+  const mounted = new Set<ElementFixture>();
+  const selected: string[] = [];
+  const search = (query = "", category = "") =>
+    items.filter(
+      (item) =>
+        item.name.toLowerCase().includes(query.toLowerCase()) &&
+        (!category || item.category === category),
+    );
+  const catalog = { search, fromLink: () => null };
+  class Marker {
+    constructor(readonly options: { element: ElementFixture }) {}
+    setLngLat() {
+      return this;
+    }
+    addTo() {
+      this.options.element.isConnected = true;
+      mounted.add(this.options.element);
+      return this;
+    }
+    remove() {
+      this.options.element.isConnected = false;
+      mounted.delete(this.options.element);
+    }
+  }
+  const source = await readFile(
+    new URL("../browser-entry.ts", import.meta.url),
+    "utf8",
+  );
+  const block = source.slice(
+    source.indexOf("function installDiscoverPoiMarkers("),
+    source.indexOf("async function installGrantedCurrentLocationMarker("),
+  );
+  const install = runInNewContext(
+    transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
+      "\ninstallDiscoverPoiMarkers",
+    {
+      window: {
+        location: { search: "" },
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      document: f.document,
+      HTMLElement: ElementFixture,
+      URLSearchParams,
+      AbortController,
+      homeNavigation: {
+        setEditorial: (current: typeof catalog | null) => (key: string) => {
+          if (current === catalog) selected.push(key);
+        },
+      },
+      MutationObserver: class {
+        constructor(readonly callback: () => void) {}
+        observe(target: unknown, options: MutationObserverInit) {
+          if (target === mapContainer) {
+            expect(options.attributeFilter).toEqual(
+              expect.arrayContaining([
+                "data-explore-state",
+                "data-explore-stage",
+                "data-explore-criteria",
+              ]),
+            );
+            sync = this.callback;
+          }
+          if (target === root) refresh = this.callback;
+        }
+        disconnect() {}
+      },
+      mapContainer,
+      activeDiscoverPoiMarkers: [],
+      discoverInitialMarkers: () => [
+        { id: "legacy", label: "Legacy", position: point },
+      ],
+      createV1ExploreMarkerElement: (model: { id: string }) => {
+        const element = new ElementFixture("BUTTON");
+        element.dataset.markerId = model.id;
+        created.set(model.id, element);
+        return element;
+      },
+      createEditorialMapLoader: () => async () => catalog,
+      exploreScope,
+    },
+  ) as (
+    map: Record<string, never>,
+    sdk: { Marker: typeof Marker },
+    current: () => typeof owner,
+  ) => () => void;
+  const dispose = install({}, { Marker }, () => owner);
+  try {
+    await vi.waitFor(() =>
+      expect(mapContainer.attributes.get("data-editorial-state")).toBe("ready"),
+    );
+    const visible = () =>
+      [...mounted].map((element) => element.dataset.markerId).sort();
+    const creditHidden = () => mapContainer.querySelector("a")?.hidden;
+    const set = (
+      category: string,
+      criteria: unknown,
+      state = "ready",
+      stage = "places",
+      markerCount = 0,
+      tourState = "idle",
+    ) => {
+      Object.assign(mapContainer.dataset, {
+        exploreCategory: category,
+        exploreCriteria: JSON.stringify(criteria),
+        exploreState: state,
+        exploreStage: stage,
+        mapMarkerCount: String(markerCount),
+        tourState,
+      });
+      sync();
+    };
+    const hotel = [{ kind: "category", value: "hotels" }];
+    const query = [...hotel, { kind: "search", value: "Memtawai" }];
+    expect(visible()).toEqual([
+      "explore:hotel",
+      "explore:restaurant",
+      "legacy",
+    ]);
+    expect(creditHidden()).toBe(false);
+    set("hotels", hotel);
+    expect(visible()).toEqual(["explore:hotel"]);
+    expect(creditHidden()).toBe(false);
+    set("search", query);
+    expect(visible()).toEqual(["explore:hotel"]);
+    const event = { preventDefault() {}, stopPropagation() {} };
+    created.get("explore:restaurant")!.listeners.get("click")!(event);
+    created.get("explore:hotel")!.listeners.get("click")!(event);
+    expect(selected).toEqual(["hotel"]);
+    for (const criteria of [
+      [
+        { kind: "category", value: "restaurants" },
+        { kind: "search", value: "Memtawai" },
+      ],
+      [...hotel, { kind: "nearby", value: "5" }],
+      [...hotel, { kind: "filter", value: "pool" }],
+    ]) {
+      set("search", criteria);
+      expect(visible()).toEqual([]);
+      expect(creditHidden()).toBe(true);
+    }
+    set("restaurants", hotel);
+    expect(visible()).toEqual([]);
+    set("hotels", hotel, "loading");
+    expect(visible()).toEqual([]);
+    set("hotels", hotel, "error");
+    expect(visible()).toEqual([]);
+    set("hotels", hotel, "ready", "detail");
+    expect(visible()).toEqual([]);
+    set("hotels", hotel, "ready", "places", 1);
+    expect(visible()).toEqual([]);
+    set("hotels", hotel, "ready", "places", 0, "active");
+    expect(visible()).toEqual([]);
+    expect(creditHidden()).toBe(true);
+    created.get("explore:hotel")!.listeners.get("click")!(event);
+    expect(selected).toEqual(["hotel"]);
+    set("hotels", hotel);
+    expect(visible()).toEqual(["explore:hotel"]);
+    Object.assign(root.dataset, { destinationState: "unavailable" });
+    refresh();
+    expect(visible()).toEqual([]);
+    expect(mapContainer.querySelector("a")).toBeNull();
+  } finally {
+    dispose();
+    f.controller.destroy();
+  }
+});
+
 it("restores Morro unless the published current selection resolves the only link", async () => {
   const source = await readFile(
     new URL("../browser-entry.ts", import.meta.url),
@@ -902,7 +1197,10 @@ it.each([true, false])(
       source.indexOf("function installDiscoverPoiMarkers("),
     );
     const guard = source.slice(
-      source.indexOf("  if (", source.indexOf("const restoreOptions =")),
+      source.indexOf(
+        "  const sharedPlaceId =",
+        source.indexOf("const restoreOptions ="),
+      ),
       source.indexOf(
         "  homeRuntimeReady = true;",
         source.indexOf("const restoreOptions ="),
@@ -927,7 +1225,10 @@ it.each([true, false])(
         activeDestination,
         resolvedDestination: { destination: activeDestination },
         document: { documentElement: { dataset } },
-        window: { location: { search: "?editorial=invalid" } },
+        readPublicPlaceShareId,
+        window: {
+          location: new URL("https://example.test/?editorial=invalid"),
+        },
         restoreTouristExperienceSnapshot,
         restoreOptions: {},
       },

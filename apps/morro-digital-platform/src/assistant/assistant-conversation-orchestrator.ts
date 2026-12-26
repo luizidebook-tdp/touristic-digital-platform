@@ -249,8 +249,29 @@ function transitionFingerprint(input: ConversationTransitionInput): string {
   const entities = Object.entries(input.entities ?? {}).sort(
     ([left], [right]) => left.localeCompare(right),
   );
+  // nextState treats omitted fields as unchanged, but explicit null/empty
+  // values as updates. Keep that distinction alongside the normalized values.
+  const statePresence = [
+    "category",
+    "place",
+    "activeDestination",
+    "currentBusiness",
+    "commerceIntent",
+    "mapContext",
+    "filters",
+    "search",
+    "resultCount",
+    "journey",
+    "journeyStep",
+    "navigationDestination",
+    "navigationPhase",
+    "locationPermission",
+    "paymentState",
+  ].map((key) => Object.prototype.hasOwnProperty.call(input, key));
+
   return JSON.stringify({
     cause: input.cause,
+    statePresence,
     messageKey: input.messageKey,
     renderedText: input.renderedText,
     voiceText: input.voiceText ?? null,

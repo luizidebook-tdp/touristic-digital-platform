@@ -47,7 +47,10 @@ import {
   installGlobalViewControl,
   type GlobalViewControl,
 } from "./map/global-view-control.js";
-import { legacyPage } from "./map/explore-locations-control.js";
+import {
+  legacyPage,
+  readPublicPlaceShareId,
+} from "./map/explore-locations-control.js";
 import {
   destinationPagePresentation,
   takeDestinationStartup,
@@ -255,7 +258,7 @@ const homeNavigation = installHomeDiscoverNavigation({
     ),
   openPrivacyPreferences: () => privacyPreferences.open(),
 });
-initializeWeatherWidget({ document });
+document.getElementById("weather-widget")?.setAttribute("hidden", "");
 
 function setupV1ShellInteractions(): void {
   installAssistantShellUi({ document });
@@ -435,6 +438,7 @@ function installDiscoverPoiMarkers(
     marker: MapboxGlMarkerLike;
     element: HTMLElement;
     mounted: boolean;
+    editorialKey?: string;
   }[] = [];
   let disposed = false;
   let redrawQueued = false;
@@ -472,7 +476,12 @@ function installDiscoverPoiMarkers(
         item.longitude,
         item.latitude,
       ]);
-      entries.push({ element, marker, mounted: false });
+      entries.push({
+        element,
+        marker,
+        mounted: false,
+        editorialKey: item.editorialKey,
+      });
     }
     activeDiscoverPoiMarkers = entries.map(({ marker }) => marker);
     mapContainer?.setAttribute(
@@ -493,13 +502,77 @@ function installDiscoverPoiMarkers(
     const markerCount = Number(mapContainer?.dataset.mapMarkerCount ?? "0");
     const exploreCategory = mapContainer?.dataset.exploreCategory?.trim() ?? "";
     const tourState = mapContainer?.dataset.tourState ?? "idle";
-    const shouldShow =
+    const discover =
       document.body.dataset.mdMode === "discover" &&
       markerCount === 0 &&
-      exploreCategory.length === 0 &&
       tourState === "idle";
-    credit.hidden = !shouldShow;
+    const home = discover && exploreCategory.length === 0;
+    const matching = new Set<string>();
+    if (
+      discover &&
+      !home &&
+      catalog &&
+      mapContainer?.dataset.exploreState === "ready" &&
+      mapContainer.dataset.exploreStage === "places"
+    ) {
+      try {
+        const criteria: unknown = JSON.parse(
+          mapContainer.dataset.exploreCriteria ?? "null",
+        );
+        if (
+          Array.isArray(criteria) &&
+          criteria.length > 0 &&
+          criteria.length <= 2
+        ) {
+          let category = "";
+          let query = "";
+          let valid = true;
+          for (const criterion of criteria as unknown[]) {
+            if (
+              typeof criterion !== "object" ||
+              criterion === null ||
+              !("kind" in criterion) ||
+              !("value" in criterion) ||
+              typeof criterion.value !== "string"
+            ) {
+              valid = false;
+              break;
+            }
+            if (
+              criterion.kind === "category" &&
+              !category &&
+              ["beaches", "restaurants", "hotels"].includes(criterion.value)
+            ) {
+              category = criterion.value;
+            } else if (
+              criterion.kind === "search" &&
+              !query &&
+              criterion.value.trim()
+            ) {
+              query = criterion.value;
+            } else {
+              valid = false;
+              break;
+            }
+          }
+          if (
+            valid &&
+            (exploreCategory === "search" ||
+              (exploreCategory === category && query === ""))
+          )
+            for (const item of catalog.search(query, category))
+              matching.add(item.editorialKey);
+        }
+      } catch {
+        // Invalid or stale criteria cannot expose editorial markers.
+      }
+    }
+    let creditVisible = false;
     for (const entry of entries) {
+      const shouldShow =
+        home ||
+        (entry.editorialKey !== undefined && matching.has(entry.editorialKey));
+      if (shouldShow && entry.editorialKey !== undefined) creditVisible = true;
       if (shouldShow && !entry.mounted) {
         entry.marker.addTo(map);
         entry.mounted = true;
@@ -510,6 +583,7 @@ function installDiscoverPoiMarkers(
       entry.element.hidden = !shouldShow;
       entry.element.setAttribute("aria-hidden", String(!shouldShow));
     }
+    credit.hidden = !creditVisible;
   };
 
   const onCameraChanged = (): void => {
@@ -537,6 +611,9 @@ function installDiscoverPoiMarkers(
       attributeFilter: [
         "data-map-marker-count",
         "data-explore-category",
+        "data-explore-state",
+        "data-explore-stage",
+        "data-explore-criteria",
         "data-tour-state",
       ],
     });
@@ -1289,20 +1366,22 @@ async function start(): Promise<void> {
   document.documentElement.dataset.destinationSource =
     resolvedDestination.source;
   document.documentElement.dataset.destinationId = activeDestination.id;
+  const currentDestination = () => {
+    if (activeDestination !== resolvedDestination.destination) return null;
+    if (resolvedDestination.source === "destination-owner")
+      return resolvedDestination;
+    if (resolvedDestination.source !== "static-fallback") return null;
+    return useMorroSnapshot && legacyPage(document)
+      ? resolvedDestination
+      : null;
+  };
+  initializeWeatherWidget({ document, currentDestination });
   if (governed) void application.exploreLocations.loadPublishedLocations();
   manualSearch = createManualPlaceSearch(undefined, resolvedDestination);
   const provider = await resolveMapProvider();
   const result = await startBrowserWithProvider(
     provider,
-    () => {
-      if (activeDestination !== resolvedDestination.destination) return null;
-      if (resolvedDestination.source === "destination-owner")
-        return resolvedDestination;
-      if (resolvedDestination.source !== "static-fallback") return null;
-      return useMorroSnapshot && legacyPage(document)
-        ? resolvedDestination
-        : null;
-    },
+    currentDestination,
     governed || !legacyMapPage ? installGovernedFallbackControls : undefined,
   );
   // The compatibility SDK also reports "mapbox" through the shared driver.
@@ -1359,7 +1438,25 @@ async function start(): Promise<void> {
     restoreCategory: (category) =>
       application.exploreLocations.execute({ type: "open_category", category }),
   } satisfies Parameters<typeof restoreTouristExperienceSnapshot>[0];
+  const sharedPlaceId = readPublicPlaceShareId(
+    window.location.href,
+    activeDestination.id,
+  );
   if (
+    sharedPlaceId &&
+    application.exploreLocations.getState().stage === "menu" &&
+    activeDestination === resolvedDestination.destination &&
+    document.documentElement.dataset.destinationState !== "unavailable" &&
+    document.documentElement.dataset.destinationId === activeDestination.id
+  ) {
+    await application.exploreLocations.execute({
+      type: "select_place_id",
+      placeId: sharedPlaceId,
+      origin: "share",
+    });
+  }
+  if (
+    !sharedPlaceId &&
     useMorroSnapshot &&
     (await shouldRestoreMorro(window.location.search, initialEditorialLink)) &&
     activeDestination === resolvedDestination.destination &&

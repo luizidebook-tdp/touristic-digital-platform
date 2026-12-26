@@ -79,6 +79,7 @@ export interface NavigationSessionBootstrap {
   start(
     destination: NavigationDestinationInput,
     startOptions?: NavigationStartOptions,
+    assertCurrent?: () => void,
   ): Promise<RouteFeatureCollection>;
   stop(): void;
   isActive(): boolean;
@@ -243,6 +244,7 @@ export function createNavigationSessionBootstrap(
     async start(
       destination: NavigationDestinationInput,
       startOptions: NavigationStartOptions = {},
+      assertCurrent?: () => void,
     ): Promise<RouteFeatureCollection> {
       stop();
       const destinationCoordinate = validateDestination(destination);
@@ -259,6 +261,7 @@ export function createNavigationSessionBootstrap(
       try {
         const startCoordinate = await resolveStartCoordinate(session.signal);
         session.assertActive();
+        assertCurrent?.();
 
         const language = options.language ?? "pt";
         const routeData = await requestRouteImpl({
@@ -270,11 +273,13 @@ export function createNavigationSessionBootstrap(
           signal: session.signal,
         });
         session.assertActive();
+        assertCurrent?.();
 
         const requestRecalculationRoute = async (
           request: RouteRecalculationRequest,
         ): Promise<RouteFeatureCollection | null> => {
           session.assertActive();
+          assertCurrent?.();
           const recalculated = await requestRouteImpl({
             start: request.start,
             end: request.end,
@@ -284,6 +289,7 @@ export function createNavigationSessionBootstrap(
             signal: request.signal,
           });
           session.assertActive();
+          assertCurrent?.();
           return recalculated;
         };
 
