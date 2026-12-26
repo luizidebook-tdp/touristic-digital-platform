@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-GUARD3-20261226",
   "objective": "allow-exact-mysql-8-4-11-and-8-4-13-for-osm-identity-inspection-and-reject-version-drift",
-  "baseSha": "921b9155aa56d6cfcaa959eb81406a0258258237",
-  "branch": "fix/osm-guard3-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "072028a821f5b6d52a03fa102e68c2f06e5eab5f",
+  "branch": "chore/retire-osm-guard3-552",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
