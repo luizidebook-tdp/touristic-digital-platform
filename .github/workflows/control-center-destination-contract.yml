@@ -183,7 +183,7 @@ jobs:
               await page.locator('textarea[name="reason"]').fill('Criacao E2E governada do destino');
               await page.locator('input[name="password"]').fill(password);
               await page.getByRole('button', { name: 'Criar destino governado' }).click();
-              await page.getByText('Destino E2E', { exact: true }).waitFor({ timeout: 15000 });
+              await page.getByRole('heading', { name: 'Destino E2E', exact: true }).waitFor({ timeout: 15000 });
 
               const url = origin + '/api/admin/v1/destinations/e2e-destination';
               const read = async (target = url) => {
