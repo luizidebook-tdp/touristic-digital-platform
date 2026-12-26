@@ -112,9 +112,26 @@ describe("assistant domain i18n integration", () => {
   });
 
   it("localizes live opening-hours output in English", async () => {
-    const fetchImplementation: typeof globalThis.fetch = async () =>
-      mapboxDetailsResponse(false);
+    const morro = {
+      source: "destination-owner" as const,
+      destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+    };
+    let catalogRead = false;
+    const fetchImplementation: typeof globalThis.fetch = async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith("/d/morro-de-sao-paulo/api/places/v1/map?")) {
+        catalogRead = true;
+        return Response.json({ items: [], nextCursor: null });
+      }
+      if (
+        catalogRead &&
+        url.startsWith("https://api.mapbox.com/search/searchbox/v1/forward?")
+      )
+        return mapboxDetailsResponse(false);
+      throw new Error("Unexpected opening-hours request");
+    };
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => morro,
       fetch: fetchImplementation,
       mapboxAccessToken: "pk.test",
     });
