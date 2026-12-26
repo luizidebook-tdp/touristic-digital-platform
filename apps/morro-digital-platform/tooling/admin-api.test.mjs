@@ -4,6 +4,7 @@ import { hashPassword } from "@touristic/auth-server";
 import { createAuthApi } from "./auth-api.mjs";
 
 import { createAdminApi } from "./admin-api.mjs";
+import { createContentAdminAdapter } from "./admin-domain-adapters.mjs";
 
 function responseRecorder() {
   return {
@@ -98,6 +99,8 @@ function fixture(session = platformOwner, options = {}) {
       return session;
     },
     authorizeMutation() {
+      if (options.rejectContentCsrf)
+        return { allowed: false, reason: "invalid_csrf" };
       return { allowed: true };
     },
     async consumeAdminMutationAttempt(actorSubject, namespace, policy) {
@@ -234,10 +237,180 @@ function fixture(session = platformOwner, options = {}) {
         return "";
       },
       domainAdapters: options.domainAdapters ?? {},
+      auditStore: options.auditStore,
+      resolveOsmDraftPlan: options.resolveOsmDraftPlan,
     }),
     events,
   };
 }
+
+describe("single OSM draft through the Content owner", () => {
+  async function scenario(which) {
+    const entries = [];
+    let writes = 0;
+    const actor = { ...platformOwner };
+    const selection = {
+      documentId: "synthetic-one",
+      destinationId: "sample-73",
+      locale: "pt-BR",
+      sourceReference: "osm:node:71",
+      osmVersion: 2,
+    };
+    const content = createContentAdminAdapter({
+      adminRead: async () => null,
+      adminList: async () => null,
+      adminRevise: async () => null,
+      adminTransition: async () => null,
+      adminCreate: async () => ({
+        status: "created",
+        data: { id: "ordinary" },
+      }),
+      async adminCreateOsm(input, authorize) {
+        expect(input).toEqual(selection);
+        expect((await authorize(input)).reviewerSubject).toBe(actor.subject);
+        if (which === "revoked") actor.expiresAt = 1;
+        if (!(await authorize(input))) return { status: "denied" };
+        writes++;
+        if (which === "unknown")
+          return { status: "unavailable", error: "OSM_COMMIT_UNKNOWN" };
+        return {
+          status: "created",
+          data: {
+            id: input.documentId,
+            destinationId: input.destinationId,
+            status: "draft",
+            version: 1,
+            decision: "review_only",
+          },
+        };
+      },
+    });
+    const options = {
+      domainAdapters: { content },
+      auditStore: {
+        durability: () =>
+          which === "volatile"
+            ? "runtime-projection-only"
+            : "mysql-append-only",
+        async append(entry) {
+          if (
+            entry.action === "control-center.content.osm-draft" &&
+            ((which === "audit" && entry.result === "attempt") ||
+              (which === "pending" && entry.result === "success"))
+          )
+            throw new Error("unavailable");
+          entries.push(entry);
+        },
+      },
+      resolveOsmDraftPlan: async () => ({
+        scope: {
+          source: "destination-owner",
+          destination: { id: selection.destinationId, modules: { map: true } },
+        },
+        binding: selection,
+      }),
+      claimAdminMutationReplay: ({ idempotencyKey }) =>
+        idempotencyKey === "fixture:replay" ? "replay" : "claimed",
+    };
+    const { api } = fixture(actor, options);
+    async function call(name, body, cookie = "", idempotencyKey) {
+      const path = "/api/admin/v1/" + name;
+      const response = responseRecorder();
+      await api.handle(
+        request(path, {
+          method: "POST",
+          headers: { cookie },
+          body,
+          idempotencyKey,
+        }),
+        response,
+        new URL("http://localhost" + path),
+      );
+      return response;
+    }
+    const reason = "Synthetic editorial review";
+    const step = await call("step-up", { password: "fixture-secret" });
+    let cookie = step.headers.get("set-cookie").split(";")[0];
+    if (which === "no-step") cookie = "";
+    if (which === "support" || which === "orphan") {
+      const support = await call("support/session", {
+        effectiveUserId: "business-owner",
+        reason,
+      });
+      cookie += "; " + support.headers.get("set-cookie").split(";")[0];
+      options.orphanedSupport = which === "orphan";
+    }
+    options.rejectContentCsrf = which === "csrf";
+    const body = { mode: "osm-draft", reason, ...selection };
+    if (which === "foreign") body.destinationId = "sample-74";
+    if (which === "locale") body.locale = "en-US";
+    if (which === "version") body.osmVersion = 3;
+    if (which === "inject") body.fields = { title: "forged", osmLatitude: 1 };
+    if (which === "hash") body.fileSha256 = "a".repeat(64);
+    const response = await call(
+      "content",
+      which === "ordinary" ? { id: "ordinary", reason } : body,
+      cookie,
+      which === "replay" ? "fixture:replay" : undefined,
+    );
+    return {
+      entries,
+      writes,
+      code: response.statusCode,
+      result: JSON.parse(response.body),
+    };
+  }
+
+  it("attributes the authorized draft and distinguishes post-commit outcomes", async () => {
+    const ok = await scenario("ok");
+    expect(ok.code).toBe(201);
+    expect(ok.writes).toBe(1);
+    expect(ok.result.data).toMatchObject({
+      decision: "review_only",
+      status: "draft",
+      version: 1,
+    });
+    expect(
+      ok.entries
+        .filter((e) => e.action === "control-center.content.osm-draft")
+        .map((e) => [e.result, e.destinationId]),
+    ).toEqual([
+      ["attempt", "sample-73"],
+      ["success", "sample-73"],
+    ]);
+    const uncertain = await scenario("unknown");
+    expect(uncertain.code).toBe(503);
+    expect(uncertain.result.error).toBe("OSM_COMMIT_UNKNOWN");
+    expect(uncertain.entries.at(-1).result).toBe("unknown");
+    expect(uncertain.writes).toBe(1);
+    const pending = await scenario("pending");
+    expect(pending.result.data.auditPending).toBe(true);
+    expect(pending.writes).toBe(1);
+    const ordinary = await scenario("ordinary");
+    expect(ordinary.result.data.id).toBe("ordinary");
+    expect(ordinary.writes).toBe(0);
+  });
+
+  it.each([
+    ["no-step", 403],
+    ["csrf", 403],
+    ["locale", 503],
+    ["version", 503],
+    ["revoked", 403],
+    ["support", 403],
+    ["orphan", 403],
+    ["foreign", 503],
+    ["volatile", 503],
+    ["audit", 503],
+    ["inject", 400],
+    ["hash", 400],
+    ["replay", 409],
+  ])("denies %s before insertion", async (which, code) => {
+    const response = await scenario(which);
+    expect(response.code).toBe(code);
+    expect(response.writes).toBe(0);
+  });
+});
 
 describe("Control Center Admin API", () => {
   it("exposes a capability-backed PLATFORM_OWNER session", async () => {

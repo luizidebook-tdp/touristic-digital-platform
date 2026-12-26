@@ -71,6 +71,88 @@ it("reads one published OSM identity without a commercial lookup", async () => {
   ).toBeNull();
 });
 
+it.each(["ok", "occupied", "revoked", "duplicate", "drift"] as const)(
+  "keeps OSM draft insertion on the caller's transaction (%s)",
+  async (scenario) => {
+    const at = "2026-01-01T00:00:00.123Z";
+    const draft = {
+      id: "synthetic-a",
+      destinationId: "sample-73",
+      kind: "place",
+      locale: "pt-BR",
+      sourceReference: "osm:node:71",
+      status: "draft",
+      version: 1,
+      fields: {
+        title: "Synthetic",
+        osmVersion: 2,
+        osmLatitude: 1,
+        osmLongitude: 2,
+      },
+      createdAt: at,
+      updatedAt: at,
+    } as const;
+    const calls: string[] = [];
+    const connection = {
+      async execute(sql: string, params: unknown[]) {
+        if (sql.includes("FOR UPDATE")) {
+          expect(sql).toContain("source_reference IS NULL");
+          expect(params).toEqual(["sample-73", "osm:node:71", "pt-br"]);
+          calls.push("lock");
+          return [scenario === "occupied" ? [{ id: "manual" }] : []];
+        }
+        if (sql.startsWith("INSERT INTO")) {
+          calls.push("insert");
+          if (scenario === "duplicate")
+            throw Object.assign(new Error("conflict"), {
+              code: "ER_DUP_ENTRY",
+            });
+          return [{ affectedRows: 1 }];
+        }
+        expect(sql).toContain("WHERE id = ?");
+        expect(params).toEqual([draft.id]);
+        calls.push("read");
+        const row = {
+          id: draft.id,
+          destination_id: draft.destinationId,
+          kind: draft.kind,
+          locale: draft.locale,
+          source_reference: draft.sourceReference,
+          status: draft.status,
+          version: scenario === "drift" ? 2 : 1,
+          fields_json: draft.fields,
+          created_at: at,
+          updated_at: at,
+          scheduled_for: null,
+          published_at: null,
+          archived_at: null,
+        };
+        return [[row]];
+      },
+    } as unknown as Parameters<typeof MySqlContentRepository.insertOsmDraft>[0];
+    const operation = MySqlContentRepository.insertOsmDraft(
+      connection,
+      draft,
+      async () => {
+        calls.push("authorize");
+        if (scenario === "revoked") throw new Error("DENIED");
+      },
+    );
+    if (scenario === "ok") await expect(operation).resolves.toBeUndefined();
+    else
+      await expect(operation).rejects.toThrow(
+        scenario === "drift"
+          ? "OSM_READBACK_MISMATCH"
+          : scenario === "revoked"
+            ? "DENIED"
+            : "CONTENT_ALREADY_EXISTS",
+      );
+    const events = ["lock", "authorize", "insert", "read"];
+    const length = { occupied: 1, revoked: 2, duplicate: 3, drift: 4, ok: 4 };
+    expect(calls).toEqual(events.slice(0, length[scenario]));
+  },
+);
+
 describe.skipIf(!databaseUrl)("Content owner MySQL acceptance", () => {
   if (!databaseUrl) return;
 

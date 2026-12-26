@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   sanitizeContentFields,
   type ContentDocument,
@@ -11,7 +13,12 @@ import {
   editorialPlaceKey,
   projectPublicContent,
 } from "@touristic/content/public-projection";
-import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type {
+  Pool,
+  PoolConnection,
+  ResultSetHeader,
+  RowDataPacket,
+} from "mysql2/promise";
 
 interface ContentRow extends RowDataPacket {
   id: string;
@@ -152,7 +159,43 @@ function checkedOsmWrite(doc: ContentDocument): boolean {
 }
 
 export class MySqlContentRepository implements ContentRepository {
-  public constructor(private readonly pool: Pool) {}
+  public constructor(private readonly pool: Pick<Pool, "execute">) {}
+
+  // Caller owns the REPEATABLE READ transaction and the commit decision.
+  public static async insertOsmDraft(
+    connection: PoolConnection,
+    draft: ContentDocument,
+    revalidate: () => Promise<void>,
+  ): Promise<void> {
+    if (
+      !checkedOsmWrite(draft) ||
+      !draft.sourceReference?.startsWith("osm:node:") ||
+      draft.status !== "draft" ||
+      draft.version !== 1 ||
+      draft.publishedAt ||
+      draft.scheduledFor ||
+      draft.archivedAt
+    )
+      throw new Error("CONTENT_INVALID_INPUT");
+
+    // A NULL source is outside the unique index. Check the current range
+    // after the preparer's snapshot, including unpublished and archived rows.
+    const [rows] = await connection.execute<RowDataPacket[]>(
+      `SELECT id FROM content_documents FORCE INDEX (idx_content_destination_status)
+        WHERE destination_id = ? AND kind = 'place'
+          AND (source_reference IS NULL OR source_reference = ?)
+          AND LOWER(REPLACE(TRIM(locale), '_', '-')) = ?
+        FOR UPDATE`,
+      [draft.destinationId, draft.sourceReference, draft.locale.toLowerCase()],
+    );
+    if (rows.length) throw new Error("CONTENT_ALREADY_EXISTS");
+    await revalidate();
+    const scoped = new MySqlContentRepository(connection);
+    if (!(await scoped.create(draft)))
+      throw new Error("CONTENT_ALREADY_EXISTS");
+    if (!isDeepStrictEqual(await scoped.get(draft.id), draft))
+      throw new Error("OSM_READBACK_MISMATCH");
+  }
 
   // Private pilot. Only the server may supply this independent evidence reader.
   public async listPublishedOsmPoints(
