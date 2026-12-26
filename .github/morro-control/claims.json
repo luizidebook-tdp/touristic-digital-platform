@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/osm-provision-20261226",
-      "baseSha": "b0651498b4c822ab34cdcef5870cd422eb99c655",
+      "baseSha": "9dc0a0535a7f2e0b6f1841e60ecaba3d6d4823a3",
       "paths": [
         "apps/morro-digital-platform/tooling/admin-api.mjs",
         "apps/morro-digital-platform/tooling/admin-api.test.mjs",

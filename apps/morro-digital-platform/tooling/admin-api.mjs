@@ -4,6 +4,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   authorizeCapability,
@@ -334,6 +335,7 @@ export function createAdminApi({
   getEnvironmentValue = (key) => process.env[key] ?? "",
   domainAdapters = {},
   resolveOsmDraftPlan,
+  provisionOsmDraft,
   auditStore = createRuntimeAuditStore(),
 } = {}) {
   if (
@@ -468,7 +470,9 @@ export function createAdminApi({
     };
     const operator = await authorize();
     if (!operator) return denied;
-    const plan = await resolveOsmDraftPlan?.(selection, operator);
+    const plan = structuredClone(
+      await resolveOsmDraftPlan?.(selection, operator),
+    );
     const destinationId = plan?.scope?.destination?.id;
     if (
       !destinationId ||
@@ -495,7 +499,26 @@ export function createAdminApi({
       ))
     )
       return unavailable;
-    const result = await create(selection, authorize);
+    let result;
+    if (provisionOsmDraft !== undefined) {
+      try {
+        const current = await authorize();
+        if (!isDeepStrictEqual(current, operator)) result = denied;
+        else if (
+          !isDeepStrictEqual(
+            await resolveOsmDraftPlan(selection, current),
+            plan,
+          )
+        )
+          result = { status: "conflict", error: "OSM_PLAN_CHANGED" };
+        else if ((await provisionOsmDraft(plan)) !== true)
+          result = { status: "unavailable", error: "OSM_PROVISION_FAILED" };
+      } catch {
+        result = { status: "unavailable", error: "OSM_PROVISION_FAILED" };
+      }
+    }
+    // Keep ambiguous database outcomes separate from file preparation.
+    result ??= await create(selection, authorize);
     const uncertain = [
       "OSM_COMMIT_UNKNOWN",
       "OSM_ROLLBACK_UNCONFIRMED",
