@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-COMMERCE-B-20261226-R2",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-COMMERCE-B-20261226-R2@commerce-b-r2-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "feat/commerce-b-20261226-r2",
+    "headSha": "bd1f6cd37fbe924ffa5af9047b7986314e3839b6",
+    "treeSha": "ac4bba2c6c9ce2a755deeda04227aa716b273b61"
+  },
+  "receipt": {
+    "writerId": "task-MD-COMMERCE-B-20261226-R2",
+    "requestedAt": "2026-12-26T20:53:32.630Z",
+    "acknowledgedAt": "2026-12-26T20:53:32.654Z",
+    "drainedAt": "2026-12-26T20:54:42.254Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
