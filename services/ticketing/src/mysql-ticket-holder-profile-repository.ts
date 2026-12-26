@@ -1,4 +1,9 @@
-import type { Pool, RowDataPacket } from "mysql2/promise";
+import type {
+  Pool,
+  PoolConnection,
+  ResultSetHeader,
+  RowDataPacket,
+} from "mysql2/promise";
 
 import type { TicketHolderProfilePort } from "./reservation-fulfillment-service.js";
 
@@ -108,6 +113,61 @@ function fromRow(row: HolderRow): TicketHolderProfile {
   });
   if (!profile) throw new Error("TICKETING_INVALID_PERSISTED_HOLDER_PROFILE");
   return profile;
+}
+
+// A reservation cannot edit the shared identity or restore a missing replay profile.
+export async function bindReservationHolder(
+  connection: PoolConnection,
+  holderReference: string,
+  candidate: TicketHolderProfile,
+  replay: boolean,
+): Promise<void> {
+  const profile = normalizeTicketHolderProfile(candidate);
+  if (
+    !profile ||
+    profile.holderReference !== holderReference ||
+    profile.email.length > 200
+  ) {
+    throw new Error("TICKETING_HOLDER_PROFILE_INVALID");
+  }
+  const readLocked = async () => {
+    const [rows] = await connection.execute<HolderRow[]>(
+      `SELECT holder_reference, holder_name, email, phone, document, created_at, updated_at
+       FROM ticketing_holder_profiles WHERE holder_reference = ? FOR UPDATE`,
+      [holderReference],
+    );
+    return rows[0] ? fromRow(rows[0]) : null;
+  };
+  let current = await readLocked();
+  if (!current && !replay) {
+    const [added] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO ticketing_holder_profiles (
+         holder_reference, holder_name, email, phone, document, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        holderReference,
+        profile.holderName,
+        profile.email,
+        profile.phone,
+        profile.document,
+        new Date(profile.createdAt),
+        new Date(profile.updatedAt),
+      ],
+    );
+    if (added.affectedRows !== 1)
+      throw new Error("TICKETING_HOLDER_PROFILE_CONFLICT");
+    current = await readLocked();
+  }
+  if (
+    !current ||
+    current.holderReference !== holderReference ||
+    current.holderName !== profile.holderName ||
+    current.email !== profile.email ||
+    current.phone !== profile.phone ||
+    current.document !== profile.document
+  ) {
+    throw new Error("TICKETING_HOLDER_PROFILE_CONFLICT");
+  }
 }
 
 export class MySqlTicketHolderProfileRepository implements TicketHolderProfilePort {

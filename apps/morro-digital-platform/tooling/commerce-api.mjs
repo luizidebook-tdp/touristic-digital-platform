@@ -346,6 +346,7 @@ async function buildProductionRuntime(environment) {
 }
 
 export function createCommerceApi({
+  allowCommerce,
   authApi,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   now = () => new Date().toISOString(),
@@ -551,6 +552,33 @@ export function createCommerceApi({
     );
   }
 
+  function payable(row, id, context) {
+    return (
+      row?.id === id &&
+      row.status === "held" &&
+      row.holderReference === context.actorSubject &&
+      row.destinationId === context.destinationId &&
+      row.businessId === context.tenantId &&
+      row.depositPolicy.kind === "required" &&
+      Date.parse(row.holdExpiresAt) > Date.parse(now())
+    );
+  }
+
+  async function reservationPayable(id, context) {
+    if (
+      !runtime?.enabled ||
+      !context.tenantId ||
+      context.destinationId !== runtime.destinationId
+    )
+      return false;
+    const current = await runtime.repository.findForHolder({
+      reservationId: id,
+      businessId: context.tenantId,
+      holderReference: context.actorSubject,
+    });
+    return payable(current, id, context);
+  }
+
   async function handleReservationCreate(request, response, businessId) {
     const correlation = correlationId(request);
     const actor = await consumerActor(request);
@@ -584,6 +612,17 @@ export function createCommerceApi({
       return;
     }
     const held = await runtime.repository.hold({
+      async assertDestination(id, free) {
+        if (
+          id !== runtime.destinationId ||
+          (await allowCommerce?.(id, free ? "noDeposit" : "restaurant")) !==
+            true
+        )
+          throw new CommerceHttpInputError(
+            403,
+            "DESTINATION_CAPABILITY_NOT_RELEASED",
+          );
+      },
       reservationId: reservationIdFor(requestKey),
       requestKey,
       slotId: body.slotId,
@@ -613,6 +652,13 @@ export function createCommerceApi({
       return;
     }
 
+    const context = {
+      actorSubject: actor.subject,
+      destinationId: runtime.destinationId,
+      tenantId: businessId,
+    };
+    if (!payable(held.reservation, held.reservation.id, context))
+      throw new CommerceHttpInputError(409, "RESERVATION_NOT_PAYABLE");
     const pricingVersion = depositPricingVersion(held.reservation);
     if (!pricingVersion) {
       throw new Error("COMMERCE_RESTAURANT_DEPOSIT_INVALID");
@@ -624,6 +670,8 @@ export function createCommerceApi({
       pricingVersion,
       capturedAt: held.reservation.createdAt,
     });
+    if (!(await reservationPayable(held.reservation.id, context)))
+      throw new CommerceHttpInputError(409, "RESERVATION_NOT_PAYABLE");
     const handoff = runtime.normalizeCheckoutHandoff({
       reservationReference: held.reservation.id,
       customer: body.customer,
@@ -640,9 +688,7 @@ export function createCommerceApi({
       return;
     }
     const token = runtime.createCheckoutCapability(handoff, {
-      actorSubject: actor.subject,
-      destinationId: held.reservation.destinationId,
-      tenantId: businessId,
+      ...context,
       requesterKind:
         actor.source === "commerce_session"
           ? "guest_capability"
@@ -734,6 +780,7 @@ export function createCommerceApi({
     },
     start,
     stop,
+    reservationPayable,
     async handle(request, response, requestUrl) {
       const correlation = correlationId(request);
       if (!started || !runtime) {

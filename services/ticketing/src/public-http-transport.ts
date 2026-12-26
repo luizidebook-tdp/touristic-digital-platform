@@ -27,9 +27,9 @@ import {
   type TicketReservation,
 } from "@touristic/ticketing/reservations";
 
-import type {
-  TicketHolderProfile,
-  MySqlTicketHolderProfileRepository,
+import {
+  normalizeTicketHolderProfile,
+  type MySqlTicketHolderProfileRepository,
 } from "./mysql-ticket-holder-profile-repository.js";
 import type { MySqlTicketOfflineDeviceRegistry } from "./mysql-offline-device-registry.js";
 import type {
@@ -115,6 +115,7 @@ export interface TicketingCheckoutHandoffPort {
 export interface TicketingPublicHttpTransportDependencies {
   readonly enabled: boolean;
   readonly destinationId?: string;
+  readonly allowCommerce?: (id: string, action: string) => Promise<boolean>;
   readonly reservations: MySqlTicketReservationRepository;
   readonly reads: MySqlTicketingPublicReadRepository;
   readonly holders: MySqlTicketHolderProfileRepository;
@@ -605,6 +606,19 @@ export class TicketingPublicHttpTransport {
           await this.dependencies.reservations.findInventoryById(inventoryId);
         if (!inventory)
           return response(404, { error: "INVENTORY_NOT_FOUND" }, correlation);
+        if (
+          !inventory.destinationId ||
+          inventory.destinationId !== this.dependencies.destinationId ||
+          (await this.dependencies.allowCommerce?.(
+            inventory.destinationId,
+            "ticketing",
+          )) !== true
+        )
+          return response(
+            403,
+            { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
+            correlation,
+          );
         const requestKey = createTicketReservationRequestKey(
           inventory.id,
           reference,
@@ -615,7 +629,7 @@ export class TicketingPublicHttpTransport {
             { error: "INVALID_IDEMPOTENCY_KEY" },
             correlation,
           );
-        const candidate = {
+        const profile = normalizeTicketHolderProfile({
           holderReference: actor.subject,
           holderName: holderInput.name,
           email: holderInput.email,
@@ -623,16 +637,8 @@ export class TicketingPublicHttpTransport {
           document: holderInput.document,
           createdAt: now,
           updatedAt: now,
-        };
-        let profile: TicketHolderProfile | null = null;
-        try {
-          profile = await this.dependencies.holders.save(
-            candidate as TicketHolderProfile,
-          );
-        } catch {
-          profile = null;
-        }
-        if (!profile)
+        });
+        if (!profile || profile.holderReference !== actor.subject)
           return response(
             400,
             { error: "INVALID_HOLDER_PROFILE" },
@@ -644,11 +650,28 @@ export class TicketingPublicHttpTransport {
             requestKey,
             inventoryId: inventory.id,
             holderReference: actor.subject,
+            holderProfile: profile,
             quantity,
             heldAt: now,
             expiresAt: holdExpiry(inventory, now),
             actorReference: actor.subject,
           });
+        if (
+          held.reservation.status !== "held" ||
+          held.reservation.holderReference !== actor.subject ||
+          held.reservation.inventoryId !== inventory.id ||
+          held.reservation.destinationId !== inventory.destinationId ||
+          !(
+            Date.parse(held.reservation.expiresAt) >
+            Date.parse(canonicalNow(this.dependencies.clock))
+          )
+        ) {
+          return response(
+            409,
+            { error: "RESERVATION_NOT_PAYABLE" },
+            correlation,
+          );
+        }
         const totalMinorUnits =
           held.reservation.unitAmount.minorUnits * held.reservation.quantity;
         const amount = createMoney(
@@ -667,6 +690,20 @@ export class TicketingPublicHttpTransport {
             pricingVersion: held.reservation.pricingVersion,
             capturedAt: held.reservation.createdAt,
           });
+        if (
+          !(await this.dependencies.reservations.isPayable(
+            held.reservation.id,
+            actor.subject,
+            inventory.destinationId,
+            () => canonicalNow(this.dependencies.clock),
+          ))
+        ) {
+          return response(
+            409,
+            { error: "RESERVATION_NOT_PAYABLE" },
+            correlation,
+          );
+        }
         const handoff = this.dependencies.checkoutHandoffs.issue(
           {
             reservationReference: held.reservation.id,

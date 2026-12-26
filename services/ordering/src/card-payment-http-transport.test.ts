@@ -9,6 +9,7 @@ import type { CardPaymentProviderRequest } from "@touristic/financial/card-payme
 import {
   capturePricingSnapshot,
   createBusinessOrderRequestKey,
+  createTicketingOrderRequestKey,
   createOrder,
   createPricingQuote,
   normalizeOrderId,
@@ -80,7 +81,33 @@ const access = createCheckoutAccessRecord({
 });
 if (!access) throw new Error("TEST_ACCESS_INVALID");
 
-function createFixture(paymentInput: Payment = canonicalPayment) {
+function createFixture(
+  paymentInput: Payment = canonicalPayment,
+  authority: {
+    readonly commercePermission?: false | "missing";
+    readonly reservationPermission?: false | "missing";
+    readonly ticketing?: boolean;
+  } = {},
+) {
+  const reservationReference = "trv_card_http_0001";
+  const reservationKey = createTicketingOrderRequestKey(reservationReference);
+  const reservationSource = normalizeOrderSourceReference(
+    reservationReference,
+    "ticketing_reservation",
+  );
+  if (!orderId || !pricing || !reservationKey || !reservationSource)
+    throw new Error("TEST_RESERVATION_FIXTURE_INVALID");
+  const fixtureOrder = authority.ticketing
+    ? createOrder({
+        id: orderId,
+        requestKey: reservationKey,
+        source: reservationSource,
+        status: "pending_payment",
+        pricing,
+        createdAt,
+      })
+    : order;
+  if (!fixtureOrder) throw new Error("TEST_ORDER_FIXTURE_INVALID");
   let payment = paymentInput;
   let providerRequest: CardPaymentProviderRequest | null = null;
   const providerCall = vi.fn(async (input: CardPaymentProviderRequest) => {
@@ -92,9 +119,33 @@ function createFixture(paymentInput: Payment = canonicalPayment) {
   });
   const auditEvents: unknown[] = [];
   const transport = new CardPaymentHttpTransport({
+    ...(authority.commercePermission === "missing"
+      ? {}
+      : {
+          allowCommerce: (id, action) =>
+            Promise.resolve(
+              authority.commercePermission !== false &&
+                id === "morro" &&
+                action === (authority.ticketing ? "ticketing" : "business"),
+            ),
+        }),
+    ...(authority.reservationPermission === "missing"
+      ? {}
+      : {
+          reservationPayable: (kind, id, context) =>
+            Promise.resolve(
+              authority.reservationPermission !== false &&
+                authority.ticketing === true &&
+                kind === "ticketing" &&
+                id === reservationReference &&
+                context.destinationId === "morro" &&
+                context.actorSubject === "user:test" &&
+                context.tenantId === null,
+            ),
+        }),
     orders: {
-      findById: async () => order,
-      findByRequestKey: async () => order,
+      findById: async () => fixtureOrder,
+      findByRequestKey: async () => fixtureOrder,
       save: async (value) => value,
     },
     payments: {
@@ -179,6 +230,47 @@ describe("CardPaymentHttpTransport", () => {
     expect(fixture.getPayment().providerReference).toBe(
       "provider_payment_0001",
     );
+  });
+
+  it("requires current destination permission for both submission and persisted replay", async () => {
+    const existing = Object.freeze({
+      ...canonicalPayment,
+      providerReference: "provider_payment_0001",
+      updatedAt: "2026-08-23T22:00:01.000Z",
+    });
+    for (const commercePermission of [false, "missing"] as const) {
+      for (const payment of [canonicalPayment, existing]) {
+        const fixture = createFixture(payment, { commercePermission });
+        const result = await fixture.transport.handle(request());
+        expect(result).toMatchObject({
+          status: 403,
+          body: { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
+        });
+        expect(fixture.providerCall).not.toHaveBeenCalled();
+        expect(fixture.getPayment()).toBe(payment);
+      }
+    }
+  });
+
+  it("requires a current payable ticket reservation before new provider effects", async () => {
+    const allowed = createFixture(canonicalPayment, { ticketing: true });
+    const result = await allowed.transport.handle(request());
+    expect(result.status).toBe(202);
+    expect(allowed.providerCall).toHaveBeenCalledTimes(1);
+
+    for (const reservationPermission of [false, "missing"] as const) {
+      const denied = createFixture(canonicalPayment, {
+        ticketing: true,
+        reservationPermission,
+      });
+      const rejected = await denied.transport.handle(request());
+      expect(rejected).toMatchObject({
+        status: 409,
+        body: { error: "RESERVATION_NOT_PAYABLE" },
+      });
+      expect(denied.providerCall).not.toHaveBeenCalled();
+      expect(denied.getPayment()).toBe(canonicalPayment);
+    }
   });
 
   it("rejects an invalid checkout capability before the provider call", async () => {

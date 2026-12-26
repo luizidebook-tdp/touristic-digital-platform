@@ -16,6 +16,7 @@ import {
 
 import type { CheckoutAccessRepositoryPort } from "./checkout-access.js";
 import type {
+  CheckoutHttpTransportDependencies,
   CheckoutHttpRateLimitPort,
   CheckoutHttpRequest,
   CheckoutHttpResponse,
@@ -52,6 +53,8 @@ export interface CardPaymentHttpClockPort {
 export interface CardPaymentHttpTransportDependencies {
   readonly orders: OrderRepositoryPort;
   readonly payments: PaymentRepositoryPort;
+  readonly allowCommerce?: (id: string, action: string) => Promise<boolean>;
+  readonly reservationPayable?: CheckoutHttpTransportDependencies["reservationPayable"];
   readonly access: CheckoutAccessRepositoryPort;
   readonly statusCapabilities: CheckoutStatusCapability;
   readonly rateLimits: CheckoutHttpRateLimitPort;
@@ -323,6 +326,23 @@ export class CardPaymentHttpTransport {
         throw new Error("CARD_PAYMENT_AUTHORITY_MISMATCH");
       }
 
+      const action = {
+        business_onboarding: "business",
+        ticketing_reservation: "ticketing",
+        restaurant_reservation: "restaurant",
+      }[order.source.kind];
+      if (
+        (await this.dependencies.allowCommerce?.(
+          access.destinationId,
+          action,
+        )) !== true
+      )
+        return errorResponse(
+          403,
+          "DESTINATION_CAPABILITY_NOT_RELEASED",
+          correlationId,
+        );
+
       if (payment.providerReference !== null) {
         await this.dependencies.audit.record({
           action: "checkout.card_submit",
@@ -384,6 +404,16 @@ export class CardPaymentHttpTransport {
           correlationId,
         );
       }
+
+      if (
+        (action === "ticketing" || action === "restaurant") &&
+        (await this.dependencies.reservationPayable?.(
+          action,
+          order.source.reference,
+          access,
+        )) !== true
+      )
+        return errorResponse(409, "RESERVATION_NOT_PAYABLE", correlationId);
 
       const receipt =
         await this.dependencies.provider.createCardPayment(providerRequest);

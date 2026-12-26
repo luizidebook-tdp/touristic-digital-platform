@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-A-20261226",
   "objective": "bind-commerce-checkout-and-reservations-to-verified-destination-and-holder-with-transaction-integrity",
-  "baseSha": "810c175bed555f62578abf60164cc2df6cbfe298",
+  "baseSha": "69cb80d754265097a4f23cc17e0b2dcef4e5838a",
   "branch": "feat/commerce-a-20261226",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
