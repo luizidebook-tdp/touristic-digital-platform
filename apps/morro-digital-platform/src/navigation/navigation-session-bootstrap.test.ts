@@ -405,6 +405,9 @@ it("checks navigation independently of assistant before acquiring location or ro
   let current: PublicDestinationConfig | null = null;
   const lifecycle = createNavigationDomLifecycle({
     document: {
+      documentElement: {
+        dataset: { destinationId: morroDeSaoPauloDestination.id },
+      },
       body: { classList: { add() {}, remove() {} } },
       getElementById: () => null,
     } as unknown as Document,
@@ -452,3 +455,127 @@ it("checks navigation independently of assistant before acquiring location or ro
     lifecycle.destroy();
   }
 });
+
+it.each(["destination", "module", "destroy", "current"] as const)(
+  "checks navigation context during start: %s",
+  async (mode) => {
+    const c = setup();
+    let current: PublicDestinationConfig = morroDeSaoPauloDestination;
+    const lifecycle = createNavigationDomLifecycle({
+      document: {
+        documentElement: { dataset: { destinationId: current.id } },
+        body: { classList: { add() {}, remove() {} } },
+        getElementById: () => null,
+      } as unknown as Document,
+      bootstrap: c.bootstrap,
+      currentDestination: () => current,
+    });
+    c.requestRouteImpl.mockImplementationOnce(async () => {
+      if (mode === "module")
+        current = { ...current, modules: { navigation: false } };
+      return routeData();
+    });
+    try {
+      const pending = lifecycle.start({
+        longitude: -38.916,
+        latitude: -13.375,
+      });
+      if (mode === "destination") current = { ...current, id: "itacare" };
+      if (mode === "destroy") lifecycle.destroy();
+      if (mode === "current")
+        await expect(pending).resolves.toEqual(routeData());
+      else await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(c.requestRouteImpl).toHaveBeenCalledTimes(
+        mode === "module" || mode === "current" ? 1 : 0,
+      );
+      expect(c.wiringStart).toHaveBeenCalledTimes(mode === "current" ? 1 : 0);
+      expect(lifecycle.isActive()).toBe(mode === "current");
+    } finally {
+      lifecycle.destroy();
+    }
+  },
+);
+
+it.each(["revoked", "superseded"] as const)(
+  "rejects late DOM completion without stopping a newer start: %s",
+  async (mode) => {
+    const c = setup();
+    const stop = vi.fn();
+    let current: PublicDestinationConfig | null = morroDeSaoPauloDestination;
+    const lifecycle = createNavigationDomLifecycle({
+      document: {
+        documentElement: { dataset: { destinationId: current.id } },
+        body: { classList: { add() {}, remove() {} } },
+        getElementById: () => null,
+      } as unknown as Document,
+      bootstrap: { ...c.bootstrap, start: async () => routeData(), stop },
+      currentDestination: () => current,
+    });
+    const target = { longitude: -38.916, latitude: -13.375 };
+    try {
+      const first = lifecycle.start(target);
+      if (mode === "revoked") current = null;
+      const next = mode === "superseded" ? lifecycle.start(target) : null;
+      stop.mockClear();
+      await expect(first).rejects.toMatchObject({ name: "AbortError" });
+      if (next) await next;
+      expect(stop).toHaveBeenCalledTimes(next ? 0 : 1);
+      expect(lifecycle.isActive()).toBe(!!next);
+    } finally {
+      lifecycle.destroy();
+    }
+  },
+);
+
+it.each(["before", "during", "replaced", "legacy", "lost"] as const)(
+  "revalidates navigation before and after recalculation: %s",
+  async (mode) => {
+    const c = setup();
+    let current: PublicDestinationConfig = morroDeSaoPauloDestination;
+    const dataset: DOMStringMap = {
+      destinationTheme: "morro",
+      destinationSource: "destination-owner",
+      destinationId: current.id,
+    };
+    if (mode === "legacy") {
+      delete dataset.destinationId;
+      delete dataset.destinationSource;
+    }
+    const lifecycle = createNavigationDomLifecycle({
+      document: {
+        documentElement: { dataset },
+        defaultView: { location: { pathname: "/" }, dispatchEvent: vi.fn() },
+        body: { classList: { add() {}, remove() {} } },
+        getElementById: () => null,
+      } as unknown as Document,
+      bootstrap: c.bootstrap,
+      currentDestination: () => current,
+    });
+    try {
+      await lifecycle.start({ longitude: -38.916, latitude: -13.375 });
+      const recalc =
+        c.createWiring.mock.calls[0]?.[0].requestRecalculationRoute;
+      if (!recalc) throw new Error("missing recalculation");
+      if (mode === "before")
+        current = { ...current, modules: { navigation: false } };
+      if (mode === "lost") delete dataset.destinationId;
+      const pending = recalc({
+        start: [-38.918, -13.377],
+        end: [-38.916, -13.375],
+        signal: new AbortController().signal,
+        attempt: 1,
+      });
+      if (mode === "during") dataset.destinationId = "itacare";
+      if (mode === "replaced") current = { ...current };
+      if (mode === "legacy")
+        await expect(pending).resolves.toEqual(routeData());
+      else await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(c.requestRouteImpl).toHaveBeenCalledTimes(
+        mode === "before" || mode === "lost" ? 1 : 2,
+      );
+      expect(lifecycle.isActive()).toBe(mode === "legacy");
+    } finally {
+      lifecycle.destroy();
+    }
+  },
+);

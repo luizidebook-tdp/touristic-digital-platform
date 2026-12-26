@@ -80,6 +80,9 @@ function setup(
   const lifecycle = createNavigationDomLifecycle({
     currentDestination: () => morroDeSaoPauloDestination,
     document: {
+      documentElement: {
+        dataset: { destinationId: morroDeSaoPauloDestination.id },
+      },
       body: { classList: { add() {}, remove() {} } },
       getElementById: () => null,
     } as unknown as Document,

@@ -112,18 +112,52 @@ export function createNavigationDomLifecycle(
       }
 
       const current = options.currentDestination();
-      if (!current?.id || current.modules?.navigation !== true) {
+      const id = current?.id;
+      const pageId = document.documentElement.dataset.destinationId;
+      const source = document.documentElement.dataset.destinationSource;
+      const permitted = (value: PublicDestinationConfig | null) => {
+        const page = document.documentElement.dataset;
+        const path = document.defaultView?.location?.pathname;
+        const legacy =
+          id === "morro-de-sao-paulo" &&
+          pageId === undefined &&
+          page.destinationTheme === "morro" &&
+          (path === "/" || path === "/index.html") &&
+          (source === undefined || source === "static-fallback");
+        return (
+          !!id &&
+          value === current &&
+          value?.id === id &&
+          value.modules?.navigation === true &&
+          page.destinationState !== "unavailable" &&
+          page.destinationSource === source &&
+          page.destinationId === pageId &&
+          (pageId === id || legacy)
+        );
+      };
+      if (!permitted(current)) {
         throw new Error("NAVIGATION_UNAVAILABLE");
       }
 
+      const startGeneration = generation + 1;
       stop("superseded");
-      const startGeneration = generation;
-      try {
-        const routeData = await bootstrap.start(destination, startOptions);
+      const assertCurrent = () => {
         if (destroyed || startGeneration !== generation) {
-          bootstrap.stop();
           throw new DOMException("Navigation start superseded", "AbortError");
         }
+        if (!permitted(options.currentDestination())) {
+          stop("revoked");
+          throw new DOMException("Navigation context changed", "AbortError");
+        }
+      };
+      try {
+        assertCurrent();
+        const routeData = await bootstrap.start(
+          destination,
+          startOptions,
+          assertCurrent,
+        );
+        assertCurrent();
         active = true;
         activeDestination = destination;
         document.body.classList.add(NAVIGATION_ACTIVE_CLASS);

@@ -71,6 +71,8 @@ import {
   getExploreLocationsCategories,
   getExploreLocationsForCategory,
   resolveExploreLocationByName,
+  publicPlaceShareUrl,
+  readPublicPlaceShareId,
 } from "./explore-locations-control.js";
 import { createDetailViewportRestorer } from "./detail-viewport-restorer.js";
 import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
@@ -1087,6 +1089,35 @@ describe("canonical command lookup causality", () => {
         ?.getAttribute("aria-label"),
     ).toBe("2 places");
   });
+  it("resolves shared IDs only from the published destination catalog", async () => {
+    const consumer = catalogConsumer();
+    const release = consumer.holdCatalog();
+    consumer.setLocations([canonicalLocation("place-legacy")], true);
+    const pending = consumer.execute({
+      type: "select_place_id",
+      placeId: "place-legacy",
+      origin: "share",
+    });
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    release([
+      { ...canonicalLocation("place-legacy"), destinationId: "itacare" },
+      {
+        ...canonicalLocation("place-public"),
+        destinationId: "morro-de-sao-paulo",
+      },
+    ]);
+    expect(await pending).toBe(false);
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    expect(
+      await consumer.execute({
+        type: "select_place_id",
+        placeId: "place-public",
+        origin: "share",
+      }),
+    ).toBe(true);
+    expect(consumer.snapshot().detailRequests).toBe(1);
+  });
+
   it.each([false, true])(
     "preserves discovery for exact ID (initial=%s)",
     async (initial) => {
@@ -3305,6 +3336,9 @@ describe("public place sharing URL boundary", () => {
       abort?: boolean;
       missingPlace?: boolean;
       missingView?: boolean;
+      published?: ExploreSearchResult;
+      activeDestination?: string;
+      stale?: boolean;
     } = {},
   ) {
     const source = readFileSync(
@@ -3350,13 +3384,37 @@ describe("public place sharing URL boundary", () => {
     const location = options.missingPlace
       ? undefined
       : { name: "Primeira Praia", area: "Morro de São Paulo" };
+    const detail = options.published
+      ? {
+          location: options.stale ? {} : location,
+          locale: "pt",
+          revisionId: "published-revision",
+          placeId: options.published.placeId,
+          publishedLocation: options.published,
+        }
+      : undefined;
     const createShare = compileFunction(compiled, [
       "document",
       "activePlaceLocation",
+      "activePlaceDetail",
       "DOMException",
       "URL",
+      "currentLocale",
+      "scope",
+      "canonicalPlaceRuntimeAvailable",
+      "publicPlaceShareUrl",
     ]) as (...args: unknown[]) => () => void;
-    const share = createShare(document, location, DOMException, URL);
+    const share = createShare(
+      document,
+      location,
+      detail,
+      DOMException,
+      URL,
+      () => "pt",
+      { destinationId: options.activeDestination },
+      () => true,
+      publicPlaceShareUrl,
+    );
     return { share, payloads, copied };
   }
 
@@ -3422,6 +3480,85 @@ describe("public place sharing URL boundary", () => {
       ]);
     },
   );
+
+  it.each([
+    ["morro-de-sao-paulo", "/", "https://morro.example/?placeId=place-a"],
+    [
+      "itacare",
+      "/d/itacare",
+      "https://morro.example/d/itacare?placeId=place-a",
+    ],
+  ])(
+    "shares a published canonical ID in %s",
+    (destinationId, path, expected) => {
+      const published = { ...canonicalLocation("place-a"), destinationId };
+      const consumer = shareConsumer(
+        `https://morro.example${path}?token=private&return=%2Fprivate#fragment`,
+        { published, activeDestination: destinationId },
+      );
+      consumer.share();
+      expect(consumer.payloads[0]?.url).toBe(expected);
+      expect(readPublicPlaceShareId(expected, destinationId)).toBe("place-a");
+      const clipboard = shareConsumer(`https://morro.example${path}`, {
+        published,
+        activeDestination: destinationId,
+        nativeShare: false,
+      });
+      clipboard.share();
+      expect(clipboard.copied[0]).toContain(expected);
+    },
+  );
+
+  it("does not share an ID from a stale or cross-destination detail", () => {
+    const published = {
+      ...canonicalLocation("place-a"),
+      destinationId: "itacare",
+    };
+    for (const options of [
+      { published, activeDestination: "itacare", stale: true },
+      { published, activeDestination: "morro-de-sao-paulo" },
+    ]) {
+      const consumer = shareConsumer(
+        "https://morro.example/d/itacare",
+        options,
+      );
+      consumer.share();
+      expect(consumer.payloads[0]?.url).toBe("https://morro.example/d/itacare");
+    }
+  });
+
+  it.each(["", "private?token=x", "../place-a", "PLACE-A", "a".repeat(161)])(
+    "rejects an invalid canonical share ID: %s",
+    (placeId) => {
+      expect(
+        publicPlaceShareUrl("https://morro.example/d/itacare", {
+          ...canonicalLocation(placeId),
+          destinationId: "itacare",
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it("omits the URL for published IDs on non-public paths", () => {
+    expect(
+      publicPlaceShareUrl("https://morro.example/dashboard", {
+        ...canonicalLocation("place-a"),
+        destinationId: "itacare",
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    "https://morro.example/d/other?placeId=place-a",
+    "https://morro.example/dashboard?placeId=place-a",
+    "https://morro.example/d/itacare?placeId=place-a&token=private",
+    "https://morro.example/d/itacare?placeId=place-a&placeId=place-b",
+    "https://morro.example/d/itacare?placeId=..%2Fplace-a",
+    "https://morro.example/d/itacare?placeId=place-a#fragment",
+    "https://user:pass@morro.example/d/itacare?placeId=place-a",
+  ])("rejects a non-public link: %s", (href) => {
+    expect(readPublicPlaceShareId(href, "itacare")).toBeUndefined();
+  });
 
   it.each([{ missingPlace: true }, { missingView: true }])(
     "does nothing without a selected place or a view: %j",

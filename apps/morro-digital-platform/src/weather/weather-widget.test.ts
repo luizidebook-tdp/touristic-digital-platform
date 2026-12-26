@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { fetchMorroWeather } from "./weather-widget.js";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
+import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
+import {
+  fetchMorroWeather,
+  initializeWeatherWidget,
+} from "./weather-widget.js";
 
 describe("fetchMorroWeather", () => {
   it("maps current runtime data into the Morro weather contract", async () => {
@@ -164,4 +169,86 @@ describe("fetchMorroWeather", () => {
       "incomplete current conditions",
     );
   });
+});
+
+describe("weather source isolation", () => {
+  it.each([
+    ["itacare", "destination-owner", false],
+    ["ilheus", "destination-owner", false],
+    [null, "destination-owner", false],
+    ["morro-de-sao-paulo", "destination-owner", false],
+    ["morro-de-sao-paulo", "static-fallback", false],
+    ["morro-de-sao-paulo", "static-fallback", true],
+  ] as const)(
+    "only renders a verified, current Morro reading (%s, %s, local=%s)",
+    async (id, source, localFallback) => {
+      class Widget {
+        hidden = false;
+        dataset: Record<string, string> = {};
+        innerHTML = "";
+        setAttribute() {}
+        removeAttribute() {}
+        addEventListener() {}
+        removeEventListener() {}
+        querySelector() {
+          return null;
+        }
+        replaceChildren() {
+          this.innerHTML = "";
+        }
+      }
+      const widget = new Widget();
+      const document = {
+        getElementById: () => widget,
+        documentElement: {
+          lang: "pt",
+          dataset: {
+            destinationId: id,
+            destinationSource: source,
+          },
+        },
+      } as unknown as Document;
+      const snapshot = id
+        ? ({
+            source,
+            destination: localFallback ? morroDeSaoPauloDestination : { id },
+          } as ResolvedPublicDestination)
+        : null;
+      let active = snapshot;
+      const fetch = vi.fn(async () =>
+        Response.json({
+          temperatureCelsius: 28,
+          temperatureMaxCelsius: 30,
+          temperatureMinCelsius: 24,
+          humidityPercent: 78,
+          windSpeedKph: 18,
+          rainChancePercent: 42,
+          weatherCode: 1,
+          isDay: true,
+        }),
+      );
+      vi.stubGlobal("HTMLElement", Widget);
+      vi.stubGlobal("MutationObserver", undefined);
+      let dispose: (() => void) | undefined;
+      try {
+        dispose = initializeWeatherWidget({
+          document,
+          currentDestination: () => active,
+          fetch,
+        });
+        if (id === "morro-de-sao-paulo" && !localFallback) {
+          expect(fetch).toHaveBeenCalledTimes(1);
+          active = null;
+          await vi.waitFor(() =>
+            expect(widget.dataset.weatherState).toBe("unavailable"),
+          );
+        } else expect(fetch).not.toHaveBeenCalled();
+        expect(widget.hidden).toBe(true);
+        expect(widget.innerHTML).toBe("");
+      } finally {
+        dispose?.();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });

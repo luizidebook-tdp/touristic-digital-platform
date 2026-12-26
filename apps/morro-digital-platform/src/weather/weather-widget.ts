@@ -1,3 +1,5 @@
+import { morroDeSaoPauloDestination } from "../config/destination.js";
+import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 import { openWeatherForecastModal } from "./weather-forecast-modal.js";
 import {
   getWeatherPresentationCopy,
@@ -29,6 +31,7 @@ export interface WeatherReading {
 
 export interface WeatherWidgetOptions {
   readonly document: Document;
+  readonly currentDestination?: () => ResolvedPublicDestination | null;
   readonly fetch?: typeof globalThis.fetch;
   readonly refreshIntervalMs?: number;
 }
@@ -213,12 +216,39 @@ function renderError(widget: HTMLElement, locale: WeatherLocale): void {
 
 export function initializeWeatherWidget({
   document,
+  currentDestination,
   fetch: fetchImplementation = globalThis.fetch,
   refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS,
 }: WeatherWidgetOptions): () => void {
   const widget = document.getElementById("weather-widget");
   if (!(widget instanceof HTMLElement)) return () => undefined;
 
+  widget.hidden = true;
+  const resolve = () => {
+    try {
+      return currentDestination?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+  // /api/weather has exactly one verified source. Never reuse it for other destinations.
+  const snapshot = resolve();
+  const current = () =>
+    !!snapshot &&
+    resolve() === snapshot &&
+    (snapshot.source === "destination-owner" ||
+      (snapshot.source === "static-fallback" &&
+        snapshot.destination !== morroDeSaoPauloDestination)) &&
+    snapshot.destination?.id === "morro-de-sao-paulo" &&
+    document.documentElement.dataset.destinationId ===
+      snapshot.destination.id &&
+    document.documentElement.dataset.destinationSource === snapshot.source;
+  if (!current()) {
+    widget.replaceChildren();
+    widget.dataset.weatherState = "unavailable";
+    return () => undefined;
+  }
+  widget.hidden = false;
   let disposed = false;
   let requestInFlight = false;
   let latestReading: WeatherReading | undefined;
@@ -253,7 +283,8 @@ export function initializeWeatherWidget({
   updatePresentation();
 
   const openForecast = (): void => {
-    if (!latestReading || disposed) return;
+    if (disposed || !latestReading) return;
+    if (!current()) return dispose();
     activeModal?.close();
     activeModal = openWeatherForecastModal({
       document,
@@ -279,40 +310,63 @@ export function initializeWeatherWidget({
   const MutationObserverConstructor =
     document.defaultView?.MutationObserver ?? globalThis.MutationObserver;
   const languageObserver = MutationObserverConstructor
-    ? new MutationObserverConstructor(updatePresentation)
+    ? new MutationObserverConstructor((records) => {
+        if (disposed) return;
+        if (
+          !current() ||
+          records.some(
+            (record) =>
+              record.attributeName !== null &&
+              record.attributeName !== "lang" &&
+              record.oldValue !==
+                document.documentElement.getAttribute(record.attributeName),
+          )
+        )
+          return dispose();
+        updatePresentation();
+      })
     : undefined;
   languageObserver?.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["lang"],
+    attributeOldValue: true,
+    attributeFilter: ["lang", "data-destination-id", "data-destination-source"],
   });
 
   const refresh = async (): Promise<void> => {
     if (disposed || requestInFlight) return;
+    if (!current()) return dispose();
     requestInFlight = true;
     widget.dataset.weatherState = "loading";
     widget.setAttribute("aria-busy", "true");
 
     try {
       const reading = await fetchMorroWeather(fetchImplementation);
+      if (!current()) return dispose();
       if (!disposed) {
         latestReading = reading;
         renderReading(widget, reading, currentLocale());
       }
     } catch {
+      if (!current()) return dispose();
       if (!disposed) renderError(widget, currentLocale());
     } finally {
       requestInFlight = false;
     }
   };
 
-  void refresh();
   const intervalId = globalThis.setInterval(
     () => void refresh(),
     refreshIntervalMs,
   );
 
-  return () => {
+  const dispose = () => {
+    if (disposed) return;
     disposed = true;
+    latestReading = undefined;
+    widget.hidden = true;
+    widget.replaceChildren();
+    widget.dataset.weatherState = "unavailable";
+    widget.removeAttribute("aria-busy");
     languageObserver?.disconnect();
     activeModal?.close();
     activeModal = undefined;
@@ -320,4 +374,6 @@ export function initializeWeatherWidget({
     widget.removeEventListener("keydown", onWidgetKeyDown);
     globalThis.clearInterval(intervalId);
   };
+  void refresh();
+  return dispose;
 }
