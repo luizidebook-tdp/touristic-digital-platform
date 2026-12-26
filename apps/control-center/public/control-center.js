@@ -1070,6 +1070,16 @@ async function destinationStepUp(password) {
 
 function destinationPayload(form, id) {
   const values = new FormData(form);
+  function readNumber(key, label) {
+    const raw = values.get(key);
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (
+      !/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(value) ||
+      !Number.isFinite(Number(value))
+    )
+      throw new Error(`Informe ${label}.`);
+    return Number(value);
+  }
   let featureFlags;
   try {
     featureFlags = JSON.parse(String(values.get("featureFlags") || "{}"));
@@ -1089,7 +1099,7 @@ function destinationPayload(form, id) {
     .filter(Boolean);
   return {
     id,
-    status: String(values.get("status") || "active"),
+    status: String(values.get("status") || "suspended"),
     locale: String(values.get("locale") || "").trim(),
     timezone: String(values.get("timezone") || "").trim(),
     currency: String(values.get("currency") || "")
@@ -1101,16 +1111,32 @@ function destinationPayload(form, id) {
       tagline: String(values.get("tagline") || "").trim(),
     },
     center: {
-      lat: Number(values.get("lat")),
-      lng: Number(values.get("lng")),
-      zoom: Number(values.get("zoom")),
+      lat: readNumber("lat", "a latitude"),
+      lng: readNumber("lng", "a longitude"),
+      zoom: readNumber("zoom", "o zoom"),
+      ...(values.has("countryCode")
+        ? {
+            publication: {
+              countryCode: String(values.get("countryCode"))
+                .trim()
+                .toUpperCase(),
+              radiusMeters: readNumber("radiusMeters", "o raio em metros"),
+              binding: null,
+            },
+          }
+        : {}),
     },
     modules: [...new Set(modules)],
     featureFlags,
   };
 }
 
-function destinationEditor(destination = {}) {
+function destinationEditor(
+  destination = {},
+  effectiveModules = destination.modules ?? [],
+  sharedHost,
+  staticTemplate = false,
+) {
   const center = destination.center ?? {};
   return `
     <form id="destination-editor" class="form-grid">
@@ -1121,21 +1147,37 @@ function destinationEditor(destination = {}) {
       </label>
       <label>Nome <input name="name" required maxlength="160" value="${escapeHtml(destination.branding?.name ?? "")}"></label>
       <label>Nome curto <input name="shortName" required maxlength="80" value="${escapeHtml(destination.branding?.shortName ?? "")}"></label>
-      <label>Tagline <input name="tagline" maxlength="240" value="${escapeHtml(destination.branding?.tagline ?? "")}"></label>
+      <label>Frase de apresentação (obrigatória) <input name="tagline" required pattern=".*\\S.*" maxlength="240" value="${escapeHtml(destination.branding?.tagline ?? "")}"></label>
       <label>Locale <input name="locale" required value="${escapeHtml(destination.locale ?? "pt-BR")}" placeholder="pt-BR"></label>
       <label>Timezone <input name="timezone" required value="${escapeHtml(destination.timezone ?? "America/Bahia")}"></label>
       <label>Moeda <input name="currency" required minlength="3" maxlength="3" value="${escapeHtml(destination.currency ?? "BRL")}"></label>
       <label>Status
-        <select name="status">
-          <option value="active" ${destination.status !== "suspended" ? "selected" : ""}>active</option>
-          <option value="suspended" ${destination.status === "suspended" ? "selected" : ""}>suspended</option>
+        <select name="status" ${destination.id ? "" : "disabled"}>
+          <option value="active" ${destination.status === "active" ? "selected" : ""} ${staticTemplate || sharedHost ? "" : "disabled"}>active</option>
+          <option value="suspended" ${destination.status !== "active" ? "selected" : ""}>suspended</option>
         </select>
       </label>
-      <label>Latitude <input name="lat" type="number" step="any" min="-90" max="90" required value="${escapeHtml(center.lat ?? "")}"></label>
+      ${
+        staticTemplate
+          ? ""
+          : `
+        <label>País (duas letras) <input name="countryCode" required pattern="[A-Za-z]{2}" maxlength="2" value="${escapeHtml(center.publication?.countryCode ?? "")}" placeholder="BR"></label>
+        <label>Raio em metros <input name="radiusMeters" type="number" required min="100" max="100000" step="1" value="${escapeHtml(center.publication?.radiusMeters ?? "")}"></label>
+        ${
+          !sharedHost
+            ? "<p>Publicação indisponível. O operador precisa habilitar o host compartilhado.</p>"
+            : destination.id
+              ? `
+          <label><input type="checkbox" name="publishOnSharedHost"> Autorizo publicar esta versão em ${escapeHtml(sharedHost)}/d/${escapeHtml(destination.id)} ao salvar como ativo.</label>`
+              : ""
+        }
+      `
+      }
+      <label>Latitude <input name="lat" type="number" step="any" min="-89" max="89" required value="${escapeHtml(center.lat ?? "")}"></label>
       <label>Longitude <input name="lng" type="number" step="any" min="-180" max="180" required value="${escapeHtml(center.lng ?? "")}"></label>
-      <label>Zoom <input name="zoom" type="number" step="any" min="0" max="24" required value="${escapeHtml(center.zoom ?? 13)}"></label>
-      <label>Módulos
-        <textarea name="modules" required placeholder="map, navigation, assistant">${escapeHtml((destination.modules ?? []).join(", "))}</textarea>
+      <label>Zoom <input name="zoom" type="number" step="any" min="0" max="24" required value="${escapeHtml(center.zoom ?? (destination.id ? "" : 13))}"></label>
+      <label>Módulos efetivos (mantenha a lista de acordo com as flags públicas)
+        <textarea name="modules" placeholder="map, navigation, assistant">${escapeHtml(effectiveModules.join(", "))}</textarea>
       </label>
       <label>Feature flags (JSON booleano)
         <textarea name="featureFlags" required spellcheck="false">${escapeHtml(JSON.stringify(destination.featureFlags ?? {}, null, 2))}</textarea>
@@ -1156,15 +1198,25 @@ async function renderDestinations(destinationId) {
   const list = await api("/destinations");
   if (!isCurrent()) return;
   const destinations = list.destinations ?? [];
-  const selected = destinationId
-    ? (await api(`/destinations/${encodeURIComponent(destinationId)}`)).data
+  const detail = destinationId
+    ? await api(`/destinations/${encodeURIComponent(destinationId)}`)
     : null;
+  const selected = detail?.data;
   if (!isCurrent()) return;
+
+  let matchesContext;
+  if (destinationId) {
+    if (selected?.id !== destinationId)
+      throw new Error("O destino retornado não corresponde à rota.");
+    const shell = await import("./control-center-shell-v1.js");
+    matchesContext = await shell.bindDestinationEditor(selected.id, isCurrent);
+    if (!isCurrent()) return;
+  }
 
   content.innerHTML = `
     <div class="callout">
       <strong>Configuração do destino:</strong> configuração governada pelo domínio da plataforma.
-      O fallback estático público permanece ativo até a qualificação final da projeção dinâmica.
+      Suspender o destino interrompe a publicação. Para publicar novamente no host compartilhado, confirme a nova versão.
     </div>
     ${
       selected
@@ -1174,13 +1226,14 @@ async function renderDestinations(destinationId) {
           <div><h2>${escapeHtml(selected.branding?.name ?? selected.id)}</h2><small>${escapeHtml(selected.id)} · versão ${escapeHtml(selected.version)}</small></div>
           ${statusBadge(selected.status)}
         </div>
-        ${destinationEditor(selected)}
+        ${destinationEditor(selected, detail.effectiveModules, list.sharedHost, detail.staticTemplate)}
       </section>
     `
         : `
       <section class="card section-card">
         <div class="section-title"><h2>Novo destino</h2></div>
-        ${destinationEditor()}
+        <p>Novos destinos ficam suspensos. Abra o cadastro salvo e confirme a publicação com o mapa habilitado.</p>
+        ${destinationEditor({}, [], list.sharedHost)}
       </section>
       <div class="table-wrap" tabindex="0">
         <table>
@@ -1205,11 +1258,24 @@ async function renderDestinations(destinationId) {
   document
     .querySelector("#destination-editor")
     ?.addEventListener("submit", async (event) => {
-      if (!isCurrent()) return;
       event.preventDefault();
+      if (!isCurrent()) return;
       const form = event.currentTarget;
       const result = form.querySelector("#destination-editor-result");
       const submit = form.querySelector('button[type="submit"]');
+      function canSubmit() {
+        if (
+          !selected ||
+          (matchesContext() && new FormData(form).get("id") === selected.id)
+        )
+          return true;
+        submit.disabled = true;
+        result.textContent =
+          "O contexto mudou. Reabra o destino antes de salvar.";
+        return false;
+      }
+      if (!canSubmit() || submit.disabled) return;
+      let sent = false;
       try {
         const reason = String(new FormData(form).get("reason") ?? "").trim();
         if (reason.length < 8)
@@ -1217,12 +1283,19 @@ async function renderDestinations(destinationId) {
         const id =
           selected?.id ?? String(new FormData(form).get("id") ?? "").trim();
         const destination = destinationPayload(form, id);
+        const publish =
+          destination.center.publication && destination.status === "active";
+        if (publish && !new FormData(form).has("publishOnSharedHost"))
+          throw new Error(
+            "Confirme a publicação desta versão no host compartilhado.",
+          );
         submit.disabled = true;
         result.textContent = "Reautenticando e aplicando alteração…";
         await destinationStepUp(
           String(new FormData(form).get("password") ?? ""),
         );
-        if (!isCurrent()) return;
+        if (!isCurrent() || !canSubmit()) return;
+        sent = true;
         await api(
           selected
             ? `/destinations/${encodeURIComponent(id)}`
@@ -1234,6 +1307,7 @@ async function renderDestinations(destinationId) {
               destination,
               reason,
               expectedVersion: selected?.version,
+              ...(publish ? { publishOnSharedHost: true } : {}),
             }),
           },
         );
@@ -1241,10 +1315,28 @@ async function renderDestinations(destinationId) {
         result.textContent = selected
           ? "Configuração atualizada com sucesso."
           : "Destino criado com sucesso.";
+        if (!selected) {
+          globalThis.location.hash = "#destinations:" + encodeURIComponent(id);
+          return;
+        }
         await renderDestinations(id);
         if (!isCurrent()) return;
       } catch (error) {
         if (!isCurrent()) return;
+        if (
+          sent &&
+          (!error.status || error.status >= 500 || error.status === 409)
+        ) {
+          submit.disabled = true;
+          result.textContent =
+            "Confira a versão salva antes de tentar novamente. ";
+          const reload = document.createElement("button");
+          reload.type = "button";
+          reload.textContent = "Recarregar destinos";
+          reload.onclick = () => renderDestinations(selected?.id);
+          result.append(reload);
+          return;
+        }
         submit.disabled = false;
         result.textContent =
           error.body?.error || error.message || "Falha ao atualizar destino.";

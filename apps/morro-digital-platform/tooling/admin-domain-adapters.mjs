@@ -4,6 +4,10 @@ import {
   normalizeReconciliationFindingId,
   normalizeReconciliationRunId,
 } from "@touristic/financial";
+import {
+  effectiveDestinationModules,
+  validDestinationLatitude,
+} from "./destination-public-projection.mjs";
 
 const adminPrefix = "/api/admin/v1";
 
@@ -2024,6 +2028,7 @@ export function createAdminDomainAdapters({
   affiliateAdminRuntime,
   contentRuntime,
   destinationRuntime,
+  sharedDestinations,
   placePlatformRuntime,
   portalReadAuthority,
   businessPortalOperations,
@@ -2038,7 +2043,12 @@ export function createAdminDomainAdapters({
         }
       : {}),
     ...(destinationRuntime
-      ? { destinations: createDestinationAdminAdapter(destinationRuntime) }
+      ? {
+          destinations: createDestinationAdminAdapter(
+            destinationRuntime,
+            sharedDestinations,
+          ),
+        }
       : {}),
     ...(businessApi
       ? {
@@ -2071,7 +2081,33 @@ export function createAdminDomainAdapters({
   });
 }
 
-export function createDestinationAdminAdapter(destinationRuntime) {
+function destinationConfigError(document) {
+  const center = document?.center;
+  if (!validDestinationLatitude(center?.lat))
+    return "DESTINATION_INVALID_LATITUDE";
+  if (!Number.isFinite(center?.lng) || !Number.isFinite(center?.zoom))
+    return "DESTINATION_INVALID_REQUEST";
+  const { modules, featureFlags } = document;
+  // Reject keys that could change after the owner sanitizes the document.
+  const invalidKey = (key) =>
+    typeof key !== "string" || key !== key.trim() || /\p{Cc}/u.test(key);
+  if (
+    !Array.isArray(modules) ||
+    modules.some(invalidKey) ||
+    Object.keys(featureFlags ?? {}).some(invalidKey)
+  )
+    return "DESTINATION_INVALID_REQUEST";
+  const enabled = effectiveDestinationModules(document);
+  return enabled.size === modules.length &&
+    modules.every((key) => enabled.has(key))
+    ? null
+    : "DESTINATION_MODULE_FLAGS_CONFLICT";
+}
+
+export function createDestinationAdminAdapter(
+  destinationRuntime,
+  sharedDestinations,
+) {
   const service = destinationRuntime?.service;
   if (!service) {
     return Object.freeze({
@@ -2125,10 +2161,43 @@ export function createDestinationAdminAdapter(destinationRuntime) {
           href: `#destinations:${encodeURIComponent(item.id)}`,
         }));
     },
-    async handle({ request, response, requestUrl }) {
+    async handle({ request, response, requestUrl, authorizeDestinationWrite }) {
+      async function mutate(id, reason, version, write) {
+        if ((await authorizeDestinationWrite?.(id, reason, version)) !== true) {
+          sendJson(response, 403, {
+            error: "DESTINATION_WRITE_NOT_AUTHORIZED",
+          });
+          return null;
+        }
+        try {
+          return await write();
+        } catch {
+          // A lost reply is not evidence that the CAS failed. Never replay the write.
+          let observedVersion = null;
+          try {
+            const observed = await service.read(id);
+            if (
+              observed?.status === "found" &&
+              observed.data?.id === id &&
+              Number.isSafeInteger(observed.data.version)
+            )
+              observedVersion = observed.data.version;
+          } catch {
+            /* The administrator must reconcile on a fresh read. */
+          }
+          sendJson(response, 503, {
+            error: "DESTINATION_WRITE_UNCONFIRMED",
+            observedVersion,
+          });
+          return null;
+        }
+      }
       if (requestUrl.pathname === `${adminPrefix}/destinations`) {
         if (request.method === "GET") {
-          sendJson(response, 200, { destinations: await service.list() });
+          sendJson(response, 200, {
+            destinations: await service.list(),
+            sharedHost: sharedDestinations?.host ?? null,
+          });
           return;
         }
         if (request.method !== "POST") {
@@ -2142,12 +2211,30 @@ export function createDestinationAdminAdapter(destinationRuntime) {
           sendJson(response, 400, { error: "INVALID_REQUEST" });
           return;
         }
-        const reason = String(payload?.reason ?? "").trim();
-        if (reason.length < 8) {
+        const reason =
+          typeof payload?.reason === "string" ? payload.reason.trim() : "";
+        if (reason.length < 8 || reason.length > 240) {
           sendJson(response, 400, { error: "REASON_REQUIRED" });
           return;
         }
-        const result = await service.create(payload.destination ?? {});
+        const error = destinationConfigError(payload.destination);
+        if (error) return sendJson(response, 400, { status: "invalid", error });
+        const draft = payload.destination;
+        if (
+          draft?.status !== "suspended" ||
+          !draft.center?.publication ||
+          sharedDestinations?.isStatic(draft.id) ||
+          payload.publishOnSharedHost !== undefined ||
+          payload.expectedVersion !== undefined
+        )
+          return sendJson(response, 400, {
+            error: "DESTINATION_SUSPENDED_DRAFT_REQUIRED",
+          });
+        const result = await mutate(draft.id, reason, null, () =>
+          service.create(draft),
+        );
+        if (!result)
+          return { reason, entityType: "destination", entityId: draft.id };
         const statusCode =
           result.status === "created"
             ? 201
@@ -2181,7 +2268,13 @@ export function createDestinationAdminAdapter(destinationRuntime) {
             : result.status === "not_found"
               ? 404
               : 400,
-          result,
+          result.status === "found"
+            ? {
+                ...result,
+                staticTemplate: sharedDestinations?.isStatic(id) ?? false,
+                effectiveModules: [...effectiveDestinationModules(result.data)],
+              }
+            : result,
         );
         return;
       }
@@ -2196,8 +2289,9 @@ export function createDestinationAdminAdapter(destinationRuntime) {
         sendJson(response, 400, { error: "INVALID_REQUEST" });
         return;
       }
-      const reason = String(payload?.reason ?? "").trim();
-      if (reason.length < 8) {
+      const reason =
+        typeof payload?.reason === "string" ? payload.reason.trim() : "";
+      if (reason.length < 8 || reason.length > 240) {
         sendJson(response, 400, { error: "REASON_REQUIRED" });
         return;
       }
@@ -2218,9 +2312,44 @@ export function createDestinationAdminAdapter(destinationRuntime) {
         });
         return;
       }
-      const result = payload.status
-        ? await service.setStatus(id, payload.status, expectedVersion)
-        : await service.replace(id, payload.destination ?? {}, expectedVersion);
+      if (payload.status !== "suspended") {
+        const error = destinationConfigError(
+          payload.status ? before.data : payload.destination,
+        );
+        if (error) return sendJson(response, 400, { status: "invalid", error });
+      }
+      const changingStatus = request.method === "PATCH";
+      const dynamic = sharedDestinations
+        ? !sharedDestinations.isStatic(id)
+        : Boolean(before.data.center?.publication);
+      const publishing =
+        dynamic && !changingStatus && payload.destination?.status === "active";
+      if (
+        (changingStatus
+          ? !payload.status ||
+            payload.destination !== undefined ||
+            (dynamic && payload.status !== "suspended")
+          : payload.status !== undefined ||
+            payload.destination?.id !== id ||
+            Boolean(payload.destination?.center?.publication) !== dynamic) ||
+        (publishing
+          ? payload.publishOnSharedHost !== true || !sharedDestinations?.host
+          : payload.publishOnSharedHost !== undefined)
+      )
+        return sendJson(response, 400, {
+          error: "DESTINATION_PUBLICATION_INVALID",
+        });
+      const result = await mutate(id, reason, expectedVersion, () =>
+        changingStatus
+          ? service.setStatus(id, payload.status, expectedVersion)
+          : service.replace(
+              id,
+              payload.destination,
+              expectedVersion,
+              ...(publishing ? [sharedDestinations.host] : []),
+            ),
+      );
+      if (!result) return { reason, entityType: "destination", entityId: id };
       const statusCode =
         result.status === "updated"
           ? 200

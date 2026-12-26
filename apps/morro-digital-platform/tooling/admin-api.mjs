@@ -2657,7 +2657,34 @@ export function createAdminApi({
           });
           return;
         }
+        function personalOwner(session) {
+          return (
+            session?.sessionId &&
+            session.sessionId === actor.sessionId &&
+            session.subject &&
+            session.subject === actor.subject &&
+            canonicalAuthRole(session.role) === "PLATFORM_OWNER" &&
+            capabilitiesForRole(session.role).includes("system.manage") &&
+            Number.isSafeInteger(session.expiresAt) &&
+            session.expiresAt > Math.floor(Date.now() / 1000) &&
+            !support &&
+            !signedSupportSession(request, session)
+          );
+        }
         if (mutation && namespace === "destinations") {
+          if (!personalOwner(actor)) {
+            await audit(request, actor, {
+              action: "control-center.destinations.mutation",
+              result: "denied",
+              reason: "personal_owner_required",
+              entityType: "destination",
+              entityId: requestUrl.pathname,
+            });
+            json(response, 403, {
+              error: "DESTINATION_PERSONAL_OWNER_REQUIRED",
+            });
+            return;
+          }
           const stepUp = stepUpContext(request, actor);
           if (!stepUp) {
             await audit(request, actor, {
@@ -2674,6 +2701,23 @@ export function createAdminApi({
         }
 
         const adapterOutcome = await adapter.handle({
+          ...(mutation && namespace === "destinations"
+            ? {
+                async authorizeDestinationWrite(id, reason, version) {
+                  const live = await authApi.resolveSession(request);
+                  if (!personalOwner(live) || !stepUpContext(request, live))
+                    return false;
+                  return audit(request, live, {
+                    action: "control-center.destinations.mutation.authorized",
+                    result: "attempt",
+                    entityType: "destination",
+                    entityId: id,
+                    reason,
+                    previousState: { version },
+                  });
+                },
+              }
+            : {}),
           ...(namespace === "content" &&
           mutation &&
           !support &&

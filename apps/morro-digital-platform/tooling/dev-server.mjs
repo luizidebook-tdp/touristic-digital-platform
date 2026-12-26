@@ -22,7 +22,14 @@ import { createCommerceApi } from "./commerce-api.mjs";
 import { createCrmApi } from "./crm-api.mjs";
 import { createDestinationAdminRuntime } from "./destination-admin-runtime.mjs";
 import { createDatabaseEnvironmentResolver } from "./database-environment.mjs";
-import { resolvePublicDestination } from "./destination-public-projection.mjs";
+import {
+  createSharedDestinationPolicy,
+  PlaceOwnerUnavailable,
+  publicPlaceScopes,
+  requirePlaceOwner,
+  requiresDestinationOwner,
+  resolvePublicDestination,
+} from "./destination-public-projection.mjs";
 import { parsePublicDestinationTemplates } from "./destination-public-templates.mjs";
 import { resolvePublicDestinationPage } from "./destination-page-resolver.mjs";
 import {
@@ -358,6 +365,12 @@ const destinationRuntime = createDestinationAdminRuntime({
   ),
 });
 await destinationRuntime.start();
+const sharedDestinations = createSharedDestinationPolicy(
+  getEnvironmentValue("PUBLIC_DESTINATION_SHARED_HOST"),
+  destinationPublicHosts,
+  destinationPublicTemplates,
+  destinationRuntime,
+);
 destinationRuntimeReady = (await destinationRuntime.readiness()).ready;
 
 const crmApi = createCrmApi({ authApi, getEnvironmentValue });
@@ -413,8 +426,8 @@ async function resolveEditorialSource(key) {
         return null;
     }
     const id = key.destinationId;
-    if (!Object.hasOwn(destinationPublicTemplates, id)) return null;
-    const template = destinationPublicTemplates[id];
+    const template =
+      destinationPublicTemplates[id] ?? (await sharedDestinations.lookup(id));
     if (template?.id !== id) return null;
     if (Object.hasOwn(key, "locale")) {
       const bindings = config.published.filter(
@@ -463,12 +476,13 @@ placePlatformRuntime = createPlacePlatformRuntime({
   platformOperations,
   actionFactsProvider: ticketingApi,
   async resolveScopedDestination(id) {
-    if (!Object.hasOwn(destinationPublicTemplates, id)) return null;
-    const template = destinationPublicTemplates[id];
-    if (template?.id !== id) return null;
-    return resolvePublicDestination(destinationRuntime, template, {
+    const template =
+      destinationPublicTemplates[id] ?? (await sharedDestinations.lookup(id));
+    if (template?.id !== id) throw new PlaceOwnerUnavailable();
+    const owner = await resolvePublicDestination(destinationRuntime, template, {
       requireOwner: true,
     });
+    return requirePlaceOwner(id, owner);
   },
 });
 await placePlatformRuntime.start();
@@ -496,6 +510,7 @@ const adminApi = createAdminApi({
     paymentsApi,
     affiliateAdminRuntime,
     contentRuntime: contentAdminRuntime,
+    sharedDestinations,
     destinationRuntime,
     placePlatformRuntime,
     portalReadAuthority,
@@ -635,11 +650,30 @@ function serveRuntimeConfig(response) {
   );
 }
 
-async function servePublicDestination(request, response, requestUrl) {
+async function legacyMorroAvailable(host) {
+  const page = resolvePublicDestinationPage({
+    host,
+    pathname: "/",
+    allowedHosts: destinationPublicHosts,
+  });
+  if (page.status !== 200 || page.pageKind !== "legacy-morro") return false;
+  const template = destinationPublicTemplates[page.destinationId];
+  return Boolean(
+    template &&
+    (await resolvePublicDestination(destinationRuntime, template, {
+      requireOwner: requiresDestinationOwner(
+        destinationRuntime,
+        destinationPublicHosts,
+      ),
+    })),
+  );
+}
+
+async function servePublicDestination(request, response, requestUrl, route) {
   const scope = resolvePublicDestinationRequest({
     host: request.headers.host,
     pathname: requestUrl.pathname,
-    allowedHosts: destinationPublicHosts,
+    allowedHosts: route.hosts,
   });
   response.setHeader("Content-Type", "application/json; charset=utf-8");
   response.setHeader("Cache-Control", "no-store");
@@ -648,7 +682,7 @@ async function servePublicDestination(request, response, requestUrl) {
     response.end(JSON.stringify({ error: scope.error }));
     return;
   }
-  const trustedTemplate = destinationPublicTemplates[scope.destinationId];
+  const trustedTemplate = route.templates[scope.destinationId];
   if (!trustedTemplate) {
     response.statusCode = 404;
     response.end(JSON.stringify({ error: "DESTINATION_TEMPLATE_UNAVAILABLE" }));
@@ -657,7 +691,11 @@ async function servePublicDestination(request, response, requestUrl) {
   const destination = await resolvePublicDestination(
     destinationRuntime,
     trustedTemplate,
-    { requireOwner: !scope.legacyMorroFallbackAllowed },
+    {
+      requireOwner:
+        !scope.legacyMorroFallbackAllowed ||
+        requiresDestinationOwner(destinationRuntime, route.hosts),
+    },
   );
   if (!destination) {
     response.statusCode = 503;
@@ -868,6 +906,19 @@ const server = createServer(async (request, response) => {
       serviceDraining(response);
       return;
     }
+    const route = await sharedDestinations.route(
+      request.headers.host,
+      requestUrl,
+      request.method,
+    );
+    if (!route) {
+      response.statusCode = 404;
+      response.setHeader("Cache-Control", "no-store");
+      response.end(
+        JSON.stringify({ error: "DESTINATION_CAPABILITY_NOT_RELEASED" }),
+      );
+      return;
+    }
     // Serve a governed document only after the destination owner is verified.
     let governedDocument = false;
     let mapMeta = "";
@@ -878,7 +929,7 @@ const server = createServer(async (request, response) => {
       const page = resolvePublicDestinationPage({
         host: request.headers.host,
         pathname: requestUrl.pathname,
-        allowedHosts: destinationPublicHosts,
+        allowedHosts: route.hosts,
       });
       if (page.status !== 200) {
         response.statusCode = 404;
@@ -887,7 +938,7 @@ const server = createServer(async (request, response) => {
         return;
       }
       if (page.pageKind === "governed-destination") {
-        const template = destinationPublicTemplates[page.destinationId];
+        const template = route.templates[page.destinationId];
         const destination = template
           ? await resolvePublicDestination(destinationRuntime, template, {
               requireOwner: true,
@@ -919,7 +970,7 @@ const server = createServer(async (request, response) => {
       requestUrl.pathname === "/api/runtime/destination" ||
       /^\/d\/[^/]+\/api\/runtime\/destination\/?$/u.test(requestUrl.pathname)
     ) {
-      await servePublicDestination(request, response, requestUrl);
+      await servePublicDestination(request, response, requestUrl, route);
       return;
     }
     let trustedPlace;
@@ -930,7 +981,7 @@ const server = createServer(async (request, response) => {
       trustedPlace = resolveTrustedPlaceDestinationScope({
         host: request.headers.host,
         pathname: requestUrl.pathname,
-        allowedHosts: destinationPublicHosts,
+        allowedHosts: route.hosts,
       });
       if (trustedPlace.status === 200)
         requestUrl.pathname = trustedPlace.pathname;
@@ -939,7 +990,7 @@ const server = createServer(async (request, response) => {
       host: request.headers.host,
       pathname: requestUrl.pathname,
       query: requestUrl.searchParams,
-      allowedHosts: destinationPublicHosts,
+      allowedHosts: route.hosts,
       trustedDestinationScope: trustedPlace?.scope,
     });
     if (
@@ -970,12 +1021,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (requestUrl.pathname === "/runtime-config.js") {
-      const page = resolvePublicDestinationPage({
-        host: request.headers.host,
-        pathname: "/",
-        allowedHosts: destinationPublicHosts,
-      });
-      if (page.status !== 200 || page.pageKind !== "legacy-morro") {
+      if (!(await legacyMorroAvailable(request.headers.host))) {
         response.statusCode = 404;
         response.setHeader("Cache-Control", "no-store");
         response.end(JSON.stringify({ error: "DESTINATION_UI_NOT_RELEASED" }));
@@ -1019,7 +1065,7 @@ const server = createServer(async (request, response) => {
           requestUrl,
           trustedPlace?.scope,
           destinationRuntime,
-          destinationPublicTemplates[trustedPlace?.scope?.destinationId],
+          route.templates[trustedPlace?.scope?.destinationId],
         );
         return;
       }
@@ -1027,9 +1073,12 @@ const server = createServer(async (request, response) => {
         request,
         response,
         requestUrl,
-        ...(trustedPlace && Object.hasOwn(trustedPlace, "scope")
-          ? [trustedPlace.scope]
-          : []),
+        ...publicPlaceScopes(
+          trustedPlace?.scope,
+          destinationRuntime,
+          route.hosts,
+          publicDestinationFallback,
+        ),
       );
       if (handled) return;
     }
@@ -1077,7 +1126,11 @@ const server = createServer(async (request, response) => {
     }
 
     const filePath = resolveRequestPath(requestUrl.pathname);
-    if (filePath === resolve(morroPublicRoot, "destination.html")) {
+    if (
+      filePath === resolve(morroPublicRoot, "destination.html") ||
+      (filePath === defaultDocument &&
+        !(await legacyMorroAvailable(request.headers.host)))
+    ) {
       response.statusCode = 404;
       response.setHeader("Cache-Control", "no-store");
       response.end(
@@ -1106,6 +1159,13 @@ const server = createServer(async (request, response) => {
     }
     createReadStream(filePath).pipe(response);
   } catch (error) {
+    if (error instanceof PlaceOwnerUnavailable) {
+      response.statusCode = 404;
+      response.setHeader("Content-Type", "application/json; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(JSON.stringify({ error: "PLACE_NOT_FOUND" }));
+      return;
+    }
     if (String(request.url || "").startsWith("/api/")) {
       platformOperations.emit({
         kind: "alert",
