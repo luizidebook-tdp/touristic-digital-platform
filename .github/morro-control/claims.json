@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CI-MORRO-BUILD-20261226": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/ci-morro-build-20261226",
-      "baseSha": "e6b13bffd82baaa82a0ca1a8dbe0537099203030",
-      "paths": [
-        "package.json",
-        "apps/morro-digital-platform/package.json",
-        ".morro/changesets/MD-CI-MORRO-BUILD-20261226.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P1",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-26T17:20:06.000Z"
-    }
-  }
+  "claims": {}
 }
