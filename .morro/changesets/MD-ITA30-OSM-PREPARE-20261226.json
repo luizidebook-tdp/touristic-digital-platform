@@ -4,7 +4,7 @@
   "objective": "prepare-destination-scoped-osm-draft-and-identity-checks-without-migration-or-publication",
   "baseSha": "72988e4d7b57ed07288d68d6f8fb964bebcbeb51",
   "branch": "feat/ita30-osm-prepare-20261226",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
