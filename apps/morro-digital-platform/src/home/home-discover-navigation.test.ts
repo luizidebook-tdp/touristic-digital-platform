@@ -667,7 +667,9 @@ it("editorial discovery isolates marker, direct link and search across owners an
   f.destination(owner.destination.id);
   const key = (id: string) => "editorial:" + id + ":pt-br:osm:node:91";
   const location = {
-    search: "?" + new URLSearchParams({ editorial: key("morro-de-sao-paulo") }),
+    search:
+      "?" +
+      new URLSearchParams({ editorial: key("morro-de-sao-paulo") }).toString(),
   };
   let foreign = false;
   const fetchPage = vi.fn(async () => {
@@ -758,7 +760,11 @@ it("editorial discovery isolates marker, direct link and search across owners an
         createEditorialMapLoader: () => createEditorialMapLoader(fetchPage),
         exploreScope,
       },
-    );
+    ) as (
+      map: Record<string, never>,
+      sdk: { Marker: typeof Marker },
+      current: () => typeof owner,
+    ) => () => void;
     const dispose = install({}, { Marker }, () => owner);
     await vi.waitFor(() => expect(state()).toBe("ready"));
     expect(f.panel().hidden).toBe(true);
@@ -778,7 +784,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     expect(f.field("p").textContent).toBe("OpenStreetMap · 1");
     const link = f.field("a");
     expect(link.attributes.get("href")).toBe(
-      "?" + new URLSearchParams({ editorial: key("itacare") }),
+      "?" + new URLSearchParams({ editorial: key("itacare") }).toString(),
     );
     link.listeners.get("click")!(event);
     expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
@@ -865,7 +871,7 @@ it("restores Morro unless the published current selection resolves the only link
     transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
       "\nshouldRestoreMorro",
     { URLSearchParams },
-  );
+  ) as (search: string, initial: () => Promise<boolean>) => Promise<boolean>;
   const invalid = async () => false;
   const valid = async () => true;
   for (const search of [
@@ -925,7 +931,7 @@ it.each([true, false])(
         restoreTouristExperienceSnapshot,
         restoreOptions: {},
       },
-    );
+    ) as Promise<void>;
     expect(initialEditorialLink).toHaveBeenCalledOnce();
     if (unavailable) dataset.destinationState = "unavailable";
     pending.resolve(false);

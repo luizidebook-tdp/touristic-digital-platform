@@ -1,3 +1,4 @@
+import type { editorialPlaces } from "../map/editorial-place-presentation.js";
 import { createFeatureStyleGate } from "../map/feature-styles.js";
 import {
   createManualPlaceSearch,
@@ -270,11 +271,7 @@ export interface HomeDiscoverNavigationOptions {
   readonly searchPlaces?: ReturnType<typeof createManualPlaceSearch>;
 }
 
-type Editorial = NonNullable<
-  ReturnType<
-    typeof import("../map/editorial-place-presentation.js").editorialPlaces
-  >
->;
+type Editorial = NonNullable<ReturnType<typeof editorialPlaces>>;
 export interface HomeDiscoverNavigationController {
   setEditorial(catalog: Editorial | null): (key: string) => void;
   closeProfile(): void;

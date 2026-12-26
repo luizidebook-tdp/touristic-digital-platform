@@ -1177,7 +1177,9 @@ describe("canonical command lookup causality", () => {
     const js = ts.transpileModule(body, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText;
-    const run = compileFunction(js, Object.keys(dependencies));
+    const run = compileFunction(js, Object.keys(dependencies)) as (
+      ...values: unknown[]
+    ) => unknown;
     expect(run(...Object.values(dependencies))).toEqual({
       before: {
         stage: "places",
@@ -1311,10 +1313,10 @@ describe("canonical place action projection fails closed", () => {
     const event = consumer.events.find(
       ({ type }) => type === "morro:assistant-option-selected",
     );
-    expect(event?.detail).toMatchObject({
-      value: "saiba mais",
-      suppressOptionValues: expect.arrayContaining(["ver fotos"]),
-    });
+    expect(event?.detail.value).toBe("saiba mais");
+    expect(event?.detail.suppressOptionValues).toEqual(
+      expect.arrayContaining(["ver fotos"]),
+    );
     expect(consumer.document.activeElement).toBe(trigger);
     const actions = consumer.rails.at(-1)?.map(({ value }) => value);
     expect(actions).not.toContain("ver fotos");
