@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CI-GOVERNANCE6-20261226",
+  "objective": "align-search-payments-and-staging-ci-coverage-and-require-restaurant-mysql-proof",
+  "baseSha": "bdfd749cc284d2eb507b3261dbdda32c54e4878a",
+  "branch": "chore/ci-governance6-20261226",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/ownership.json",
+      "tooling/ci/test-impact-manifest.json",
+      ".github/workflows/quality.yml",
+      ".github/workflows/render-staging-blueprint-contract.yml",
+      "tooling/ci/impact-analyzer.test.mjs",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      ".morro/changesets/MD-CI-GOVERNANCE6-20261226.json"
+    ],
+    "contracts": []
+  },
+  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
+  "produces": { "events": [], "routes": [] },
+  "database": { "tables": [] },
+  "auth": { "capabilities": [] },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": { "maxCommands": 2, "maxSeconds": 1200 },
+    "commands": [
+      {
+        "id": "governance6-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "governance6-workflow-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/impact-analyzer.test.mjs",
+          "tooling/quality/staging-batch-workflow-trigger-contract.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
