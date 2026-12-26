@@ -141,13 +141,13 @@ test("DR canonical manifest exactly matches production bootstrap authority", () 
     }
   }
 
-  assert.equal(actual.length, 95);
+  assert.equal(actual.length, 97);
   assert.equal(new Set(actual.map(([schema]) => schema)).size, 13);
   assert.equal(
     new Set(actual.map(([schema, table]) => `${schema}.${table}`)).size,
-    95,
+    97,
   );
-  assert.equal(expected.length, 95);
+  assert.equal(expected.length, 97);
   assert.equal(new Set(expected.map(([schema]) => schema)).size, 13);
   assert.deepEqual(actual, expected);
 });
@@ -476,5 +476,43 @@ test("DR workflow never delegates GitHub credentials or deletes the source servi
     source.includes(
       "node --test tooling/quality/production-mysql-dr-contract.test.mjs",
     ),
+  );
+});
+
+test("Auth metadata is checked in server order before and after backup and on restore", () => {
+  const executor = readFileSync(executorPath, "utf8");
+  const authority = readFileSync(authorityPath, "utf8");
+  const checksum =
+    "66868eacbbd92e34551c78f986d7d39bb54aee4e137fa3503f4c6c9922a2a33a";
+  for (const source of [executor, authority]) {
+    for (const marker of [
+      checksum,
+      "HEX(c.CHECK_CLAUSE)",
+      "t.ENFORCED",
+      "JOIN information_schema.CHECK_CONSTRAINTS",
+      "c.CONSTRAINT_SCHEMA=t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME=t.CONSTRAINT_NAME",
+      "ORDER BY BINARY t.TABLE_NAME,BINARY t.CONSTRAINT_NAME",
+      "IS_VISIBLE",
+    ]) {
+      assert.ok(source.includes(marker), marker);
+    }
+  }
+  for (const marker of [
+    "capture_source_metadata before",
+    "capture_source_metadata after",
+    'capture_auth_metadata source "-$suffix" source_mysql AUTH morro_auth',
+    'capture_auth_metadata restore "" restore_mysql',
+    'sha256sum -c --status - || fail "AUTH_CHECKS_INVALID"',
+    '|| fail "AUTH_CHECKS_QUERY_FAILED"',
+    'cmp -s "$WORK_ROOT/source-${kind}-before.tsv" "$WORK_ROOT/source-${kind}-after.tsv"',
+    'cmp -s "$WORK_ROOT/source-${kind}-after.tsv" "$WORK_ROOT/restore-${kind}.tsv"',
+  ]) {
+    assert.ok(executor.includes(marker), marker);
+  }
+  assert.equal(
+    executor.match(
+      /for kind in columns indexes primary foreign triggers auth-checks auth-columns auth-indexes; do/gu,
+    )?.length,
+    2,
   );
 });

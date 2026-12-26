@@ -362,7 +362,7 @@ jobs:
             .canonicalDestination == "morro-de-sao-paulo" and
             .idempotent == true and
             .runs == 2 and
-            .totalTables == 95 and
+            .totalTables == 97 and
             (.domains | length) == 13 and
             all(.domains[];
               .tableCount > 0 and

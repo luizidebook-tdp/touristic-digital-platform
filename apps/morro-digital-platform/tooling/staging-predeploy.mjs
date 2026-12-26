@@ -2,6 +2,11 @@ import { spawn } from "node:child_process";
 
 const STEPS = Object.freeze([
   Object.freeze({
+    name: "auth-migrate",
+    command: process.execPath,
+    args: Object.freeze(["tooling/render/staging-auth-migrate.mjs"]),
+  }),
+  Object.freeze({
     name: "payments-migrate",
     command: process.execPath,
     args: Object.freeze([
@@ -86,10 +91,10 @@ const STEPS = Object.freeze([
   }),
 ]);
 
-function runStep(step, spawnImpl = spawn) {
+function runStep(step, spawnImpl, environment) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl(step.command, [...step.args], {
-      env: process.env,
+      env: environment,
       stdio: "inherit",
     });
     child.once("error", () => {
@@ -117,7 +122,7 @@ export async function runStagingPredeploy({
   }
 
   for (const step of STEPS) {
-    await runStep(step, spawnImpl);
+    await runStep(step, spawnImpl, environment);
   }
 
   return Object.freeze({

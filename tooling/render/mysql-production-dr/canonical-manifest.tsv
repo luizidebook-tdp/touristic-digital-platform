@@ -3,6 +3,8 @@ morro_auth	auth_session_revocations	global
 morro_auth	auth_login_rate_limits	global
 morro_auth	auth_session_registry	global
 morro_auth	auth_principal_admin_state	global
+morro_auth	auth_business_memberships	destination+business
+morro_auth	auth_personal_identities	global
 morro_auth	auth_admin_mutation_replay_guard	global
 morro_audit	control_center_audit_entries	destination+tenant
 morro_destinations	destinations	destination
