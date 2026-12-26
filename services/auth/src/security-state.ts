@@ -35,6 +35,7 @@ export interface AuthSqlPool {
 }
 
 export interface RegisterableAuthSession extends RevocableAuthSession {
+  readonly authorityVersion?: string;
   readonly subject: string;
   readonly issuedAt: number;
 }
@@ -56,6 +57,7 @@ export interface AuthSessionRevocationResult {
 export type AuthPrincipalStatus = "active" | "blocked";
 
 export interface AuthPrincipalAdminState {
+  readonly authorityVersion: string;
   readonly subject: string;
   readonly status: AuthPrincipalStatus;
   readonly roleOverride: string | null;
@@ -64,6 +66,7 @@ export interface AuthPrincipalAdminState {
 }
 
 export interface SetAuthPrincipalAdminStateInput {
+  readonly expectedAuthorityVersion?: string;
   readonly subject: string;
   readonly status: AuthPrincipalStatus;
   readonly roleOverride: string | null;
@@ -120,7 +123,7 @@ export interface AuthSecurityState {
   ) => Promise<AuthPrincipalAdminState | null>;
   readonly setPrincipalAdminState: (
     input: SetAuthPrincipalAdminStateInput,
-  ) => Promise<AuthPrincipalAdminState>;
+  ) => Promise<AuthPrincipalAdminState & { readonly revokedSessions: number }>;
   readonly claimAdminMutationReplay: (
     input: ClaimAuthAdminMutationReplayInput,
   ) => Promise<AuthAdminMutationReplayDecision>;
@@ -146,6 +149,7 @@ interface SessionRegistryRow {
 }
 
 interface PrincipalAdminStateRow {
+  readonly authority_version: string;
   readonly actor_subject: string;
   readonly status: string;
   readonly role_override: string | null;
@@ -314,6 +318,8 @@ function principalAdminState(
   const updatedAt = Number(row.updated_at);
   if (
     !status ||
+    !isAuthorityVersion(row.authority_version) ||
+    row.authority_version === "0" ||
     (row.role_override !== null && !roleOverride) ||
     !Number.isSafeInteger(updatedAt) ||
     updatedAt < 0
@@ -322,6 +328,7 @@ function principalAdminState(
   }
   return Object.freeze({
     subject: normalizedSubject(row.actor_subject),
+    authorityVersion: row.authority_version,
     status,
     roleOverride,
     updatedAt,
@@ -343,6 +350,49 @@ function normalizedRoleOverride(value: string | null): string | null {
     throw new Error("AUTH_PRINCIPAL_ROLE_OVERRIDE_INVALID");
   }
   return role;
+}
+
+// The signed decimal "0" represents the absence of a principal policy row.
+// Keep BIGINT UNSIGNED exact even above Number.MAX_SAFE_INTEGER.
+export function isAuthorityVersion(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(?:0|[1-9][0-9]{0,19})$/u.test(value) &&
+    BigInt(value) <= 18446744073709551615n
+  );
+}
+
+function assertVersion(
+  current: AuthPrincipalAdminState | null,
+  expected: string | undefined,
+): void {
+  if (expected !== undefined && expected !== (current?.authorityVersion ?? "0"))
+    throw new Error("AUTH_AUTHORITY_CHANGED");
+}
+
+function nextPrincipalState(
+  input: SetAuthPrincipalAdminStateInput,
+  current: AuthPrincipalAdminState | null,
+): AuthPrincipalAdminState {
+  assertVersion(current, input.expectedAuthorityVersion);
+  const status = normalizedPrincipalStatus(input.status);
+  const roleOverride = normalizedRoleOverride(input.roleOverride);
+  const authorityVersion =
+    current &&
+    current.status === status &&
+    current.roleOverride === roleOverride
+      ? current.authorityVersion
+      : String(BigInt(current?.authorityVersion ?? "0") + 1n);
+  if (!isAuthorityVersion(authorityVersion))
+    throw new Error("AUTH_AUTHORITY_VERSION_EXHAUSTED");
+  return Object.freeze({
+    subject: normalizedSubject(input.subject),
+    status,
+    roleOverride,
+    authorityVersion,
+    updatedAt: normalizedEpochSeconds(input.updatedAt),
+    updatedBy: normalizedSubject(input.updatedBy),
+  });
 }
 
 function normalizedIdempotencyKey(value: string): string {
@@ -472,13 +522,19 @@ export function createInMemoryAuthSecurityState(): AuthSecurityState {
     return Promise.resolve(true);
   }
 
-  function registerSession(session: RegisterableAuthSession): Promise<void> {
+  async function registerSession(
+    session: RegisterableAuthSession,
+  ): Promise<void> {
     const subject = normalizedSubject(session.subject);
     const issuedAt = normalizedEpochSeconds(session.issuedAt);
     const expiresAt = normalizedEpochSeconds(session.expiresAt);
     if (expiresAt <= issuedAt) {
       throw new Error("Auth session expiry must be after issuance.");
     }
+    const current = principalStates.get(subject) ?? null;
+    assertVersion(current, session.authorityVersion);
+    if (current?.status === "blocked")
+      throw new Error("AUTH_AUTHORITY_CHANGED");
     sessions.set(hashedKey("session", session.sessionId), {
       subject,
       issuedAt,
@@ -544,19 +600,30 @@ export function createInMemoryAuthSecurityState(): AuthSecurityState {
     return Promise.resolve(principalStates.get(subject) ?? null);
   }
 
-  function setPrincipalAdminState(
+  async function setPrincipalAdminState(
     input: SetAuthPrincipalAdminStateInput,
-  ): Promise<AuthPrincipalAdminState> {
+  ) {
     const subject = normalizedSubject(input.subject);
-    const state = Object.freeze({
-      subject,
-      status: normalizedPrincipalStatus(input.status),
-      roleOverride: normalizedRoleOverride(input.roleOverride),
-      updatedAt: normalizedEpochSeconds(input.updatedAt),
-      updatedBy: normalizedSubject(input.updatedBy),
-    });
+    const state = nextPrincipalState(
+      input,
+      principalStates.get(subject) ?? null,
+    );
+    const now = normalizedEpochSeconds(undefined);
+    let revokedSessions = 0;
+    // No await between the state change and all revocations.
     principalStates.set(subject, state);
-    return Promise.resolve(state);
+    for (const [key, row] of sessions) {
+      if (
+        row.subject !== subject ||
+        row.revokedAt !== null ||
+        row.expiresAt <= now
+      )
+        continue;
+      revoked.set(key, Math.max(revoked.get(key) ?? 0, row.expiresAt));
+      row.revokedAt = now;
+      revokedSessions++;
+    }
+    return Promise.resolve(Object.freeze({ ...state, revokedSessions }));
   }
 
   function claimAdminMutationReplay(
@@ -782,14 +849,19 @@ export function createSqlAuthSecurityState(
     if (expiresAt <= issuedAt) {
       throw new Error("Auth session expiry must be after issuance.");
     }
-    await pool.execute(
-      `INSERT INTO auth_session_registry
-        (session_key, actor_subject, issued_at, expires_at, revoked_at)
-       VALUES (?, ?, ?, ?, NULL)
-       ON DUPLICATE KEY UPDATE
-         expires_at = GREATEST(expires_at, VALUES(expires_at))`,
-      [hashedKey("session", session.sessionId), subject, issuedAt, expiresAt],
-    );
+    await withPrincipalLock(subject, async (connection, current) => {
+      assertVersion(current, session.authorityVersion);
+      if (current?.status === "blocked")
+        throw new Error("AUTH_AUTHORITY_CHANGED");
+      await connection.execute(
+        `INSERT INTO auth_session_registry
+          (session_key, actor_subject, issued_at, expires_at, revoked_at)
+         VALUES (?, ?, ?, ?, NULL)
+         ON DUPLICATE KEY UPDATE
+           expires_at = GREATEST(expires_at, VALUES(expires_at))`,
+        [hashedKey("session", session.sessionId), subject, issuedAt, expiresAt],
+      );
+    });
   }
 
   async function listSessions(
@@ -802,10 +874,10 @@ export function createSqlAuthSecurityState(
     const [result] = await pool.execute(
       `SELECT session_key, actor_subject, issued_at, expires_at, revoked_at
          FROM auth_session_registry
-        WHERE actor_subject = ?
+        WHERE actor_subject = ? AND BINARY actor_subject = BINARY ?
         ORDER BY issued_at DESC
         LIMIT 100`,
-      [subject],
+      [subject, subject],
     );
     return Object.freeze(
       rowsFromResult<SessionRegistryRow>(result).map((row) =>
@@ -839,9 +911,9 @@ export function createSqlAuthSecurityState(
       const [result] = await connection.execute(
         `SELECT session_key, actor_subject, issued_at, expires_at, revoked_at
            FROM auth_session_registry
-          WHERE session_key = ? AND actor_subject = ?
+          WHERE session_key = ? AND actor_subject = ? AND BINARY actor_subject = BINARY ?
           FOR UPDATE`,
-        [handle, subject],
+        [handle, subject, subject],
       );
       const row = rowsFromResult<SessionRegistryRow>(result)[0];
       if (!row) {
@@ -863,8 +935,8 @@ export function createSqlAuthSecurityState(
       await connection.execute(
         `UPDATE auth_session_registry
             SET revoked_at = COALESCE(revoked_at, ?)
-          WHERE session_key = ? AND actor_subject = ?`,
-        [now, handle, subject],
+          WHERE session_key = ? AND actor_subject = ? AND BINARY actor_subject = BINARY ?`,
+        [now, handle, subject, subject],
       );
       await commit();
       return Object.freeze({ found: true, alreadyRevoked });
@@ -934,35 +1006,83 @@ export function createSqlAuthSecurityState(
     );
   }
 
-  async function getPrincipalAdminState(
-    subjectInput: string,
+  async function readPrincipal(
+    subject: string,
+    connection?: AuthSqlConnection,
   ): Promise<AuthPrincipalAdminState | null> {
-    await initialize();
-    const subject = normalizedSubject(subjectInput);
-    const [result] = await pool.execute(
-      `SELECT actor_subject, status, role_override, updated_at, updated_by
+    const [result] = await (connection ?? pool).execute(
+      `SELECT actor_subject, status, role_override, updated_at, updated_by,
+              CAST(authority_version AS CHAR) AS authority_version
          FROM auth_principal_admin_state
-        WHERE actor_subject = ?
-        LIMIT 1`,
+        WHERE actor_subject = ?${connection ? " FOR UPDATE" : ""}`,
       [subject],
     );
-    const row = rowsFromResult<PrincipalAdminStateRow>(result)[0];
-    return row ? principalAdminState(row) : null;
+    if (!Array.isArray(result) || result.length > 1)
+      throw new Error("AUTH_PRINCIPAL_ADMIN_STATE_INVALID");
+    if (!result.length) return null;
+    const [row] = rowsFromResult<PrincipalAdminStateRow>(result);
+    if (!row || row.actor_subject !== subject)
+      throw new Error("AUTH_PRINCIPAL_ADMIN_STATE_INVALID");
+    return principalAdminState(row);
+  }
+
+  async function getPrincipalAdminState(subjectInput: string) {
+    await initialize();
+    return readPrincipal(normalizedSubject(subjectInput));
+  }
+
+  async function withPrincipalLock<T>(
+    subject: string,
+    operation: (
+      connection: AuthSqlConnection,
+      current: AuthPrincipalAdminState | null,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const connection = await pool.getConnection();
+    let started = false;
+    let result: T;
+    try {
+      // Next transaction only. A missing primary key must also be gap-locked.
+      await connection.execute(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+      );
+      await connection.beginTransaction();
+      started = true;
+      const current = await readPrincipal(subject, connection);
+      result = await operation(connection, current);
+      started = false;
+      await connection.commit();
+    } catch (error) {
+      let reusable = false;
+      if (started) {
+        try {
+          await connection.rollback();
+          reusable = true;
+        } catch {
+          // Unknown outcome. Discard the connection without retrying.
+        }
+      }
+      try {
+        if (reusable) connection.release();
+        else connection.destroy();
+      } catch {
+        // Preserve the primary failure; never recycle after an uncertain outcome.
+      }
+      throw error;
+    }
+    connection.release();
+    return result;
   }
 
   async function setPrincipalAdminState(
     input: SetAuthPrincipalAdminStateInput,
-  ): Promise<AuthPrincipalAdminState> {
+  ) {
     await initialize();
-    const state = Object.freeze({
-      subject: normalizedSubject(input.subject),
-      status: normalizedPrincipalStatus(input.status),
-      roleOverride: normalizedRoleOverride(input.roleOverride),
-      updatedAt: normalizedEpochSeconds(input.updatedAt),
-      updatedBy: normalizedSubject(input.updatedBy),
-    });
-    await pool.execute(
-      `INSERT INTO auth_principal_admin_state
+    const subject = normalizedSubject(input.subject);
+    return withPrincipalLock(subject, async (connection, current) => {
+      const state = nextPrincipalState(input, current);
+      await connection.execute(
+        `INSERT INTO auth_principal_admin_state
         (actor_subject, status, role_override, updated_at, updated_by)
        VALUES (?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
@@ -973,15 +1093,52 @@ export function createSqlAuthSecurityState(
          role_override = VALUES(role_override),
          updated_at = VALUES(updated_at),
          updated_by = VALUES(updated_by)`,
-      [
-        state.subject,
-        state.status,
-        state.roleOverride,
-        state.updatedAt,
-        state.updatedBy,
-      ],
-    );
-    return state;
+        [
+          state.subject,
+          state.status,
+          state.roleOverride,
+          state.updatedAt,
+          state.updatedBy,
+        ],
+      );
+      const written = await readPrincipal(subject, connection);
+      if (
+        !written ||
+        written.authorityVersion !== state.authorityVersion ||
+        written.status !== state.status ||
+        written.roleOverride !== state.roleOverride ||
+        written.updatedAt !== state.updatedAt ||
+        written.updatedBy !== state.updatedBy
+      )
+        throw new Error("AUTH_PRINCIPAL_ADMIN_STATE_INVALID");
+
+      // Match the single-session lock order: registry before revocations.
+      // The secondary binary predicate prevents case/accent-equivalent owners from matching.
+      const now = normalizedEpochSeconds(undefined);
+      const [changed] = await connection.execute(
+        `UPDATE auth_session_registry SET revoked_at = ?
+          WHERE actor_subject = ? AND BINARY actor_subject = BINARY ?
+            AND revoked_at IS NULL AND expires_at > ?`,
+        [now, subject, subject, now],
+      );
+      const revokedSessions = (changed as { affectedRows: number })
+        .affectedRows;
+      if (!Number.isSafeInteger(revokedSessions) || revokedSessions < 0)
+        throw new Error("AUTH_SESSION_REVOCATION_COUNT_INVALID");
+      if (revokedSessions > 0) {
+        await connection.execute(
+          `INSERT INTO auth_session_revocations (session_key, expires_at, revoked_at)
+           SELECT session_key, expires_at, revoked_at FROM auth_session_registry
+            WHERE actor_subject = ? AND BINARY actor_subject = BINARY ?
+              AND revoked_at = ? AND expires_at > ?
+            ORDER BY session_key
+           ON DUPLICATE KEY UPDATE
+             expires_at = GREATEST(auth_session_revocations.expires_at, VALUES(expires_at))`,
+          [subject, subject, now, now],
+        );
+      }
+      return Object.freeze({ ...written, revokedSessions });
+    });
   }
 
   async function claimAdminMutationReplay(

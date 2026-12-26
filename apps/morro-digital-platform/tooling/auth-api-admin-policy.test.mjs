@@ -51,59 +51,122 @@ function requestFor(principal) {
   };
 }
 
+async function loginBusiness(api) {
+  const response = {
+    statusCode: 0,
+    headers: new Map(),
+    setHeader(name, value) {
+      this.headers.set(name.toLowerCase(), value);
+    },
+    end(value) {
+      this.body = value;
+    },
+  };
+  await api.handle(
+    {
+      method: "POST",
+      headers: { host: "localhost", origin: "http://localhost" },
+      socket: { remoteAddress: "fixture-policy-login" },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(
+          JSON.stringify({
+            email: "business@example.com",
+            password: "auth admin policy fixture",
+          }),
+        );
+      },
+    },
+    response,
+    "/api/dashboard/auth/login",
+  );
+  expect(response.statusCode).toBe(200);
+  return {
+    method: "GET",
+    headers: {
+      host: "localhost",
+      cookie: String(response.headers.get("set-cookie")).split(";", 1)[0],
+    },
+  };
+}
+
 describe("Auth durable administrative principal policy", () => {
-  it("applies a role override to existing signed sessions and fails closed when blocked", async () => {
+  it("denies stale signed sessions across role/block/unblock and issues only fresh authority", async () => {
     const api = createAuthApi({ getEnvironmentValue: environment() });
     await api.start();
-
-    const request = requestFor({
-      subject: "business-owner",
-      email: "business@example.com",
-      role: "BUSINESS_OWNER",
-      businessIds: ["toca-do-morcego"],
-    });
-
-    await expect(api.resolveSession(request)).resolves.toMatchObject({
-      subject: "business-owner",
-      role: "BUSINESS_OWNER",
-    });
-
-    const roleChanged = await api.updateUserRole(
-      "business-owner",
-      "SUPPORT",
-      "platform-owner",
-    );
-    expect(roleChanged).toMatchObject({
-      previousState: { role: "BUSINESS_OWNER", status: "active" },
-      newState: {
+    try {
+      const legacy = requestFor({
+        subject: "business-owner",
+        email: "business@example.com",
+        role: "BUSINESS_OWNER",
+        businessIds: ["toca-do-morcego"],
+      });
+      await expect(api.resolveSession(legacy)).resolves.toMatchObject({
+        subject: "business-owner",
+        role: "BUSINESS_OWNER",
+      });
+      const old = await loginBusiness(api);
+      await expect(api.resolveSession(old)).resolves.toMatchObject({
+        role: "BUSINESS_OWNER",
+        authorityVersion: "0",
+      });
+      const roleChanged = await api.updateUserRole(
+        "business-owner",
+        "SUPPORT",
+        "platform-owner",
+      );
+      expect(roleChanged).toMatchObject({
+        previousState: {
+          role: "BUSINESS_OWNER",
+          status: "active",
+          authorityVersion: "0",
+        },
+        newState: {
+          role: "SUPPORT",
+          canonicalRole: "SUPPORT",
+          status: "active",
+          authorityVersion: "1",
+        },
+        revokedSessions: 1,
+      });
+      await expect(api.resolveSession(legacy)).resolves.toBeNull();
+      await expect(api.resolveSession(old)).resolves.toBeNull();
+      const support = await loginBusiness(api);
+      await expect(api.resolveSession(support)).resolves.toMatchObject({
         role: "SUPPORT",
-        canonicalRole: "SUPPORT",
-        status: "active",
-      },
-    });
-    await expect(api.resolveSession(request)).resolves.toMatchObject({
-      subject: "business-owner",
-      role: "SUPPORT",
-    });
-
-    const blocked = await api.updateUserStatus(
-      "business-owner",
-      "blocked",
-      "platform-owner",
-    );
-    expect(blocked).toMatchObject({
-      previousState: { status: "active", role: "SUPPORT" },
-      newState: { status: "blocked", role: "SUPPORT" },
-    });
-    await expect(api.resolveSession(request)).resolves.toBeNull();
-
-    await api.updateUserStatus("business-owner", "active", "platform-owner");
-    await expect(api.resolveSession(request)).resolves.toMatchObject({
-      subject: "business-owner",
-      role: "SUPPORT",
-    });
-
-    await api.stop();
+        authorityVersion: "1",
+      });
+      const blocked = await api.updateUserStatus(
+        "business-owner",
+        "blocked",
+        "platform-owner",
+      );
+      expect(blocked).toMatchObject({
+        previousState: {
+          status: "active",
+          role: "SUPPORT",
+          authorityVersion: "1",
+        },
+        newState: { status: "blocked", role: "SUPPORT", authorityVersion: "2" },
+        revokedSessions: 1,
+      });
+      await expect(api.resolveSession(support)).resolves.toBeNull();
+      await expect(
+        api.updateUserStatus("business-owner", "active", "platform-owner"),
+      ).resolves.toMatchObject({
+        newState: { status: "active", authorityVersion: "3" },
+        revokedSessions: 0,
+      });
+      await expect(api.resolveSession(legacy)).resolves.toBeNull();
+      await expect(api.resolveSession(old)).resolves.toBeNull();
+      await expect(api.resolveSession(support)).resolves.toBeNull();
+      const current = await loginBusiness(api);
+      await expect(api.resolveSession(current)).resolves.toMatchObject({
+        role: "SUPPORT",
+        authorityVersion: "3",
+      });
+    } finally {
+      await api.stop();
+    }
   });
 
   it("protects bootstrap owners and prevents self-lockout or self-role mutation", async () => {
