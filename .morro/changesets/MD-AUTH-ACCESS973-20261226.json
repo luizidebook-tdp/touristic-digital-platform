@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-AUTH-ACCESS973-20261226",
   "objective": "verify-versioned-auth-membership-and-staging-schema-compatibility-without-operational-activation",
-  "baseSha": "89667b26e7fa182627f7096aa8503b087f9fe7b7",
+  "baseSha": "c09d2993bd9873e05566e8d67bb796f100d58c1f",
   "branch": "feat/auth-access973-20261226",
   "state": "IMPLEMENTING",
   "risk": "critical",
