@@ -50,6 +50,14 @@ function runtimeClosure(name: string): string {
   return result;
 }
 
+function runtimeLifetime(): string {
+  const lifetime = source.match(
+    /let destroyed = false;[\s\S]*?let requestGeneration = 0;/,
+  );
+  if (!lifetime) throw new Error("Runtime lifetime missing");
+  return lifetime[0];
+}
+
 function runtimeFunction(name: string): string {
   const declaration = ast.statements.find(
     (node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
@@ -550,6 +558,7 @@ function deferredTurn() {
 function pendingAssistantFixture(
   resolveMenu?: typeof resolveAssistantMenuCommand,
   retainFlow = false,
+  fallback?: AssistantDialogIntentHandler,
 ) {
   const pending = deferredTurn();
   const handler = vi.fn<AssistantDialogIntentHandler>(() => pending.promise);
@@ -624,10 +633,12 @@ function pendingAssistantFixture(
     assistantUiStateStatus,
     context,
     profile: { recordInteraction: vi.fn() },
-    domainHandlers: { help: handler },
+    domainHandlers: fallback
+      ? { unknown: handler, place_search: handler }
+      : { help: handler },
     intelligenceHandlers: {},
     navigationHandlers: {},
-    createAssistantLlmHandler: () => async () => null,
+    createAssistantLlmHandler: () => fallback ?? (async () => null),
     messages: {
       append: (message: { sender: string; html: string }) => {
         messages.push(message);
@@ -650,8 +661,10 @@ function pendingAssistantFixture(
     dispatchAssistantUiState: (_document: Document, state: string) =>
       uiStates.push(state),
     currentLocale: () => "pt",
-    presentationLanguage: () => "pt",
-    voiceLanguage: () => "pt",
+    presentationLanguage: () =>
+      normalizeAssistantVoiceLanguage(document.documentElement.lang),
+    voiceLanguage: () =>
+      normalizeAssistantVoiceLanguage(document.documentElement.lang),
     voice,
     syncExploreContext: () => undefined,
     readExploreState: exploreState,
@@ -746,9 +759,14 @@ function pendingAssistantFixture(
     .join("\n");
   // Both production consumers share one real orchestrator and context manager.
   // Only external handlers and browser presentation boundaries are fixtures.
+  const destroy = source.match(
+    /destroy\(\): void \{[\s\S]*?(?=view\?\.removeEventListener)/,
+  );
+  if (!destroy) throw new Error("Runtime teardown missing");
   const compiled = ts.transpileModule(
     `
-    let destroyed=false, requestGeneration=0, assistantUiGeneration=0, currentPresentation=null, legacyMenuRouting=false;
+    ${runtimeLifetime()}
+    let assistantUiGeneration=0, currentPresentation=null, legacyMenuRouting=false;
     let detailLifecycle, lifecycleTicket;
     const interactionGeneration=1, sectionOrigins=new WeakMap();
     let catalogCommandGeneration=0;
@@ -758,7 +776,12 @@ function pendingAssistantFixture(
     ${functions}
     ${declarations}
     ${detailConsumers.join("\n")}
-    return {process:(value,source="programmatic")=>processInput(value,undefined,false,source),controller,showDetails:()=>handlePlaceAction("place-action:info:place-a")};
+    return {
+      process:(value,source="programmatic")=>processInput(value,undefined,false,source),
+      controller,
+      showDetails:()=>handlePlaceAction("place-action:info:place-a"),
+      ${destroy[0]}}
+    };
   `,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
@@ -772,10 +795,12 @@ function pendingAssistantFixture(
     controller: {
       processUserInput(input: string): Promise<AssistantDialogResponse>;
     };
+    destroy(): void;
     showDetails(): void;
   };
   return {
     ...create(...Object.values(dependencies)),
+    document,
     pending,
     handler,
     context,
@@ -858,6 +883,210 @@ describe("pending assistant response and explicit place details", () => {
       ).toEqual(["A new intentional answer"]);
     },
   );
+
+  it.each([false, true])(
+    "handles a pending successful local answer when the locale changes: %s",
+    async (changed) => {
+      const f = pendingAssistantFixture();
+      const obsoleteText = "Resposta local em português";
+      const awaiting = f.process("ajuda");
+      await settleTurn();
+      expect(f.handler).toHaveBeenCalledTimes(1);
+      expect(f.handler.mock.calls[0]?.[0].intent.entities.language).toBe("pt");
+      const sequence = f.conversation.observability().asyncSequence;
+      if (changed) f.document.documentElement.lang = "en-US";
+      expect(f.conversation.isCurrentSequence(sequence)).toBe(true);
+
+      f.pending.resolve({ text: obsoleteText });
+      const answer = await awaiting;
+
+      if (!changed) {
+        expect(answer.text).toBe(obsoleteText);
+        expect(
+          f.messages.filter(({ sender }) => sender === "assistant"),
+        ).toHaveLength(1);
+        expect(
+          f.context.getContext().history.map(({ response }) => response),
+        ).toEqual([obsoleteText]);
+        expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(
+          obsoleteText,
+          "pt",
+        );
+        return;
+      }
+
+      expect(answer.metadata?.state).toBe("superseded");
+      expect(f.messages.filter(({ sender }) => sender === "assistant")).toEqual(
+        [],
+      );
+      expect(f.context.getContext().history).toEqual([]);
+      expect(f.voice.speak).not.toHaveBeenCalled();
+      expect(f.conversation.recentTurns()).toHaveLength(0);
+
+      f.handler.mockResolvedValueOnce({ text: "New local answer" });
+      const current = await f.process("ajuda");
+      expect(f.handler.mock.calls[1]?.[0].intent.entities.language).toBe("en");
+      expect(current.text).toBe("New local answer");
+      expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(
+        "New local answer",
+        "en",
+      );
+    },
+  );
+
+  it.each(["local", "fallback", "stable"])(
+    "binds a deferred fallback to the original language during %s",
+    async (phase) => {
+      const next = deferredTurn();
+      const fallback = vi.fn<AssistantDialogIntentHandler>(() => next.promise);
+      const f = pendingAssistantFixture(undefined, false, fallback);
+      const records: { oldValue: string }[] = [];
+      const disconnect = vi.fn();
+      const observe = vi.fn();
+      Object.defineProperty(f.document, "defaultView", {
+        value: {
+          MutationObserver: class {
+            observe = observe;
+            takeRecords() {
+              return records.splice(0);
+            }
+            disconnect = disconnect;
+          },
+        },
+      });
+      const change = (lang: string) => {
+        records.push({ oldValue: f.document.documentElement.lang });
+        f.document.documentElement.lang = lang;
+      };
+      f.handler.mockImplementationOnce(() =>
+        f.pending.promise.then(() => null),
+      );
+      const answer = f.process("xyz qwerty incompreensivel");
+      await settleTurn();
+      expect(f.handler).toHaveBeenCalledTimes(1);
+      if (phase === "local") change("en");
+      f.pending.resolve({ text: "" });
+      await settleTurn();
+      if (phase === "fallback") change("en");
+      change("pt-BR");
+      next.resolve({ text: "Resposta de teste" });
+      const response = await answer;
+
+      if (phase === "local") {
+        expect(fallback).not.toHaveBeenCalled();
+      } else {
+        expect(fallback).toHaveBeenCalledTimes(1);
+        expect(fallback.mock.calls[0]?.[0].intent.entities.language).toBe("pt");
+      }
+      if (phase === "stable") {
+        expect(response.text).toBe("Resposta de teste");
+        expect(f.context.getContext().history).toHaveLength(1);
+        expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(
+          "Resposta de teste",
+          "pt",
+        );
+      } else {
+        expect(response.metadata?.state).toBe("superseded");
+        expect(
+          f.messages.filter(({ sender }) => sender === "assistant"),
+        ).toEqual([]);
+        expect(f.context.getContext().history).toEqual([]);
+        expect(f.voice.speak).not.toHaveBeenCalled();
+        expect(f.conversation.recentTurns()).toHaveLength(0);
+      }
+      expect(disconnect).toHaveBeenCalledTimes(observe.mock.calls.length);
+    },
+  );
+
+  it("disconnects the pending language observer immediately on destroy", async () => {
+    const f = pendingAssistantFixture();
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    Object.defineProperty(f.document, "defaultView", {
+      value: {
+        MutationObserver: class {
+          observe = observe;
+          disconnect = disconnect;
+          takeRecords() {
+            return [];
+          }
+        },
+      },
+    });
+    const answer = f.process("ajuda");
+    await settleTurn();
+    expect(f.handler).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
+    const messages = f.messages.length;
+    const states = f.uiStates.length;
+
+    f.destroy();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    f.destroy();
+    f.pending.resolve({ text: "Resposta tardia" });
+    expect((await answer).metadata?.state).toBe("superseded");
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(f.messages).toHaveLength(messages);
+    expect(f.uiStates).toHaveLength(states);
+    expect(f.context.getContext().history).toEqual([]);
+    expect(f.conversation.recentTurns()).toHaveLength(0);
+    expect(f.voice.speak).not.toHaveBeenCalled();
+  });
+
+  it("releases a superseded language observer before observing the next turn", async () => {
+    const f = pendingAssistantFixture();
+    const events: string[] = [];
+    let next = 0;
+    Object.defineProperty(f.document, "defaultView", {
+      value: {
+        MutationObserver: class {
+          id = ++next;
+          observe() {
+            events.push(`observe ${this.id}`);
+          }
+          disconnect() {
+            events.push(`disconnect ${this.id}`);
+          }
+          takeRecords() {
+            return [];
+          }
+        },
+      },
+    });
+    const first = f.process("ajuda");
+    await settleTurn();
+    expect(events).toEqual(["observe 1"]);
+    const second = deferredTurn();
+    f.handler.mockImplementationOnce(() => second.promise);
+    const current = f.process("ajuda");
+    await settleTurn();
+    expect(events).toEqual(["observe 1", "disconnect 1", "observe 2"]);
+    second.resolve({ text: "Resposta atual" });
+    expect((await current).text).toBe("Resposta atual");
+    expect(events).toEqual([
+      "observe 1",
+      "disconnect 1",
+      "observe 2",
+      "disconnect 2",
+    ]);
+    const messages = f.messages.length;
+    const states = f.uiStates.length;
+    const turns = f.conversation.recentTurns();
+    f.pending.resolve({ text: "Resposta tardia" });
+    expect((await first).metadata?.state).toBe("superseded");
+    expect(events).toHaveLength(4);
+    expect(f.messages).toHaveLength(messages);
+    expect(f.uiStates).toHaveLength(states);
+    expect(f.conversation.recentTurns()).toEqual(turns);
+    expect(
+      f.context.getContext().history.map(({ response }) => response),
+    ).toEqual(["Resposta atual"]);
+    expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(
+      "Resposta atual",
+      "pt",
+    );
+  });
 
   it("keeps the newer request context when an older request resolves afterward", async () => {
     const f = pendingAssistantFixture();
@@ -1656,7 +1885,7 @@ describe("canonical saved place action", () => {
       snapshotPresentation: (text: string) => ({ text, options: [] }),
       resolveAssistantV1ResidualCommand: search,
     };
-    const source = `let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null; const voice=undefined;const processInput=${runtimeClosure("executeInputTurn")};return processInput;`;
+    const source = `${runtimeLifetime()} let assistantUiGeneration=0,currentPresentation=null; const voice=undefined;const processInput=${runtimeClosure("executeInputTurn")};return processInput;`;
     const javascript = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText;
@@ -2160,7 +2389,7 @@ describe("contextual typed photo ownership", () => {
         voice: { speak },
       };
       const javascript = ts.transpileModule(
-        `let destroyed=false,requestGeneration=0,assistantUiGeneration=0,currentPresentation=null,inputPhotoAction;const dropStaleResponse=()=>({text:"",metadata:{state:"superseded"}});const onPlaceDetailsPresented=${runtimeClosure("onPlaceDetailsPresented")};options.document.addEventListener("morro:assistant-place-details-presented",onPlaceDetailsPresented);return ${runtimeClosure("executeInputTurn")};`,
+        `${runtimeLifetime()} let assistantUiGeneration=0,currentPresentation=null,inputPhotoAction;const dropStaleResponse=()=>({text:"",metadata:{state:"superseded"}});const onPlaceDetailsPresented=${runtimeClosure("onPlaceDetailsPresented")};options.document.addEventListener("morro:assistant-place-details-presented",onPlaceDetailsPresented);return ${runtimeClosure("executeInputTurn")};`,
         { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
       ).outputText;
       const createProcess = compileFunction(javascript, Object.keys(deps)) as (

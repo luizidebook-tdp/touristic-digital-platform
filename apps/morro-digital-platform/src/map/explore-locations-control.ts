@@ -608,6 +608,7 @@ export interface ExploreLocationsControl {
     command: ExploreLocationsCommand,
     onSuperseded?: () => void,
   ): Promise<boolean>;
+  canOpenTicketing?(value: string): boolean;
   getState(): ExploreLocationsStateSnapshot;
   refreshSavedPlaceActions?(): void;
   close(): void;
@@ -1108,13 +1109,7 @@ function frameLocationsOnMap(
 
 const TICKETING_OFFER_ID = /^[A-Za-z0-9_-]{3,120}$/u;
 
-function ticketingPlaceKey(value: string): string {
-  return normalizeSearchText(value)
-    .replace(/[^a-z0-9]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
-}
-
-function tourTicketingUrl(value: string, placeName: string): string | null {
+function tourTicketingUrl(value: string): string | null {
   if (value.startsWith("commerce:offer:")) {
     const id = value.slice("commerce:offer:".length);
     return TICKETING_OFFER_ID.test(id)
@@ -1135,10 +1130,7 @@ function tourTicketingUrl(value: string, placeName: string): string | null {
       .join(",")}&source=map&mode=tour`;
   }
 
-  const placeKey = ticketingPlaceKey(placeName);
-  return placeKey
-    ? `/tour-booking.html?place=${encodeURIComponent(placeKey)}&source=map&mode=tour`
-    : null;
+  return null;
 }
 
 function isBackToMenuValue(value: string): boolean {
@@ -1397,6 +1389,7 @@ export function installExploreLocationsControl({
     | Readonly<{
         placeId: string;
         location: ExploreMapLocation;
+        ticketValue?: string;
         publishedLocation?: ExploreSearchResult;
         categoryLabel: string;
         description: string;
@@ -3203,6 +3196,34 @@ export function installExploreLocationsControl({
     return activePlaceDetail;
   };
 
+  let ticketModules: Readonly<Record<string, boolean>> | undefined;
+  const canOpenTicketing = (value: string): boolean => {
+    const detail = activePlaceDetail;
+    const row = detail?.publishedLocation;
+    const page = document.documentElement.dataset;
+    return Boolean(
+      !destroyed &&
+      activeStage === "detail" &&
+      ownsVisiblePresentation() &&
+      detail?.location === activePlaceLocation &&
+      detail?.locale === currentLocale() &&
+      detail?.revisionId &&
+      detail.ticketValue === value &&
+      activePlaceActionValues.includes(value) &&
+      row?.source === "canonical" &&
+      row.businessId &&
+      row.placeId === detail.placeId &&
+      row.destinationId === scope?.destinationId &&
+      scope === morroScope &&
+      page.destinationState !== "unavailable" &&
+      page.destinationSource === "destination-owner" &&
+      page.destinationId === row.destinationId &&
+      ticketModules?.marketplace === true &&
+      ticketModules.booking === true &&
+      ticketModules.payments === true,
+    );
+  };
+
   const handlePlaceAction = (
     value: string,
     inputPhotoAction?: object,
@@ -3610,7 +3631,8 @@ export function installExploreLocationsControl({
         value.startsWith("commerce:offer:") ||
         value.startsWith("commerce:offers:"))
     ) {
-      const targetUrl = tourTicketingUrl(value, activePlaceLocation.name);
+      if (!canOpenTicketing(value)) return;
+      const targetUrl = tourTicketingUrl(value);
       if (targetUrl) {
         document.defaultView?.location.assign(targetUrl);
         return;
@@ -4168,6 +4190,12 @@ export function installExploreLocationsControl({
             detail.profile.description,
             detail.profile.shortDescription,
           ].find((text) => typeof text === "string" && text.trim());
+          const ticket = [
+            detail.actions.primaryAction,
+            ...detail.actions.secondaryActions,
+          ].find(
+            (action) => action?.id === "tickets" && action.disabled === false,
+          );
           const contactAction = [
             detail.actions.primaryAction,
             ...detail.actions.secondaryActions,
@@ -4183,6 +4211,7 @@ export function installExploreLocationsControl({
               ? Object.freeze({ value: contactAction.value, url: contactUrl })
               : undefined;
           activePlaceDetail = Object.freeze({
+            ...(ticket ? { ticketValue: ticket.value } : {}),
             ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
@@ -5803,6 +5832,27 @@ export function installExploreLocationsControl({
   );
   document.addEventListener("morro:tour-stop-requested", onTourStopRequested);
 
+  const catalog = {
+    setPlaceDestination(d: Parameters<typeof exploreScope>[0]) {
+      const next = exploreScope(d);
+      const expected = document.documentElement.dataset.destinationId;
+      if (
+        (expected && expected !== next.destinationId) ||
+        (scope && scope !== next)
+      )
+        throw new Error("EXPLORE_SCOPE_CHANGED");
+      scope = next;
+    },
+  };
+  const onPlaceDestination = (
+    d: Parameters<typeof exploreScope>[0] & {
+      readonly modules?: Readonly<Record<string, boolean>>;
+    },
+  ): void => {
+    catalog.setPlaceDestination(d);
+    ticketModules = d.modules;
+  };
+
   return Object.freeze({
     async prepareExternalTour() {
       if (destroyed) return null;
@@ -5902,6 +5952,7 @@ export function installExploreLocationsControl({
       });
     },
     execute,
+    canOpenTicketing,
     getState: stateSnapshot,
     loadPublishedLocations,
     refreshSavedPlaceActions: () => refreshSavedPlaceActions(),
@@ -5910,16 +5961,7 @@ export function installExploreLocationsControl({
       scope === morroScope
         ? getExploreLocationsCategories(locale)
         : currentCategories(locale),
-    setPlaceDestination(d: Parameters<typeof exploreScope>[0]) {
-      const next = exploreScope(d);
-      const expected = document.documentElement.dataset.destinationId;
-      if (
-        (expected && expected !== next.destinationId) ||
-        (scope && scope !== next)
-      )
-        throw new Error("EXPLORE_SCOPE_CHANGED");
-      scope = next;
-    },
+    setPlaceDestination: onPlaceDestination,
     setGeospatialEngine(
       engine: GeospatialEngine | undefined,
       isLeaflet = false,

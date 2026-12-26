@@ -1885,6 +1885,8 @@ function actualConversationRuntime(
     true,
   );
   const names = new Set([
+    "languageObservers",
+    "releaseLanguageObservers",
     "runtimeErrorResponse",
     "withPresentationLanguage",
     "controller",
