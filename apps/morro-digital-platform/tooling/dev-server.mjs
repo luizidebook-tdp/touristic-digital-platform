@@ -402,7 +402,7 @@ ticketingRuntimeReady = await ticketingApi.start();
 commerceApi = createCommerceApi({ authApi, getEnvironmentValue });
 await commerceApi.start();
 
-async function resolveEditorialSource(key) {
+async function resolveEditorialSource(key, operator) {
   try {
     const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");
     if (
@@ -426,9 +426,47 @@ async function resolveEditorialSource(key) {
         return null;
     }
     const id = key.destinationId;
+    const prepare = config.prepare;
+    if (operator !== undefined) {
+      if (
+        !operator?.reviewerSubject ||
+        prepare?.operatorSubject !== operator.reviewerSubject ||
+        prepare.expectedRevision !== 1 ||
+        prepare.expectedStatus !== "draft" ||
+        !prepare.target?.database ||
+        !prepare.target.serverUuid ||
+        !prepare.binding ||
+        ![
+          "documentId",
+          "destinationId",
+          "locale",
+          "sourceReference",
+          "osmVersion",
+        ].every(
+          (field) =>
+            Object.hasOwn(key, field) && prepare.binding[field] === key[field],
+        )
+      )
+        return null;
+    }
     const template =
       destinationPublicTemplates[id] ?? (await sharedDestinations.lookup(id));
     if (template?.id !== id) return null;
+    if (operator !== undefined) {
+      const destination = await resolvePublicDestination(
+        destinationRuntime,
+        template,
+        { requireOwner: true },
+      );
+      if (destination?.id !== id || destination.modules.map !== true)
+        return null;
+      return {
+        directory,
+        target: prepare.target,
+        binding: prepare.binding,
+        scope: { source: "destination-owner", destination },
+      };
+    }
     if (Object.hasOwn(key, "locale")) {
       const bindings = config.published.filter(
         (b) =>
@@ -467,6 +505,7 @@ async function resolveEditorialSource(key) {
 contentAdminRuntime = createContentAdminRuntime({
   getEnvironmentValue,
   resolveEditorialSource,
+  resolveOsmDraftPlan: resolveEditorialSource,
 });
 await contentAdminRuntime.start();
 
@@ -502,6 +541,7 @@ const adminApi = createAdminApi({
   platformOperations,
   getEnvironmentValue,
   auditStore: adminAuditRuntime,
+  resolveOsmDraftPlan: resolveEditorialSource,
   domainAdapters: createAdminDomainAdapters({
     authApi,
     businessApi,

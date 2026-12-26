@@ -333,6 +333,7 @@ export function createAdminApi({
   platformOperations,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   domainAdapters = {},
+  resolveOsmDraftPlan,
   auditStore = createRuntimeAuditStore(),
 } = {}) {
   if (
@@ -369,13 +370,18 @@ export function createAdminApi({
   ).trim();
   const stepUpAttempts = new Map();
 
-  async function audit(request, actor, event) {
+  async function audit(
+    request,
+    actor,
+    event,
+    destinationId = platformOperations.destinationId,
+  ) {
     const entry = Object.freeze({
       actorUserId: actor?.subject ?? null,
       actorRole: actor?.role ?? null,
       actorCapabilities: actor ? capabilitiesForRole(actor.role) : [],
       effectiveUserId: event.effectiveUserId ?? null,
-      destinationId: platformOperations.destinationId,
+      destinationId,
       tenantId: event.tenantId ?? null,
       action: bounded(event.action, 160),
       entityType: event.entityType ? bounded(event.entityType, 80) : null,
@@ -424,6 +430,97 @@ export function createAdminApi({
       },
     });
     return true;
+  }
+
+  async function runOsmDraft(request, actor, selection, reason, create) {
+    const unavailable = {
+      status: "unavailable",
+      error: "ADMIN_AUDIT_UNAVAILABLE",
+    };
+    const denied = { status: "denied", error: "OSM_OPERATOR_DENIED" };
+    if (auditStore.durability?.() !== "mysql-append-only") return unavailable;
+    const authorize = async () => {
+      const live = await authApi.resolveSession(request);
+      if (
+        !live?.sessionId ||
+        live.sessionId !== actor.sessionId ||
+        !live.subject ||
+        live.subject !== actor.subject ||
+        live.role !== actor.role ||
+        !authorizeCapability(live, "content.manage", { mutation: true })
+          .allowed ||
+        !authApi.authorizeMutation(request, live).allowed ||
+        signedSupportSession(request, live) ||
+        !stepUpContext(request, live) ||
+        auditStore.durability?.() !== "mysql-append-only"
+      )
+        return undefined;
+      const role = canonicalAuthRole(live.role);
+      if (role !== "PLATFORM_OWNER" && role !== "PLATFORM_ADMIN")
+        return undefined;
+      return Object.freeze({
+        reviewerSubject: live.subject,
+        reviewerRole: role,
+        capability: "content.manage",
+        delegated: false,
+        stepUp: "confirmed",
+      });
+    };
+    const operator = await authorize();
+    if (!operator) return denied;
+    const plan = await resolveOsmDraftPlan?.(selection, operator);
+    const destinationId = plan?.scope?.destination?.id;
+    if (
+      !destinationId ||
+      destinationId !== selection.destinationId ||
+      plan.scope.source !== "destination-owner" ||
+      plan.scope.destination.modules?.map !== true ||
+      !Object.keys(selection).every(
+        (key) => plan.binding?.[key] === selection[key],
+      )
+    )
+      return { status: "unavailable", error: "OSM_PLAN_REQUIRED" };
+    const event = {
+      action: "control-center.content.osm-draft",
+      entityType: "content_document",
+      entityId: selection.documentId,
+      reason,
+    };
+    if (
+      !(await audit(
+        request,
+        actor,
+        { ...event, result: "attempt" },
+        destinationId,
+      ))
+    )
+      return unavailable;
+    const result = await create(selection, authorize);
+    const uncertain = [
+      "OSM_COMMIT_UNKNOWN",
+      "OSM_ROLLBACK_UNCONFIRMED",
+    ].includes(result.error);
+    const recorded = await audit(
+      request,
+      actor,
+      {
+        ...event,
+        result: uncertain
+          ? "unknown"
+          : result.status === "created"
+            ? "success"
+            : "failure",
+        newState: result.data ?? { error: result.error ?? "OSM_UNAVAILABLE" },
+      },
+      destinationId,
+    );
+    if (!recorded && result.status === "created")
+      return {
+        ...result,
+        osmAuditComplete: true,
+        data: { ...result.data, auditPending: true },
+      };
+    return { ...result, osmAuditComplete: true };
   }
 
   async function enforceAdminMutationRateLimit(request, response, requestUrl) {
@@ -539,6 +636,10 @@ export function createAdminApi({
       return Object.freeze({ allowed: false, request });
     }
 
+    const osmDraft =
+      request.method === "POST" &&
+      requestUrl.pathname === `${adminPrefix}/content` &&
+      Object.hasOwn(body ?? {}, "mode");
     const fingerprint = adminMutationFingerprint(request, requestUrl, body);
     let decision;
     try {
@@ -567,16 +668,22 @@ export function createAdminApi({
       return Object.freeze({
         allowed: true,
         request: replayJsonRequest(request, body),
+        osmDraft,
       });
     }
 
-    await audit(request, actor, {
-      action: "control-center.mutation.replay_guard",
-      result: "denied",
-      reason: decision === "replay" ? "exact_replay" : "semantic_conflict",
-      entityType: "admin_request",
-      entityId: bounded(requestUrl.pathname, 160),
-    });
+    await audit(
+      request,
+      actor,
+      {
+        action: "control-center.mutation.replay_guard",
+        result: "denied",
+        reason: decision === "replay" ? "exact_replay" : "semantic_conflict",
+        entityType: "admin_request",
+        entityId: bounded(requestUrl.pathname, 160),
+      },
+      osmDraft ? null : undefined,
+    );
     json(response, 409, {
       error:
         decision === "replay"
@@ -2634,14 +2741,19 @@ export function createAdminApi({
         }
         const support = supportContext(request, actor);
         if (mutation) {
-          const attemptAudited = await audit(request, actor, {
-            action: `control-center.${namespace}.mutation.attempt`,
-            result: "attempt",
-            effectiveUserId: support?.effectiveUser?.id ?? null,
-            tenantId: support?.effectiveUser?.businessIds?.[0] ?? null,
-            entityType: namespace,
-            entityId: bounded(requestUrl.pathname, 160),
-          });
+          const attemptAudited = await audit(
+            request,
+            actor,
+            {
+              action: `control-center.${namespace}.mutation.attempt`,
+              result: "attempt",
+              effectiveUserId: support?.effectiveUser?.id ?? null,
+              tenantId: support?.effectiveUser?.businessIds?.[0] ?? null,
+              entityType: namespace,
+              entityId: bounded(requestUrl.pathname, 160),
+            },
+            replayGuard.osmDraft ? null : undefined,
+          );
           if (!attemptAudited) {
             json(response, 503, { error: "ADMIN_AUDIT_UNAVAILABLE" });
             return;
@@ -2701,6 +2813,14 @@ export function createAdminApi({
         }
 
         const adapterOutcome = await adapter.handle({
+          ...(replayGuard.osmDraft &&
+          !support &&
+          !signedSupportSession(request, actor)
+            ? {
+                runOsmDraft: (selection, reason, create) =>
+                  runOsmDraft(request, actor, selection, reason, create),
+              }
+            : {}),
           ...(mutation && namespace === "destinations"
             ? {
                 async authorizeDestinationWrite(id, reason, version) {
@@ -2751,28 +2871,36 @@ export function createAdminApi({
           actor,
           effectiveUser: support?.effectiveUser ?? null,
         });
-        if (mutation) {
+        if (
+          mutation &&
+          !(replayGuard.osmDraft && adapterOutcome?.osmAuditComplete)
+        ) {
           const auditContext =
             adapterOutcome?.audit && typeof adapterOutcome.audit === "object"
               ? adapterOutcome.audit
               : adapterOutcome && typeof adapterOutcome === "object"
                 ? adapterOutcome
                 : {};
-          await audit(request, actor, {
-            action: `control-center.${namespace}.mutation.complete`,
-            result:
-              response.statusCode >= 200 && response.statusCode < 400
-                ? "success"
-                : "failure",
-            effectiveUserId: support?.effectiveUser?.id ?? null,
-            tenantId: support?.effectiveUser?.businessIds?.[0] ?? null,
-            entityType: auditContext.entityType ?? namespace,
-            entityId:
-              auditContext.entityId ?? bounded(requestUrl.pathname, 160),
-            reason: auditContext.reason ?? null,
-            previousState: auditContext.previousState ?? null,
-            newState: auditContext.newState ?? null,
-          });
+          await audit(
+            request,
+            actor,
+            {
+              action: `control-center.${namespace}.mutation.complete`,
+              result:
+                response.statusCode >= 200 && response.statusCode < 400
+                  ? "success"
+                  : "failure",
+              effectiveUserId: support?.effectiveUser?.id ?? null,
+              tenantId: support?.effectiveUser?.businessIds?.[0] ?? null,
+              entityType: auditContext.entityType ?? namespace,
+              entityId:
+                auditContext.entityId ?? bounded(requestUrl.pathname, 160),
+              reason: auditContext.reason ?? null,
+              previousState: auditContext.previousState ?? null,
+              newState: auditContext.newState ?? null,
+            },
+            replayGuard.osmDraft ? null : undefined,
+          );
         }
         return;
       }

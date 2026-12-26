@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { shouldApplyRuntimeSchema } from "./database-schema-mode.mjs";
 function unavailable() {
   return Object.freeze({ status: "unavailable", data: null });
@@ -37,6 +38,7 @@ function mappedError(error) {
 
 export function createContentAdminRuntime({
   resolveEditorialSource,
+  resolveOsmDraftPlan,
   getEnvironmentValue = (key) => process.env[key] ?? "",
 } = {}) {
   const databaseUrl = String(
@@ -133,6 +135,108 @@ export function createContentAdminRuntime({
       return Object.freeze({ status: "created", data });
     } catch (error) {
       return mappedError(error);
+    }
+  }
+
+  // Called only by the private, authenticated operator adapter.
+  async function adminCreateOsm(input, authorize) {
+    if (!service || !pool || typeof resolveOsmDraftPlan !== "function")
+      return unavailable();
+    let connection;
+    let phase = "connecting";
+    const denied = () => {
+      throw new Error("OSM_OPERATOR_DENIED");
+    };
+    try {
+      if (typeof authorize !== "function") denied();
+      const selection = Object.freeze({ ...input });
+      const actor = Object.freeze({ ...(await authorize(selection)) });
+      if (
+        !["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(actor.reviewerRole) ||
+        typeof actor.reviewerSubject !== "string" ||
+        !actor.reviewerSubject.trim() ||
+        actor.capability !== "content.manage" ||
+        actor.delegated !== false ||
+        actor.stepUp !== "confirmed"
+      )
+        denied();
+      let plan;
+      const resolvePlan = async (key) => {
+        const next = structuredClone(await resolveOsmDraftPlan(key, actor));
+        if (!next) throw new Error("OSM_PLAN_REQUIRED");
+        if (plan && !isDeepStrictEqual(next, plan))
+          throw new Error("OSM_PLAN_CHANGED");
+        plan = next;
+        return next;
+      };
+      const revalidate = async () => {
+        await resolvePlan(selection);
+        if (!isDeepStrictEqual(await authorize(selection), actor)) denied();
+      };
+      const { prepareOsmDraft } =
+        await import("../../../tooling/render/mysql-content-osm-prepare.mjs");
+      const { MySqlContentRepository } =
+        await import("@touristic/content-server");
+      connection = await pool.getConnection();
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      await connection.beginTransaction();
+      phase = "open";
+      const { decision, draft } = await prepareOsmDraft(selection, {
+        connection,
+        resolvePlan,
+      });
+      if (decision !== "review_only") denied();
+      await MySqlContentRepository.insertOsmDraft(
+        connection,
+        draft,
+        revalidate,
+      );
+      await revalidate();
+      phase = "committing";
+      await connection.commit();
+      phase = "done";
+      return Object.freeze({
+        status: "created",
+        data: Object.freeze({
+          decision,
+          id: draft.id,
+          destinationId: draft.destinationId,
+          locale: draft.locale,
+          status: draft.status,
+          version: draft.version,
+          updatedAt: draft.updatedAt,
+        }),
+      });
+    } catch (error) {
+      if (phase === "committing")
+        return { status: "unavailable", error: "OSM_COMMIT_UNKNOWN" };
+      if (phase === "open") {
+        try {
+          await connection.rollback();
+          phase = "done";
+        } catch {
+          return { status: "unavailable", error: "OSM_ROLLBACK_UNCONFIRMED" };
+        }
+      }
+      if (error?.message === "OSM_OPERATOR_DENIED")
+        return { status: "denied", error: "OSM_OPERATOR_DENIED" };
+      if (error?.message === "OSM_SELECTION_INVALID")
+        return { status: "invalid", error: "OSM_SELECTION_INVALID" };
+      if (
+        [
+          "CONTENT_ALREADY_EXISTS",
+          "OSM_DOCUMENT_OCCUPIED",
+          "OSM_SOURCE_OCCUPIED",
+          "OSM_IDENTITY_COLLISION",
+          "OSM_UNKNOWN_SOURCE",
+          "OSM_PLAN_CHANGED",
+        ].includes(error?.message)
+      )
+        return { status: "conflict", error: "OSM_DRAFT_CONFLICT" };
+      return unavailable();
+    } finally {
+      if (phase === "done") connection.release();
+      else connection?.destroy();
     }
   }
 
@@ -341,6 +445,7 @@ export function createContentAdminRuntime({
     adminList,
     adminRead,
     adminCreate,
+    adminCreateOsm,
     adminRevise,
     adminTransition,
   });

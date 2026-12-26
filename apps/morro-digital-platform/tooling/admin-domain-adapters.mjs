@@ -1535,6 +1535,7 @@ export function createContentAdminAdapter(contentRuntime) {
       requestUrl,
       effectiveUser,
       contentReviewer,
+      runOsmDraft,
     }) {
       const root = `${adminPrefix}/content`;
       const itemMatch = /^\/api\/admin\/v1\/content\/([^/]+)$/u.exec(
@@ -1561,6 +1562,48 @@ export function createContentAdminAdapter(contentRuntime) {
       if (requestUrl.pathname === root && request.method === "POST") {
         const parsed = await bodyWithReason(request, response);
         if (!parsed) return;
+        if (Object.hasOwn(parsed.body, "mode")) {
+          const { mode, reason, ...selection } = parsed.body;
+          const keys = [
+            "destinationId",
+            "documentId",
+            "locale",
+            "osmVersion",
+            "sourceReference",
+          ];
+          if (
+            mode !== "osm-draft" ||
+            requestUrl.search ||
+            reason !== parsed.reason ||
+            Object.keys(selection).length !== keys.length ||
+            !keys.every((key) => Object.hasOwn(selection, key)) ||
+            typeof selection.documentId !== "string" ||
+            typeof selection.destinationId !== "string" ||
+            typeof selection.locale !== "string" ||
+            typeof selection.sourceReference !== "string" ||
+            !Number.isSafeInteger(selection.osmVersion)
+          ) {
+            sendJson(response, 400, { error: "OSM_SELECTION_INVALID" });
+            return;
+          }
+          if (effectiveUser || typeof runOsmDraft !== "function") {
+            sendJson(response, 403, { error: "OSM_OPERATOR_DENIED" });
+            return;
+          }
+          if (typeof contentRuntime.adminCreateOsm !== "function") {
+            sendJson(response, 503, { error: "OSM_WRITER_UNAVAILABLE" });
+            return;
+          }
+          const result = await runOsmDraft(
+            Object.freeze(selection),
+            reason,
+            contentRuntime.adminCreateOsm,
+          );
+          if (result.status === "denied")
+            sendJson(response, 403, { error: "OSM_OPERATOR_DENIED" });
+          else contentResponse(response, result);
+          return { osmAuditComplete: result.osmAuditComplete === true };
+        }
         const result = await contentRuntime.adminCreate({
           id: parsed.body?.id,
           destinationId: parsed.body?.destinationId,
