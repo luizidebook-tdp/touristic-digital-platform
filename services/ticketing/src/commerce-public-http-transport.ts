@@ -1,5 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
+import { isTicketingGuestSubject } from "@touristic/ticketing/reservations";
+
 import type { TicketingBusinessInventoryRepositoryPort } from "./business-inventory-repository.js";
 import {
   TicketingPublicHttpTransport,
@@ -213,8 +215,7 @@ class CommerceSessionAuthority {
       const now = Math.floor(nowMs / 1_000);
       if (
         parsed.version !== SESSION_VERSION ||
-        typeof parsed.subject !== "string" ||
-        !/^guest:[a-f0-9]{32}$/u.test(parsed.subject) ||
+        !isTicketingGuestSubject(parsed.subject) ||
         !Number.isSafeInteger(parsed.issuedAt) ||
         !Number.isSafeInteger(parsed.expiresAt) ||
         (parsed.issuedAt as number) > now + 30 ||
@@ -297,6 +298,15 @@ class CommerceAwareAuthorization implements TicketingHttpAuthorizationPort {
     }
 
     const authenticated = await this.base.authorize(request, input);
+    // A configured account cannot claim a subject reserved for guest cookies.
+    if (
+      authenticated.allowed &&
+      isTicketingGuestSubject(authenticated.actor.subject)
+    )
+      return Object.freeze({
+        allowed: false,
+        reason: "authentication_required" as const,
+      });
     if (
       authenticated.allowed ||
       authenticated.reason !== "authentication_required"

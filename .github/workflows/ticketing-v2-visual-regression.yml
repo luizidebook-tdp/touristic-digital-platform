@@ -108,6 +108,27 @@ jobs:
             });
 
           async function installRoutes(page, state) {
+            await page.route(origin + '/api/runtime/destination', route => {
+              const request = route.request();
+              if (request.method() !== 'GET' || request.frame() !== page.mainFrame() ||
+                  request.frame().url() !== origin + '/tickets.html') return route.fallback();
+              return fulfill(route, {
+                source: 'destination-owner',
+                destination: {
+                  id: offer.destinationId,
+                  name: 'Morro de São Paulo',
+                  countryCode: 'BR',
+                  timezone: 'America/Bahia',
+                  currency: 'BRL',
+                  center: { latitude: -13.3833, longitude: -38.9167 },
+                  radiusMeters: 15000,
+                  modules: { marketplace: true, booking: true, payments: true },
+                },
+              });
+            });
+            await page.route('https://payments.example.test/checkout', route =>
+              route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Fixture</title>' }),
+            );
             await page.route('**/api/ticketing/v1/consumer-session', route =>
               fulfill(route, {
                 data: {
@@ -160,9 +181,15 @@ jobs:
                 if (state.reservationError) {
                   return fulfill(route, { error: state.reservationError }, state.reservationStatus || 409);
                 }
+                state.held = {
+                  ...reservation,
+                  status: 'held',
+                  quantity: route.request().postDataJSON().quantity,
+                  expiresAt: new Date(Date.now() + 600000).toISOString(),
+                };
                 return fulfill(route, {
                   data: {
-                    reservation: { ...reservation, status: 'held', quantity: route.request().postDataJSON().quantity },
+                    reservation: state.held,
                     checkout: {
                       path: '/api/payments/v1/checkouts',
                       idempotencyKey: 'ticketing-visual-checkout-key',
@@ -182,6 +209,13 @@ jobs:
               return fulfill(route, {
                 data: state.empty ? [] : state.reservations || [reservation],
               });
+            });
+            await page.route(origin + '/api/ticketing/v1/reservations/' + reservation.id, route => {
+              if (route.request().method() !== 'GET' || !state.held) {
+                return fulfill(route, { error: 'RESERVATION_NOT_FOUND' }, 404);
+              }
+              state.holdReads = (state.holdReads || 0) + 1;
+              return fulfill(route, { data: state.held });
             });
             await page.route('**/api/payments/v1/checkouts', route => {
               state.checkoutPosts = (state.checkoutPosts || 0) + 1;
@@ -667,6 +701,9 @@ jobs:
               await providerPage.waitForTimeout(300);
               if ((providerState.reservationPosts || 0) !== 1 || (providerState.checkoutPosts || 0) !== 2) {
                 throw new Error('Provider retry created a duplicate reservation: ' + JSON.stringify(providerState));
+              }
+              if (providerState.holdReads !== 1) {
+                throw new Error('Provider retry did not revalidate exactly one held reservation');
               }
               const checkoutKeys = providerState.checkoutIdempotencyKeys || [];
               if (!checkoutKeys[0] || checkoutKeys[0] !== checkoutKeys[1]) {

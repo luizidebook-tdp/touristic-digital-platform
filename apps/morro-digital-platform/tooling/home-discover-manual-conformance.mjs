@@ -72,6 +72,50 @@ function inside(rect, viewport, tolerance = 1) {
   );
 }
 
+// The manual profile contract exercises the enabled Morro owner on local Home only.
+async function installHomeOwnerFixture(page) {
+  const base = new URL(BASE_URL);
+  if (
+    !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) ||
+    base.href !== base.origin + "/"
+  )
+    return;
+  await page.route(base.origin + "/api/runtime/destination", (route) => {
+    const request = route.request();
+    if (
+      request.method() !== "GET" ||
+      request.frame() !== page.mainFrame() ||
+      request.frame().url() !== base.href
+    )
+      return route.fallback();
+    return route.fulfill({
+      json: {
+        source: "destination-owner",
+        destination: {
+          id: "morro-de-sao-paulo",
+          name: "Morro de São Paulo",
+          countryCode: "BR",
+          timezone: "America/Bahia",
+          currency: "BRL",
+          center: { latitude: -13.3833, longitude: -38.9167 },
+          radiusMeters: 15000,
+          modules: {
+            marketplace: true,
+            map: true,
+            navigation: true,
+            assistant: true,
+            businessPortal: true,
+            adminCrm: true,
+            booking: true,
+            payments: false,
+            affiliates: false,
+          },
+        },
+      },
+    });
+  });
+}
+
 async function waitForReady(page) {
   await page
     .locator(
@@ -1757,6 +1801,7 @@ try {
       const page = await context.newPage();
       const pageErrors = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
+      await installHomeOwnerFixture(page);
       await page.route("**/api/weather", (route) =>
         route.fulfill({
           status: 200,
