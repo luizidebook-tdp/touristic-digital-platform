@@ -587,6 +587,37 @@ jobs:
               timeout: 10000,
             });
             const markerProof = await assertCatalogMarkerMembership(page, 'tours', 4);
+            // The category click replaces the rail beneath the mouse. Measure
+            // the settled target geometry, not a transient hover transform.
+            await page.mouse.move(0, 0);
+            const filtersSettled = () => page.evaluate(() => {
+              const rail = document.querySelector(
+                '#assistant-category-rail[data-rail-stage="filters"][data-context-category="tours"]',
+              );
+              if (!rail || rail.matches(':hover') || typeof DOMMatrixReadOnly !== 'function') return false;
+              const buttons = Array.from(rail.querySelectorAll('[data-context-rail-option="true"]'));
+              if (buttons.length < 3) return false;
+              return buttons.every(button => {
+                if (typeof button.getAnimations !== 'function') return false;
+                const transform = getComputedStyle(button).transform;
+                return !button.matches(':hover') &&
+                  (transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity) &&
+                  button.getAnimations().every(animation => !animation.pending &&
+                    (animation.playState === 'idle' || animation.playState === 'finished'));
+              });
+            });
+            // Poll from Node so the page CSP never needs to allow dynamic code.
+            let timer;
+            const deadline = new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Tour filters did not settle within 10000 ms')), 10000);
+            });
+            try {
+              while (!(await Promise.race([filtersSettled(), deadline]))) {
+                await Promise.race([page.waitForTimeout(50), deadline]);
+              }
+            } finally {
+              clearTimeout(timer);
+            }
             const state = await page.evaluate(() => {
               const legacySheet = document.querySelector('#explore-flow-bottom-sheet');
               const rail = document.querySelector(

@@ -211,7 +211,7 @@ jobs:
           OWNER_CSRF=$(cat /tmp/crm-owner-csrf.txt)
           SESSION_STATUS=$(curl --silent --output /tmp/crm-b1-owner-1-session.json --write-out '%{http_code}' --cookie /tmp/crm-owner.cookies "$ORIGIN/api/dashboard/auth/session")
           assert_http "$SESSION_STATUS" 200 /tmp/crm-b1-owner-1-session.json real-PLATFORM_OWNER-session
-          node -e 'const assert=require("node:assert/strict"),s=require("/tmp/crm-b1-owner-1-session.json"); assert.equal(s.authenticated,true); assert.equal(s.user.id,"owner-1"); assert.equal(s.user.role,"PLATFORM_OWNER"); assert.equal(s.user.canonicalRole,"PLATFORM_OWNER"); assert.deepEqual(s.user.businessIds,[]); assert.equal(s.csrfToken,process.argv[1]); assert.ok(s.csrfToken)' "$OWNER_CSRF"
+          node -e 'const assert=require("node:assert/strict"),s=require("/tmp/crm-b1-owner-1-session.json"); assert.equal(s.authenticated,true); assert.equal(s.user.id,"owner-1"); assert.equal(s.user.role,"PLATFORM_OWNER"); assert.equal(s.user.canonicalRole,"PLATFORM_OWNER"); assert.deepEqual(s.user.businessIds,[]); assert.equal(s.csrfToken,process.argv[1]); assert.ok(s.csrfToken)' -- "$OWNER_CSRF"
 
           AFFILIATE_LOGIN=$(curl --silent --output /tmp/crm-affiliate-login.json --cookie-jar /tmp/crm-affiliate.cookies --write-out '%{http_code}' \
             --header "Origin: $ORIGIN" --header 'Content-Type: application/json' \
@@ -222,7 +222,7 @@ jobs:
           AFFILIATE_SESSION=$(curl --silent --output /tmp/crm-affiliate-session.json --write-out '%{http_code}' \
             --cookie /tmp/crm-affiliate.cookies "$ORIGIN/api/dashboard/auth/session")
           assert_http "$AFFILIATE_SESSION" 200 /tmp/crm-affiliate-session.json affiliate-session-valid
-          node -e 'const s=require("/tmp/crm-affiliate-session.json"); if(s.authenticated!==true || s.user?.role!=="AFFILIATE" || typeof s.csrfToken!=="string" || !s.csrfToken || s.csrfToken!==process.argv[1]) process.exit(1)' "$AFFILIATE_CSRF"
+          node -e 'const s=require("/tmp/crm-affiliate-session.json"); if(s.authenticated!==true || s.user?.role!=="AFFILIATE" || typeof s.csrfToken!=="string" || !s.csrfToken || s.csrfToken!==process.argv[1]) process.exit(1)' -- "$AFFILIATE_CSRF"
           AFFILIATE_DENIALS=0
           for family in leads lead-detail contracts follow-ups meetings metrics proposals referrals trials; do
             resource="$family"
@@ -664,7 +664,7 @@ jobs:
           VIEWER_CSRF=$(cat /tmp/crm-viewer-csrf.txt)
           SESSION_STATUS=$(curl --silent --output /tmp/crm-b1-viewer-1-session.json --write-out '%{http_code}' --cookie /tmp/crm-viewer.cookies "$ORIGIN/api/dashboard/auth/session")
           assert_http "$SESSION_STATUS" 200 /tmp/crm-b1-viewer-1-session.json real-AUDITOR-session
-          node -e 'const assert=require("node:assert/strict"),s=require("/tmp/crm-b1-viewer-1-session.json"); assert.equal(s.authenticated,true); assert.equal(s.user.id,"viewer-1"); assert.equal(s.user.role,"AUDITOR"); assert.equal(s.user.canonicalRole,"AUDITOR"); assert.deepEqual(s.user.businessIds,[]); assert.equal(s.csrfToken,process.argv[1]); assert.ok(s.csrfToken)' "$VIEWER_CSRF"
+          node -e 'const assert=require("node:assert/strict"),s=require("/tmp/crm-b1-viewer-1-session.json"); assert.equal(s.authenticated,true); assert.equal(s.user.id,"viewer-1"); assert.equal(s.user.role,"AUDITOR"); assert.equal(s.user.canonicalRole,"AUDITOR"); assert.deepEqual(s.user.businessIds,[]); assert.equal(s.csrfToken,process.argv[1]); assert.ok(s.csrfToken)' -- "$VIEWER_CSRF"
 
           VIEWER_BAD_CSRF=$(curl --silent --output /tmp/crm-viewer-bad-csrf.json --write-out '%{http_code}' \
             --cookie /tmp/crm-viewer.cookies --header "Origin: $ORIGIN" --header 'X-CSRF-Token: wrong' \
@@ -711,7 +711,7 @@ jobs:
             READONLY_CSRF=$(node -p 'require("/tmp/crm-readonly-login.json").csrfToken')
             READONLY_SESSION=$(curl --silent --output /tmp/crm-b1-readonly-session.json --write-out '%{http_code}' --cookie "$READONLY_COOKIE" "$ORIGIN/api/dashboard/auth/session")
             assert_http "$READONLY_SESSION" 200 /tmp/crm-b1-readonly-session.json "real-readonly-session-$readonly_role"
-            node -e 'const a=require("node:assert/strict"),s=require("/tmp/crm-b1-readonly-session.json"),r=process.argv[1]; a.equal(s.authenticated,true); a.equal(s.user.id,"readonly-"+r); a.equal(s.user.role,r); a.equal(s.user.canonicalRole,r); a.deepEqual(s.user.businessIds,[]); a.equal(s.csrfToken,process.argv[2]); a.ok(s.csrfToken)' "$readonly_role" "$READONLY_CSRF"
+            node -e 'const a=require("node:assert/strict"),s=require("/tmp/crm-b1-readonly-session.json"),r=process.argv[1]; a.equal(s.authenticated,true); a.equal(s.user.id,"readonly-"+r); a.equal(s.user.role,r); a.equal(s.user.canonicalRole,r); a.deepEqual(s.user.businessIds,[]); a.equal(s.csrfToken,process.argv[2]); a.ok(s.csrfToken)' -- "$readonly_role" "$READONLY_CSRF"
             READONLY_READ=$(curl --silent --output /tmp/crm-readonly-read.json --write-out '%{http_code}' \
               --cookie "$READONLY_COOKIE" "$ORIGIN/api/crm/leads")
             assert_http "$READONLY_READ" 200 /tmp/crm-readonly-read.json "readonly-read-$readonly_role"
