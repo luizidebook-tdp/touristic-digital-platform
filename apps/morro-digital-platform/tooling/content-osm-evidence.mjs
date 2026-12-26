@@ -1,78 +1,20 @@
 // Private pilot. Only trusted boot configuration may supply directory and bindings.
 // Each binding is an independent association with a CMS revision, never a request.
-import { open, realpath } from "node:fs/promises";
-import { constants } from "node:fs";
-import { join, isAbsolute } from "node:path";
-import { createHash } from "node:crypto";
-import { isWithinV1SearchRegion } from "@touristic/search";
-const digest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/u.test(v);
-const positive = (v) => Number.isSafeInteger(v) && v > 0;
+import { realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { isWithinV1SearchRegion } from "../../../packages/search/dist/index.js";
+import {
+  axis,
+  digest,
+  positive,
+  readOsmNode,
+} from "../../../tooling/render/mysql-content-osm-identity.mjs";
+
 const iso = (v) =>
   typeof v === "string" &&
   Number.isFinite(Date.parse(v)) &&
   new Date(v).toISOString() === v;
-const axis = (v, max) => Number.isFinite(v) && Math.abs(v) <= max;
 const normalize = (l) => l.toLowerCase().replaceAll("_", "-");
-
-function verifiedCategory(tags) {
-  if (!tags || typeof tags !== "object" || Array.isArray(tags)) return null;
-  const keys = ["natural", "amenity", "tourism"].filter((key) =>
-    Object.hasOwn(tags, key),
-  );
-  if (keys.length !== 1) return null;
-  if (keys[0] === "natural" && tags.natural === "beach") return "beaches";
-  if (keys[0] === "amenity" && tags.amenity === "restaurant")
-    return "restaurants";
-  if (keys[0] === "tourism" && tags.tourism === "hotel") return "hotels";
-  return null;
-}
-
-async function readNode(dir, b) {
-  const id = b.sourceReference.slice(9);
-  const h = await open(
-    join(dir, id + ".json"),
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  try {
-    const stat = await h.stat();
-    if (!stat.isFile() || stat.size > 16384 || stat.size < 1) return null;
-    const bytes = await h.readFile();
-    if (
-      bytes.length !== stat.size ||
-      createHash("sha256").update(bytes).digest("hex") !== b.fileSha256
-    )
-      return null;
-    const r = JSON.parse(bytes.toString("utf8")),
-      n = r.node;
-    if (
-      r.status !== 200 ||
-      r.url !==
-        "https://api.openstreetmap.org/api/0.6/node/" +
-          id +
-          "/" +
-          b.osmVersion +
-          ".json" ||
-      r.credit !== "© OpenStreetMap contributors" ||
-      r.license !== "ODbL-1.0" ||
-      r.attribution !== "https://www.openstreetmap.org/copyright" ||
-      !digest(r.rawSha256) ||
-      r.rawSha256 !== b.rawSha256 ||
-      n.type !== "node" ||
-      !positive(n.id) ||
-      String(n.id) !== id ||
-      n.version !== b.osmVersion ||
-      !axis(n.lat, 90) ||
-      !axis(n.lon, 180) ||
-      typeof n.timestamp !== "string" ||
-      !Number.isFinite(Date.parse(n.timestamp)) ||
-      new Date(n.timestamp).toISOString().replace(".000Z", "Z") !== n.timestamp
-    )
-      return null;
-    return n;
-  } finally {
-    await h.close();
-  }
-}
 
 export async function openEditorialEvidence(directory, bindings, scope) {
   try {
@@ -126,13 +68,13 @@ export async function openEditorialEvidence(directory, bindings, scope) {
       const unique = normalize(b.locale) + "|" + b.sourceReference;
       if (sources.has(unique)) return null;
       sources.add(unique);
-      const n = await readNode(directory, b);
+      const n = await readOsmNode(directory, b);
       if (
         !n ||
         !isWithinV1SearchRegion(n.lat, n.lon, latitude, longitude, radiusMeters)
       )
         return null;
-      const category = verifiedCategory(n.tags);
+      const category = n.category;
       if (!category) {
         rows.set(b.documentId, null);
         continue;
