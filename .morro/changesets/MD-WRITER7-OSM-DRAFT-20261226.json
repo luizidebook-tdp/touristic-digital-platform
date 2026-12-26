@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-WRITER7-OSM-DRAFT-20261226",
+  "objective": "create-authorized-destination-scoped-osm-drafts-with-revalidation-and-audit-without-publication",
+  "baseSha": "ecd6c13419199d71fa9c4d0a13b77386df34ee2c",
+  "branch": "feat/writer7-osm-draft-20261226",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "apps/morro-digital-platform/tooling/admin-api.mjs",
+      "apps/morro-digital-platform/tooling/admin-api.test.mjs",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+      "apps/morro-digital-platform/tooling/dev-server.mjs",
+      "services/content/src/mysql-content-repository.ts",
+      "services/content/src/mysql-integration.test.ts",
+      ".morro/changesets/MD-WRITER7-OSM-DRAFT-20261226.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": ["content_documents"]
+  },
+  "auth": {
+    "capabilities": ["content.manage"]
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "writer7-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "writer7-osm-draft-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-identity.test.mjs",
+          "tooling/render/mysql-content-osm-prepare.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}

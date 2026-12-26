@@ -1,5 +1,26 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-WRITER7-OSM-DRAFT-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/writer7-osm-draft-20261226",
+      "baseSha": "ecd6c13419199d71fa9c4d0a13b77386df34ee2c",
+      "paths": [
+        "apps/morro-digital-platform/tooling/admin-api.mjs",
+        "apps/morro-digital-platform/tooling/admin-api.test.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "services/content/src/mysql-content-repository.ts",
+        "services/content/src/mysql-integration.test.ts",
+        ".morro/changesets/MD-WRITER7-OSM-DRAFT-20261226.json"
+      ],
+      "domains": ["auth", "business"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T11:57:44.000Z"
+    }
+  }
 }
