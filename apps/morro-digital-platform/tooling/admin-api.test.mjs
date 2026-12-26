@@ -239,6 +239,7 @@ function fixture(session = platformOwner, options = {}) {
       domainAdapters: options.domainAdapters ?? {},
       auditStore: options.auditStore,
       resolveOsmDraftPlan: options.resolveOsmDraftPlan,
+      provisionOsmDraft: options.provisionOsmDraft,
     }),
     events,
   };
@@ -247,6 +248,7 @@ function fixture(session = platformOwner, options = {}) {
 describe("single OSM draft through the Content owner", () => {
   async function scenario(which) {
     const entries = [];
+    const trace = [];
     let writes = 0;
     const actor = { ...platformOwner };
     const selection = {
@@ -266,6 +268,7 @@ describe("single OSM draft through the Content owner", () => {
         data: { id: "ordinary" },
       }),
       async adminCreateOsm(input, authorize) {
+        trace.push("create");
         expect(input).toEqual(selection);
         expect((await authorize(input)).reviewerSubject).toBe(actor.subject);
         if (which === "revoked") actor.expiresAt = 1;
@@ -299,16 +302,40 @@ describe("single OSM draft through the Content owner", () => {
               (which === "pending" && entry.result === "success"))
           )
             throw new Error("unavailable");
+          if (entry.action === "control-center.content.osm-draft") {
+            trace.push(entry.result);
+            if (entry.result === "attempt" && which === "lost")
+              actor.expiresAt = 1;
+          }
           entries.push(entry);
         },
       },
-      resolveOsmDraftPlan: async () => ({
-        scope: {
-          source: "destination-owner",
-          destination: { id: selection.destinationId, modules: { map: true } },
-        },
-        binding: selection,
-      }),
+      resolveOsmDraftPlan: async () => {
+        trace.push("plan");
+        return {
+          scope: {
+            source: "destination-owner",
+            destination: {
+              id: selection.destinationId,
+              modules: { map: true },
+            },
+          },
+          binding: selection,
+          target:
+            which === "changed" && trace.includes("attempt")
+              ? "new"
+              : "initial",
+        };
+      },
+      provisionOsmDraft:
+        which === "ok"
+          ? undefined
+          : async (plan) => {
+              trace.push("provision");
+              expect(plan.binding).toEqual(selection);
+              if (which === "io") throw Error("private fixture");
+              return which !== "refused";
+            },
       claimAdminMutationReplay: ({ idempotencyKey }) =>
         idempotencyKey === "fixture:replay" ? "replay" : "claimed",
     };
@@ -355,11 +382,43 @@ describe("single OSM draft through the Content owner", () => {
     );
     return {
       entries,
+      trace,
       writes,
       code: response.statusCode,
       result: JSON.parse(response.body),
     };
   }
+
+  it("provisions once after audit and fresh plan, before creation", async () => {
+    const r = await scenario("provision");
+    expect(r.code).toBe(201);
+    expect(r.trace).toEqual([
+      "plan",
+      "attempt",
+      "plan",
+      "provision",
+      "create",
+      "success",
+    ]);
+  });
+
+  it.each([
+    ["lost", 403, false],
+    ["changed", 409, false],
+    ["io", 503, true],
+    ["refused", 503, true],
+  ])(
+    "audits preparation failure %s without creation",
+    async (which, code, called) => {
+      const r = await scenario(which);
+      expect(r.code).toBe(code);
+      expect(r.writes).toBe(0);
+      expect(r.trace.includes("provision")).toBe(called);
+      expect(r.trace.at(-1)).toBe("failure");
+      expect(r.entries.at(-1).destinationId).toBe("sample-73");
+      expect(JSON.stringify(r)).not.toContain("private fixture");
+    },
+  );
 
   it("attributes the authorized draft and distinguishes post-commit outcomes", async () => {
     const ok = await scenario("ok");
@@ -409,6 +468,7 @@ describe("single OSM draft through the Content owner", () => {
     const response = await scenario(which);
     expect(response.code).toBe(code);
     expect(response.writes).toBe(0);
+    if (which !== "revoked") expect(response.trace).not.toContain("provision");
   });
 });
 

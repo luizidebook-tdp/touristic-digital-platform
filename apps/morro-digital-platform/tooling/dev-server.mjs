@@ -402,7 +402,12 @@ ticketingRuntimeReady = await ticketingApi.start();
 commerceApi = createCommerceApi({ authApi, getEnvironmentValue });
 await commerceApi.start();
 
-async function resolveEditorialSource(key, operator) {
+// Only the admin preflight may consider the fixed private leaf prospective.
+const provisionEnabled = process.env.CONTENT_OSM_PROVISION_ENABLED === "1";
+const mediaBase = () =>
+  String(getEnvironmentValue("MEDIA_STORAGE_BASE_PATH") ?? "").trim();
+
+async function resolveEditorialSource(key, operator, prospective = false) {
   try {
     const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");
     if (
@@ -411,19 +416,20 @@ async function resolveEditorialSource(key, operator) {
     )
       return null;
     const { directory } = config;
-    if ((await realpath(directory)) !== directory || directory === "/")
-      return null;
-    const media = String(
-      getEnvironmentValue("MEDIA_STORAGE_BASE_PATH") ?? "",
-    ).trim();
-    const roots = [repositoryRoot, await realpath(repositoryRoot), "/media"];
-    if (media) roots.push(resolve(media), await realpath(resolve(media)));
-    for (const root of roots) {
-      if (
-        isWithinStaticRoot(directory, root) ||
-        isWithinStaticRoot(root, directory)
-      )
+    const pending = prospective && operator !== undefined && provisionEnabled;
+    if (!pending) {
+      if ((await realpath(directory)) !== directory || directory === "/")
         return null;
+      const media = mediaBase();
+      const roots = [repositoryRoot, await realpath(repositoryRoot), "/media"];
+      if (media) roots.push(resolve(media), await realpath(resolve(media)));
+      for (const root of roots) {
+        if (
+          isWithinStaticRoot(directory, root) ||
+          isWithinStaticRoot(root, directory)
+        )
+          return null;
+      }
     }
     const id = key.destinationId;
     const prepare = config.prepare;
@@ -460,12 +466,19 @@ async function resolveEditorialSource(key, operator) {
       );
       if (destination?.id !== id || destination.modules.map !== true)
         return null;
-      return {
+      const plan = {
         directory,
         target: prepare.target,
         binding: prepare.binding,
         scope: { source: "destination-owner", destination },
       };
+      if (pending) {
+        const { checkOsmProvision } =
+          await import("../../../tooling/render/mysql-content-osm-identity.mjs");
+        if (!(await checkOsmProvision(plan, repositoryRoot, mediaBase())))
+          return null;
+      }
+      return plan;
     }
     if (Object.hasOwn(key, "locale")) {
       const bindings = config.published.filter(
@@ -541,7 +554,22 @@ const adminApi = createAdminApi({
   platformOperations,
   getEnvironmentValue,
   auditStore: adminAuditRuntime,
-  resolveOsmDraftPlan: resolveEditorialSource,
+  resolveOsmDraftPlan: (key, operator) =>
+    resolveEditorialSource(key, operator, true),
+  provisionOsmDraft: provisionEnabled
+    ? async (plan) => {
+        const { provisionOsmDraft } =
+          await import("../../../tooling/render/mysql-content-osm-identity.mjs");
+        const { isWithinV1SearchRegion } =
+          await import("../../../packages/search/dist/index.js");
+        return provisionOsmDraft(
+          plan,
+          repositoryRoot,
+          mediaBase(),
+          isWithinV1SearchRegion,
+        );
+      }
+    : undefined,
   domainAdapters: createAdminDomainAdapters({
     authApi,
     businessApi,

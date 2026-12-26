@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectOsmIdentity } from "./mysql-content-osm-identity.mjs";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  checkOsmProvision,
+  inspectOsmIdentity,
+  provisionOsmDraft,
+  readOsmNode,
+} from "./mysql-content-osm-identity.mjs";
 
 // Readback only, from ITA30 ddl-proven/physical.log before the index.
 const table =
@@ -103,4 +112,210 @@ test("reject incomplete, ambiguous and noncanonical inventory", async () => {
 test("refuse altered metadata before or during inspection", async () => {
   await assert.rejects(inspect([], table + " "), /OSM_SCHEMA_DRIFT/);
   await assert.rejects(inspect([], table, true), /OSM_SCHEMA_DRIFT/);
+});
+
+const sha = (data) => createHash("sha256").update(data).digest("hex");
+const staging = {
+  CONTENT_OSM_PROVISION_ENABLED: "1",
+  RENDER: "true",
+  IS_PULL_REQUEST: "false",
+  RENDER_SERVICE_ID: "srv-da4hb6c9v7es7386ttt0",
+  RENDER_EXTERNAL_HOSTNAME: "morro-digital-v2-staging.onrender.com",
+};
+const output = "/var/data/osm-private";
+const raw = "d".repeat(64);
+const envelope = JSON.stringify({
+  url: "https://api.openstreetmap.org/api/0.6/node/71/2.json",
+  status: 200,
+  credit: "© OpenStreetMap contributors",
+  license: "ODbL-1.0",
+  attribution: "https://www.openstreetmap.org/copyright",
+  rawSha256: raw,
+  node: {
+    type: "node",
+    id: 71,
+    version: 2,
+    lat: 1,
+    lon: 2,
+    timestamp: "2020-01-01T00:00:00Z",
+    tags: { tourism: "hotel" },
+  },
+});
+
+async function sandbox(t) {
+  const env = process.env;
+  process.env = { ...staging };
+  t.after(() => {
+    process.env = env;
+  });
+  const root = await fs.mkdtemp(join(tmpdir(), "osm-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  for (const path of ["/var/data", "/etc/secrets", "/code", "/files"])
+    await fs.mkdir(root + path, { recursive: true });
+  const src = root + "/etc/secrets/71.json";
+  const out = root + output;
+  const file = out + "/71.json";
+  await fs.writeFile(src, envelope);
+  const calls = [];
+  // Map only absolute deployment paths into this test's private directory.
+  // Descriptor-relative operations and hard links use the actual kernel.
+  for (const method of ["realpath", "open", "lstat"]) {
+    const original = fs[method];
+    t.mock.method(fs, method, async (path, ...args) => {
+      if (path.startsWith(root + "/")) return original(path, ...args);
+      calls.push(path);
+      const actual = path.startsWith("/proc/self/fd/") ? path : root + path;
+      const result = await original(actual, ...args);
+      if (method !== "realpath") return result;
+      assert.ok(result.startsWith(root + "/"));
+      return result.slice(root.length);
+    });
+  }
+  const plan = {
+    directory: output,
+    target: { database: "sample", serverUuid: "sample" },
+    scope: {
+      source: "destination-owner",
+      destination: {
+        id: "sample-73",
+        center: { latitude: 1, longitude: 2 },
+        radiusMeters: 1000,
+        modules: { map: true },
+      },
+    },
+    binding: {
+      destinationId: "sample-73",
+      documentId: "test-71",
+      locale: "pt-BR",
+      sourceReference: "osm:node:71",
+      osmVersion: 2,
+      title: "Synthetic",
+      fileSha256: sha(envelope),
+      rawSha256: raw,
+    },
+  };
+  const run = (change = {}, media = "/files") =>
+    provisionOsmDraft(
+      { ...plan, binding: { ...plan.binding, ...change } },
+      "/code",
+      media,
+      (lat, lon) => lat === 1 && lon === 2,
+    );
+  return { plan, run, calls, src, out, file, root };
+}
+
+test("provision: disabled and wrong deployments never touch disk", async (t) => {
+  const { run, calls } = await sandbox(t);
+  delete process.env.CONTENT_OSM_PROVISION_ENABLED;
+  assert.equal(await run(), false);
+  for (const change of [
+    { RENDER: "false" },
+    { IS_PULL_REQUEST: "true" },
+    { IS_PULL_REQUEST: undefined },
+    { RENDER_SERVICE_ID: "prod" },
+    { RENDER_EXTERNAL_HOSTNAME: "other.invalid" },
+  ]) {
+    process.env = { ...staging, ...change };
+    await assert.rejects(run());
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("provision: prospective leaf alone, no secret read or mkdir", async (t) => {
+  const { plan, calls, out, root, run } = await sandbox(t);
+  const check = () => checkOsmProvision(plan, "/code", "/files");
+  assert.equal(await check(), true);
+  assert.ok(!calls.some((p) => p.startsWith("/etc")));
+  await assert.rejects(fs.stat(out), { code: "ENOENT" });
+  for (const b of [
+    { sourceReference: "osm:node:../71" },
+    { sourceReference: "osm:node:071" },
+    { osmVersion: 0 },
+    { locale: "pt_br" },
+    { extra: true },
+    { destinationId: "other" },
+    { rawSha256: "?" },
+  ])
+    await assert.rejects(run(b));
+  await assert.rejects(run({}, "/var/data"));
+  await fs.symlink(root + "/var/data", root + "/alias");
+  await assert.rejects(run({}, "/alias"));
+  await fs.symlink(root + "/var/data", root + "/media");
+  await assert.rejects(run());
+  await fs.unlink(root + "/media");
+  plan.scope.source = "fallback";
+  await assert.rejects(check());
+  plan.scope.source = "destination-owner";
+  plan.scope.destination.modules.map = false;
+  await assert.rejects(check());
+  plan.scope.destination.modules.map = true;
+  plan.directory = "/var/data/other";
+  await assert.rejects(check());
+  plan.directory = output;
+  await fs.rmdir(root + "/var/data");
+  await assert.rejects(check());
+});
+
+test("provision: invalid evidence and nonregular sources leave no output", async (t) => {
+  const { run, src, out, root } = await sandbox(t);
+  for (const b of [
+    { fileSha256: raw },
+    { rawSha256: "a".repeat(64) },
+    { osmVersion: 3 },
+  ])
+    await assert.rejects(run(b));
+  for (const invalid of [
+    "",
+    "x".repeat(16385),
+    envelope.replace("ODbL-1.0", "unknown"),
+    envelope.replace('"lat":1', '"lat":9'),
+    envelope.replace('"lon":2', '"visible":0,"lon":2'),
+    envelope.replace('"id":71', '"id":72'),
+  ]) {
+    await fs.writeFile(src, invalid);
+    await assert.rejects(run({ fileSha256: sha(invalid) }));
+  }
+  await fs.unlink(src);
+  await assert.rejects(run());
+  await fs.writeFile(root + "/other", envelope);
+  await fs.symlink(root + "/other", src);
+  await assert.rejects(run());
+  await fs.unlink(src);
+  await fs.mkdir(src);
+  await assert.rejects(run());
+  await assert.rejects(fs.stat(out), { code: "ENOENT" });
+});
+
+test("provision: mode, identical replay and conflicting destination", async (t) => {
+  const { run, file, out, src, plan } = await sandbox(t);
+  assert.equal(await run(), true);
+  const stat = await fs.stat(file);
+  assert.equal(stat.mode & 0o777, 0o600);
+  assert.equal((await fs.stat(out)).mode & 0o777, 0o700);
+  assert.equal(await fs.readFile(file, "utf8"), envelope);
+  assert.equal((await readOsmNode(out, plan.binding)).category, "hotels");
+  assert.equal(await run(), true);
+  assert.equal((await fs.stat(file)).ino, stat.ino);
+  await fs.writeFile(file, "prior");
+  await assert.rejects(run());
+  assert.equal(await fs.readFile(file, "utf8"), "prior");
+  await fs.unlink(file);
+  await fs.symlink(src, file);
+  await assert.rejects(run());
+  await fs.unlink(file);
+  await fs.rmdir(out);
+  await fs.symlink(out + "-missing", out);
+  await assert.rejects(run());
+});
+
+test("provision: a concurrent winner is never overwritten", async (t) => {
+  const { run, file, out } = await sandbox(t);
+  const link = fs.link;
+  t.mock.method(fs, "link", async (from, to) => {
+    await fs.writeFile(file, "winner", { flag: "wx", mode: 0o600 });
+    await link(from, to);
+  });
+  await assert.rejects(run());
+  assert.equal(await fs.readFile(file, "utf8"), "winner");
+  assert.deepEqual(await fs.readdir(out), ["71.json"]);
 });
