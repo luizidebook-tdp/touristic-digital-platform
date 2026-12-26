@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CI-PILOT11-COVERAGE-20261226",
   "objective": "register-exact-ownership-and-test-impact-for-eleven-pilot-paths",
-  "baseSha": "0b8002c637f69b33e229a3322a15f4912808db74",
-  "branch": "chore/ci-pilot11-coverage-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "1821c0d52fa7a58fcb0e079ffec8af257f3d4a9f",
+  "branch": "chore/retire-ci-pilot11-528",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
