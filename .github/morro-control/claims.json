@@ -1,40 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-COMMERCE-A-20261226": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/commerce-a-20261226",
-      "baseSha": "69cb80d754265097a4f23cc17e0b2dcef4e5838a",
-      "paths": [
-        "apps/morro-digital-platform/tooling/commerce-api.mjs",
-        "apps/morro-digital-platform/tooling/commerce-api.test.mjs",
-        "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
-        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs",
-        "apps/morro-digital-platform/tooling/dev-server.mjs",
-        "apps/morro-digital-platform/tooling/payments-api.mjs",
-        "apps/morro-digital-platform/tooling/payments-authority-bootstrap.test.mjs",
-        "apps/morro-digital-platform/tooling/payments-card-api.mjs",
-        "apps/morro-digital-platform/tooling/payments-subscription-api.mjs",
-        "apps/morro-digital-platform/tooling/ticketing-api.mjs",
-        "services/commerce/src/mysql-restaurant-reservation-repository.ts",
-        "services/commerce/src/restaurant-reservation-mysql-integration.test.ts",
-        "services/ordering/src/card-payment-http-transport.test.ts",
-        "services/ordering/src/card-payment-http-transport.ts",
-        "services/ordering/src/checkout-http-transport.test.ts",
-        "services/ordering/src/checkout-http-transport.ts",
-        "services/ticketing/src/commerce-public-http-transport.test.ts",
-        "services/ticketing/src/mysql-ticket-holder-profile-repository.ts",
-        "services/ticketing/src/mysql-ticket-reservation-repository.ts",
-        "services/ticketing/src/public-http-transport.ts",
-        "tooling/payments/checkout-mysql-integration.test.ts",
-        ".morro/changesets/MD-COMMERCE-A-20261226.json"
-      ],
-      "domains": ["commerce", "auth", "payments", "ticketing", "ordering"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-26T19:24:33.000Z"
-    }
-  }
+  "claims": {}
 }
