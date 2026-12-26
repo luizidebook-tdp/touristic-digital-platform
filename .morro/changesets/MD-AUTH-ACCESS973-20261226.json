@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-AUTH-ACCESS973-20261226",
   "objective": "verify-versioned-auth-membership-and-staging-schema-compatibility-without-operational-activation",
-  "baseSha": "c09d2993bd9873e05566e8d67bb796f100d58c1f",
-  "branch": "feat/auth-access973-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "3c2af90399bb40c3e8f5809463fd9995b94be207",
+  "branch": "chore/retire-auth-access973-570",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
