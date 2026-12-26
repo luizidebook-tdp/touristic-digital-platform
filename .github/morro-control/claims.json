@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/commerce-b-20261226-r3",
-      "baseSha": "9452f9ed123fcdd232072447c84331f2e8635ca4",
+      "baseSha": "1cb429fd31b69d356bc2d0b8e59e6aaa1c392cb3",
       "paths": [
         ".github/workflows/commerce-browser-regression.yml",
         ".github/workflows/ticketing-v2-visual-regression.yml",
