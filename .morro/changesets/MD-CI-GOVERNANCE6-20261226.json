@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-GOVERNANCE6-20261226",
   "objective": "align-search-payments-and-staging-ci-coverage-and-require-restaurant-mysql-proof",
-  "baseSha": "bdfd749cc284d2eb507b3261dbdda32c54e4878a",
+  "baseSha": "dfb37789e5ddd0fc4ea62513709bb7a45301a166",
   "branch": "chore/ci-governance6-20261226",
   "state": "IMPLEMENTING",
   "risk": "critical",
@@ -19,10 +19,19 @@
     ],
     "contracts": []
   },
-  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": [] },
-  "auth": { "capabilities": [] },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
   "dependencies": [],
   "requiredEvidence": [
     "format",
@@ -56,7 +65,10 @@
     ]
   },
   "proof": {
-    "budget": { "maxCommands": 2, "maxSeconds": 1200 },
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
     "commands": [
       {
         "id": "governance6-ownership-impact",
