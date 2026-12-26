@@ -4,7 +4,7 @@
   "objective": "allow-exact-mysql-8-4-11-and-8-4-13-for-osm-identity-inspection-and-reject-version-drift",
   "baseSha": "921b9155aa56d6cfcaa959eb81406a0258258237",
   "branch": "fix/osm-guard3-20261226",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
