@@ -623,7 +623,7 @@ export function createInMemoryAuthSecurityState(): AuthSecurityState {
     revokeSessionHandle,
     async readActiveMemberships(subject: string) {
       normalizedSubject(subject);
-      return Object.freeze([]);
+      return Promise.resolve(Object.freeze([]));
     },
     getPrincipalAdminState,
     setPrincipalAdminState,

@@ -224,7 +224,7 @@ describe("traveler purpose", () => {
     expect(await auth.resolve(sessionCookieName + "=" + dashboard)).toBeNull();
     expect(await auth.resolve("__Host-md_traveler=" + dashboard)).toBeNull();
     expect(
-      verifySessionToken(cookie!.split("=")[1]!.split(";")[0]!, secret),
+      verifySessionToken(cookie!.split("=")[1]!.split(";")[0], secret),
     ).toBeNull();
   });
   it("rejects an unverified person before registration", async () => {

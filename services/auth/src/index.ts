@@ -7,6 +7,11 @@ import {
   type AuthSessionIdentity,
 } from "@touristic/auth";
 
+import type {
+  AuthSecurityState,
+  RegisterableAuthSession,
+} from "./security-state.js";
+
 export * from "./credentials.js";
 export * from "./revocation.js";
 export * from "./security-state.js";
@@ -276,16 +281,12 @@ type VerifiedTraveler = {
   readonly subject: string;
   readonly verifiedAt: number;
 };
-type TravelerRow = VerifiedTraveler &
-  import("./security-state.js").RegisterableAuthSession;
+type TravelerRow = VerifiedTraveler & RegisterableAuthSession;
 
 // Request-scoped server ports. Never source either projection from the browser.
 export function createTravelerSessions(
   secretInput: unknown,
-  ports: Pick<
-    import("./security-state.js").AuthSecurityState,
-    "registerSession" | "isRevoked" | "revoke"
-  > & {
+  ports: Pick<AuthSecurityState, "registerSession" | "isRevoked" | "revoke"> & {
     readonly authenticate: () => Promise<VerifiedTraveler | null>;
     readonly readActive: (sessionId: string) => Promise<TravelerRow | null>;
   },
