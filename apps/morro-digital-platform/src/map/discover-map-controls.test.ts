@@ -195,7 +195,6 @@ it("localizes the location control without requesting location", () => {
   f.raw.defaultView.navigator.geolocation = { getCurrentPosition };
   const dispose = installDiscoverLocation({
     document: f.document,
-    currentLocation: () => undefined,
     onLocation: vi.fn(),
   });
   f.setLanguage("es");
@@ -249,7 +248,6 @@ it("discloses denied location and ignores a late callback after disposal", () =>
   const move = vi.fn();
   const dispose = installDiscoverLocation({
     document: f.document,
-    currentLocation: () => undefined,
     onLocation: move,
   });
   f.button.click();
@@ -262,31 +260,46 @@ it("discloses denied location and ignores a late callback after disposal", () =>
   success?.({ coords: { longitude: 1, latitude: 2 } });
   expect(move).not.toHaveBeenCalled();
 });
-it.each(["cached", "callback"])(
-  "publishes granted after %s location and camera acknowledgement",
-  (mode) => {
+it.each(["before", "during"])(
+  "discards a previous location if access is revoked %s recenter",
+  async (when) => {
     const f = fixture();
-    const center = [1, 2] as const;
-    f.raw.defaultView.navigator.geolocation = {
-      getCurrentPosition(
-        success: (p: {
-          coords: { longitude: number; latitude: number };
-        }) => void,
-      ) {
-        success({ coords: { longitude: center[0], latitude: center[1] } });
-      },
-    };
-    const move = vi.fn(() =>
-      f.map.setAttribute("data-geolocation-state", "granted"),
-    );
+    const permission = { state: "granted" };
+    const fix = {
+      coords: { longitude: 1, latitude: 2 },
+    } as GeolocationPosition;
+    let deliver: PositionCallback;
+    const getCurrentPosition = vi.fn((success: PositionCallback) => {
+      deliver = success;
+    });
+    Object.assign(f.raw.defaultView.navigator, {
+      permissions: { query: async () => permission },
+      geolocation: { getCurrentPosition },
+    });
+    const move = vi.fn();
+    const clear = vi.fn();
     const dispose = installDiscoverLocation({
       document: f.document,
-      currentLocation: () => (mode === "cached" ? center : undefined),
+      onRequest: clear,
       onLocation: move,
     });
     f.button.click();
-    expect(move).toHaveBeenCalledExactlyOnceWith(center);
-    expect(f.map.attrs.get("data-geolocation-state")).toBe("granted");
+    await Promise.resolve();
+    deliver!(fix);
+    expect(move).toHaveBeenCalledExactlyOnceWith([1, 2]);
+    expect(f.map.getAttribute("data-geolocation-state")).toBe("granted");
+
+    if (when === "before") permission.state = "denied";
+    f.button.click();
+    await Promise.resolve();
+    if (when === "during") {
+      permission.state = "denied";
+      deliver!(fix);
+    }
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(getCurrentPosition).toHaveBeenCalledTimes(when === "before" ? 1 : 2);
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(f.map.getAttribute("data-geolocation-state")).toBe("denied");
     expect(f.button.attrs.has("aria-busy")).toBe(false);
     dispose();
   },
@@ -306,7 +319,6 @@ it.each([1, 2, 3])(
     const move = vi.fn();
     const dispose = installDiscoverLocation({
       document: f.document,
-      currentLocation: () => undefined,
       onLocation: move,
     });
     f.button.click();
@@ -323,16 +335,18 @@ it("reports unavailable and camera failure without claiming granted", () => {
   const move = vi.fn(() => {
     throw Error("camera failed");
   });
-  const state: { cached?: readonly [number, number] } = {};
   const dispose = installDiscoverLocation({
     document: f.document,
-    currentLocation: () => state.cached,
     onLocation: move,
   });
   f.button.click();
   expect(f.map.attrs.get("data-geolocation-state")).toBe("unavailable");
   expect(move).not.toHaveBeenCalled();
-  state.cached = [1, 2];
+  f.raw.defaultView.navigator.geolocation = {
+    getCurrentPosition(success: PositionCallback) {
+      success({ coords: { longitude: 1, latitude: 2 } } as GeolocationPosition);
+    },
+  };
   f.button.click();
   expect(f.map.attrs.get("data-geolocation-state")).toBe("error");
   dispose();
@@ -352,7 +366,6 @@ it("ignores superseded callbacks and reports asynchronous camera failure", () =>
   });
   const dispose = installDiscoverLocation({
     document: f.document,
-    currentLocation: () => undefined,
     onLocation: move,
   });
   f.button.click();
