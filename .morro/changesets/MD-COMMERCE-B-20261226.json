@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-COMMERCE-B-20261226",
+  "objective": "bind-ticketing-holds-to-accepted-quotes-and-recover-guest-attempts-without-duplicate-commercial-effects",
+  "baseSha": "086c33297b5b53efee5941cef50e5840ab7abcf3",
+  "branch": "feat/commerce-b-20261226",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/commerce-browser-regression.yml",
+      "apps/morro-digital-platform/public/ticketing.js",
+      "apps/morro-digital-platform/src/layouts/app-shell.ts",
+      "apps/morro-digital-platform/src/runtime/commerce-i18n.ts",
+      "packages/ticketing/src/reservations.ts",
+      "services/ticketing/src/commerce-public-http-transport.test.ts",
+      "services/ticketing/src/commerce-public-http-transport.ts",
+      "services/ticketing/src/mysql-ticket-holder-profile-repository.ts",
+      "services/ticketing/src/mysql-ticket-reservation-repository.ts",
+      "services/ticketing/src/public-http-transport-validity.test.ts",
+      "services/ticketing/src/public-http-transport.ts",
+      "services/ticketing/src/reservation-mysql-integration.test.ts",
+      ".morro/changesets/MD-COMMERCE-B-20261226.json"
+    ],
+    "contracts": [
+      "commerce-offering-identity",
+      "reservation-capacity",
+      "ticket-fulfillment"
+    ]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": [
+      "ticketing_inventory",
+      "ticketing_inventory_ownership",
+      "ticketing_inventory_catalog_bindings",
+      "ticketing_admission_profiles",
+      "ticketing_holder_profiles",
+      "ticketing_reservations",
+      "ticketing_reservation_events"
+    ]
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "commerce-b-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "commerce-b-suite-scheduler",
+        "argv": ["node", "--test", "tooling/ci/suite-scheduler.test.mjs"],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}

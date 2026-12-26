@@ -1,5 +1,31 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-COMMERCE-B-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/commerce-b-20261226",
+      "baseSha": "086c33297b5b53efee5941cef50e5840ab7abcf3",
+      "paths": [
+        ".github/workflows/commerce-browser-regression.yml",
+        "apps/morro-digital-platform/public/ticketing.js",
+        "apps/morro-digital-platform/src/layouts/app-shell.ts",
+        "apps/morro-digital-platform/src/runtime/commerce-i18n.ts",
+        "packages/ticketing/src/reservations.ts",
+        "services/ticketing/src/commerce-public-http-transport.test.ts",
+        "services/ticketing/src/commerce-public-http-transport.ts",
+        "services/ticketing/src/mysql-ticket-holder-profile-repository.ts",
+        "services/ticketing/src/mysql-ticket-reservation-repository.ts",
+        "services/ticketing/src/public-http-transport-validity.test.ts",
+        "services/ticketing/src/public-http-transport.ts",
+        "services/ticketing/src/reservation-mysql-integration.test.ts",
+        ".morro/changesets/MD-COMMERCE-B-20261226.json"
+      ],
+      "domains": ["ci-release", "map", "commerce", "ticketing"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T20:22:29.000Z"
+    }
+  }
 }
