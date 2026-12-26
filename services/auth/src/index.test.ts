@@ -87,9 +87,17 @@ describe("M48 auth server security primitives", () => {
       nowEpochSeconds: now,
       sessionId: "authority-test",
     });
-    const payload = JSON.parse(
-      Buffer.from(token!.split(".")[0], "base64url").toString("utf8"),
+    const encoded = token?.split(".")[0];
+    if (!encoded) throw new Error("Expected a signed session payload");
+    const payload: unknown = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8"),
     );
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      Array.isArray(payload)
+    )
+      throw new Error("Expected a session payload object");
     const sign = (data: object) => {
       const part = Buffer.from(JSON.stringify(data)).toString("base64url");
       return (

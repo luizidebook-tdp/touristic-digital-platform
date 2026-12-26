@@ -158,7 +158,7 @@ describe("Auth principal administrative state", () => {
     expect(execute.mock.calls[4]?.[0]).toContain(
       "UPDATE auth_session_registry",
     );
-    const now = execute.mock.calls[4]?.[1]?.[0];
+    const now: unknown = execute.mock.calls[4]?.[1]?.[0];
     expect(Number.isSafeInteger(now)).toBe(true);
     expect(execute.mock.calls[4]?.[1]).toEqual([
       now,
