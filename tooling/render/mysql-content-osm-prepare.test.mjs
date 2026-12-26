@@ -67,6 +67,7 @@ async function fixture(t, change = {}) {
   const connection = {
     threadId: 41,
     definition: table,
+    version: "8.4.13",
     async query(sql) {
       if (sql.startsWith("SELECT DATABASE()"))
         return [
@@ -75,7 +76,7 @@ async function fixture(t, change = {}) {
               db: "fixture",
               uuid: "test-server",
               cid: 41,
-              version: "8.4.13",
+              version: this.version,
               pageSize: 16384,
               engine: "InnoDB",
               rowFormat: "Dynamic",
@@ -95,26 +96,29 @@ async function fixture(t, change = {}) {
 }
 
 test("review only, exact source and draft without approval or business", async (t) => {
-  const { run } = await fixture(t);
-  const { decision, draft } = await run();
-  assert.equal(decision, "review_only");
-  assert.deepEqual(draft, {
-    id: input.documentId,
-    kind: "place",
-    destinationId: input.destinationId,
-    locale: input.locale,
-    sourceReference: input.sourceReference,
-    status: "draft",
-    version: 1,
-    createdAt: draft.createdAt,
-    updatedAt: draft.createdAt,
-    fields: {
-      title: sample.node.tags.name,
-      osmLatitude: 0.001,
-      osmLongitude: 0.002,
-      osmVersion: 7,
-    },
-  });
+  const { run, deps } = await fixture(t);
+  for (const version of ["8.4.11", "8.4.13"]) {
+    deps.connection.version = version;
+    const { decision, draft } = await run();
+    assert.equal(decision, "review_only");
+    assert.deepEqual(draft, {
+      id: input.documentId,
+      kind: "place",
+      destinationId: input.destinationId,
+      locale: input.locale,
+      sourceReference: input.sourceReference,
+      status: "draft",
+      version: 1,
+      createdAt: draft.createdAt,
+      updatedAt: draft.createdAt,
+      fields: {
+        title: sample.node.tags.name,
+        osmLatitude: 0.001,
+        osmLongitude: 0.002,
+        osmVersion: 7,
+      },
+    });
+  }
 });
 
 test("no ambiguous target, invalid index order or wrong database", async (t) => {
@@ -130,6 +134,9 @@ test("no ambiguous target, invalid index order or wrong database", async (t) => 
     .join("\n");
   await assert.rejects(run(), /OSM_INDEX_REQUIRED/);
   deps.connection.definition = table;
+  deps.connection.version = "8.4.12";
+  await assert.rejects(run(), /OSM_TARGET_UNPROVEN/);
+  deps.connection.version = "8.4.11";
   plan.target.database = "different";
   await assert.rejects(run(), /OSM_TARGET_UNPROVEN/);
 });

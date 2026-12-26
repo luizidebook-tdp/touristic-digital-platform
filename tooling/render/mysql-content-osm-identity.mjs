@@ -301,7 +301,8 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
   return true;
 }
 
-// ITA30, MySQL 8.4.13. Pin the full SHOW CREATE TABLE result, including
+// ITA30 and staging compatibility, physically proven on MySQL 8.4.13 and
+// 8.4.11. Both share the exact full SHOW CREATE TABLE results, including
 // expressions, collations, index order, visibility and all unrelated columns.
 const original =
   "43b6ecad302dfb8b8b4eaa2a5279074b8a5a305aacab05828557aa28392f5040";
@@ -327,7 +328,7 @@ async function inspectTable(connection, target) {
     !Number.isSafeInteger(meta.cid) ||
     meta.cid <= 0 ||
     connection.threadId !== meta.cid ||
-    meta.version !== "8.4.13" ||
+    (meta.version !== "8.4.13" && meta.version !== "8.4.11") ||
     meta.pageSize !== 16384 ||
     meta.engine !== "InnoDB" ||
     meta.rowFormat !== "Dynamic"
@@ -342,7 +343,7 @@ async function inspectTable(connection, target) {
     .update(result[0]["Create Table"])
     .digest("hex");
   if (hash !== original && hash !== installed) throw Error("OSM_SCHEMA_DRIFT");
-  return { cid: meta.cid, hash };
+  return { cid: meta.cid, version: meta.version, hash };
 }
 
 function audit(rows, candidate) {
@@ -417,7 +418,11 @@ export async function inspectOsmIdentity(connection, target, candidate) {
   if (!Array.isArray(rows)) throw Error("OSM_SCAN_INCOMPLETE");
   const counts = audit(rows, selection);
   const after = await inspectTable(connection, expected);
-  if (before.cid !== after.cid || before.hash !== after.hash)
+  if (
+    before.cid !== after.cid ||
+    before.version !== after.version ||
+    before.hash !== after.hash
+  )
     throw Error("OSM_INSPECTION_CHANGED");
   return Object.freeze({
     index: before.hash === installed ? "installed" : "absent",

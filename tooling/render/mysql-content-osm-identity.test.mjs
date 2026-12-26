@@ -24,8 +24,14 @@ const place = {
   source_reference: "osm:node:42",
 };
 
-function inspect(rows, definition = table, changed = false) {
+function inspect(
+  rows,
+  definition = table,
+  changed = false,
+  { metadata = {}, laterMetadata = {}, expectedTarget = target } = {},
+) {
   let reads = 0;
+  let metaReads = 0;
   return inspectOsmIdentity(
     {
       threadId: 41,
@@ -41,6 +47,8 @@ function inspect(rows, definition = table, changed = false) {
                 pageSize: 16384,
                 engine: "InnoDB",
                 rowFormat: "Dynamic",
+                ...metadata,
+                ...(metaReads++ ? laterMetadata : {}),
               },
             ],
           ];
@@ -59,7 +67,7 @@ function inspect(rows, definition = table, changed = false) {
         return [rows.map((row) => ({ population: rows.length, ...row }))];
       },
     },
-    target,
+    expectedTarget,
   );
 }
 
@@ -112,6 +120,62 @@ test("reject incomplete, ambiguous and noncanonical inventory", async () => {
 test("refuse altered metadata before or during inspection", async () => {
   await assert.rejects(inspect([], table + " "), /OSM_SCHEMA_DRIFT/);
   await assert.rejects(inspect([], table, true), /OSM_SCHEMA_DRIFT/);
+});
+
+test("only physically proven patch versions admit the exact schema", async () => {
+  for (const version of ["8.4.11", "8.4.13"]) {
+    const result = await inspect([], table, false, { metadata: { version } });
+    assert.deepEqual(result, { index: "absent", identities: 0, unknown: 0 });
+    await assert.rejects(
+      inspect([], table + " ", false, { metadata: { version } }),
+      /OSM_SCHEMA_DRIFT/,
+    );
+  }
+  for (const version of [
+    "8.4.10",
+    "8.4.12",
+    "8.4.14",
+    "8.4",
+    "8.4.11-custom",
+    "8.4.11 ",
+    null,
+    undefined,
+    8.411,
+  ])
+    await assert.rejects(
+      inspect([], table, false, { metadata: { version } }),
+      /OSM_TARGET_UNPROVEN/,
+    );
+});
+
+test("8.4.11 still binds exact target and InnoDB metadata", async () => {
+  for (const delta of [
+    { db: "foreign" },
+    { uuid: "foreign" },
+    { cid: 42 },
+    { pageSize: 8192 },
+    { engine: "MyISAM" },
+    { rowFormat: "Compact" },
+  ])
+    await assert.rejects(
+      inspect([], table, false, { metadata: { version: "8.4.11", ...delta } }),
+      /OSM_TARGET_UNPROVEN/,
+    );
+  for (const expectedTarget of [null, {}, { database: "fixture" }])
+    await assert.rejects(
+      inspect([], table, false, {
+        metadata: { version: "8.4.11" },
+        expectedTarget,
+      }),
+      /OSM_TARGET_UNPROVEN/,
+    );
+  await assert.rejects(
+    inspect([], table, false, {
+      metadata: { version: "8.4.11" },
+      laterMetadata: { version: "8.4.13" },
+    }),
+    /OSM_INSPECTION_CHANGED/,
+  );
 });
 
 const sha = (data) => createHash("sha256").update(data).digest("hex");
