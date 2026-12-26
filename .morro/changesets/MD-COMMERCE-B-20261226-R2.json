@@ -4,7 +4,7 @@
   "objective": "bind-ticketing-holds-to-accepted-quotes-and-recover-guest-attempts-without-duplicate-commercial-effects",
   "baseSha": "8217e944bd0b514607e8aa3ae19a9a53632fae5d",
   "branch": "feat/commerce-b-20261226-r2",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
