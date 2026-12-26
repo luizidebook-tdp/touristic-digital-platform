@@ -562,7 +562,10 @@ function syncScopeControls() {
           ? "Destino indisponível"
           : "Selecione um destino";
   }
-  destinationSelector.value = available ? current : "";
+  const { view, detail } = parseControlCenterHash(globalThis.location.hash);
+  const onDocument = view === "content" && detail && state === "ready";
+  if (onDocument && placeholder) placeholder.textContent = "Destino na ficha";
+  destinationSelector.value = available && !onDocument ? current : "";
   destinationSelector.title =
     state === "unavailable"
       ? "Destino indisponível. Selecione outro destino ou retorne à Visão Global."
@@ -643,6 +646,8 @@ function selectDestinationContext(destinationId) {
     syncScopeControls();
     return;
   }
+  // Show the committed context while the proposed value awaits consent.
+  syncScopeControls();
   // A destination switch cannot relabel an already rendered global/detail page.
   // Until the form-specific dirty guard is integrated, require explicit consent
   // before leaving any non-overview surface.
@@ -853,6 +858,7 @@ document.addEventListener("click", (event) => {
 });
 
 globalThis.addEventListener("hashchange", () => {
+  syncScopeControls();
   if (routeFromHash() !== "overview") pendingOverviewSection = null;
   const current = globalThis.sessionStorage.getItem(selectedNavKey);
   const item = allItems.find((candidate) => candidate.key === current);
@@ -893,4 +899,29 @@ rebuildNav();
 syncActorIdentity();
 syncSidebarState();
 syncScopeControls();
-void hydrateDestinationSelector();
+const initialDestinations = hydrateDestinationSelector();
+
+export async function bindDestinationEditor(id, isCurrent) {
+  await initialDestinations;
+  const onDetail = () => {
+    const { view, detail } = parseControlCenterHash(globalThis.location.hash);
+    return (
+      isCurrent() &&
+      view === "destinations" &&
+      detail === encodeURIComponent(id)
+    );
+  };
+  // A just-created destination may not be in the initial authorized list.
+  if (onDetail() && !readableDestinations.has(id))
+    await hydrateDestinationSelector();
+  if (!onDetail() || !changeScope("destination", id))
+    throw new Error("Destino indisponível no contexto atual.");
+  refreshDestinationLinks();
+  return () =>
+    onDetail() &&
+    readableDestinations.has(id) &&
+    globalThis.sessionStorage.getItem(destinationScopeKey) === "destination" &&
+    readDestinationContext() === id &&
+    destinationSelector?.value === id &&
+    !destinationSelector.disabled;
+}

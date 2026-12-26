@@ -9,6 +9,12 @@ import {
   resolvePublicDestinationRequest,
 } from "./destination-request-resolver.mjs";
 
+import {
+  createSharedDestinationPolicy,
+  requiresDestinationOwner,
+  resolvePublicDestination,
+} from "./destination-public-projection.mjs";
+
 const MORRO = "morro-de-sao-paulo";
 const ITACARE = "itacare";
 const allowedHosts = parsePublicDestinationHosts(
@@ -164,4 +170,177 @@ describe("destination public context resolution", () => {
       ITACARE,
     );
   });
+});
+
+describe("owner suspension at the public runtime boundary", () => {
+  const root = "/api/runtime/destination";
+  async function read(path, load, hosts = allowedHosts) {
+    const scope = resolve("localhost", path, hosts);
+    if (scope.status !== 200) return null;
+    const runtime = { state: "configured", service: { read: load } };
+    return resolvePublicDestination(
+      runtime,
+      { id: scope.destinationId },
+      {
+        requireOwner:
+          !scope.legacyMorroFallbackAllowed ||
+          requiresDestinationOwner(runtime, hosts),
+      },
+    );
+  }
+  for (const path of [root, "/d/" + MORRO + root, "/d/" + ITACARE + root]) {
+    it("does not serve an explicitly suspended owner at " + path, async () => {
+      const suspended = async (id) => ({
+        status: "found",
+        data: { id, status: "suspended" },
+      });
+      assert.equal(await read(path, suspended), null);
+      if (path === root) assert.equal(await read(path, suspended, {}), null);
+    });
+  }
+  it("denies an unknown destination before lookup", async () => {
+    let reads = 0;
+    assert.equal(await read("/d/unknown" + root, () => ++reads), null);
+    assert.equal(reads, 0);
+  });
+  it("requires the bootstrapped owner even without a host list", async () => {
+    for (const load of [
+      async () => ({ status: "not_found" }),
+      async () => {
+        throw new Error("offline");
+      },
+    ]) {
+      assert.equal(await read(root, load, {}), null);
+      assert.equal(await read("/d/" + ITACARE + root, load), null);
+    }
+  });
+  it("allows only unconfigured legacy Morro without a host list", () => {
+    const absent = {
+      state: "unavailable",
+      reason: "DESTINATIONS_DATABASE_URL_REQUIRED",
+      service: null,
+    };
+    assert.equal(requiresDestinationOwner(absent, {}), false);
+    assert.equal(requiresDestinationOwner(absent, allowedHosts), true);
+    assert.equal(requiresDestinationOwner({ state: "unavailable" }, {}), true);
+  });
+});
+
+it("gates one shared destination per request without widening host or template defaults", async () => {
+  const host = "shared.example",
+    id = "ilheus";
+  const hosts = parsePublicDestinationHosts(
+    JSON.stringify({
+      [host]: [MORRO, ITACARE],
+      "dedicated.example": [ITACARE],
+    }),
+  );
+  const templates = { [MORRO]: { id: MORRO }, [ITACARE]: { id: ITACARE } };
+  const binding = { host, destinationId: id, version: 2 };
+  const publication = { countryCode: "BR", radiusMeters: 18000, binding };
+  const doc = {
+    id,
+    status: "active",
+    version: 2,
+    modules: ["map"],
+    featureFlags: { map: true },
+    branding: { name: "Ilhéus" },
+    currency: "BRL",
+    timezone: "America/Bahia",
+    center: { lat: -14.79, lng: -39.04, publication },
+  };
+  let current = doc,
+    reads = 0;
+  const runtime = {
+    state: "configured",
+    service: {
+      async read(key) {
+        reads++;
+        assert.equal(key, id);
+        if (!current) throw new Error("offline");
+        return { status: "found", data: current };
+      },
+    },
+  };
+  const policy = createSharedDestinationPolicy(host, hosts, templates, runtime);
+  const route = (path, name = host, method = "GET") =>
+    policy.route(name, new URL("https://shared.example" + path), method);
+  assert.throws(() =>
+    createSharedDestinationPolicy(
+      "dedicated.example",
+      hosts,
+      templates,
+      runtime,
+    ),
+  );
+  for (const path of [
+    "/",
+    "/d/itacare",
+    "/api/runtime/destination",
+    "/d/morro-de-sao-paulo",
+    "/api/places/v1/map?destinationId=ilheus",
+  ]) {
+    const base = await route(path);
+    assert.equal(base.hosts, hosts);
+    assert.equal(base.templates, templates);
+  }
+  const prefix = "/d/ilheus",
+    map = prefix + "/api/places/v1/map";
+  for (const path of [
+    map,
+    map + "?destinationId=itacare",
+    map + "?destinationId=ilheus&destinationId=ilheus",
+    prefix + "/api/places/v1/place?destinationId=itacare",
+    prefix + "/api/runtime/destination?destinationId=itacare",
+  ])
+    assert.equal(await route(path), null);
+  assert.equal(await route(prefix, "dedicated.example"), null);
+  assert.equal(await route(prefix, host, "POST"), null);
+  assert.equal(reads, 0);
+  for (const path of [
+    prefix,
+    prefix + "/api/runtime/destination",
+    map + "?destinationId=ilheus",
+    prefix + "/api/places/v1/item",
+  ]) {
+    const scoped = await route(path);
+    assert.deepEqual(scoped.hosts[host], [MORRO, ITACARE, id]);
+    const result = await resolvePublicDestination(
+      runtime,
+      scoped.templates[id],
+    );
+    assert.equal(result.id, id);
+    assert.equal(result.modules.map, true);
+    assert.equal(result.radiusMeters, 18000);
+    assert.deepEqual(result.center, { latitude: -14.79, longitude: -39.04 });
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /binding|version|publication|shared\.example/,
+    );
+  }
+  const previously = (await route(prefix)).templates[id];
+  for (current of [
+    null,
+    { ...doc, id: ITACARE },
+    { ...doc, version: 3 },
+    { ...doc, status: "suspended" },
+    { ...doc, featureFlags: { map: false } },
+    ...[
+      null,
+      { ...binding, host: "other.example" },
+      { ...binding, destinationId: ITACARE },
+      { ...binding, version: 1 },
+    ].map((grant) => ({
+      ...doc,
+      center: {
+        ...doc.center,
+        publication: { ...publication, binding: grant },
+      },
+    })),
+  ]) {
+    assert.equal(await route(prefix), null);
+    assert.equal(await resolvePublicDestination(runtime, previously), null);
+  }
+  assert.deepEqual(hosts[host], [MORRO, ITACARE]);
+  assert.equal(Object.hasOwn(templates, id), false);
 });

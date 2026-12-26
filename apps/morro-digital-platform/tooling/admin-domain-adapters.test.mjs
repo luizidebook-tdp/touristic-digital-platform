@@ -800,14 +800,49 @@ describe("Control Center Destination owner adapter", () => {
           );
         },
       });
-      await adapter.handle({ request: req, response, requestUrl });
+      await adapter.handle({
+        request: req,
+        response,
+        requestUrl,
+        authorizeDestinationWrite: async () => true,
+      });
       return { code: response.statusCode, body: JSON.parse(response.payload) };
     }
+    const legacy = await service.read("morro-de-sao-paulo");
+    service.read.mockResolvedValueOnce({
+      ...legacy,
+      data: {
+        ...legacy.data,
+        modules: ["map", "extension"],
+        featureFlags: { map: false, assistant: true, custom: true },
+      },
+    });
+    expect((await send("GET")).body.effectiveModules).toEqual([
+      "extension",
+      "assistant",
+    ]);
     const first = (await send("GET")).body.data;
     const second = (await send("GET")).body.data;
     expect([first.version, second.version]).toEqual([1, 1]);
+    for (const change of [
+      { modules: [] },
+      { featureFlags: { map: false } },
+      { featureFlags: { ["map" + String.fromCharCode(0)]: false } },
+      { center: { ...first.center, lat: 89.01 } },
+      { center: { ...first.center, lat: -90 } },
+    ]) {
+      expect(
+        (
+          await send("PUT", {
+            destination: { ...first, ...change },
+            expectedVersion: 1,
+          })
+        ).code,
+      ).toBe(400);
+    }
+    expect(service.replace).not.toHaveBeenCalled();
     const saved = await send("PUT", {
-      destination: { ...first, modules: ["navigation", "assistant"] },
+      destination: { ...first, modules: ["map", "navigation", "assistant"] },
       expectedVersion: first.version,
     });
     expect(saved).toMatchObject({ code: 200, body: { data: { version: 2 } } });
@@ -836,7 +871,7 @@ describe("Control Center Destination owner adapter", () => {
     expect(service.replace).toHaveBeenCalledTimes(1);
     expect(service.replace).toHaveBeenCalledWith(
       first.id,
-      { ...first, modules: ["navigation", "assistant"] },
+      { ...first, modules: ["map", "navigation", "assistant"] },
       1,
     );
     expect(service.setStatus).not.toHaveBeenCalled();
@@ -848,6 +883,94 @@ describe("Control Center Destination owner adapter", () => {
     });
     expect(service.setStatus).toHaveBeenCalledTimes(1);
     expect(service.setStatus).toHaveBeenCalledWith(first.id, "suspended", 2);
+  });
+
+  it("requires explicit host publication and reconciles a lost CAS response without replay", async () => {
+    const { DestinationAdminService, MemoryDestinationRepository } =
+      await import("@touristic/destinations-server");
+    const service = new DestinationAdminService(
+      new MemoryDestinationRepository(),
+    );
+    const adapter = createDestinationAdminAdapter(
+      { service },
+      { host: "shared.example", isStatic: (id) => id === "morro-de-sao-paulo" },
+    );
+    const { data } = await destinationService().read("morro-de-sao-paulo");
+    const draft = {
+      ...data,
+      id: "ilheus",
+      status: "suspended",
+      center: {
+        ...data.center,
+        publication: { countryCode: "BR", radiusMeters: 13000, binding: null },
+      },
+    };
+    const active = { ...draft, status: "active" };
+    const allow = vi.fn(async () => true);
+    async function write(method, payload, authorizeDestinationWrite = allow) {
+      const response = responseCapture();
+      const req = Object.assign(request(method), {
+        async *[Symbol.asyncIterator]() {
+          yield JSON.stringify({ ...payload, reason: "Publicação revisada" });
+        },
+      });
+      const requestUrl = new URL(
+        "http://localhost/api/admin/v1/destinations" +
+          (method === "POST" ? "" : "/ilheus"),
+      );
+      await adapter.handle({
+        request: req,
+        response,
+        requestUrl,
+        authorizeDestinationWrite,
+      });
+      return { code: response.statusCode, ...JSON.parse(response.payload) };
+    }
+    expect((await write("POST", { destination: active })).code).toBe(400);
+    expect(
+      (await write("POST", { destination: draft }, async () => false)).code,
+    ).toBe(403);
+    expect((await write("POST", { destination: draft })).code).toBe(201);
+    expect(
+      (await write("PUT", { destination: active, expectedVersion: 1 })).code,
+    ).toBe(400);
+    expect(
+      (await write("PATCH", { status: "active", expectedVersion: 1 })).code,
+    ).toBe(400);
+    const publish = {
+      destination: active,
+      expectedVersion: 1,
+      publishOnSharedHost: true,
+    };
+    const replace = service.replace.bind(service);
+    const cas = vi
+      .spyOn(service, "replace")
+      .mockImplementationOnce(async (...args) => {
+        await replace(...args);
+        throw new Error("reply lost");
+      });
+    expect(await write("PUT", publish)).toEqual({
+      code: 503,
+      error: "DESTINATION_WRITE_UNCONFIRMED",
+      observedVersion: 2,
+    });
+    expect(allow).toHaveBeenLastCalledWith("ilheus", "Publicação revisada", 1);
+    expect((await write("PUT", publish)).code).toBe(409);
+    expect(cas).toHaveBeenCalledTimes(1);
+    expect(await service.read("ilheus")).toMatchObject({
+      data: {
+        version: 2,
+        center: {
+          publication: {
+            binding: {
+              host: "shared.example",
+              destinationId: "ilheus",
+              version: 2,
+            },
+          },
+        },
+      },
+    });
   });
 
   it("lists through the Destination owner service", async () => {
@@ -905,6 +1028,7 @@ describe("Control Center Destination owner adapter", () => {
       },
     });
     const audit = await adapter.handle({
+      authorizeDestinationWrite: async () => true,
       request: req,
       response,
       requestUrl: new URL(
