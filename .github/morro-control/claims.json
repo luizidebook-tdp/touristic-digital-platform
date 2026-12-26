@@ -1,5 +1,25 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-ITA30-OSM-PREPARE-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/ita30-osm-prepare-20261226",
+      "baseSha": "890769742089afd14a1a2ccc75b0e780d68c4132",
+      "paths": [
+        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+        "tooling/render/mysql-content-osm-identity.mjs",
+        "tooling/render/mysql-content-osm-identity.sql",
+        "tooling/render/mysql-content-osm-identity.test.mjs",
+        "tooling/render/mysql-content-osm-prepare.mjs",
+        "tooling/render/mysql-content-osm-prepare.test.mjs",
+        ".morro/changesets/MD-ITA30-OSM-PREPARE-20261226.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T06:22:18.000Z"
+    }
+  }
 }
