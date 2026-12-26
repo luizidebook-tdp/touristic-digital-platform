@@ -1056,7 +1056,7 @@ test("claim collision ignore is exact-path only and explicit", () => {
 });
 
 // Invoke the actual workflow CLI: component-only collision tests missed this path.
-function acquisitionCliFixture(scenario, persistentOnly = false) {
+function acquisitionCliFixture(scenario, persistentOnly = false, prefix = "") {
   const root = mkdtempSync(resolve(tmpdir(), "claim-acquisition-cli-"));
   const registryPath = ".github/morro-control/claims.json";
   const ledgerPath = ".github/morro-control/events.ndjson";
@@ -1094,7 +1094,7 @@ function acquisitionCliFixture(scenario, persistentOnly = false) {
     payloadVersion: 1,
     payload: {},
   };
-  const originalLedger = JSON.stringify(originalEvent) + "\n";
+  const originalLedger = prefix + JSON.stringify(originalEvent) + "\n";
   git(root, ["init", "-q", "-b", branch]);
   git(root, ["config", "user.name", "CLI Regression"]);
   git(root, ["config", "user.email", "cli@example.invalid"]);
@@ -1530,8 +1530,8 @@ test("persistent-only acquisition permits disjoint implementation and preserved 
   }
 });
 
-function reanchorCliFixture(scenario) {
-  const f = acquisitionCliFixture("valid", true);
+function reanchorCliFixture(scenario, prefix = "") {
+  const f = acquisitionCliFixture("valid", true, prefix);
   f.canonicalRegistry = structuredClone(f.registry);
   f.canonicalManifest = structuredClone(f.manifest);
   f.manifest.baseSha = f.head;
@@ -1738,4 +1738,42 @@ for (const scenario of [
       rmSync(f.root, { recursive: true, force: true });
     }
   });
+}
+
+for (const action of ["acquisition", "reanchor"]) {
+  for (const malformed of [false, true]) {
+    test("large ledger: " + action + ", malformed tail=" + malformed, () => {
+      const event = {
+        schemaVersion: 1,
+        eventId: "evt-large",
+        eventType: "MERGED",
+        observedAt: "2026-09-30T00:00:00Z",
+        actor: "ORCHESTRATOR",
+        entity: "MD-LARGE",
+        payloadVersion: 1,
+        payload: { text: "x".repeat(1024 * 1024) },
+      };
+      let prefix = JSON.stringify(event) + "\n";
+      if (malformed)
+        prefix +=
+          JSON.stringify({ ...event, eventId: "bad", payload: {} }) + "\n";
+      const f =
+        action === "acquisition"
+          ? acquisitionCliFixture("valid", true, prefix)
+          : reanchorCliFixture("valid", prefix);
+      try {
+        const verify = () => buildClaimGuardProof(f.root, f.env);
+        if (malformed) {
+          assert.throws(verify, /EVENT_ID_INVALID/u);
+        } else {
+          const proof = verify();
+          assert.equal(proof.status, "pass");
+          assert.equal(proof[action], true);
+          assert.equal(proof.exactHead, f.env.EXPECTED_CANDIDATE_SHA);
+        }
+      } finally {
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+  }
 }
