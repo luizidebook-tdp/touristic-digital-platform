@@ -236,11 +236,11 @@ export function installDiscoverLayer({
 }
 export function installDiscoverLocation({
   document,
-  currentLocation,
+  onRequest,
   onLocation,
 }: {
   document: Document;
-  currentLocation: () => readonly [number, number] | undefined;
+  onRequest?: () => void;
   onLocation: (center: readonly [number, number]) => void;
 }): () => void {
   const button = document.getElementById("recenter-map-control");
@@ -265,29 +265,34 @@ export function installDiscoverLocation({
     status.show(key);
     button.removeAttribute("aria-busy");
   };
-  const click = () => {
-    if (destroyed) return;
-    const request = ++generation;
-    const cached = currentLocation();
-    if (cached) {
-      try {
-        onLocation(cached);
-        report("granted", "located");
-      } catch {
-        report("error", "locationError");
-      }
-      return;
-    }
-    const geo = document.defaultView?.navigator.geolocation;
+  const recenter = async (request: number) => {
+    onRequest?.();
+    map?.removeAttribute("data-geolocation-state");
+    const nav = document.defaultView?.navigator;
+    const geo = nav?.geolocation;
     if (!geo) {
       report("unavailable", "unavailable");
       return;
     }
     button.setAttribute("aria-busy", "true");
     status.show("locating");
+    let permission: PermissionStatus | undefined;
+    if (nav?.permissions) {
+      try {
+        permission = await nav.permissions.query({ name: "geolocation" });
+      } catch {
+        // Unsupported permission queries still require browser geolocation.
+      }
+      if (destroyed || request !== generation) return;
+      if (permission?.state === "denied") return report("denied", "denied");
+    }
+    const wasGranted = permission?.state === "granted";
     geo.getCurrentPosition(
       (position) => {
         if (destroyed || request !== generation) return;
+        if (permission?.state === "denied") return report("denied", "denied");
+        if (wasGranted && permission?.state === "prompt")
+          return report("error", "locationError");
         try {
           onLocation([position.coords.longitude, position.coords.latitude]);
           report("granted", "located");
@@ -304,6 +309,14 @@ export function installDiscoverLocation({
       },
       { enableHighAccuracy: true, maximumAge: 15000, timeout: 8000 },
     );
+  };
+  const click = () => {
+    if (destroyed) return;
+    const request = ++generation;
+    void recenter(request).catch(() => {
+      if (!destroyed && request === generation)
+        report("error", "locationError");
+    });
   };
   button.addEventListener("click", click);
   return () => {

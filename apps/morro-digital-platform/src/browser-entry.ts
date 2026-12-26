@@ -48,7 +48,10 @@ import {
   type GlobalViewControl,
 } from "./map/global-view-control.js";
 import { legacyPage } from "./map/explore-locations-control.js";
-import { destinationPagePresentation } from "./destinations/destination-page.js";
+import {
+  destinationPagePresentation,
+  takeDestinationStartup,
+} from "./destinations/destination-page.js";
 import { createV1ExploreMarkerElement } from "./map/explore-marker-element.js";
 import { getV1ExploreUiCopy } from "./map/explore-v1-i18n.js";
 import { initializeMorroBrowserLocale } from "./runtime/browser-locale.js";
@@ -107,6 +110,12 @@ const DISCOVER_POI_CATEGORIES = Object.freeze([
 ] as const);
 const SPLASH_VISIBLE_MS = 800;
 const SPLASH_FADE_MS = 550;
+
+const legacyMapPage =
+  legacyPage(document) && !destinationPagePresentation(document);
+const startupDestination = legacyMapPage
+  ? undefined
+  : takeDestinationStartup(document);
 
 initializeMorroBrowserLocale({ document });
 const browserAnalytics = installMorroBrowserAnalytics({ document, window });
@@ -336,7 +345,7 @@ const mapStyleReadiness = createMapStyleReadinessTracker();
 let activeNavigationRuntimeInstall: BrowserNavigationRuntimeInstall | undefined;
 let activeGlobalViewControl: GlobalViewControl | undefined;
 let activeCurrentLocationMarker: MapboxGlMarkerLike | undefined;
-let activeCurrentLocation: readonly [number, number] | undefined;
+let locationRequest = 0;
 let activeDiscoverRecenterCleanup: (() => void) | undefined;
 let activeMapLayerCleanup: (() => void) | undefined;
 let activeDiscoverPoiMarkers: MapboxGlMarkerLike[] = [];
@@ -365,7 +374,6 @@ function clearBrowserNavigationRuntime(): void {
   activeDiscoverPoiMarkers = [];
   activeCurrentLocationMarker?.remove();
   activeCurrentLocationMarker = undefined;
-  activeCurrentLocation = undefined;
   mapContainer?.removeAttribute("data-current-location");
   mapContainer?.removeAttribute("data-geolocation-state");
   activeGlobalViewControl?.destroy();
@@ -386,7 +394,6 @@ function presentCurrentLocation(
   const element = document.createElement("div");
   element.className = "md-current-location-marker";
   element.setAttribute("aria-hidden", "true");
-  activeCurrentLocation = Object.freeze([longitude, latitude]);
   const marker = new sdk.Marker({ element, anchor: "center" }).setLngLat([
     longitude,
     latitude,
@@ -656,6 +663,8 @@ async function installGrantedCurrentLocationMarker(
   map: MapboxGlMapLike,
   sdk: MapboxGlModuleLike,
 ): Promise<void> {
+  const request = locationRequest;
+  const current = () => activeRealMap === map && request === locationRequest;
   const permissions = window.navigator.permissions;
   const geolocation = window.navigator.geolocation;
   if (!permissions || !geolocation) {
@@ -667,21 +676,26 @@ async function installGrantedCurrentLocationMarker(
   try {
     permission = await permissions.query({ name: "geolocation" });
   } catch {
+    if (!current()) return;
     mapContainer?.setAttribute("data-geolocation-state", "unknown");
     return;
   }
+  if (!current()) return;
   mapContainer?.setAttribute("data-geolocation-state", permission.state);
   if (permission.state !== "granted") return;
 
   geolocation.getCurrentPosition(
-    (position) =>
+    (position) => {
+      if (!current() || permission.state !== "granted") return;
       presentCurrentLocation(
         map,
         sdk,
         position.coords.longitude,
         position.coords.latitude,
-      ),
+      );
+    },
     (error) => {
+      if (!current()) return;
       mapContainer?.removeAttribute("data-current-location");
       mapContainer?.setAttribute(
         "data-geolocation-state",
@@ -734,9 +748,13 @@ function installDiscoverRecenterControl(
 ): () => void {
   return installDiscoverLocation({
     document,
-    currentLocation: () => activeCurrentLocation,
+    onRequest() {
+      locationRequest++;
+      activeCurrentLocationMarker?.remove();
+      activeCurrentLocationMarker = undefined;
+      mapContainer?.removeAttribute("data-current-location");
+    },
     onLocation(center) {
-      presentCurrentLocation(map, sdk, center[0], center[1], true);
       const cameraMap = map as MapboxGlMapLike & {
         easeTo?: (options: Record<string, unknown>) => void;
       };
@@ -754,6 +772,7 @@ function installDiscoverRecenterControl(
         map.setCenter([...center]);
         map.setZoom?.(Math.max(DISCOVER_HOME_ZOOM, 15.5));
       }
+      presentCurrentLocation(map, sdk, center[0], center[1], true);
       document.dispatchEvent(new Event("morro:map-camera-flattened"));
     },
   });
@@ -1018,9 +1037,6 @@ function createFallbackMapProvider(): ResolvedMapProvider {
   });
 }
 
-const legacyMapPage =
-  legacyPage(document) && !destinationPagePresentation(document);
-
 function hasRealMapboxToken(
   environment?: RuntimeEnvironment,
 ): environment is RuntimeEnvironment {
@@ -1247,7 +1263,8 @@ async function startBrowserWithProvider(
 }
 
 async function start(): Promise<void> {
-  const resolvedDestination = await loadPublicDestination();
+  const resolvedDestination =
+    startupDestination ?? (await loadPublicDestination());
   activeDestination = resolvedDestination.destination;
   const governed = activeDestination.id !== morroDeSaoPauloDestination.id;
   if (

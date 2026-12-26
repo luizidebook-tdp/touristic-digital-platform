@@ -76,7 +76,15 @@ html[data-destination-id="itacare"][data-destination-source="destination-owner"]
   body[data-md-mode="discover"]
   #destination-title {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 4rem);
+  top: var(--destination-row-top, calc(env(safe-area-inset-top, 0px) + 4rem));
+  --destination-controls-end: calc(
+    var(--md-shell-top) + 4rem + var(--md-shell-control-size) +
+      var(--md-space-2)
+  );
+  max-width: 70vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--md-layer-map-control, 1);
@@ -95,4 +103,40 @@ html[data-destination-id="itacare"][data-destination-source="destination-owner"]
 html[data-destination-id="itacare"][data-destination-source="destination-owner"]
   .md-home-profile-shortcuts {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-height: 38rem) and (orientation: portrait) {
+  #destination-title {
+    --destination-row-top: var(--destination-controls-end);
+  }
+
+  /* Keep live status messages out of the button row while feature CSS loads. */
+  body[data-md-mode="discover"] #globe-map-control.md-map-control-stack {
+    width: calc(100vw - var(--md-shell-gutter) - var(--md-shell-gutter-end));
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  body[data-md-mode="discover"] #globe-map-control .md-discover-control-status {
+    order: 5;
+    flex-basis: 100%;
+    position: relative;
+    inset: var(--md-shell-control-size) 0 auto;
+    max-width: 100%;
+    margin: 0;
+    padding: var(--md-space-1);
+    border-radius: var(--md-radius-md);
+    background: var(--md-color-surface);
+    text-align: center;
+    line-height: 1.25;
+  }
+}
+
+@media (max-width: 47.99rem) and (orientation: portrait) {
+  body:has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #destination-title {
+    --destination-row-top: var(--destination-controls-end);
+  }
 }

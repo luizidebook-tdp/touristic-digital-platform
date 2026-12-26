@@ -16,6 +16,30 @@ export interface DestinationPagePresentation {
 
 const presentations = new WeakMap<Document, DestinationPagePresentation>();
 
+const startup = new WeakMap<
+  DestinationPagePresentation,
+  { pathname: string; destination: PublicDestinationConfig }
+>();
+
+export function takeDestinationStartup(document: Document) {
+  const page = presentations.get(document);
+  if (!page) throw new Error("DESTINATION_MAP_UNAVAILABLE");
+  const pending = startup.get(page);
+  startup.delete(page);
+  if (
+    !pending ||
+    pending.pathname !== document.location.pathname ||
+    page.source !== "destination-owner" ||
+    pending.destination.id !== page.destinationId ||
+    pending.destination.modules.map !== true
+  )
+    throw new Error("DESTINATION_MAP_UNAVAILABLE");
+  return Object.freeze({
+    destination: pending.destination,
+    source: page.source,
+  });
+}
+
 export function destinationPagePresentation(document: Document) {
   return presentations.get(document);
 }
@@ -61,6 +85,7 @@ export function applyDestinationPagePresentation(
   document: Document,
   destination: PublicDestinationConfig,
   source: PublicDestinationSource,
+  startupPath?: string,
 ): DestinationPagePresentation {
   presentations.delete(document);
   const presentation = createDestinationPagePresentation(destination, source);
@@ -91,6 +116,8 @@ export function applyDestinationPagePresentation(
     .getElementById("destination-title")
     ?.replaceChildren(destinationNameSpan);
 
+  if (startupPath)
+    startup.set(presentation, { pathname: startupPath, destination });
   presentations.set(document, presentation);
   return presentation;
 }
