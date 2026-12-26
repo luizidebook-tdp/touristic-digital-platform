@@ -92,7 +92,7 @@ export interface BrowserAssistantRuntimeOptions {
   readonly navigation: Pick<NavigationSessionBootstrap, "start" | "stop">;
   readonly explore?: Pick<
     ExploreLocationsControl,
-    "execute" | "getState" | "refreshSavedPlaceActions"
+    "execute" | "getState" | "refreshSavedPlaceActions" | "canOpenTicketing"
   >;
   readonly storage?: Storage;
   readonly fetch?: typeof globalThis.fetch;
@@ -652,8 +652,6 @@ function readOptionOverride(
 }
 
 const COMMERCE_OPTION_ID = /^[A-Za-z0-9_-]{3,120}$/u;
-const COMMERCE_PLACE_KEY = /^[a-z0-9][a-z0-9-]{2,119}$/u;
-
 function commerceCheckoutUrl(value: string): string | null {
   if (value.startsWith("commerce:offer:")) {
     const id = value.slice("commerce:offer:".length);
@@ -667,13 +665,6 @@ function commerceCheckoutUrl(value: string): string | null {
     const ids = rawIds.filter((id) => COMMERCE_OPTION_ID.test(id));
     if (ids.length === 0 || ids.length !== rawIds.length) return null;
     return `/tickets.html?offers=${ids.map(encodeURIComponent).join(",")}&source=map`;
-  }
-
-  if (value.startsWith("commerce:place:")) {
-    const placeKey = value.slice("commerce:place:".length);
-    return COMMERCE_PLACE_KEY.test(placeKey)
-      ? `/tickets.html?place=${encodeURIComponent(placeKey)}&source=map`
-      : null;
   }
 
   return null;
@@ -913,25 +904,30 @@ export function installBrowserAssistantRuntime(
     response.metadata?.domain === "assistant_runtime" &&
     response.metadata.state === "error";
   const withPresentationLanguage =
+    (
+      language: ReturnType<typeof normalizeAssistantVoiceLanguage>,
+      isCurrent: () => boolean,
+    ) =>
     (handler: AssistantDialogIntentHandler): AssistantDialogIntentHandler =>
-    (request) =>
-      handler({
+    (request) => {
+      if (!isCurrent()) return supersededResponse();
+      return handler({
         ...request,
         intent: {
           ...request.intent,
-          entities: {
-            ...request.intent.entities,
-            language: normalizeAssistantVoiceLanguage(
-              options.document.documentElement.lang,
-            ),
-          },
+          entities: { ...request.intent.entities, language },
         },
       });
+    };
   const controller = {
     processUserInput(
       input: string,
       isCurrent: () => boolean = () => true,
     ): Promise<AssistantDialogResponse> {
+      const language = normalizeAssistantVoiceLanguage(
+        options.document.documentElement.lang,
+      );
+      const bind = withPresentationLanguage(language, isCurrent);
       // Bind writes to this request: a late handler must not replace the
       // context or append history after a newer shared conversation action.
       return createAssistantDialogController({
@@ -980,37 +976,24 @@ export function installBrowserAssistantRuntime(
                     arrival.toLowerCase() === destination.id ||
                     (name && fold(arrival) === fold(name))
                   )
-                    return unavailableLocalInformation(
-                      normalizeAssistantVoiceLanguage(
-                        options.document.documentElement.lang,
-                      ),
-                      "transport",
-                    );
+                    return unavailableLocalInformation(language, "transport");
                 }
               }
               return navigationHandlers.navigate(request);
             },
           }).map(([intent, handler]) => [
             intent,
-            handler ? withPresentationLanguage(handler) : undefined,
+            handler ? bind(handler) : undefined,
           ]),
         ),
-        llm: withPresentationLanguage(
+        llm: bind(
           createAssistantLlmHandler({
             ...(options.fetch ? { fetch: options.fetch } : {}),
           }),
         ),
-        defaultResponse: () =>
-          assistantRecoveryResponse(
-            normalizeAssistantVoiceLanguage(
-              options.document.documentElement.lang,
-            ),
-          ),
+        defaultResponse: () => assistantRecoveryResponse(language),
         errorResponse: runtimeErrorResponse,
-        getPresentationLanguage: () =>
-          normalizeAssistantVoiceLanguage(
-            options.document.documentElement.lang,
-          ),
+        getPresentationLanguage: () => language,
       }).processUserInput(input);
     },
   };
@@ -1132,6 +1115,11 @@ export function installBrowserAssistantRuntime(
   const sendButton = options.document.getElementById("sendButton");
   const voiceButton = options.document.getElementById("voiceButton");
   let destroyed = false;
+  const languageObservers = new Set<MutationObserver>();
+  const releaseLanguageObservers = (): void => {
+    for (const observer of languageObservers) observer.disconnect();
+    languageObservers.clear();
+  };
   let requestGeneration = 0;
   let assistantUiGeneration = 0;
   let inputPhotoAction: object | undefined;
@@ -1160,6 +1148,7 @@ export function installBrowserAssistantRuntime(
     // Invalidate every pending runtime boundary without cancelling the
     // contextual turns created by the runtime's own Explore commands.
     requestGeneration += 1;
+    releaseLanguageObservers();
     assistantUiGeneration += 1;
     dispatchAssistantUiState(options.document, "idle");
   };
@@ -1407,6 +1396,12 @@ export function installBrowserAssistantRuntime(
         submittedValue;
 
     const generation = ++requestGeneration;
+    releaseLanguageObservers();
+    const requestLanguage = presentationLanguage();
+    const isCurrentTurn = () =>
+      !destroyed &&
+      generation === requestGeneration &&
+      presentationLanguage() === requestLanguage;
     conversation.issueSequence();
     let exploreSuperseded = false;
     const executeExplore = async (
@@ -1416,7 +1411,9 @@ export function installBrowserAssistantRuntime(
         exploreSuperseded = true;
       })) ?? false;
     const commerceUrl = commerceCheckoutUrl(value);
-    if (commerceUrl) {
+    if (value.startsWith("commerce:")) {
+      if (!commerceUrl || options.explore?.canOpenTicketing?.(value) !== true)
+        return assistantRecoveryResponse(presentationLanguage(), true);
       clearAssistantDomOptions(options.document);
       removePhotoPresentation(options.document);
       currentPresentation = null;
@@ -1544,11 +1541,7 @@ export function installBrowserAssistantRuntime(
       } finally {
         if (inputPhotoAction === token) inputPhotoAction = undefined;
       }
-      if (
-        destroyed ||
-        generation !== requestGeneration ||
-        uiGeneration !== assistantUiGeneration
-      )
+      if (!isCurrentTurn() || uiGeneration !== assistantUiGeneration)
         return dropStaleResponse();
       removePhotoPresentation(options.document);
       const turn = conversation.recentTurns().at(-1);
@@ -1618,7 +1611,7 @@ export function installBrowserAssistantRuntime(
         ...(defaultMapStyle ? { defaultMapStyle } : {}),
         navigationActive,
       });
-      if (destroyed || generation !== requestGeneration || exploreSuperseded) {
+      if (!isCurrentTurn() || exploreSuperseded) {
         return dropStaleResponse();
       }
 
@@ -1666,7 +1659,7 @@ export function installBrowserAssistantRuntime(
     });
 
     if (placeAction) {
-      if (destroyed || generation !== requestGeneration || exploreSuperseded) {
+      if (!isCurrentTurn() || exploreSuperseded) {
         return dropStaleResponse();
       }
 
@@ -1763,11 +1756,7 @@ export function installBrowserAssistantRuntime(
     if (!controllerOwnsTurn) {
       if (options.explore) {
         menuRouted = menuCommand ? await executeExplore(menuCommand) : false;
-        if (
-          destroyed ||
-          generation !== requestGeneration ||
-          exploreSuperseded
-        ) {
+        if (!isCurrentTurn() || exploreSuperseded) {
           return dropStaleResponse();
         }
         if (
@@ -1782,11 +1771,7 @@ export function installBrowserAssistantRuntime(
               type: "open_category",
               category: lastCategory,
             });
-            if (
-              destroyed ||
-              generation !== requestGeneration ||
-              exploreSuperseded
-            ) {
+            if (!isCurrentTurn() || exploreSuperseded) {
               return dropStaleResponse();
             }
             menuRouted = opened ? await executeExplore(menuCommand) : false;
@@ -1802,7 +1787,7 @@ export function installBrowserAssistantRuntime(
       }
     }
 
-    if (destroyed || generation !== requestGeneration || exploreSuperseded) {
+    if (!isCurrentTurn() || exploreSuperseded) {
       return dropStaleResponse();
     }
 
@@ -1856,22 +1841,45 @@ export function installBrowserAssistantRuntime(
     const initialMorro = activeMorroDestination(
       managerOptions.currentDestination,
     );
-    const isCurrentResponse = (): boolean =>
-      !destroyed &&
-      generation === requestGeneration &&
-      (!initialMorro ||
-        activeMorroDestination(managerOptions.currentDestination) ===
-          initialMorro) &&
-      conversation.isCurrentSequence(sequence);
+    // Retain an intervening locale change even if lang returns to its start.
+    let languageChanged = false;
+    const checkLanguage = (records: MutationRecord[]) => {
+      if (
+        presentationLanguage() !== requestLanguage ||
+        records.some(
+          ({ oldValue }) =>
+            normalizeAssistantVoiceLanguage(oldValue) !== requestLanguage,
+        )
+      )
+        languageChanged = true;
+    };
+    const Observer = options.document.defaultView?.MutationObserver;
+    const observer = Observer && new Observer(checkLanguage);
+    observer?.observe(options.document.documentElement, {
+      attributeFilter: ["lang"],
+      attributeOldValue: true,
+    });
+    if (observer) languageObservers.add(observer);
+    const isCurrentResponse = (): boolean => {
+      checkLanguage(observer?.takeRecords() ?? []);
+      return (
+        !languageChanged &&
+        isCurrentTurn() &&
+        (!initialMorro ||
+          activeMorroDestination(managerOptions.currentDestination) ===
+            initialMorro) &&
+        conversation.isCurrentSequence(sequence)
+      );
+    };
     let response: AssistantDialogResponse;
     try {
       response = await controller.processUserInput(value, isCurrentResponse);
+      if (!isCurrentResponse()) return dropStaleResponse();
     } catch (error) {
       if (!isCurrentResponse()) return dropStaleResponse();
       throw error;
-    }
-    if (!isCurrentResponse()) {
-      return dropStaleResponse();
+    } finally {
+      if (observer && languageObservers.delete(observer)) observer.disconnect();
     }
 
     appendStandardMessage("assistant", response.text, submittedValue);
@@ -1927,11 +1935,7 @@ export function installBrowserAssistantRuntime(
       actionExecuted = true;
       for (const command of deterministicCommands) {
         const executed = await executeExplore(command);
-        if (
-          destroyed ||
-          generation !== requestGeneration ||
-          exploreSuperseded
-        ) {
+        if (!isCurrentTurn() || exploreSuperseded) {
           return dropStaleResponse();
         }
         if (!executed) {
@@ -1950,7 +1954,7 @@ export function installBrowserAssistantRuntime(
         );
       }
     }
-    if (actionExecuted && generation === requestGeneration) {
+    if (actionExecuted && isCurrentTurn()) {
       syncExploreContext();
       options.document.dispatchEvent(
         new CustomEvent("morro:assistant-action-executed", {
@@ -1968,7 +1972,7 @@ export function installBrowserAssistantRuntime(
       );
     }
 
-    if (destroyed || generation !== requestGeneration || exploreSuperseded) {
+    if (!isCurrentTurn() || exploreSuperseded) {
       return dropStaleResponse();
     }
     voice?.speak(response.text, voiceLanguage());
@@ -2357,6 +2361,7 @@ export function installBrowserAssistantRuntime(
       if (destroyed) return;
       destroyed = true;
       requestGeneration += 1;
+      releaseLanguageObservers();
       view?.removeEventListener("navigationStarted", onNavigationStarted);
       view?.removeEventListener(
         "navigationStatusChanged",
