@@ -1,5 +1,24 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CI-GOVERNANCE5-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "chore/ci-governance5-20261226",
+      "baseSha": "f8e1a75232ccf5f349ff3f5ee24c19ba5135eb53",
+      "paths": [
+        ".morro/ownership.json",
+        "tooling/ci/test-impact-manifest.json",
+        ".github/workflows/quality.yml",
+        ".github/workflows/render-staging-blueprint-contract.yml",
+        "tooling/ci/impact-analyzer.test.mjs",
+        ".morro/changesets/MD-CI-GOVERNANCE5-20261226.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T14:07:08.000Z"
+    }
+  }
 }
