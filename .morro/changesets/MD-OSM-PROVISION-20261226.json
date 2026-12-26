@@ -4,7 +4,7 @@
   "objective": "guard-staging-only-osm-evidence-provisioning-for-authorized-review-only-drafts-without-publication",
   "baseSha": "9dc0a0535a7f2e0b6f1841e60ecaba3d6d4823a3",
   "branch": "feat/osm-provision-20261226",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
