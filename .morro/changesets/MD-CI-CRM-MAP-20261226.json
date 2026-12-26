@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CI-CRM-MAP-20261226",
   "objective": "preserve-crm-csrf-arguments-and-measure-settled-tour-filter-geometry",
-  "baseSha": "d13f3911b07a7556b18c379d72e65e2d3c2681d0",
+  "baseSha": "7fd5f4bf6a80e7d2c0466ebe958edb56ca0b9959",
   "branch": "chore/ci-crm-map-20261226",
   "state": "IMPLEMENTING",
   "risk": "critical",
@@ -15,10 +15,19 @@
     ],
     "contracts": []
   },
-  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": [] },
-  "auth": { "capabilities": [] },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
   "dependencies": [],
   "requiredEvidence": [
     "format",
@@ -52,7 +61,10 @@
     ]
   },
   "proof": {
-    "budget": { "maxCommands": 2, "maxSeconds": 1200 },
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
     "commands": [
       {
         "id": "ci2-ownership-impact",
