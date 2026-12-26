@@ -1,27 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-AUTH-FOUNDATION-20261226": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/cc-auth-foundation-20261226",
-      "baseSha": "93390003b0481401aa500f0f33455c83370d3857",
-      "paths": [
-        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
-        "apps/morro-digital-platform/tooling/auth-api.mjs",
-        "apps/morro-digital-platform/tooling/ticketing-operator-authorization.test.mjs",
-        "services/auth/src/index.test.ts",
-        "services/auth/src/index.ts",
-        "services/auth/src/security-state-admin.test.ts",
-        "services/auth/src/security-state.test.ts",
-        "services/auth/src/security-state.ts",
-        ".morro/changesets/MD-CC-AUTH-FOUNDATION-20261226.json"
-      ],
-      "domains": ["auth", "ticketing"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-26T23:14:49.000Z"
-    }
-  }
+  "claims": {}
 }
