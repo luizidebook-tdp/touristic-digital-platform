@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-OSM-GUARD3-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/osm-guard3-20261226",
+      "baseSha": "592ff1b89396ed248be85f5a381d34d718a63548",
+      "paths": [
+        "tooling/render/mysql-content-osm-identity.mjs",
+        "tooling/render/mysql-content-osm-identity.test.mjs",
+        "tooling/render/mysql-content-osm-prepare.test.mjs",
+        ".morro/changesets/MD-OSM-GUARD3-20261226.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T13:14:24.000Z"
+    }
+  }
 }
