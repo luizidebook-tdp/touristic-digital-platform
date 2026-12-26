@@ -1,5 +1,7 @@
+import type { AssistantContextManagerOptions } from "@touristic/assistant";
 import { normalizeSearchText } from "@touristic/search";
 
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { createPublicPlaceMapClient } from "../map/public-place-map-client-v2.js";
 import { resolveMorroAssistantDestinationV1 } from "./assistant-v1-place-resolver.js";
 
@@ -22,6 +24,8 @@ export interface AssistantPlaceDetails {
 }
 
 export interface AssistantPlaceDetailsAdapterOptions {
+  readonly currentDestination?: AssistantContextManagerOptions["currentDestination"];
+  readonly signal?: AbortSignal;
   readonly accessToken?: string;
   readonly fetch?: typeof globalThis.fetch;
   readonly language?: string;
@@ -134,20 +138,6 @@ function normalizeDetails(
   });
 }
 
-function canonicalScore(name: string, query: string): number | null {
-  const candidate = normalizeSearchText(name);
-  const normalizedQuery = normalizeSearchText(query);
-  if (!normalizedQuery) return null;
-  if (candidate === normalizedQuery) return 0;
-  if (candidate.startsWith(normalizedQuery)) return 1;
-  if (candidate.includes(normalizedQuery)) return 2;
-  const tokens = normalizedQuery.split(/\s+/u).filter(Boolean);
-  if (tokens.length > 0 && tokens.every((token) => candidate.includes(token))) {
-    return 3;
-  }
-  return null;
-}
-
 function localeFor(language: string | undefined): string {
   switch (language?.slice(0, 2)) {
     case "en":
@@ -242,41 +232,102 @@ function canonicalOpenNow(
   }
 }
 
+function morroScope(options: AssistantPlaceDetailsAdapterOptions) {
+  try {
+    const scope = options.currentDestination?.();
+    return !options.signal?.aborted &&
+      scope &&
+      (scope.source === "destination-owner" ||
+        scope.source === "static-fallback") &&
+      scope.destination.id === CANONICAL_DESTINATION_ID &&
+      scope.destination.modules.assistant === true
+      ? scope
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const MORRO_PREFIX = `/d/${CANONICAL_DESTINATION_ID}`;
+
+function morroRoute(active: NonNullable<ReturnType<typeof morroScope>>) {
+  // A failed root lookup returns the local singleton, even on owner suspension.
+  // A valid legacy response carries its own destination from the JSON envelope.
+  if (
+    active.source === "static-fallback" &&
+    active.destination === morroDeSaoPauloDestination
+  )
+    return null;
+  const pathname = globalThis.location?.pathname;
+  const page = globalThis.document?.documentElement?.dataset;
+  const owner = active.source === "destination-owner";
+  if (!globalThis.document && !globalThis.location)
+    return owner ? "scoped" : null;
+  if (
+    page?.destinationId !== CANONICAL_DESTINATION_ID ||
+    page.destinationSource !== active.source ||
+    page.destinationState === "unavailable"
+  )
+    return null;
+  if (pathname === "/" || pathname === "/index.html")
+    return page.destinationTheme === "morro" ||
+      (owner && page.destinationTheme === "governed")
+      ? "root"
+      : null;
+  return owner && (pathname === MORRO_PREFIX || pathname === `${MORRO_PREFIX}/`)
+    ? "scoped"
+    : null;
+}
+
 async function fetchCanonicalPlaceDetails(
   place: string,
   options: AssistantPlaceDetailsAdapterOptions,
-): Promise<AssistantPlaceDetails | null> {
+  current: () => boolean,
+  route: "root" | "scoped",
+): Promise<AssistantPlaceDetails | null | undefined> {
   const normalized = normalizeSearchText(place);
   if (!normalized) return null;
   const fetchImplementation = options.fetch ?? globalThis.fetch;
   try {
-    const client = createPublicPlaceMapClient(fetchImplementation);
+    // Keep the client's strict destination and action checks on both routes.
+    const client = createPublicPlaceMapClient(
+      route === "root"
+        ? (input, init) => {
+            if (
+              typeof input !== "string" ||
+              !input.startsWith(`${MORRO_PREFIX}/api/places/v1/`)
+            )
+              throw new Error("PUBLIC_PLACE_SCOPE_MISMATCH");
+            return fetchImplementation(input.slice(MORRO_PREFIX.length), init);
+          }
+        : fetchImplementation,
+      CANONICAL_DESTINATION_ID,
+    );
     const page = await client.listMap({
       destinationId: CANONICAL_DESTINATION_ID,
       bbox: CANONICAL_DESTINATION_BBOX,
       zoom: CANONICAL_DESTINATION_ZOOM,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
-    const candidate = page.items
-      .map((item) => ({ item, score: canonicalScore(item.name, normalized) }))
-      .filter(
-        (
-          entry,
-        ): entry is {
-          item: (typeof page.items)[number];
-          score: number;
-        } => entry.score !== null,
-      )
-      .sort(
-        (left, right) =>
-          left.score - right.score ||
-          left.item.name.localeCompare(right.item.name),
-      )[0];
-    if (!candidate) return null;
-
-    const detail = await client.getDetail(candidate.item.id, {
+    if (!current() || page.nextCursor !== null) return null;
+    const matches = page.items.filter(
+      (item) => normalizeSearchText(item.name) === normalized,
+    );
+    // Only a complete, successful local miss may use a known Morro alias.
+    if (!matches.length) return undefined;
+    const [candidate] = matches;
+    if (!candidate || matches.length !== 1) return null;
+    const detail = await client.getDetail(candidate.id, {
       locale: localeFor(options.language),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
-    if (!detail || detail.profile.id !== candidate.item.id) return null;
+    if (
+      !current() ||
+      !detail ||
+      detail.profile.id !== candidate.id ||
+      normalizeSearchText(detail.profile.name) !== normalized
+    )
+      return null;
 
     const address =
       detail.profile.location.address.trim() ||
@@ -306,8 +357,20 @@ export async function fetchAssistantPlaceDetails(
   place: string,
   options: AssistantPlaceDetailsAdapterOptions = {},
 ): Promise<AssistantPlaceDetails | null> {
-  const canonical = await fetchCanonicalPlaceDetails(place, options);
-  if (canonical) return canonical;
+  const active = morroScope(options);
+  if (!active || /^\s*(?:explore:)?editorial:/iu.test(place)) return null;
+  const route = morroRoute(active);
+  if (!route) return null;
+  const current = () =>
+    morroScope(options) === active && morroRoute(active) === route;
+  const canonical = await fetchCanonicalPlaceDetails(
+    place,
+    options,
+    current,
+    route,
+  );
+  if (!current()) return null;
+  if (canonical !== undefined) return canonical;
 
   const destination = resolveMorroAssistantDestinationV1(place);
   const token = options.accessToken?.trim();
@@ -326,15 +389,39 @@ export async function fetchAssistantPlaceDetails(
   try {
     const response = await fetchImplementation(
       `https://api.mapbox.com/search/searchbox/v1/forward?${params.toString()}`,
+      {
+        redirect: "error",
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
     );
-    if (!response.ok) return null;
+    if (!current() || !response.ok) return null;
     const payload: unknown = await response.json();
+    if (!current()) return null;
     const feature = selectNearestFeature(
       payload,
       destination.longitude,
       destination.latitude,
     );
     if (!feature) return null;
+    const point = coordinates(feature);
+    const properties = asRecord(feature.properties);
+    const name =
+      stringValue(properties?.name) ??
+      stringValue(properties?.full_address)?.split(",")[0];
+    const [west, south, east, north] = CANONICAL_DESTINATION_BBOX;
+    if (
+      !point ||
+      !(
+        point[0] >= west &&
+        point[0] <= east &&
+        point[1] >= south &&
+        point[1] <= north
+      ) ||
+      !stringValue(properties?.mapbox_id) ||
+      !name ||
+      normalizeSearchText(name) !== normalizeSearchText(destination.name)
+    )
+      return null;
     return normalizeDetails(
       feature,
       destination.name,

@@ -54,6 +54,7 @@ export interface AssistantBrowserDomainAdapterOptions {
   readonly profile?: AssistantProfileManager;
   readonly geolocation?: AssistantGeolocationPort;
   readonly fetch?: typeof globalThis.fetch;
+  readonly signal?: AbortSignal;
   readonly mapboxAccessToken?: string;
 }
 
@@ -246,17 +247,37 @@ async function getPhotos(
   };
 }
 
+function scopedDetails(options: AssistantBrowserDomainAdapterOptions) {
+  const active = activeMorroDestination(options.currentDestination);
+  const current = () =>
+    !!active &&
+    !options.signal?.aborted &&
+    activeMorroDestination(options.currentDestination) === active;
+  return {
+    current,
+    read: (place: string, language: AssistantDomainLanguage) =>
+      current()
+        ? fetchAssistantPlaceDetails(place, {
+            currentDestination: () => (current() ? active : null),
+            language,
+            ...(options.signal ? { signal: options.signal } : {}),
+            ...(options.mapboxAccessToken
+              ? { accessToken: options.mapboxAccessToken }
+              : {}),
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          })
+        : null,
+  };
+}
+
 async function getPlaceDetails(
   place: string,
   language: AssistantDomainLanguage,
   options: AssistantBrowserDomainAdapterOptions,
 ): Promise<AssistantDialogResponse> {
-  const details = await fetchAssistantPlaceDetails(place, {
-    ...(options.mapboxAccessToken
-      ? { accessToken: options.mapboxAccessToken }
-      : {}),
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-  });
+  const lookup = scopedDetails(options);
+  const result = await lookup.read(place, language);
+  const details = lookup.current() ? result : null;
   if (!details)
     return {
       text: moreInfoUnavailable(language, place),
@@ -280,12 +301,9 @@ async function getPlaceHours(
   language: AssistantDomainLanguage,
   options: AssistantBrowserDomainAdapterOptions,
 ): Promise<AssistantDialogResponse> {
-  const details = await fetchAssistantPlaceDetails(place, {
-    ...(options.mapboxAccessToken
-      ? { accessToken: options.mapboxAccessToken }
-      : {}),
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-  });
+  const lookup = scopedDetails(options);
+  const result = await lookup.read(place, language);
+  const details = lookup.current() ? result : null;
   if (!details || details.openNow === null)
     return {
       text: hoursCopy(language, place, null),

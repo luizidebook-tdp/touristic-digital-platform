@@ -406,9 +406,14 @@ describe("assistant browser domain adapter", () => {
   });
 
   it("resolves current opening state through the V1 Mapbox place-details behavior", async () => {
-    const fetchImplementation: typeof globalThis.fetch = async () =>
-      mapboxDetailsResponse(false);
+    const fetchImplementation: typeof globalThis.fetch = async (input) =>
+      fetchInputUrl(input).startsWith(
+        "/d/morro-de-sao-paulo/api/places/v1/map?",
+      )
+        ? Response.json({ items: [], nextCursor: null })
+        : mapboxDetailsResponse(false);
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
       mapboxAccessToken: "pk.test",
     });
@@ -433,9 +438,14 @@ describe("assistant browser domain adapter", () => {
   });
 
   it("enriches more-info responses without inventing unavailable fields", async () => {
-    const fetchImplementation: typeof globalThis.fetch = async () =>
-      mapboxDetailsResponse(true);
+    const fetchImplementation: typeof globalThis.fetch = async (input) =>
+      fetchInputUrl(input).startsWith(
+        "/d/morro-de-sao-paulo/api/places/v1/map?",
+      )
+        ? Response.json({ items: [], nextCursor: null })
+        : mapboxDetailsResponse(true);
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
       mapboxAccessToken: "pk.test",
     });
@@ -706,4 +716,53 @@ it("destination parity discards a late climate fallback", async () => {
   };
   finish(new Response(null, { status: 503 }));
   expect((await old)?.metadata?.state).toBe("destination_unavailable");
+});
+
+describe("destination-bound hours and more info", () => {
+  for (const intent of ["hours", "more_info"] as const) {
+    it(
+      "blocks homonyms outside Morro before any " + intent + " lookup",
+      async () => {
+        const fetch = vi.fn<typeof globalThis.fetch>();
+        for (const id of [null, "itacare", "ilheus"]) {
+          const active = id
+            ? {
+                ...parityMorro,
+                destination: { ...parityMorro.destination, id },
+              }
+            : null;
+          const handlers = createAssistantBrowserDomainHandlers({
+            currentDestination: () => active,
+            fetch,
+            mapboxAccessToken: "pk.test",
+          });
+          expect(
+            (await handlers[intent]?.(request(intent, "Segunda Praia")))
+              ?.metadata?.state,
+          ).toBe("unavailable");
+        }
+        expect(fetch).not.toHaveBeenCalled();
+      },
+    );
+    it("drops stale or aborted " + intent + " before fallback", async () => {
+      for (const mode of ["abort", "replace"]) {
+        const controller = new AbortController();
+        let active = parityMorro;
+        const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({ items: [], nextCursor: null }),
+        );
+        const handlers = createAssistantBrowserDomainHandlers({
+          currentDestination: () => active,
+          signal: controller.signal,
+          fetch,
+          mapboxAccessToken: "pk.test",
+        });
+        const result = handlers[intent]?.(request(intent, "Segunda Praia"));
+        if (mode === "abort") controller.abort();
+        else active = { ...parityMorro };
+        expect((await result)?.metadata?.state).toBe("unavailable");
+        expect(fetch).toHaveBeenCalledTimes(1);
+      }
+    });
+  }
 });

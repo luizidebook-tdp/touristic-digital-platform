@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { morroDeSaoPauloDestination } from "../config/destination.js";
+import { loadPublicDestination } from "../runtime/public-destination.js";
 import { fetchAssistantPlaceDetails } from "./assistant-place-details-adapter.js";
+
+const morro = {
+  source: "destination-owner" as const,
+  destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+};
 
 function fetchInputUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
@@ -40,11 +47,146 @@ function mapboxResponse(): Response {
 }
 
 describe("assistant place details adapter", () => {
+  it.each([200, 503, 404])(
+    "distinguishes a confirmed legacy root from local recovery after HTTP %i",
+    async (status) => {
+      const dataset = {
+        destinationId: morro.destination.id,
+        destinationSource: "static-fallback",
+        destinationTheme: "morro",
+      };
+      const active = await loadPublicDestination(
+        async () =>
+          status === 200
+            ? Response.json({
+                source: "static-fallback",
+                destination: morroDeSaoPauloDestination,
+              })
+            : new Response(null, { status }),
+        "/",
+        dataset,
+      );
+      expect(active.source).toBe("static-fallback");
+      const request = vi.fn<typeof globalThis.fetch>(
+        async () => new Response(null, { status: 404 }),
+      );
+      vi.stubGlobal("location", { pathname: "/" });
+      vi.stubGlobal("document", { documentElement: { dataset } });
+      try {
+        await expect(
+          fetchAssistantPlaceDetails("Segunda Praia", {
+            currentDestination: () => active,
+            fetch: request,
+            accessToken: "pk.test",
+          }),
+        ).resolves.toBeNull();
+        expect(request).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+        if (status === 200)
+          expect(request.mock.calls[0]?.[0]).toMatch(
+            /^\/api\/places\/v1\/map\?/u,
+          );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    ["/", "static-fallback", "", "ok"],
+    ["/index.html", "destination-owner", "", "ok"],
+    [
+      "/d/morro-de-sao-paulo/",
+      "destination-owner",
+      "/d/morro-de-sao-paulo",
+      "ok",
+    ],
+    ["/", "destination-owner", "", "cross"],
+    ["/", "destination-owner", "", "changed"],
+    ["/", "static-fallback", "", "missing"],
+    ["/d/itacare/", "destination-owner", "", "blocked"],
+    ["/d/morro-de-sao-paulo/", "static-fallback", "", "blocked"],
+  ] as const)(
+    "binds Place to %s (%s, %s, %s)",
+    async (pathname, source, prefix, mode) => {
+      const dataset = {
+        destinationId: morro.destination.id,
+        destinationSource: source,
+        destinationTheme: pathname.startsWith("/d/") ? "governed" : "morro",
+      };
+      const active = { ...morro, source };
+      const id = "place-a";
+      const name = "Segunda Praia";
+      const destinationId = morro.destination.id;
+      const request = vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (mode === "missing") return new Response(null, { status: 404 });
+        if (mode === "changed") dataset.destinationId = "itacare";
+        if (fetchInputUrl(input).includes("/map?"))
+          return Response.json({
+            items: [
+              {
+                id,
+                name,
+                category: "beaches",
+                lat: -13.38,
+                lng: -38.91,
+                presentation: { markerKey: "beach", priority: 1 },
+              },
+            ],
+            nextCursor: null,
+          });
+        return Response.json({
+          profile: {
+            id,
+            name,
+            destinationId,
+            categoryId: "beaches",
+            location: {
+              latitude: -13.38,
+              longitude: -38.91,
+              address: "Centro",
+            },
+            contact: {},
+            openingHours: null,
+          },
+          actions: {
+            placeId: id,
+            destinationId: mode === "cross" ? "itacare" : destinationId,
+            secondaryActions: [],
+          },
+          partial: {},
+          revision: { id: "rev-a", number: 1 },
+        });
+      });
+      vi.stubGlobal("location", { pathname });
+      vi.stubGlobal("document", { documentElement: { dataset } });
+      try {
+        const result = await fetchAssistantPlaceDetails(name, {
+          currentDestination: () => active,
+          fetch: request,
+          accessToken: "pk.test",
+        });
+        if (mode === "ok") expect(result?.placeId).toBe(id);
+        else expect(result).toBeNull();
+        const paths = request.mock.calls.map(([input, init]) => {
+          expect(init?.redirect).toBe("error");
+          return fetchInputUrl(input).split("?")[0];
+        });
+        const map = `${prefix}/api/places/v1/map`;
+        if (mode === "blocked") expect(paths).toEqual([]);
+        else if (mode === "missing" || mode === "changed")
+          expect(paths).toEqual([map]);
+        else expect(paths).toEqual([map, `${prefix}/api/places/v1/${id}`]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("prefers canonical published Place details and never calls Mapbox", async () => {
     const fetchImplementation = vi.fn<typeof globalThis.fetch>(
       async (input) => {
         const url = fetchInputUrl(input);
-        if (url.startsWith("/api/places/v1/map?")) {
+        if (url.startsWith("/d/morro-de-sao-paulo/api/places/v1/map?")) {
           return new Response(
             JSON.stringify({
               items: [
@@ -62,7 +204,11 @@ describe("assistant place details adapter", () => {
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        if (url.startsWith("/api/places/v1/place-toca-do-morcego?")) {
+        if (
+          url.startsWith(
+            "/d/morro-de-sao-paulo/api/places/v1/place-toca-do-morcego?",
+          )
+        ) {
           return new Response(
             JSON.stringify({
               profile: {
@@ -116,6 +262,7 @@ describe("assistant place details adapter", () => {
 
     await expect(
       fetchAssistantPlaceDetails("Toca do Morcego", {
+        currentDestination: () => morro,
         accessToken: "pk.test",
         fetch: fetchImplementation,
       }),
@@ -142,7 +289,7 @@ describe("assistant place details adapter", () => {
     const fetchImplementation = vi.fn<typeof globalThis.fetch>(
       async (input) => {
         const url = fetchInputUrl(input);
-        if (url.startsWith("/api/places/v1/map?")) {
+        if (url.startsWith("/d/morro-de-sao-paulo/api/places/v1/map?")) {
           return new Response(
             JSON.stringify({
               items: [
@@ -160,7 +307,9 @@ describe("assistant place details adapter", () => {
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        if (url.startsWith("/api/places/v1/place-nightlife?")) {
+        if (
+          url.startsWith("/d/morro-de-sao-paulo/api/places/v1/place-nightlife?")
+        ) {
           return new Response(
             JSON.stringify({
               profile: {
@@ -229,6 +378,7 @@ describe("assistant place details adapter", () => {
     );
 
     const details = await fetchAssistantPlaceDetails("Nightlife Test", {
+      currentDestination: () => morro,
       fetch: fetchImplementation,
       now: new Date("2026-09-26T20:00:00.000Z"),
     });
@@ -241,7 +391,7 @@ describe("assistant place details adapter", () => {
     const fetchImplementation = vi.fn<typeof globalThis.fetch>(
       async (input) => {
         const url = fetchInputUrl(input);
-        if (url.startsWith("/api/places/v1/map?")) {
+        if (url.startsWith("/d/morro-de-sao-paulo/api/places/v1/map?")) {
           return new Response(JSON.stringify({ items: [], nextCursor: null }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -252,6 +402,7 @@ describe("assistant place details adapter", () => {
     );
 
     const details = await fetchAssistantPlaceDetails("praia 2", {
+      currentDestination: () => morro,
       accessToken: "pk.test",
       fetch: fetchImplementation,
     });
@@ -286,6 +437,7 @@ describe("assistant place details adapter", () => {
 
     await expect(
       fetchAssistantPlaceDetails("Segunda Praia", {
+        currentDestination: () => morro,
         fetch: fetchImplementation,
       }),
     ).resolves.toBeNull();
@@ -307,6 +459,7 @@ describe("assistant place details adapter", () => {
 
     await expect(
       fetchAssistantPlaceDetails("Lugar inexistente XYZ", {
+        currentDestination: () => morro,
         accessToken: "pk.test",
         fetch: fetchImplementation,
       }),

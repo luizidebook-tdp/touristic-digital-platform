@@ -58,11 +58,12 @@ function kindLabel(offer) {
   return copy.kindExperience;
 }
 
-function description(offer) {
+function description(offer, sellable) {
   const reference = String(offer?.product?.reference || "").replaceAll(
     "-",
     " ",
   );
+  if (!sellable) return reference || kindLabel(offer);
   return reference
     ? copy.description(kindLabel(offer), reference)
     : copy.fallbackDescription(kindLabel(offer));
@@ -97,16 +98,20 @@ async function load() {
     return;
   }
 
+  const sellable =
+    offer.sellable === true &&
+    Number.isSafeInteger(offer.availableQuantity) &&
+    offer.availableQuantity > 0;
   elements.kind.textContent = kindLabel(offer);
   elements.title.textContent =
     offer.label || `Morro Digital · ${copy.kindExperience}`;
-  elements.description.textContent = description(offer);
+  elements.description.textContent = description(offer, sellable);
   elements.start.textContent = dateTime(offer.startsAt);
   elements.end.textContent = dateTime(offer.endsAt);
   elements.price.textContent = money(offer.unitAmount);
-  elements.availability.textContent = copy.availableCount(
-    Number(offer.availableQuantity || 0),
-  );
+  elements.availability.textContent = sellable
+    ? copy.availableCount(offer.availableQuantity)
+    : copy.unavailableNow;
   elements.salesWindow.textContent = copy.salesWindow(
     dateTime(offer.salesStartAt),
     dateTime(offer.salesEndAt),
@@ -118,11 +123,12 @@ async function load() {
     const value = currentParams.get(key)?.trim();
     if (value) ticketingUrl.searchParams.set(key, value);
   }
-  elements.reserve.href = `${ticketingUrl.pathname}${ticketingUrl.search}`;
-  elements.reserve.textContent =
-    Number(offer.availableQuantity || 0) > 0
-      ? copy.reserveNow
-      : copy.viewAvailability;
+  if (sellable) {
+    elements.reserve.href = `${ticketingUrl.pathname}${ticketingUrl.search}`;
+    elements.reserve.textContent = copy.reserveNow;
+  } else {
+    elements.reserve.remove();
+  }
   elements.loading.hidden = true;
   elements.card.hidden = false;
   previewSheet ??= installCommercePreviewSheet({ document, window });
