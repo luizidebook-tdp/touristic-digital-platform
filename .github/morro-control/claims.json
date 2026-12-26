@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/commerce-b-20261226",
-      "baseSha": "086c33297b5b53efee5941cef50e5840ab7abcf3",
+      "baseSha": "b4f3968d53213fdc73bcc6202a368b17397eeab8",
       "paths": [
         ".github/workflows/commerce-browser-regression.yml",
         "apps/morro-digital-platform/public/ticketing.js",
