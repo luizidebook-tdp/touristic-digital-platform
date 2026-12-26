@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CC-AUTH-FOUNDATION-20261226",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-CC-AUTH-FOUNDATION-20261226@authfoundation8.ZP35jWdt-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "feat/cc-auth-foundation-20261226",
+    "headSha": "8641281b7eefbd0c83d259fba972d37df1c3595c",
+    "treeSha": "2c58ac1f848ef48da62ea358e968c0e3704495e7"
+  },
+  "receipt": {
+    "writerId": "task-MD-CC-AUTH-FOUNDATION-20261226",
+    "requestedAt": "2026-12-26T22:26:15.964Z",
+    "acknowledgedAt": "2026-12-26T22:26:15.992Z",
+    "drainedAt": "2026-12-26T22:26:56.320Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
