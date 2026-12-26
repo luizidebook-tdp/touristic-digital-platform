@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CI-CRM-MAP-20261226-R2",
+  "objective": "preserve-crm-csrf-arguments-and-measure-settled-tour-filter-geometry",
+  "baseSha": "4e7f1754d4dc8f2097ff9396dd81ee7b8833c9d3",
+  "branch": "chore/ci-crm-map-20261226-r2",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/crm-platform-auth-integration-contract.yml",
+      ".github/workflows/map-tour-browser-regression.yml",
+      ".morro/changesets/MD-CI-CRM-MAP-20261226-R2.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "ci2-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "ci2-workflow-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/impact-analyzer.test.mjs",
+          "tooling/ci/journey-audit-browser-routing.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
