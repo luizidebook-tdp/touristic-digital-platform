@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cc13-destinations-20261226",
-      "baseSha": "6c159a7688e94a3a34626d8e02168b99f4527a71",
+      "baseSha": "92c8cbd97912d6c51931516e83321e061da27c10",
       "paths": [
         ".github/workflows/control-center-destination-contract.yml",
         "apps/control-center/public/control-center-shell-v1.js",

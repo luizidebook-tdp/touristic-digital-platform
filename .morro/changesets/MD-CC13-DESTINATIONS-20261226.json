@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC13-DESTINATIONS-20261226",
   "objective": "preserve-destination-context-and-isolate-control-center-editorial-and-public-access",
-  "baseSha": "6c159a7688e94a3a34626d8e02168b99f4527a71",
+  "baseSha": "92c8cbd97912d6c51931516e83321e061da27c10",
   "branch": "fix/cc13-destinations-20261226",
   "state": "IMPLEMENTING",
   "risk": "critical",
