@@ -2529,9 +2529,11 @@ export function installExploreLocationsControl({
       visibleLocations.length > 0
     )
       return;
+    const locations = runtimeLocations();
+    // An empty governed menu has no active filter to hide its editorial markers.
     await renderLocationsOnMap(
-      runtimeLocations(),
-      "places",
+      locations,
+      context() && locations.length === 0 ? undefined : "places",
       false,
       false,
       undefined,

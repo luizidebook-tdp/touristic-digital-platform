@@ -211,6 +211,7 @@ function actualDatasetProducer() {
     "syncLocationCounts",
     "installDataset",
     "updateMapState",
+    "loadHybridGlobalMarkers",
     "restoreCategoryRail",
     "renderMapOnlyLocations",
   ]);
@@ -258,13 +259,16 @@ function actualDatasetProducer() {
       }
     };
     let geospatialEngine={initialized:true,replaceMarkers:async()=>{}};
-    const loadHybridGlobalMarkers=()=>{};
+    let destination, published=[];
+    const canonicalPlaceRuntimeAvailable=()=>true, loadPublishedLocations=async()=>{};
+    const context=()=>destination, runtimeLocations=()=>published;
     const clearTourPresentation=()=>{},renderAppliedFilters=()=>{};
     const renderLocationsOnMap=async(locations,category,_open,_camera,criteria=category?[{kind:"category",value:category}]:[])=>{installDataset(locations,category,criteria);updateMapState(locations.length,category,"ready");};
     ${actual("categoryBounds", ts.SyntaxKind.FunctionDeclaration)}
     ${declarations.join("\n")}
     const producer={${methods.map((name) => actual(name, ts.SyntaxKind.MethodDeclaration)).join(",")}};
     return {install:(records,category,criteria=[])=>installDataset(records,category,criteria),publish:publishDatasetGeometry,prepare:()=>producer.prepareExternalTour(),mapOnly:renderMapOnlyLocations,
+      initial:(id,records)=>{destination=id;published=records;return loadHybridGlobalMarkers();},
       restoreRail:restoreCategoryRail,pressed:value=>pressed.get(value),
       regroup:()=>updateMapState(visibleLocations.length,datasetCategory,"ready"),
       recover:async()=>{producer.setGeospatialEngine({initialized:true,replaceMarkers:async()=>{}});await markerQueue;},
@@ -283,6 +287,7 @@ function actualDatasetProducer() {
       category: string,
       criteria?: readonly object[],
     ): void;
+    initial(id: string | undefined, records: readonly object[]): Promise<void>;
     restoreRail(): void;
     pressed(category: string): string | undefined;
     mapOnly(records: readonly object[], category?: string): Promise<boolean>;
@@ -308,6 +313,19 @@ describe("actual dataset geometry and external ownership lifecycle", () => {
     { name: "West", latitude: -13, longitude: -39 },
     { name: "East", latitude: -12, longitude: -38 },
   ]);
+  it("keeps editorial discovery visible when the governed menu has no business places", async () => {
+    const empty = actualDatasetProducer();
+    await empty.initial("itacare", []);
+    expect(empty.attribute("data-explore-stage")).toBe("menu");
+    expect(empty.attribute("data-map-marker-count")).toBe("0");
+    expect(empty.attribute("data-explore-category")).toBeUndefined();
+    const populated = actualDatasetProducer();
+    await populated.initial("itacare", records);
+    expect(populated.attribute("data-explore-category")).toBe("places");
+    const legacy = actualDatasetProducer();
+    await legacy.initial(undefined, []);
+    expect(legacy.attribute("data-explore-category")).toBe("places");
+  });
   it("reflects the retained category alone when the menu rail returns", async () => {
     const producer = actualDatasetProducer();
     const criteria = [
