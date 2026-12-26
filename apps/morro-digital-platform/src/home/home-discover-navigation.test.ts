@@ -2,10 +2,21 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { createEditorialMapLoader } from "../map/public-place-map-client-v2.js";
+import { createV1ExploreMarkerElement } from "../map/explore-marker-element.js";
+import { exploreScope } from "../map/explore-canonical-identity.js";
 import { manualSearchResultLabel } from "./manual-place-search.js";
 
 class ElementFixture {
   children: ElementFixture[] = [];
+  style = {};
+  isConnected = false;
+  get parentNode() {
+    return this.parent;
+  }
+  appendChild(node: ElementFixture) {
+    this.append(node);
+  }
   parent?: ElementFixture;
   attributes = new Map<string, string>();
   dataset: Record<string, string> = {};
@@ -136,8 +147,14 @@ async function fixture(
   const shortcut = new ElementFixture("BUTTON");
   shortcut.dataset.profileAction = "tours";
   profile.append(shortcut);
-  body.append(nav, profile);
+  const rail = new ElementFixture("DIV");
+  rail.id = "assistant-category-rail";
+  const chip = new ElementFixture("BUTTON");
+  chip.dataset.assistantCategory = "beaches";
+  rail.append(chip);
+  body.append(nav, profile, rail);
   const document = {
+    activeElement: null as ElementFixture | null,
     body,
     documentElement: {
       lang: "pt",
@@ -149,7 +166,10 @@ async function fixture(
     },
     getElementById: (id: string) => body.querySelector("#" + id),
     querySelectorAll: (selector: string) => body.querySelectorAll(selector),
-    createElement: (tag: string) => new ElementFixture(tag.toUpperCase()),
+    createElement: (tag: string): ElementFixture =>
+      Object.assign(new ElementFixture(tag.toUpperCase()), {
+        ownerDocument: document,
+      }),
     addEventListener: () => {},
     removeEventListener: () => {},
     dispatchEvent: () => {},
@@ -269,6 +289,36 @@ async function fixture(
     },
   };
 }
+
+describe("Profile category focus", () => {
+  it.each(["morro-de-sao-paulo", "itacare"])(
+    "uncovers the focused category without activating it in %s",
+    async (destination) => {
+      const f = await fixture();
+      f.destination(destination);
+      const panel = f.document.getElementById("home-profile-panel")!;
+      const button = f.document.getElementById("home-profile-button")!;
+      const rail = f.document.getElementById("assistant-category-rail")!;
+      const chip = rail.querySelector('[data-assistant-category="beaches"]')!;
+      const refocus = vi.spyOn(button, "focus");
+      f.open("profile");
+      const enter = () => rail.listeners.get("focusin")?.({ target: chip });
+      enter();
+      expect(panel.attributes.get("aria-hidden")).toBe("false");
+
+      f.document.activeElement = chip;
+      enter();
+      expect(panel.classList.contains("hidden")).toBe(true);
+      expect(panel.attributes.get("aria-hidden")).toBe("true");
+      expect(button.attributes.get("aria-expanded")).toBe("false");
+      expect(f.document.activeElement).toBe(chip);
+      expect(refocus).not.toHaveBeenCalled();
+      expect(f.execute).not.toHaveBeenCalled();
+      f.controller.destroy();
+      expect(rail.listeners.has("focusin")).toBe(false);
+    },
+  );
+});
 
 describe("Home search return context", () => {
   it("returns focus to Profile when closing manual search", async () => {
@@ -595,3 +645,293 @@ describe("Local itinerary", () => {
     f.controller.destroy();
   });
 });
+
+it("editorial discovery isolates marker, direct link and search across owners and locales", async () => {
+  const f = await fixture();
+  const root = f.document.documentElement;
+  Object.assign(root.dataset, { destinationSource: "destination-owner" });
+  f.document.body.dataset.mdMode = "discover";
+  f.search.mockResolvedValue({ source: "map", results: [] });
+  const mapContainer = new ElementFixture("DIV");
+  const point = { latitude: -13.38, longitude: -38.91 };
+  const context = (id: string) => ({
+    source: "destination-owner",
+    destination: {
+      id,
+      center: point,
+      radiusMeters: 3000,
+      modules: { map: true },
+    },
+  });
+  let owner = context("itacare");
+  f.destination(owner.destination.id);
+  const key = (id: string) => "editorial:" + id + ":pt-br:osm:node:91";
+  const location = {
+    search: "?" + new URLSearchParams({ editorial: key("morro-de-sao-paulo") }),
+  };
+  let foreign = false;
+  const fetchPage = vi.fn(async () => {
+    const destinationId = foreign ? "itacare" : owner.destination.id;
+    return Response.json({
+      nextCursor: null,
+      items: [
+        {
+          destinationId,
+          ...point,
+          kind: "editorial",
+          category: "beaches",
+          role: "representative",
+          locale: "pt-br",
+          revision: 7,
+          osmVersion: 3,
+          sourceReference: "osm:node:91",
+          editorialKey: key(destinationId),
+          creditText: "© OpenStreetMap contributors · ODbL-1.0",
+          fields: {
+            title: "Teste <b>" + destinationId,
+            description: "<img onerror=bad>",
+            attributionUrl: "https://www.openstreetmap.org/copyright",
+            license: "ODbL-1.0",
+            attribution: "© OpenStreetMap contributors",
+          },
+        },
+      ],
+    });
+  });
+  const source = await readFile(
+    new URL("../browser-entry.ts", import.meta.url),
+    "utf8",
+  );
+  const block = source.slice(
+    source.indexOf("function installDiscoverPoiMarkers("),
+    source.indexOf("async function installGrantedCurrentLocationMarker("),
+  );
+  let update = () => {};
+  let stateChanged = () => {};
+  const mounted = new Set<ElementFixture>();
+  class Marker {
+    constructor(readonly options: { element: ElementFixture }) {}
+    setLngLat(position: number[]) {
+      expect(position).toEqual([point.longitude, point.latitude]);
+      return this;
+    }
+    addTo() {
+      this.options.element.isConnected = true;
+      mounted.add(this.options.element);
+    }
+    remove() {
+      this.options.element.isConnected = false;
+      mounted.delete(this.options.element);
+    }
+  }
+  const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  const state = () => mapContainer.attributes.get("data-editorial-state");
+  vi.stubGlobal("document", f.document);
+  try {
+    const install = runInNewContext(
+      transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
+        "\ninstallDiscoverPoiMarkers",
+      {
+        window: { location, addEventListener() {}, removeEventListener() {} },
+        document: f.document,
+        HTMLElement: ElementFixture,
+        URLSearchParams,
+        AbortController,
+        homeNavigation: f.controller,
+        MutationObserver: class {
+          constructor(fn: () => void) {
+            update = fn;
+          }
+          observe(target: unknown, options: MutationObserverInit) {
+            if (
+              target === root &&
+              options.attributeFilter?.includes("data-destination-state")
+            )
+              stateChanged = update;
+          }
+          disconnect() {}
+        },
+        mapContainer,
+        activeDiscoverPoiMarkers: [],
+        discoverInitialMarkers: () => [],
+        createV1ExploreMarkerElement,
+        createEditorialMapLoader: () => createEditorialMapLoader(fetchPage),
+        exploreScope,
+      },
+    );
+    const dispose = install({}, { Marker }, () => owner);
+    await vi.waitFor(() => expect(state()).toBe("ready"));
+    expect(f.panel().hidden).toBe(true);
+    const marker = [...mounted][0]!;
+    expect(marker.dataset.canonicalPlaceId).toBeUndefined();
+    expect(mapContainer.querySelector("a")?.textContent).toContain("ODbL");
+    marker.listeners.get("click")!(event);
+    expect(event.stopPropagation).toHaveBeenCalledOnce();
+    expect(f.panel().querySelector("img")).toBeNull();
+    expect(f.panel().querySelector("a")?.textContent).toContain(
+      "OpenStreetMap",
+    );
+    expect(f.execute).not.toHaveBeenCalled();
+    f.close();
+    f.open();
+    await f.submit("teste", "");
+    expect(f.field("p").textContent).toBe("OpenStreetMap · 1");
+    const link = f.field("a");
+    expect(link.attributes.get("href")).toBe(
+      "?" + new URLSearchParams({ editorial: key("itacare") }),
+    );
+    link.listeners.get("click")!(event);
+    expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
+      "Teste <b>itacare",
+    );
+    const previous = await fetchPage();
+    const late = deferred<Response>();
+    let pendingSignal: AbortSignal | null | undefined;
+    fetchPage.mockImplementationOnce(async (...args: unknown[]) => {
+      pendingSignal = (args[1] as RequestInit).signal;
+      return late.promise;
+    });
+    update();
+    expect(state()).toBe("loading");
+    owner = context("morro-de-sao-paulo");
+    f.destination(owner.destination.id);
+    update();
+    expect(mounted.size).toBe(0);
+    expect(f.panel().children).toHaveLength(0);
+    expect(pendingSignal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(state()).toBe("ready"));
+    const currentMarker = [...mounted][0]!;
+    late.resolve(previous);
+    await settle();
+    expect(state()).toBe("ready");
+    expect([...mounted]).toEqual([currentMarker]);
+    expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
+      "Teste <b>morro-de-sao-paulo",
+    );
+    marker.listeners.get("click")!(event);
+    expect(
+      f.execute.mock.calls.map(([cmd]) => (cmd as { type: string }).type),
+    ).toEqual(["show_search_results"]);
+    f.close();
+    const requests = fetchPage.mock.calls.length;
+    const dataset: DOMStringMap = root.dataset;
+    dataset.destinationState = "unavailable";
+    currentMarker.listeners.get("click")!(event);
+    expect(f.panel().hidden).toBe(true);
+    stateChanged();
+    expect(mounted.size).toBe(0);
+    expect(mapContainer.children).toHaveLength(0);
+    expect(fetchPage).toHaveBeenCalledTimes(requests);
+    delete dataset.destinationState;
+    stateChanged();
+    await vi.waitFor(() => expect(state()).toBe("ready"));
+    expect(fetchPage).toHaveBeenCalledTimes(requests + 1);
+    expect(mounted.size).toBe(1);
+    expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
+      "Teste <b>morro-de-sao-paulo",
+    );
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    foreign = true;
+    update();
+    expect(f.panel().hidden).toBe(true);
+    await vi.waitFor(() => expect(state()).toBe("unavailable"));
+    expect(mounted.size).toBe(0);
+    expect(mapContainer.children).toHaveLength(0);
+    foreign = false;
+    update();
+    await vi.waitFor(() => expect(state()).toBe("ready"));
+    f.locale("en");
+    update();
+    expect(f.panel().hidden).toBe(true);
+    expect(mounted.size).toBe(0);
+    await vi.waitFor(() => expect(state()).toBe("unavailable"));
+    dispose();
+  } finally {
+    vi.unstubAllGlobals();
+    f.controller.destroy();
+  }
+});
+
+it("restores Morro unless the published current selection resolves the only link", async () => {
+  const source = await readFile(
+    new URL("../browser-entry.ts", import.meta.url),
+    "utf8",
+  );
+  const block = source.slice(
+    source.indexOf("async function shouldRestoreMorro("),
+    source.indexOf("function installDiscoverPoiMarkers("),
+  );
+  const restore = runInNewContext(
+    transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
+      "\nshouldRestoreMorro",
+    { URLSearchParams },
+  );
+  const invalid = async () => false;
+  const valid = async () => true;
+  for (const search of [
+    "?editorial=invalid",
+    "?editorial=editorial:itacare:pt-br:osm:node:91",
+    "?editorial=editorial:morro-de-sao-paulo:en-us:osm:node:91",
+  ])
+    expect(await restore(search, invalid)).toBe(true);
+  expect(await restore("?editorial=x&editorial=x", valid)).toBe(true);
+  expect(await restore("?editorial=", valid)).toBe(true);
+  expect(
+    await restore(
+      "?editorial=editorial:morro-de-sao-paulo:pt-br:osm:node:91",
+      valid,
+    ),
+  ).toBe(false);
+});
+
+it.each([true, false])(
+  "rechecks Morro availability after editorial cancellation (unavailable=%s)",
+  async (unavailable) => {
+    const source = await readFile(
+      new URL("../browser-entry.ts", import.meta.url),
+      "utf8",
+    );
+    const helper = source.slice(
+      source.indexOf("async function shouldRestoreMorro("),
+      source.indexOf("function installDiscoverPoiMarkers("),
+    );
+    const guard = source.slice(
+      source.indexOf("  if (", source.indexOf("const restoreOptions =")),
+      source.indexOf(
+        "  homeRuntimeReady = true;",
+        source.indexOf("const restoreOptions ="),
+      ),
+    );
+    const activeDestination = { id: "morro-de-sao-paulo" };
+    const dataset: DOMStringMap = {
+      destinationId: activeDestination.id,
+      destinationSource: "destination-owner",
+    };
+    const pending = deferred<boolean>();
+    const initialEditorialLink = vi.fn(() => pending.promise);
+    const restoreTouristExperienceSnapshot = vi.fn();
+    const completion = runInNewContext(
+      transpileModule(helper + "\n(async () => {\n" + guard + "\n})();", {
+        compilerOptions: { target: 9 },
+      }).outputText,
+      {
+        URLSearchParams,
+        useMorroSnapshot: true,
+        initialEditorialLink,
+        activeDestination,
+        resolvedDestination: { destination: activeDestination },
+        document: { documentElement: { dataset } },
+        window: { location: { search: "?editorial=invalid" } },
+        restoreTouristExperienceSnapshot,
+        restoreOptions: {},
+      },
+    );
+    expect(initialEditorialLink).toHaveBeenCalledOnce();
+    if (unavailable) dataset.destinationState = "unavailable";
+    pending.resolve(false);
+    await completion;
+    expect(restoreTouristExperienceSnapshot).toHaveBeenCalledTimes(
+      unavailable ? 0 : 1,
+    );
+  },
+);

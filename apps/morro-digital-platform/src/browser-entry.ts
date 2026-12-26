@@ -33,6 +33,8 @@ import {
 } from "./development/leaflet-compatibility-sdk.js";
 import { createDevelopmentMapboxSdk } from "./development/mapbox-sdk.js";
 import { createManualPlaceSearch } from "./home/manual-place-search.js";
+import { createEditorialMapLoader } from "./map/public-place-map-client-v2.js";
+import { exploreScope } from "./map/explore-canonical-identity.js";
 import { installHomeDiscoverNavigation } from "./home/home-discover-navigation.js";
 import { bootstrapMorroDigitalApplication } from "./main.js";
 import {
@@ -234,7 +236,7 @@ window.addEventListener("pagehide", () => pageSearch.abort());
 window.addEventListener("pageshow", () => {
   if (pageSearch.signal.aborted) pageSearch = new AbortController();
 });
-installHomeDiscoverNavigation({
+const homeNavigation = installHomeDiscoverNavigation({
   document,
   searchPlaces: (query, category, signal) =>
     manualSearch(
@@ -400,10 +402,28 @@ function presentCurrentLocation(
   mapContainer?.setAttribute("data-geolocation-state", "granted");
 }
 
+let initialEditorialLink: (() => Promise<boolean>) | undefined;
+async function shouldRestoreMorro(
+  search: string,
+  initial: (() => Promise<boolean>) | undefined,
+): Promise<boolean> {
+  const params = new URLSearchParams(search);
+  if (!initial || params.size !== 1 || !params.get("editorial")) return true;
+  return !(await initial());
+}
+
 function installDiscoverPoiMarkers(
   map: MapboxGlMapLike,
   sdk: MapboxGlModuleLike,
+  current: () => ResolvedPublicDestination | null,
 ): () => void {
+  const load = createEditorialMapLoader();
+  let catalog: Awaited<ReturnType<typeof load>> | null = null;
+  let selectEditorial = homeNavigation.setEditorial(null);
+  const credit = document.createElement("a");
+  credit.href = "https://www.openstreetmap.org/copyright";
+  credit.style.cssText =
+    "position:absolute;bottom:32px;right:0;background:white;color:black;z-index:1101;font-size:12px";
   let entries: {
     marker: MapboxGlMarkerLike;
     element: HTMLElement;
@@ -427,6 +447,26 @@ function installDiscoverPoiMarkers(
       ]);
       return [{ marker, element, mounted: false }];
     });
+    for (const item of catalog?.search() ?? []) {
+      const element = createV1ExploreMarkerElement({
+        id: "explore:" + item.editorialKey,
+        label: item.name,
+      });
+      if (!element) continue;
+      const select = selectEditorial;
+      element.dataset.discoverInitialPoi = "true";
+      element.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!disposed && !element.hidden && element.isConnected)
+          select(item.editorialKey);
+      });
+      const marker = new sdk.Marker({ element, anchor: "center" }).setLngLat([
+        item.longitude,
+        item.latitude,
+      ]);
+      entries.push({ element, marker, mounted: false });
+    }
     activeDiscoverPoiMarkers = entries.map(({ marker }) => marker);
     mapContainer?.setAttribute(
       "data-discover-poi-count",
@@ -451,6 +491,7 @@ function installDiscoverPoiMarkers(
       markerCount === 0 &&
       exploreCategory.length === 0 &&
       tourState === "idle";
+    credit.hidden = !shouldShow;
     for (const entry of entries) {
       if (shouldShow && !entry.mounted) {
         entry.marker.addTo(map);
@@ -501,10 +542,100 @@ function installDiscoverPoiMarkers(
     "morro:explore-state-changed",
     onExploreStateChanged,
   );
+  let lifetime: AbortController | undefined;
+  const clear = () => {
+    lifetime?.abort();
+    credit.remove();
+    mapContainer?.removeAttribute("data-editorial-state");
+    selectEditorial = homeNavigation.setEditorial(null);
+    if (catalog) {
+      catalog = null;
+      if (!disposed) rebuild();
+    }
+  };
+  const root = document.documentElement;
+  const refresh = async () => {
+    clear();
+    const context = current();
+    const lang = root.lang;
+    const valid = () =>
+      !disposed &&
+      context &&
+      context === current() &&
+      context.source === "destination-owner" &&
+      context.destination.modules.map === true &&
+      root.dataset.destinationState !== "unavailable" &&
+      root.dataset.destinationSource === context.source &&
+      root.dataset.destinationId === context.destination.id &&
+      root.lang === lang;
+    if (!context || !valid()) return;
+    lifetime = new AbortController();
+    const { signal } = lifetime;
+    const locale =
+      new Map([
+        ["pt", "pt-BR"],
+        ["en", "en-US"],
+        ["es", "es-ES"],
+        ["he", "he-IL"],
+      ]).get(lang.toLowerCase()) ?? lang;
+    mapContainer?.setAttribute("data-editorial-state", "loading");
+    try {
+      const result = await load(
+        context,
+        locale,
+        exploreScope(context.destination).bbox,
+        signal,
+      );
+      if (signal.aborted || !valid()) return;
+      catalog = result;
+      selectEditorial = homeNavigation.setEditorial(result);
+      const first = result.search()[0];
+      if (first) {
+        credit.textContent = first.creditText;
+        mapContainer?.append(credit);
+      }
+      rebuild();
+      const params = new URLSearchParams(window.location.search);
+      const linked = params.size === 1 && result.fromLink(params);
+      if (linked) selectEditorial(linked.editorialKey);
+    } catch {
+      if (!signal.aborted) {
+        clear();
+        mapContainer?.setAttribute("data-editorial-state", "unavailable");
+      }
+      return;
+    }
+    mapContainer?.setAttribute("data-editorial-state", "ready");
+  };
+  const observer = new MutationObserver(() => void refresh());
+  observer.observe(root, {
+    attributes: true,
+    attributeFilter: [
+      "lang",
+      "data-destination-id",
+      "data-destination-source",
+      "data-destination-state",
+    ],
+  });
+  const resume = (event: PageTransitionEvent) => {
+    if (event.persisted) void refresh();
+  };
+  window.addEventListener("pagehide", clear);
+  window.addEventListener("pageshow", resume);
   rebuild();
+  const initial = refresh();
+  initialEditorialLink = async () => {
+    await initial;
+    const params = new URLSearchParams(window.location.search);
+    return !disposed && params.size === 1 && !!catalog?.fromLink(params);
+  };
 
   return () => {
     disposed = true;
+    observer.disconnect();
+    window.removeEventListener("pagehide", clear);
+    window.removeEventListener("pageshow", resume);
+    clear();
     if (supportsProjection)
       for (const event of ["zoomend", "moveend", "resize"])
         map.off?.(event, onCameraChanged);
@@ -1015,6 +1146,7 @@ async function startBrowserWithProvider(
               activeDiscoverPoiCleanup = installDiscoverPoiMarkers(
                 map,
                 provider.sdk,
+                currentAssistantDestination,
               );
               map.setCenter([
                 activeDestination.center.longitude,
@@ -1099,6 +1231,7 @@ async function startBrowserWithProvider(
         activeDiscoverPoiCleanup = installDiscoverPoiMarkers(
           map,
           fallbackProvider.sdk,
+          currentAssistantDestination,
         );
         activeNavigationRuntimeInstall = installBrowserNavigationRuntime({
           currentDestination,
@@ -1209,7 +1342,13 @@ async function start(): Promise<void> {
     restoreCategory: (category) =>
       application.exploreLocations.execute({ type: "open_category", category }),
   } satisfies Parameters<typeof restoreTouristExperienceSnapshot>[0];
-  if (useMorroSnapshot) {
+  if (
+    useMorroSnapshot &&
+    (await shouldRestoreMorro(window.location.search, initialEditorialLink)) &&
+    activeDestination === resolvedDestination.destination &&
+    document.documentElement.dataset.destinationState !== "unavailable" &&
+    document.documentElement.dataset.destinationId === activeDestination.id
+  ) {
     await restoreTouristExperienceSnapshot(restoreOptions);
   }
 

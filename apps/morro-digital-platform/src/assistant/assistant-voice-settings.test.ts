@@ -63,6 +63,70 @@ describe("assistant voice settings", () => {
       }
     },
   );
+  it.each(["hidden", "visible", "redirected"])(
+    "returns focus after closing language settings with a %s trigger",
+    (mode) => {
+      class Control extends EventTarget {
+        hidden = false;
+        dataset = {};
+        classList = {
+          contains: () => this.hidden,
+          add: () => {
+            this.hidden = true;
+          },
+        };
+        closest(): Control | null {
+          return mode === "visible" ? null : profile;
+        }
+        contains(node: unknown) {
+          return node === close;
+        }
+        focus() {
+          document.activeElement = this;
+        }
+        replaceChildren() {}
+        appendChild() {}
+        setAttribute() {}
+        removeAttribute() {}
+      }
+      const controls = new Map<string, Control>();
+      const getElementById = (id: string): Control => {
+        const element = controls.get(id) ?? new Control();
+        controls.set(id, element);
+        return element;
+      };
+      const profile = getElementById("home-profile-button");
+      const config = getElementById("configButton");
+      const close = getElementById("assistantVoiceSettingsClose");
+      const other = new Control();
+      const document = Object.assign(new EventTarget(), {
+        documentElement: { lang: "he-IL", dir: "rtl" },
+        body: new Control(),
+        activeElement: close,
+        getElementById,
+        createElement: () => new Control(),
+      });
+      document.addEventListener("morro:voice-settings-closed", () => {
+        if (mode === "redirected") other.focus();
+        else if (mode === "hidden") document.activeElement = document.body;
+      });
+      vi.stubGlobal("HTMLElement", Control);
+      try {
+        const settings = installAssistantVoiceSettings({
+          document: document as unknown as Document,
+          voice: null,
+          languageOnly: true,
+        });
+        close.dispatchEvent(new Event("click"));
+        expect(document.activeElement).toBe(
+          mode === "redirected" ? other : mode === "hidden" ? profile : config,
+        );
+        settings.destroy();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
   it("preserves the four supported language labels", () => {
     expect(LANGUAGE_LABELS).toEqual({
       pt: "Português",
