@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC13-DESTINATIONS-20261226-R3",
   "objective": "preserve-destination-context-and-isolate-control-center-editorial-and-public-access",
-  "baseSha": "d4f32c7fbbe7d229ed52fcc257dab3b68f88aa86",
-  "branch": "fix/cc13-destinations-20261226-r3",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "9032885f19e76743c08ac447a07ecdaf39c4950f",
+  "branch": "chore/retire-cc13-destinations-r3-543",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
