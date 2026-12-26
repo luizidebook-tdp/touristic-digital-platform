@@ -146,6 +146,22 @@ jobs:
           });
 
           async function commerceRoutes(page, state) {
+            // Only ticketing documents receive this synthetic destination-owner proof.
+            // Keep the actual runtime context for map and unrelated browser journeys.
+            await page.route('**/api/runtime/destination', route => {
+              const pathname = new URL(route.request().frame().url()).pathname;
+              if (!['/tickets.html', '/tour-booking.html'].includes(pathname)) return route.fallback();
+              if (state.destinationMode === 'unavailable') {
+                return fulfill(route, { error: 'DESTINATION_OWNER_UNAVAILABLE' }, 503);
+              }
+              return fulfill(route, {
+                source: state.destinationMode === 'fallback' ? 'static-fallback' : 'destination-owner',
+                destination: {
+                  id: state.destinationMode === 'foreign' ? 'itacare' : 'morro-de-sao-paulo',
+                  modules: { marketplace: true, booking: true, payments: true },
+                },
+              });
+            });
             await page.route('**/api/weather', route => fulfill(route, {
               temperatureCelsius: 28, temperatureMaxCelsius: 31, temperatureMinCelsius: 24,
               humidityPercent: 78, windSpeedKph: 18, rainChancePercent: 20,
@@ -155,10 +171,15 @@ jobs:
               state.inventoryFailure
                 ? fulfill(route, { error: 'TICKETING_UNAVAILABLE' }, 503)
                 : fulfill(route, { data: state.inventory ?? [offer, placeOffer] }));
-            await page.route('**/api/ticketing/v1/consumer-session', route => fulfill(route, {
-              data: { subject: 'guest:browser', csrfToken: 'csrf_browser_0001', expiresAt: iso(30 * DAY) },
-            }, 201, { 'set-cookie': 'morro_commerce_session=browser-token; Path=/; HttpOnly; SameSite=Strict' }));
+            await page.route('**/api/ticketing/v1/consumer-session', route => {
+              state.sessionRequests = (state.sessionRequests ?? 0) + 1;
+              return fulfill(route, {
+                data: { subject: 'guest:browser', csrfToken: 'csrf_browser_0001', expiresAt: iso(30 * DAY) },
+              }, 201, { 'set-cookie': 'morro_commerce_session=browser-token; Path=/; HttpOnly; SameSite=Strict' });
+            });
             await page.route('**/api/ticketing/v1/quote', route => {
+              state.quoteRequests = (state.quoteRequests ?? 0) + 1;
+              const issuedAt = Date.now() - (state.quoteExpired ? 120_000 : 0);
               const body = route.request().postDataJSON();
               const selected =
                 (state.inventory ?? [offer, placeOffer]).find(entry => entry.id === body.inventoryId) ?? offer;
@@ -176,8 +197,8 @@ jobs:
                   pricingVersion: selected.pricingVersion,
                   availableQuantity: selected.availableQuantity,
                   maxPerReservation: selected.maxPerReservation,
-                  observedAt: iso(0),
-                  expiresAt: iso(60_000),
+                  observedAt: new Date(issuedAt).toISOString(),
+                  expiresAt: new Date(issuedAt + 60_000).toISOString(),
                 },
               });
             });
@@ -185,6 +206,7 @@ jobs:
             await page.route('**/api/ticketing/v1/reservations', route => {
               const request = route.request();
               if (request.method() === 'GET') return fulfill(route, { data: state.paid ? [reservation] : [] });
+              state.reservationRequests = (state.reservationRequests ?? 0) + 1;
               if (request.headers()['x-csrf-token'] !== 'csrf_browser_0001') return fulfill(route, { error: 'INVALID_CSRF' }, 403);
               const body = request.postDataJSON();
               if (body.inventoryId !== offer.id || body.quantity !== 2) return fulfill(route, { error: 'INVALID_RESERVATION' }, 400);
@@ -202,6 +224,7 @@ jobs:
             });
             await page.route('**/api/payments/v1/checkouts', route => {
               if (route.request().method() !== 'POST') return route.fallback();
+              state.checkoutRequests = (state.checkoutRequests ?? 0) + 1;
               const h = route.request().headers();
               if (h['x-checkout-handoff-token'] !== 'handoff_browser_0001' || h['idempotency-key'] !== 'idem_browser_0001' || h['x-csrf-token']) {
                 return fulfill(route, { error: 'CHECKOUT_HANDOFF_INVALID' }, 400);
@@ -220,6 +243,86 @@ jobs:
               qrSvg: representativeQrSvg,
             } }));
             await page.route('**/api/ticketing/v1/operator/check-in', route => fulfill(route, { error: 'AUTH_REQUIRED' }, 401));
+          }
+
+          // A separate synthetic last-seat fixture, leaving the existing happy-path routes intact.
+          async function recoveryRoutes(page, mode) {
+            const state = {
+              inventory: [{ ...offer, capacity: 1, maxPerReservation: 1, availableQuantity: 1 }],
+              checkoutScopes: [], detailScopes: [], attemptReads: 0, soldOutQuotes: 0,
+            };
+            let received, delivered, release, checkoutSeen;
+            state.received = new Promise(resolve => { received = resolve; });
+            state.delivered = new Promise(resolve => { delivered = resolve; });
+            state.releaseWait = new Promise(resolve => { release = resolve; });
+            state.release = release;
+            state.checkoutSeen = new Promise(resolve => { checkoutSeen = resolve; });
+            await commerceRoutes(page, state);
+            const currentScope = route => new URL(route.request().frame().url()).searchParams.get('destinationId');
+            await page.route('**/api/ticketing/v1/quote', route => {
+              if (!state.held) return route.fallback();
+              state.soldOutQuotes += 1;
+              return fulfill(route, { error: 'TICKETING_INVENTORY_EXHAUSTED' }, 409);
+            });
+            await page.route('**/api/ticketing/v1/reservations', async route => {
+              const req = route.request();
+              const headers = req.headers();
+              if (req.method() === 'GET') {
+                if (headers['idempotency-key'] || headers['x-ticketing-selection']) {
+                  const exact = headers['idempotency-key'] === state.reference &&
+                    headers['x-ticketing-selection'] === `${offer.id}:1`;
+                  if (exact && state.held) state.attemptReads += 1;
+                  return fulfill(route, { attempt: exact ? state.held ?? null : null });
+                }
+                return fulfill(route, { data: mode === 'race' && state.held ? [state.held] : [] });
+              }
+              state.reservationRequests = (state.reservationRequests ?? 0) + 1;
+              const body = req.postDataJSON();
+              if (state.reservationRequests !== 1 || body.inventoryId !== offer.id || body.quantity !== 1 ||
+                  body.expectedQuote?.destinationId !== offer.destinationId ||
+                  !/^web_[a-f0-9]{32}$/u.test(headers['idempotency-key'] || '') ||
+                  headers['x-csrf-token'] !== 'csrf_browser_0001') {
+                return fulfill(route, { error: 'INVALID_RESERVATION_FIXTURE' }, 409);
+              }
+              state.reference = headers['idempotency-key'];
+              const held = { ...reservation, id: 'trv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', quantity: 1,
+                status: 'held', orderId: null, paymentId: null, confirmedAt: null,
+                expiresAt: new Date(Date.now() + 600_000).toISOString() };
+              const checkout = { path: '/api/payments/v1/checkouts', reservationReference: held.id,
+                idempotencyKey: `ticketing:${held.id}`, handoffToken: 'handoff_recovery_fixture',
+                handoff: { destinationId: held.destinationId, reservationReference: held.id } };
+              state.held = held;
+              state.checkout = checkout;
+              state.inventory = mode === 'lost'
+                ? [{ ...offer, capacity: 1, maxPerReservation: 1, availableQuantity: 0 }]
+                : [];
+              received();
+              if (mode === 'lost') {
+                await route.abort('failed');
+              } else {
+                await state.releaseWait;
+                await fulfill(route, { data: { reservation: held, checkout } }, 201);
+              }
+              delivered();
+            });
+            await page.route('**/api/ticketing/v1/reservations/trv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', route => {
+              state.detailScopes.push(currentScope(route));
+              return fulfill(route, { data: state.held });
+            });
+            await page.route('**/api/payments/v1/checkouts', async route => {
+              if (route.request().method() !== 'POST') return route.fallback();
+              const req = route.request(), headers = req.headers();
+              state.checkoutScopes.push({
+                destination: currentScope(route),
+                reservationReference: req.postDataJSON().reservationReference,
+                token: headers['x-checkout-handoff-token'],
+                key: headers['idempotency-key'],
+              });
+              // Count the handoff, but never create a payment or even a mocked status token.
+              await fulfill(route, { error: 'TICKETING_UNAVAILABLE' }, 503);
+              checkoutSeen();
+            });
+            return state;
           }
 
           (async () => {
@@ -743,7 +846,8 @@ jobs:
               failPage.setDefaultTimeout(10000);
               failPage.setDefaultNavigationTimeout(15000);
               markAuthStage('failure-path:start');
-              await commerceRoutes(failPage, { inventoryFailure: true });
+              const failState = { inventoryFailure: true };
+              await commerceRoutes(failPage, failState);
               await failPage.goto(`${origin}/tickets.html`, { waitUntil: 'domcontentloaded', timeout: 15000 });
               await failPage.locator('#reservation-message').filter({ hasText: 'temporariamente indisponíveis' }).waitFor({ state: 'visible', timeout: 10000 });
               const friendlyFailure = await failPage.locator('#reservation-message').textContent();
@@ -752,9 +856,149 @@ jobs:
               }
               evidence.push({ predictableFailure: 'friendly-unavailable' });
               markAuthStage('failure-path:asserted');
+
+              // Prove the actual product gate rejects an absent/foreign owner and
+              // a foreign route before even creating a guest session.
+              failState.inventoryFailure = false;
+              const effectCounts = () => [
+                failState.sessionRequests ?? 0,
+                failState.quoteRequests ?? 0,
+                failState.reservationRequests ?? 0,
+                failState.checkoutRequests ?? 0,
+              ];
+              for (const [mode, search] of [
+                ['unavailable', ''],
+                ['fallback', ''],
+                ['foreign', ''],
+                ['owner', '?destinationId=itacare'],
+              ]) {
+                failState.destinationMode = mode;
+                const before = effectCounts();
+                await failPage.goto(`${origin}/tickets.html${search}`, { waitUntil: 'domcontentloaded' });
+                await failPage.locator('#reservation-message').filter({ hasText: 'temporariamente indisponíveis' }).waitFor({ state: 'visible' });
+                if (!(await failPage.locator('#reservation-form').isHidden()) ||
+                    effectCounts().some((count, index) => count !== before[index])) {
+                  throw new Error(`Ticketing destination gate failed: ${mode}${search}`);
+                }
+                evidence.push({ destinationGateDenied: mode, search, noEffects: true });
+              }
+
+              failState.destinationMode = 'owner';
+              failState.quoteExpired = true;
+              const beforeExpired = effectCounts();
+              await failPage.goto(`${origin}/tickets.html?offer=${offer.id}`, { waitUntil: 'domcontentloaded' });
+              await failPage.locator('#quote-badge').filter({ hasText: 'Expirada' }).waitFor({ state: 'visible' });
+              if (!(await failPage.locator('#reserve-button').isDisabled()) ||
+                  (await failPage.locator('#summary-unit-price').textContent())?.trim() !== '—' ||
+                  effectCounts()[1] <= beforeExpired[1] ||
+                  effectCounts()[2] !== beforeExpired[2] ||
+                  effectCounts()[3] !== beforeExpired[3]) {
+                throw new Error('Expired quote admitted a commercial effect');
+              }
+              evidence.push({ expiredQuoteDenied: true, noReservationOrCheckout: true });
+              markAuthStage('destination-and-expiry-gates:asserted');
               await bounded(failPage.close({ runBeforeUnload: false }), 'failure page close', 5000);
               await bounded(failContext.close(), 'failure context close', 5000);
               markAuthStage('failure-path:closed');
+
+              // Poll from Node so the page CSP never needs to allow dynamic code.
+              async function pollTicketState(page, predicate, argument) {
+                const deadline = Date.now() + 10000;
+                while (!(await page.evaluate(predicate, argument))) {
+                  const remaining = deadline - Date.now();
+                  if (remaining <= 0) throw new Error('Timed out waiting for ticket state');
+                  await new Promise(resolve => setTimeout(resolve, Math.min(50, remaining)));
+                }
+              }
+              // Only the two previously unproved recovery journeys; no repeat of happy-path checkout.
+              for (const mode of ['lost', 'race']) {
+                markAuthStage(`recovery:${mode}:start`);
+                const context = await offlineContext({ viewport: { width: 390, height: 844 }, locale: 'pt-BR' });
+                const page = await context.newPage();
+                page.setDefaultTimeout(10000);
+                const errors = [];
+                page.on('pageerror', error => errors.push(error.message));
+                const state = await recoveryRoutes(page, mode);
+                const localUrl = `${origin}/tour-booking.html?offer=${offer.id}`;
+                const wallet = page.locator('.wallet-section');
+                const hintKey = 'morro_ticketing_reservation_attempt_v1';
+                const pendingKey = 'morro_ticketing_pending_checkout_v1';
+                try {
+                  await page.goto(localUrl, { waitUntil: 'domcontentloaded' });
+                  await page.locator('#quote-badge').filter({ hasText: 'Valor confirmado agora' }).waitFor({ state: 'visible' });
+                  await page.locator('#holder-name').fill('Visitante Teste');
+                  await page.locator('#holder-email').fill('visitante@example.test');
+                  await page.locator('#reserve-button').click();
+                  await bounded(state.received, `${mode} reservation received`, 5000);
+
+                  if (mode === 'lost') {
+                    await bounded(state.delivered, 'lost response delivered', 5000);
+                    // Reload intentionally: the attempt reference must survive loss of the POST response.
+                    await page.reload({ waitUntil: 'domcontentloaded' });
+                    await wallet.locator('.status-held').waitFor({ state: 'visible' });
+                    await page.locator('#quote-badge').filter({ hasText: 'Indisponível' }).waitFor({ state: 'visible' });
+                    const { hint, pending } = await page.evaluate(({ hintKey, pendingKey }) => ({
+                      hint: JSON.parse(sessionStorage.getItem(hintKey) || 'null'),
+                      pending: sessionStorage.getItem(pendingKey),
+                    }), { hintKey, pendingKey });
+                    if (!(await page.locator('#reserve-button').isDisabled()) || pending !== null ||
+                        await wallet.getByRole('button', { name: 'Retomar pagamento' }).count() ||
+                        state.attemptReads < 1 || state.soldOutQuotes < 1 ||
+                        hint?.reference !== state.reference || hint?.fingerprint !== `${offer.id}:1` ||
+                        state.reservationRequests !== 1 || state.checkoutScopes.length !== 0) {
+                      throw new Error('Lost response did not recover the exact held attempt without a second POST');
+                    }
+                    evidence.push({ guestAttemptRecovered: true, reservationPosts: 1, checkoutPosts: 0 });
+                  } else {
+                    // Traverse browser history in the same document while the reservation POST is still awaited.
+                    await page.evaluate(() => {
+                      const original = location.href, foreign = new URL(original);
+                      foreign.searchParams.set('destinationId', 'itacare');
+                      history.pushState({}, '', foreign);
+                      history.pushState({}, '', original);
+                      history.back();
+                    });
+                    await page.waitForURL(url => url.searchParams.get('destinationId') === 'itacare');
+                    state.release();
+                    await bounded(state.delivered, 'deferred reservation delivered', 5000);
+                    await pollTicketState(page, ({ key, id }) =>
+                      JSON.parse(sessionStorage.getItem(key) || 'null')?.reservation?.id === id &&
+                      document.querySelector('#reserve-button')?.disabled,
+                      { key: pendingKey, id: state.held.id });
+                    if (state.reservationRequests !== 1 || state.checkoutScopes.length !== 0) {
+                      throw new Error('Late reservation response started checkout on a foreign destination');
+                    }
+
+                    await page.evaluate(() => history.forward());
+                    await page.waitForURL(localUrl);
+                    await page.reload({ waitUntil: 'domcontentloaded' });
+                    await page.locator('#ticketing-title').filter({ hasText: 'Nenhuma experiência disponível agora' }).waitFor({ state: 'visible' });
+                    const resume = wallet.getByRole('button', { name: 'Retomar pagamento' });
+                    await resume.waitFor({ state: 'visible' });
+                    if (state.checkoutScopes.length !== 0) throw new Error('Checkout began without an explicit resume');
+                    await resume.click();
+                    await bounded(state.checkoutSeen, 'own held checkout handoff', 5000);
+                    await pollTicketState(page, () =>
+                      document.querySelector('.wallet-section .reservation-card button')?.textContent === 'Retomar pagamento' &&
+                      !document.querySelector('.wallet-section .reservation-card button')?.disabled);
+                    const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key) || 'null'), pendingKey);
+                    if (state.reservationRequests !== 1 || state.detailScopes.length !== 1 ||
+                        state.detailScopes[0] !== null || state.checkoutScopes.length !== 1 ||
+                        state.checkoutScopes[0].destination !== null ||
+                        state.checkoutScopes[0].reservationReference !== state.held.id ||
+                        state.checkoutScopes[0].token !== state.checkout.handoffToken ||
+                        state.checkoutScopes[0].key !== state.checkout.idempotencyKey ||
+                        saved?.reservation?.id !== state.held.id) {
+                      throw new Error('Original destination resume did not use the exact existing hold');
+                    }
+                    evidence.push({ lateReservationForeignCheckoutDenied: true, ownWalletResume: true, reservationPosts: 1, checkoutPosts: 1 });
+                  }
+                  if (errors.length) throw new Error(`Recovery browser errors: ${JSON.stringify(errors)}`);
+                } finally {
+                  state.release();
+                  await bounded(context.close(), `${mode} recovery context close`, 5000);
+                }
+              }
 
               writeFileSync('/tmp/commerce-browser/evidence.json', JSON.stringify(evidence, null, 2));
               markAuthStage('complete');

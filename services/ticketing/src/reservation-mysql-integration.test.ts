@@ -7,6 +7,10 @@ import {
 } from "@touristic/ticketing/reservations";
 
 import {
+  TicketingPublicHttpTransport,
+  type TicketingPublicHttpTransportDependencies,
+} from "./public-http-transport.js";
+import {
   MySqlTicketReservationRepository,
   applyTicketingM150ReservationSchema,
   createTicketReservationApplicationService,
@@ -239,6 +243,76 @@ describeMySql.sequential("M150 Ticketing reservation MySQL integration", () => {
         expect.objectContaining({ eventType: "cancelled" }),
       ],
     );
+  });
+
+  it("rejects a price update between public lookup and the inventory lock", async () => {
+    const repository = new MySqlTicketReservationRepository(pool);
+    const initial = offer({ amount: 10_000 });
+    const updated = offer({
+      amount: 15_000,
+      pricingVersion: "ticket-2026-08-v2",
+      updatedAt: "2026-08-16T18:00:01.000Z",
+    });
+    await repository.saveInventory(initial);
+    const transport = new TicketingPublicHttpTransport({
+      enabled: true,
+      destinationId: initial.destinationId,
+      allowCommerce: async () => true,
+      authorization: {
+        authorize: async () => ({
+          allowed: true,
+          actor: { subject: "holder_quote_01", role: "viewer" },
+        }),
+      },
+      audit: { record: async () => undefined },
+      clock: { now: () => "2026-08-16T18:00:02.000Z" },
+      reservations: {
+        async findInventoryById(id: string) {
+          const previous = await repository.findInventoryById(id);
+          await repository.saveInventory(updated);
+          return previous;
+        },
+        hold: repository.hold.bind(repository),
+      },
+    } as unknown as TicketingPublicHttpTransportDependencies);
+    const result = await transport.handle({
+      method: "POST",
+      pathname: "/api/ticketing/v1/reservations",
+      headers: { "idempotency-key": "price_lock_01" },
+      body: {
+        inventoryId: initial.id,
+        quantity: 1,
+        expectedQuote: {
+          inventoryId: initial.id,
+          destinationId: initial.destinationId,
+          product: initial.product,
+          quantity: 1,
+          unitAmount: initial.unitAmount,
+          totalAmount: initial.unitAmount,
+          pricingVersion: initial.pricingVersion,
+          observedAt: "2026-08-16T18:00:00.000Z",
+          expiresAt: "2026-08-16T18:01:00.000Z",
+        },
+        holder: { name: "Fixture Test", email: "fixture@example.invalid" },
+        returnUrl: "https://example.invalid/return",
+      },
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toBe("TICKETING_QUOTE_CONFLICT");
+    expect(await repository.findInventoryById(initial.id)).toMatchObject({
+      unitAmount: updated.unitAmount,
+      pricingVersion: updated.pricingVersion,
+    });
+    const [reservations] = await pool.query(
+      "SELECT reservation_id FROM ticketing_reservations WHERE inventory_id = ?",
+      [initial.id],
+    );
+    const [events] = await pool.query(
+      "SELECT event_id FROM ticketing_reservation_events WHERE inventory_id = ?",
+      [initial.id],
+    );
+    expect(reservations).toEqual([]);
+    expect(events).toEqual([]);
   });
 
   it("snapshots catalog pricing and confirms only through backend authority", async () => {

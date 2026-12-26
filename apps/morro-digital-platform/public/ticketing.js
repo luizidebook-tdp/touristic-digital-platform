@@ -72,7 +72,14 @@ const state = {
   selectedDate: "",
   quote: null,
   quoteRequest: 0,
+  quoteTimer: null,
+  quotePaused: false,
+  navigation: 0,
+  rejectedReservationId: null,
+  walletResume: null,
+  destinationId: null,
   submitting: false,
+  recoveredHold: null,
 };
 
 const checkoutStorageKey = "morro_ticketing_checkout_v1";
@@ -274,19 +281,75 @@ function friendlyError(error, fallback = copy.createReservationFailed) {
   return fallback;
 }
 
-function quoteIdentity(quote) {
-  if (!quote) return "";
-  return [
-    quote.inventoryId,
-    quote.quantity,
-    quote.pricingVersion,
-    quote.totalAmount?.minorUnits,
-    quote.totalAmount?.currency,
-  ].join(":");
+function quoteCurrent(quote) {
+  if (!quote) return false;
+  const observed = Date.parse(quote.observedAt);
+  const deadline = Date.parse(quote.expiresAt);
+  const now = Date.now();
+  return (
+    observed <= now &&
+    now < deadline &&
+    deadline <= observed + 60_000 &&
+    new Date(observed).toISOString() === quote.observedAt &&
+    new Date(deadline).toISOString() === quote.expiresAt
+  );
 }
 
-function updatePurchaseSummary() {
+function quoteIdentityMatches(accepted, value) {
+  return (
+    value?.inventoryId === accepted.inventoryId &&
+    value.quantity === accepted.quantity &&
+    value.pricingVersion === accepted.pricingVersion &&
+    value.unitAmount?.minorUnits === accepted.unitAmount.minorUnits &&
+    value.unitAmount.currency === accepted.unitAmount.currency
+  );
+}
+
+function quoteScopeValid() {
+  return (
+    !state.quotePaused &&
+    !!state.destinationId &&
+    state.selectedOffer?.destinationId === state.destinationId &&
+    bookingRoute()
+  );
+}
+
+function resetQuote() {
+  clearTimeout(state.quoteTimer);
+  state.quoteTimer = null;
+  state.quote = null;
+  state.quoteRequest++;
+}
+
+function hasCurrentQuote() {
+  return (
+    quoteCurrent(state.quote) &&
+    quoteScopeValid() &&
+    state.quote.inventoryId === state.selectedOffer.id &&
+    state.quote.quantity === Number(elements.quantity.value)
+  );
+}
+
+function updatePurchaseSummary({ loading = false, expired = false } = {}) {
+  if (state.quote && !hasCurrentQuote()) {
+    expired = Date.parse(state.quote.expiresAt) <= Date.now();
+    resetQuote();
+  }
   const quote = state.quote;
+  if (quote) {
+    clearTimeout(state.quoteTimer);
+    state.quoteTimer = setTimeout(
+      () => {
+        if (quote === state.quote) updatePurchaseSummary();
+      },
+      Math.max(0, Date.parse(quote.expiresAt) - Date.now()),
+    );
+  } else if (!loading) {
+    syncReserveAction();
+    if (elements.message.textContent === copy.static.priceUpdated)
+      setMessage("");
+    elements.refresh.hidden = false;
+  }
   const minimum = Math.max(1, Number(elements.quantity.min) || 1);
   const maximum = Math.max(minimum, Number(elements.quantity.max) || minimum);
   const quantity = Math.max(
@@ -298,44 +361,54 @@ function updatePurchaseSummary() {
   elements.summarySubtotal.textContent = quote ? money(quote.totalAmount) : "—";
   elements.quoteBadge.textContent = quote
     ? copy.static.quoteConfirmed
-    : copy.static.confirmingValue;
+    : loading
+      ? copy.static.confirmingValue
+      : expired
+        ? copy.status.expired
+        : copy.static.unavailable;
   elements.quantityDecrease.disabled = quantity <= minimum;
   elements.quantityIncrease.disabled = quantity >= maximum;
 }
 
 async function refreshQuote({ announce = false } = {}) {
   const offer = state.selectedOffer;
-  if (!offer) return null;
+  resetQuote();
   const quantity = Number(elements.quantity.value);
-  if (!Number.isSafeInteger(quantity) || quantity < 1) {
-    state.quote = null;
+  if (!quoteScopeValid() || !Number.isSafeInteger(quantity) || quantity < 1) {
     updatePurchaseSummary();
     elements.reserve.disabled = true;
     return null;
   }
-  const requestId = ++state.quoteRequest;
-  state.quote = null;
+  const requestId = state.quoteRequest;
   elements.reserve.disabled = true;
   elements.reserve.textContent = copy.static.confirmingAvailability;
-  updatePurchaseSummary();
+  updatePurchaseSummary({ loading: true });
   try {
     const payload = await api("/api/ticketing/v1/quote", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ inventoryId: offer.id, quantity }),
     });
+    if (requestId !== state.quoteRequest) return null;
     if (
-      requestId !== state.quoteRequest ||
-      state.selectedOffer?.id !== offer.id
-    )
+      state.selectedOffer !== offer ||
+      !quoteScopeValid() ||
+      Number(elements.quantity.value) !== quantity
+    ) {
+      updatePurchaseSummary();
       return null;
+    }
     const quote = payload.data;
     if (
       !quote ||
       quote.inventoryId !== offer.id ||
       quote.quantity !== quantity ||
-      !quote.unitAmount ||
-      !quote.totalAmount
+      typeof quote.pricingVersion !== "string" ||
+      !quote.pricingVersion ||
+      !Number.isSafeInteger(quote.unitAmount?.minorUnits) ||
+      quote.unitAmount.minorUnits <= 0 ||
+      !Number.isSafeInteger(quote.totalAmount?.minorUnits) ||
+      quote.totalAmount.minorUnits !== quantity * quote.unitAmount.minorUnits
     ) {
       throw new Error("QUOTE_RESPONSE_INVALID");
     }
@@ -345,6 +418,12 @@ async function refreshQuote({ announce = false } = {}) {
         quote.unitAmount.currency !== offer.unitAmount.currency)
     ) {
       throw new Error("QUOTE_CURRENCY_MISMATCH");
+    }
+    if (!quoteCurrent(quote)) {
+      updatePurchaseSummary({
+        expired: Date.parse(quote.expiresAt) <= Date.now(),
+      });
+      return null;
     }
     state.quote = quote;
     const maximum = Math.max(
@@ -356,21 +435,14 @@ async function refreshQuote({ announce = false } = {}) {
     );
     elements.quantity.max = String(maximum);
     updatePurchaseSummary();
-    const pendingCheckout = pendingCheckoutState();
-    elements.reserve.disabled = state.submitting;
-    elements.reserve.textContent = state.submitting
-      ? finalizingReserveLabel()
-      : pendingCheckout
-        ? copy.static.resumePayment
-        : defaultReserveLabel();
+    if (!state.quote) return null;
+    syncReserveAction();
     if (announce) setMessage(copy.static.priceUpdated);
     return quote;
   } catch (error) {
     if (requestId !== state.quoteRequest) return null;
-    state.quote = null;
+    resetQuote();
     updatePurchaseSummary();
-    elements.reserve.disabled = true;
-    elements.reserve.textContent = defaultReserveLabel();
     setMessage(friendlyError(error), true);
     elements.refresh.hidden = false;
     return null;
@@ -412,7 +484,6 @@ function updateProductPresentation(offer) {
   elements.selectionSummary.hidden = false;
   elements.selectedSummaryTitle.textContent = offer.label;
   elements.selectedSummaryMeta.textContent = `${dateTime(offer.startsAt)} · ${destinationLabel(offer)}`;
-  updatePurchaseSummary();
 }
 
 function productUnitLabel(product, quantity = 1) {
@@ -481,6 +552,18 @@ async function json(response) {
   if (!response.ok) {
     const error = new Error(text(payload?.error) || `HTTP_${response.status}`);
     error.status = response.status;
+    error.attemptClosed =
+      response.status === 409 &&
+      error.message === "RESERVATION_NOT_PAYABLE" &&
+      payload.attemptClosed === true;
+    if (
+      response.status === 409 &&
+      error.message === "TICKETING_QUOTE_CONFLICT" &&
+      typeof payload.existingReservationId === "string" &&
+      /^trv_[a-f0-9]{32}$/u.test(payload.existingReservationId)
+    ) {
+      error.existingReservationId = payload.existingReservationId;
+    }
     throw error;
   }
   return payload;
@@ -567,7 +650,7 @@ function focusFirstInvalidField() {
 
 function selectOffer(offer, { scroll = false } = {}) {
   state.selectedOffer = offer;
-  state.quote = null;
+  resetQuote();
   emitAnalyticsOnce(
     `offer:${offer.id}`,
     ANALYTICS_TRANSACTION_EVENTS.offerSelected,
@@ -584,7 +667,9 @@ function selectOffer(offer, { scroll = false } = {}) {
   if (Number(elements.quantity.value) > Number(elements.quantity.max))
     elements.quantity.value = "1";
   elements.reserve.disabled =
-    offer.sellable === false || offer.availableQuantity < 1;
+    !!state.recoveredHold ||
+    offer.sellable === false ||
+    offer.availableQuantity < 1;
   elements.identityPanel.hidden = false;
   updateProductPresentation(offer);
   void refreshQuote();
@@ -794,6 +879,7 @@ function renderOffers() {
 }
 
 async function loadOffers() {
+  if (!paymentsEnabled) return;
   const payload = await api("/api/ticketing/v1/inventory");
   const inventory = Array.isArray(payload.data) ? payload.data : [];
   const requestedOffers = requestedOfferIds();
@@ -826,7 +912,7 @@ async function loadOffers() {
       document.body.dataset.ticketingLoading = "false";
     }
     state.selectedOffer = null;
-    state.quote = null;
+    resetQuote();
     elements.selectionSummary.hidden = true;
     elements.identityPanel.hidden = true;
     elements.productRating.hidden = true;
@@ -840,7 +926,7 @@ async function loadOffers() {
     return;
   }
 
-  elements.refresh.hidden = true;
+  elements.refresh.hidden = !state.recoveredHold;
 
   const requestedOffer = new URLSearchParams(location.search).get("offer");
   if (requestedOffer && offerIdPattern.test(requestedOffer)) {
@@ -929,6 +1015,7 @@ async function cancelReservation(reservation) {
 }
 
 function renderReservations(reservations) {
+  state.walletResume = null;
   elements.reservations.replaceChildren();
   elements.reservations.removeAttribute("aria-busy");
   if (reservations.length === 0) {
@@ -959,7 +1046,9 @@ function renderReservations(reservations) {
           : copy.createdAt(dateTime(reservation.createdAt));
     const status = document.createElement("span");
     status.className = `status md-badge status-${reservation.status}`;
-    status.textContent = statusLabel(reservation.status);
+    status.textContent = reservation.reconciliationPending
+      ? copy.status.reconciliationPending
+      : statusLabel(reservation.status);
     content.append(title, detail, expiry, status);
 
     const actions = document.createElement("div");
@@ -987,7 +1076,19 @@ function renderReservations(reservations) {
       );
       actions.append(ticket);
     }
-    if (reservation.status === "held") {
+    if (reservation.status === "held" && !reservation.reconciliationPending) {
+      if (canResume(pendingCheckoutState(), reservation)) {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "button button-primary md-button md-button--primary";
+        resume.textContent = copy.static.resumePayment;
+        resume.addEventListener("click", (event) => {
+          void submitReservation(event, reservation.id);
+        });
+        state.walletResume = { button: resume, reservation };
+        resume.disabled = state.submitting;
+        actions.append(resume);
+      }
       const cancel = document.createElement("button");
       cancel.type = "button";
       cancel.className =
@@ -1007,10 +1108,115 @@ function renderReservations(reservations) {
   }
 }
 
-async function loadReservations() {
-  const payload = await api("/api/ticketing/v1/reservations");
-  const reservations = Array.isArray(payload.data) ? payload.data : [];
-  renderReservations(reservations);
+async function loadReservations({ recover = false } = {}) {
+  const owner = state.session;
+  const path = "/api/ticketing/v1/reservations";
+  const payload = await api(path);
+  let reservations = Array.isArray(payload.data) ? payload.data : [];
+  const hint = recover && readSessionJson(reservationAttemptStorageKey, null);
+  if (
+    !state.recoveredHold &&
+    !state.quote &&
+    !state.quotePaused &&
+    bookingRoute() &&
+    state.session &&
+    state.destinationId &&
+    typeof hint?.reference === "string" &&
+    /^web_[A-Za-z0-9_-]{4,116}$/u.test(hint.reference) &&
+    typeof hint.fingerprint === "string" &&
+    /^(?:tin|mpi)_[A-Za-z0-9_-]{8,116}:[1-9][0-9]?$/u.test(hint.fingerprint)
+  ) {
+    const session = state.session;
+    const target = state.destinationId;
+    const { attempt } = await api(
+      path,
+      {
+        headers: {
+          "Idempotency-Key": hint.reference,
+          "X-Ticketing-Selection": hint.fingerprint,
+        },
+      },
+      false,
+    );
+    if (
+      state.session !== session ||
+      target !== state.destinationId ||
+      state.quotePaused ||
+      !bookingRoute()
+    )
+      return [];
+    const current = readSessionJson(reservationAttemptStorageKey, null);
+    if (
+      !state.recoveredHold &&
+      !state.quote &&
+      current?.reference === hint.reference &&
+      current.fingerprint === hint.fingerprint &&
+      attempt?.destinationId === target &&
+      `${attempt.inventoryId}:${attempt.quantity}` === hint.fingerprint &&
+      /^trv_[a-f0-9]{32}$/u.test(attempt.id)
+    ) {
+      state.recoveredHold = { id: attempt.id, reference: hint.reference };
+      reservations = [
+        attempt,
+        ...reservations.filter((r) => r.id !== attempt.id),
+      ];
+    }
+  }
+  const hold = state.recoveredHold;
+  const row = hold && reservations.find((entry) => entry.id === hold.id);
+  if (hold) {
+    if (row && ["cancelled", "expired", "confirmed"].includes(row.status)) {
+      const attempt = readSessionJson(reservationAttemptStorageKey, null);
+      if (attempt?.reference === hold.reference) clearReservationAttempt();
+      state.recoveredHold = null;
+      syncReserveAction();
+    } else {
+      elements.reserve.disabled = true;
+      elements.refresh.hidden = false;
+    }
+  }
+  const pending = pendingCheckoutState();
+  const tracked =
+    pending &&
+    reservations.find(
+      (entry) =>
+        entry.id === pending.reservation.id &&
+        entry.destinationId === state.destinationId &&
+        entry.destinationId === pending.reservation.destinationId,
+    );
+  const waiting = tracked?.reconciliationPending ? tracked : null;
+  if (waiting) {
+    state.rejectedReservationId = waiting.id;
+    elements.refresh.hidden = false;
+    syncReserveAction();
+  } else if (
+    tracked &&
+    owner?.subject &&
+    owner === state.session &&
+    !state.submitting &&
+    bookingRoute() &&
+    !state.quotePaused &&
+    ["cancelled", "expired", "confirmed"].includes(tracked.status) &&
+    pending.reservation.unitAmount &&
+    quoteIdentityMatches(pending.reservation, tracked)
+  ) {
+    clearPendingCheckout();
+    syncReserveAction();
+  }
+  if (location.pathname.endsWith("/tour-booking.html")) {
+    const wallet = elements.reservations.closest(".wallet-section");
+    const visible = state.recoveredHold
+      ? row
+      : waiting || reservations.find((entry) => canResume(pending, entry));
+    if (wallet) wallet.hidden = !visible;
+    renderReservations(visible ? [visible] : []);
+  } else {
+    renderReservations(
+      row
+        ? [row, ...reservations.filter((entry) => entry !== row)]
+        : reservations,
+    );
+  }
   return reservations;
 }
 
@@ -1051,6 +1257,62 @@ function pendingCheckoutState() {
   } catch {
     return null;
   }
+}
+
+function checkoutScopeValid() {
+  return (
+    paymentsEnabled &&
+    !!state.session?.subject &&
+    !!state.destinationId &&
+    !state.recoveredHold &&
+    !state.quotePaused &&
+    bookingRoute()
+  );
+}
+
+function canResume(pending, row = pending?.reservation) {
+  const saved = pending?.reservation;
+  const descriptor = pending?.checkout;
+  return (
+    !!saved?.id &&
+    checkoutScopeValid() &&
+    state.rejectedReservationId !== saved.id &&
+    !!saved.unitAmount &&
+    !!saved.product &&
+    !!saved.pricingVersion &&
+    descriptor?.path === canonicalCheckoutPath &&
+    saved.destinationId === state.destinationId &&
+    saved.status === "held" &&
+    saved.id === descriptor?.reservationReference &&
+    saved.id === descriptor.handoff?.reservationReference &&
+    !!descriptor.handoffToken &&
+    !!descriptor.idempotencyKey &&
+    row?.id === saved.id &&
+    row.destinationId === saved.destinationId &&
+    row.status === "held" &&
+    !row.reconciliationPending &&
+    row.expiresAt === saved.expiresAt &&
+    Date.parse(row.expiresAt) > Date.now() &&
+    quoteIdentityMatches(saved, row) &&
+    row.product?.kind === saved.product?.kind &&
+    row.product?.reference === saved.product?.reference
+  );
+}
+
+function syncReserveAction() {
+  const pending = pendingCheckoutState();
+  const resume = canResume(pending);
+  const buy = !pending && checkoutScopeValid() && hasCurrentQuote();
+  if (state.walletResume) {
+    const { button, reservation } = state.walletResume;
+    button.disabled = state.submitting || !canResume(pending, reservation);
+  }
+  elements.reserve.disabled = state.submitting || !(resume || buy);
+  elements.reserve.textContent = resume
+    ? copy.static.resumePayment
+    : buy
+      ? defaultReserveLabel()
+      : copy.static.unavailable;
 }
 
 function savePendingCheckout(value) {
@@ -1117,6 +1379,7 @@ async function waitForTicket(reservationId) {
 }
 
 async function resumeCheckout() {
+  if (!paymentsEnabled) return;
   const active = checkoutState();
   if (!active) return;
   if (
@@ -1172,6 +1435,8 @@ async function resumeCheckout() {
 }
 
 async function createCheckout(reservationPayload) {
+  if (!canResume(reservationPayload)) return;
+  const { navigation, session } = state;
   const descriptor = reservationPayload.checkout;
   if (
     descriptor?.path !== canonicalCheckoutPath ||
@@ -1229,6 +1494,12 @@ async function createCheckout(reservationPayload) {
       ...(currency ? { currency } : {}),
     },
   );
+  if (
+    navigation !== state.navigation ||
+    session !== state.session ||
+    !checkoutScopeValid()
+  )
+    return;
   if (checkout.checkoutUrl) {
     location.assign(checkout.checkoutUrl);
     return;
@@ -1236,33 +1507,72 @@ async function createCheckout(reservationPayload) {
   await resumeCheckout();
 }
 
-async function submitReservation(event) {
+async function submitReservation(event, walletId = null) {
   event.preventDefault();
+  if (!paymentsEnabled) return;
   if (state.submitting) return;
+  if (state.recoveredHold) return;
+  if (state.quotePaused || !bookingRoute()) {
+    resetQuote();
+    updatePurchaseSummary();
+    return;
+  }
 
+  if (!checkoutScopeValid()) return;
+  const { navigation, session } = state;
+  const current = () =>
+    navigation === state.navigation &&
+    session === state.session &&
+    checkoutScopeValid();
   const resumableCheckout = pendingCheckoutState();
+  if (walletId && walletId !== resumableCheckout?.reservation.id) return;
   if (resumableCheckout) {
+    if (!canResume(resumableCheckout)) {
+      syncReserveAction();
+      return;
+    }
     state.submitting = true;
     elements.reserve.disabled = true;
+    if (state.walletResume) state.walletResume.button.disabled = true;
     elements.reserve.textContent = copy.static.resumingPayment;
     setMessage(copy.static.resumingPayment);
     try {
+      const { reservation, checkout } = resumableCheckout;
+      const result = await api(
+        `/api/ticketing/v1/reservations/${encodeURIComponent(reservation.id)}`,
+        {},
+        false,
+      );
+      if (!current()) return;
+      const saved = pendingCheckoutState();
+      if (
+        saved?.checkout.handoffToken !== checkout.handoffToken ||
+        saved.reservation.id !== reservation.id
+      )
+        return;
+      if (!result.data || !canResume(resumableCheckout, result.data)) {
+        state.rejectedReservationId = reservation.id;
+        throw new Error("CHECKOUT_HANDOFF_INVALID");
+      }
       await createCheckout(resumableCheckout);
     } catch (error) {
+      if (!current()) return;
+      if ([401, 403, 404].includes(error?.status))
+        state.rejectedReservationId = resumableCheckout.reservation.id;
       setMessage(friendlyError(error, copy.static.retryPaymentPreserved), true);
     } finally {
       state.submitting = false;
-      const stillPending = pendingCheckoutState();
-      elements.reserve.textContent = stillPending
-        ? copy.static.resumePayment
-        : defaultReserveLabel();
-      elements.reserve.disabled = stillPending ? false : !state.quote;
+      syncReserveAction();
     }
     return;
   }
 
   if (!state.selectedOffer) {
     setMessage(copy.selectExperienceFirst, true);
+    return;
+  }
+  if (!hasCurrentQuote()) {
+    updatePurchaseSummary();
     return;
   }
   const holder = {
@@ -1288,27 +1598,29 @@ async function submitReservation(event) {
   elements.reserve.disabled = true;
   elements.reserve.textContent = finalizingReserveLabel();
   setMessage(copy.creatingReservation);
+  let reference;
   try {
-    const previousQuote = quoteIdentity(state.quote);
+    const accepted = state.quote;
+    const offer = state.selectedOffer;
     const freshQuote = await refreshQuote();
-    if (!freshQuote) return;
-    if (previousQuote && previousQuote !== quoteIdentity(freshQuote)) {
-      setMessage(copy.static.priceChanged, true);
+    if (
+      !current() ||
+      !freshQuote ||
+      freshQuote !== state.quote ||
+      !hasCurrentQuote()
+    )
+      return;
+    if (!quoteCurrent(accepted)) {
+      setMessage(copy.static.quoteExpired, true);
       return;
     }
-    if (
-      freshQuote.expiresAt &&
-      Date.parse(freshQuote.expiresAt) <= Date.now()
-    ) {
-      setMessage(copy.static.quoteExpired, true);
+    if (!quoteIdentityMatches(accepted, freshQuote)) {
+      setMessage(copy.static.priceChanged, true);
       return;
     }
     elements.reserve.disabled = true;
     elements.reserve.textContent = finalizingReserveLabel();
-    const reference = reservationAttemptReference(
-      state.selectedOffer.id,
-      quantity,
-    );
+    reference = reservationAttemptReference(state.selectedOffer.id, quantity);
     const payload = await api("/api/ticketing/v1/reservations", {
       method: "POST",
       headers: {
@@ -1316,16 +1628,45 @@ async function submitReservation(event) {
         "Idempotency-Key": reference,
       },
       body: JSON.stringify({
-        inventoryId: state.selectedOffer.id,
+        inventoryId: offer.id,
         quantity,
+        expectedQuote: {
+          ...accepted,
+          destinationId: offer.destinationId,
+          product: offer.product,
+        },
         holder,
         returnUrl: reservationReturnUrl(),
       }),
     });
     if (!payload.data?.reservation || !payload.data?.checkout)
       throw new Error("RESERVATION_RESPONSE_INVALID");
-    clearReservationAttempt();
+    const reservation = payload.data.reservation;
+    if (
+      reservation.status !== "held" ||
+      !quoteIdentityMatches(accepted, reservation) ||
+      reservation.destinationId !== offer.destinationId ||
+      reservation.product?.kind !== offer.product?.kind ||
+      reservation.product?.reference !== offer.product?.reference ||
+      reservation.id !== payload.data.checkout.reservationReference
+    ) {
+      throw new Error("TICKETING_QUOTE_CONFLICT");
+    }
+    if (session !== state.session) {
+      resetQuote();
+      return;
+    }
     savePendingCheckout(payload.data);
+    clearReservationAttempt();
+    reference = undefined;
+    if (
+      !current() ||
+      offer !== state.selectedOffer ||
+      !canResume(payload.data)
+    ) {
+      syncReserveAction();
+      return;
+    }
     emitAnalyticsOnce(
       `reservation:${payload.data.reservation.id}`,
       ANALYTICS_TRANSACTION_EVENTS.reservationStarted,
@@ -1338,109 +1679,193 @@ async function submitReservation(event) {
     setMessage(copy.reservationCreated);
     await createCheckout(payload.data);
   } catch (error) {
-    if (error?.status >= 400 && error?.status < 500) {
-      clearReservationAttempt();
+    if (!current()) return;
+    if (reference && error?.existingReservationId) {
+      // A verified hold already owns the key. Show it without starting checkout.
+      state.recoveredHold = { id: error.existingReservationId, reference };
+      elements.refresh.hidden = false;
+      try {
+        await loadReservations();
+        setMessage(copy.static.walletTitle);
+        elements.reservations.scrollIntoView({ block: "nearest" });
+      } catch {
+        setMessage(copy.updateFailed, true);
+      }
+      return;
+    }
+    if (error?.message === "TICKETING_QUOTE_CONFLICT") {
+      // Keep the attempt key. A changed price needs a new explicit confirmation.
+      await refreshQuote();
+      setMessage(copy.static.priceChanged, true);
+      return;
+    }
+    if (reference && error?.attemptClosed) {
+      const attempt = readSessionJson(reservationAttemptStorageKey, null);
+      if (attempt?.reference === reference) clearReservationAttempt();
     }
     setMessage(friendlyError(error, copy.createReservationFailed), true);
-    await Promise.allSettled([loadOffers(), loadReservations()]);
+    await Promise.allSettled([
+      loadOffers(),
+      loadReservations({ recover: true }),
+    ]);
   } finally {
     state.submitting = false;
-    const pendingCheckout = pendingCheckoutState();
-    elements.reserve.textContent = pendingCheckout
-      ? copy.static.resumePayment
-      : defaultReserveLabel();
-    elements.reserve.disabled = !state.quote && !pendingCheckout;
+    syncReserveAction();
   }
 }
 
-let invalidFocusScheduled = false;
-elements.form.addEventListener(
-  "invalid",
-  () => {
-    if (invalidFocusScheduled) return;
-    invalidFocusScheduled = true;
-    queueMicrotask(() => {
-      invalidFocusScheduled = false;
-      setMessage(copy.fillFields, true);
-      focusFirstInvalidField();
-    });
-  },
-  true,
-);
-elements.form.addEventListener(
-  "submit",
-  (event) => void submitReservation(event),
-);
-elements.privacySettings?.addEventListener("click", () => {
-  privacyPreferences.open();
-});
-elements.searchAction?.addEventListener("click", () => {
-  location.assign("/?category=tours");
-});
-
-elements.refresh.addEventListener("click", () => {
-  elements.refresh.hidden = true;
-  setMessage(copy.static.updatingAvailability);
-  void Promise.all([loadOffers(), loadReservations()])
-    .then(() => {
-      setMessage("");
-      if (state.selectedOffer) void refreshQuote({ announce: true });
-    })
-    .catch((error) => {
-      elements.refresh.hidden = false;
-      setMessage(friendlyError(error, copy.updateFailed), true);
-    });
-});
-elements.dialogClose.addEventListener("click", () => elements.dialog.close());
-
-function changeQuantity(delta) {
-  if (!state.selectedOffer) return;
-  const min = Math.max(1, Number(elements.quantity.min) || 1);
-  const max = Math.max(min, Number(elements.quantity.max) || min);
-  const current = Math.min(
-    max,
-    Math.max(min, Number(elements.quantity.value) || min),
-  );
-  elements.quantity.value = String(
-    Math.min(max, Math.max(min, current + delta)),
-  );
-  state.quote = null;
-  updatePurchaseSummary();
-  void refreshQuote();
+function bookingRoute() {
+  if (!["/tickets.html", "/tour-booking.html"].includes(location.pathname))
+    return false;
+  const ids = new URLSearchParams(location.search).getAll("destinationId");
+  return ids.every((id) => id === "morro-de-sao-paulo");
 }
 
-elements.quantityDecrease.addEventListener("click", () => changeQuantity(-1));
-elements.quantityIncrease.addEventListener("click", () => changeQuantity(1));
-elements.quantity.addEventListener("input", () => {
-  state.quote = null;
-  updatePurchaseSummary();
-  void refreshQuote();
-});
-
-elements.returnLink.addEventListener("click", (event) => {
-  if (history.length <= 1 || !document.referrer) return;
+async function bookingEnabled() {
+  if (!bookingRoute()) return false;
   try {
-    const previous = new URL(document.referrer);
-    if (previous.origin !== location.origin) return;
-    event.preventDefault();
-    history.back();
+    const response = await fetch("/api/runtime/destination", {
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+    });
+    if (!response.ok) return false;
+    const { source, destination } = await response.json();
+    const enabled =
+      source === "destination-owner" &&
+      destination?.id === "morro-de-sao-paulo" &&
+      destination.modules?.marketplace === true &&
+      destination.modules.booking === true;
+    state.destinationId = enabled ? destination.id : null;
+    paymentsEnabled = enabled && destination.modules.payments === true;
+    return enabled;
   } catch {
-    // The canonical "/" fallback preserves the stored tourist snapshot.
+    return false;
   }
-});
+}
 
-(async () => {
-  renderOfferSkeletons();
-  renderReservationSkeletons();
-  try {
-    await session();
-    await Promise.all([loadOffers(), loadReservations()]);
-    await resumeCheckout();
-  } catch (error) {
-    if (ticketingContext === "tour") {
-      document.body.dataset.ticketingLoading = "false";
-    }
-    elements.refresh.hidden = false;
-    setMessage(friendlyError(error, copy.ticketingUnavailable), true);
+function installTicketing() {
+  const invalidate = () => {
+    state.navigation++;
+    resetQuote();
+    updatePurchaseSummary();
+  };
+  window.addEventListener("pagehide", () => {
+    state.quotePaused = true;
+    invalidate();
+  });
+  window.addEventListener("pageshow", () => {
+    if (!state.quotePaused) return;
+    state.quotePaused = false;
+    updatePurchaseSummary();
+  });
+  window.addEventListener("popstate", invalidate);
+  document.addEventListener("visibilitychange", () => {
+    if (state.quote) updatePurchaseSummary();
+  });
+  let invalidFocusScheduled = false;
+  elements.form.addEventListener(
+    "invalid",
+    () => {
+      if (invalidFocusScheduled) return;
+      invalidFocusScheduled = true;
+      queueMicrotask(() => {
+        invalidFocusScheduled = false;
+        setMessage(copy.fillFields, true);
+        focusFirstInvalidField();
+      });
+    },
+    true,
+  );
+  elements.form.addEventListener(
+    "submit",
+    (event) => void submitReservation(event),
+  );
+  elements.privacySettings?.addEventListener("click", () => {
+    privacyPreferences.open();
+  });
+  elements.searchAction?.addEventListener("click", () => {
+    location.assign("/?category=tours");
+  });
+
+  elements.refresh.addEventListener("click", () => {
+    elements.refresh.hidden = true;
+    setMessage(copy.static.updatingAvailability);
+    void Promise.all([loadOffers(), loadReservations({ recover: true })])
+      .then(() => {
+        setMessage("");
+        if (state.selectedOffer) void refreshQuote({ announce: true });
+      })
+      .catch((error) => {
+        elements.refresh.hidden = false;
+        setMessage(friendlyError(error, copy.updateFailed), true);
+      });
+  });
+  elements.dialogClose.addEventListener("click", () => elements.dialog.close());
+
+  function changeQuantity(delta) {
+    if (!state.selectedOffer) return;
+    const min = Math.max(1, Number(elements.quantity.min) || 1);
+    const max = Math.max(min, Number(elements.quantity.max) || min);
+    const current = Math.min(
+      max,
+      Math.max(min, Number(elements.quantity.value) || min),
+    );
+    elements.quantity.value = String(
+      Math.min(max, Math.max(min, current + delta)),
+    );
+    void refreshQuote();
   }
-})();
+
+  elements.quantityDecrease.addEventListener("click", () => changeQuantity(-1));
+  elements.quantityIncrease.addEventListener("click", () => changeQuantity(1));
+  elements.quantity.addEventListener("input", () => {
+    void refreshQuote();
+  });
+
+  elements.returnLink.addEventListener("click", (event) => {
+    if (history.length <= 1 || !document.referrer) return;
+    try {
+      const previous = new URL(document.referrer);
+      if (previous.origin !== location.origin) return;
+      event.preventDefault();
+      history.back();
+    } catch {
+      // The canonical "/" fallback preserves the stored tourist snapshot.
+    }
+  });
+
+  (async () => {
+    if (paymentsEnabled) renderOfferSkeletons();
+    renderReservationSkeletons();
+    try {
+      await session();
+      await Promise.all([loadOffers(), loadReservations({ recover: true })]);
+      if (paymentsEnabled) await resumeCheckout();
+    } catch (error) {
+      if (ticketingContext === "tour") {
+        document.body.dataset.ticketingLoading = "false";
+      }
+      elements.refresh.hidden = false;
+      setMessage(friendlyError(error, copy.ticketingUnavailable), true);
+    }
+  })();
+}
+
+let paymentsEnabled = false;
+elements.form.inert = true;
+if (await bookingEnabled()) {
+  elements.form.inert = !paymentsEnabled;
+  if (!paymentsEnabled) {
+    document.body.dataset.ticketingLoading = "false";
+    elements.form.hidden = true;
+    elements.reserve.disabled = true;
+    elements.offers.hidden = true;
+  }
+  installTicketing();
+} else {
+  document.body.dataset.ticketingLoading = "false";
+  elements.refresh.hidden = true;
+  elements.form.hidden = true;
+  setMessage(copy.ticketingUnavailable, true);
+}

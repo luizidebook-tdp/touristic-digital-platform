@@ -18,6 +18,13 @@ const PRICING_VERSION = /^[A-Za-z0-9._:-]{1,80}$/u;
 const REQUEST_REFERENCE = /^[A-Za-z0-9_-]{8,120}$/u;
 const ADMISSION_ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{1,119}$/u;
 
+/** Identifier syntax only. Guest authority comes from the signed commerce session. */
+export function isTicketingGuestSubject(
+  value: unknown,
+): value is `guest:${string}` {
+  return typeof value === "string" && /^guest:[a-f0-9]{32}$/u.test(value);
+}
+
 const ticketInventoryIdBrand: unique symbol = Symbol("TicketInventoryId");
 const ticketReservationIdBrand: unique symbol = Symbol("TicketReservationId");
 const ticketReservationRequestKeyBrand: unique symbol = Symbol(
@@ -424,7 +431,8 @@ export function createTicketReservation(input: {
     !unitAmount ||
     !pricingVersion ||
     !holderReference ||
-    !ID_BODY.test(holderReference) ||
+    (!ID_BODY.test(holderReference) &&
+      !isTicketingGuestSubject(input.holderReference)) ||
     !quantity ||
     !expiresAt ||
     !createdAt ||
