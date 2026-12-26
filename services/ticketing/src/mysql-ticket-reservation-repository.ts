@@ -10,6 +10,7 @@ import {
   createTicketReservation,
   expireTicketReservation,
   isTicketInventorySellable,
+  isTicketingGuestSubject,
   normalizeTicketInventoryId,
   normalizeTicketReservationId,
   normalizeTicketReservationRequestKey,
@@ -145,6 +146,10 @@ function actor(value: unknown): string {
     throw new Error("TICKETING_RESERVATION_ACTOR_INVALID");
   }
   return normalized;
+}
+
+function consumerActor(value: unknown): string {
+  return isTicketingGuestSubject(value) ? value : actor(value);
 }
 
 function instant(value: unknown, code: string): string {
@@ -316,6 +321,7 @@ async function expireStaleHolds(
   connection: PoolConnection,
   inventoryId: TicketInventoryId,
   observedAt: string,
+  beforeWrite?: () => void,
 ): Promise<void> {
   const [rows] = await connection.execute<ReservationRow[]>(
     `SELECT * FROM ticketing_reservations
@@ -326,6 +332,7 @@ async function expireStaleHolds(
   for (const row of rows) {
     const current = reservationFromRow(row);
     const expired = expireTicketReservation(current, observedAt);
+    beforeWrite?.();
     await updateReservation(connection, expired);
     await appendEvent(
       connection,
@@ -650,6 +657,10 @@ export class MySqlTicketReservationRepository {
     readonly inventoryId: unknown;
     readonly holderReference: unknown;
     readonly holderProfile?: TicketHolderProfile;
+    readonly assertQuote?: (
+      locked: TicketInventoryOffer,
+      replay: TicketReservation | null,
+    ) => void;
     readonly quantity: unknown;
     readonly heldAt: unknown;
     readonly expiresAt: unknown;
@@ -658,7 +669,7 @@ export class MySqlTicketReservationRepository {
     const reservationId = normalizeTicketReservationId(input.reservationId);
     const requestKey = normalizeTicketReservationRequestKey(input.requestKey);
     const inventoryId = normalizeTicketInventoryId(input.inventoryId);
-    const holderReference = actor(input.holderReference);
+    const holderReference = consumerActor(input.holderReference);
     const quantity =
       typeof input.quantity === "number" &&
       Number.isSafeInteger(input.quantity) &&
@@ -674,7 +685,14 @@ export class MySqlTicketReservationRepository {
       input.expiresAt,
       "TICKETING_RESERVATION_EXPIRES_AT_INVALID",
     );
-    const actorReference = actor(input.actorReference);
+    const actorReference = consumerActor(input.actorReference);
+    if (
+      actorReference !== holderReference &&
+      (isTicketingGuestSubject(actorReference) ||
+        isTicketingGuestSubject(holderReference))
+    ) {
+      throw new Error("TICKETING_RESERVATION_ACTOR_INVALID");
+    }
     if (!reservationId || !requestKey || !inventoryId || !quantity) {
       throw new Error("TICKETING_RESERVATION_HOLD_INVALID");
     }
@@ -688,20 +706,24 @@ export class MySqlTicketReservationRepository {
     return inTransaction(this.pool, async (connection) => {
       const inventory = await selectInventory(connection, inventoryId, true);
       if (!inventory) throw new Error("TICKETING_INVENTORY_NOT_FOUND");
-      await expireStaleHolds(connection, inventoryId, heldAt);
-
-      const replay = await selectReservationByRequestKey(
+      if (input.holderProfile && !input.assertQuote)
+        throw new Error("TICKETING_QUOTE_CONFLICT");
+      const existing = await selectReservationByRequestKey(
         connection,
         requestKey,
       );
-      if (replay) {
-        assertReplayIdentity(replay, {
+      if (existing) {
+        assertReplayIdentity(existing, {
           reservationId,
           inventoryId,
           holderReference,
           quantity,
         });
-        if (input.holderProfile && replay.status === "held") {
+        if (
+          input.holderProfile &&
+          existing.status === "held" &&
+          Date.parse(existing.expiresAt) > Date.parse(heldAt)
+        ) {
           await bindReservationHolder(
             connection,
             holderReference,
@@ -709,6 +731,17 @@ export class MySqlTicketReservationRepository {
             true,
           );
         }
+      }
+      const check = () => input.assertQuote?.(inventory, existing);
+      check();
+      await expireStaleHolds(connection, inventoryId, heldAt, check);
+      if (existing) {
+        const replay =
+          existing.status === "held" &&
+          Date.parse(existing.expiresAt) <= Date.parse(heldAt)
+            ? await selectReservationByRequestKey(connection, requestKey)
+            : existing;
+        if (!replay) throw new Error("TICKETING_RESERVATION_REPLAY_CONFLICT");
         const committed = await committedQuantity(connection, inventoryId);
         const availability = createTicketInventoryAvailability({
           inventory,
@@ -716,6 +749,7 @@ export class MySqlTicketReservationRepository {
           observedAt: heldAt,
         });
         if (!availability) throw new Error("TICKETING_AVAILABILITY_INVALID");
+        check();
         return Object.freeze({
           reservation: replay,
           availability,
@@ -760,8 +794,10 @@ export class MySqlTicketReservationRepository {
           holderReference,
           input.holderProfile,
           false,
+          check,
         );
       }
+      check();
       await connection.execute(
         `INSERT INTO ticketing_reservations (
           reservation_id, request_key, inventory_id, destination_id, product_kind,
@@ -802,6 +838,7 @@ export class MySqlTicketReservationRepository {
         observedAt: heldAt,
       });
       if (!availability) throw new Error("TICKETING_AVAILABILITY_INVALID");
+      check();
       return Object.freeze({ reservation, availability, replayed: false });
     });
   }
@@ -883,7 +920,8 @@ export class MySqlTicketReservationRepository {
       input.cancelledAt,
       "TICKETING_RESERVATION_CANCELLED_AT_INVALID",
     );
-    const actorReference = actor(input.actorReference);
+    const actorReference = consumerActor(input.actorReference);
+    const guest = isTicketingGuestSubject(actorReference);
     if (!reservationId) throw new Error("TICKETING_RESERVATION_ID_INVALID");
 
     return inTransaction(this.pool, async (connection) => {
@@ -892,7 +930,8 @@ export class MySqlTicketReservationRepository {
         reservationId,
         false,
       );
-      if (!seed) throw new Error("TICKETING_RESERVATION_NOT_FOUND");
+      if (!seed || (guest && seed.holderReference !== actorReference))
+        throw new Error("TICKETING_RESERVATION_NOT_FOUND");
       const inventory = await selectInventory(
         connection,
         seed.inventoryId,
@@ -905,7 +944,8 @@ export class MySqlTicketReservationRepository {
         reservationId,
         true,
       );
-      if (!current) throw new Error("TICKETING_RESERVATION_NOT_FOUND");
+      if (!current || (guest && current.holderReference !== actorReference))
+        throw new Error("TICKETING_RESERVATION_NOT_FOUND");
       if (current.status === "cancelled") {
         return Object.freeze({ reservation: current, replayed: true });
       }
@@ -954,7 +994,11 @@ export class MySqlTicketReservationRepository {
             row.event_type !== "confirmed" &&
             row.event_type !== "expired" &&
             row.event_type !== "cancelled") ||
-          !ACTOR_REFERENCE.test(row.actor_reference)
+          (!ACTOR_REFERENCE.test(row.actor_reference) &&
+            !(
+              (row.event_type === "held" || row.event_type === "cancelled") &&
+              isTicketingGuestSubject(row.actor_reference)
+            ))
         ) {
           throw new Error("TICKETING_INVALID_PERSISTED_RESERVATION_EVENT");
         }

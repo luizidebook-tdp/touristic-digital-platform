@@ -1,4 +1,8 @@
 import { getAssistantMainMenu } from "@touristic/assistant";
+import {
+  loadPublicDestination,
+  type ResolvedPublicDestination,
+} from "../runtime/public-destination.js";
 import { shellDestination } from "../runtime/shell-v1-i18n.js";
 
 export interface AppShellMountOptions {
@@ -309,10 +313,10 @@ Posso ajudar você a encontrar praias, passeios, restaurantes e experiências.
           ${
             destination
               ? ""
-              : `<a class="md-home-profile-shortcut" href="/tickets.html">
+              : `<template data-booking-link><a class="md-home-profile-shortcut" href="/tickets.html">
             <i class="fas fa-ticket-alt" aria-hidden="true"></i>
             <span data-home-copy="tickets">Reservas</span>
-          </a>`
+          </a></template>`
           }
           <button type="button" class="md-home-profile-shortcut" data-profile-action="tours">
             <i class="fas fa-route" aria-hidden="true"></i>
@@ -803,6 +807,21 @@ function synchronizeAssistantLayout(document: Document): void {
   void document.fonts.ready.then(update);
 }
 
+function revealBooking(root: HTMLElement, data: ResolvedPublicDestination) {
+  const { destination, source } = data;
+  if (
+    source !== "destination-owner" ||
+    destination.id !== "morro-de-sao-paulo" ||
+    destination.modules.marketplace !== true ||
+    destination.modules.booking !== true
+  )
+    return;
+  const link = root.querySelector<HTMLTemplateElement>(
+    "template[data-booking-link]",
+  );
+  link?.replaceWith(link.content);
+}
+
 export function mountAppShell({ document }: AppShellMountOptions): HTMLElement {
   const root = document.getElementById("app");
   if (!root) {
@@ -810,6 +829,19 @@ export function mountAppShell({ document }: AppShellMountOptions): HTMLElement {
   }
 
   root.innerHTML = createAppShellMarkup(document);
+  const view = document.defaultView;
+  if (view?.fetch && root.querySelector("template[data-booking-link]")) {
+    const path = view.location.pathname;
+    void loadPublicDestination(
+      view.fetch.bind(view),
+      path,
+      document.documentElement.dataset,
+    )
+      .then((data) => {
+        if (view.location.pathname === path) revealBooking(root, data);
+      })
+      .catch(() => {});
+  }
   const unifiedDock = composeUnifiedAssistantDock(document);
   synchronizeHomeVisualState(document);
   synchronizeAssistantLayout(document);
