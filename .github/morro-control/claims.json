@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-auth-foundation-20261226-r2",
-      "baseSha": "2328336f2359077ff8f99337f6fe8b37874c62dd",
+      "baseSha": "5b806e502234e45ec03fa3ee1129d625eec21c84",
       "paths": [
         ".github/workflows/auth-integration-contract.yml",
         "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
