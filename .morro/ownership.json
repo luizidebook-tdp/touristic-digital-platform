@@ -105,7 +105,9 @@
         "apps/morro-digital-platform/src/assistant/assistant-conversation-response-composer.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
         "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
-        "apps/morro-digital-platform/src/navigation/navigation-session-bootstrap.ts"
+        "apps/morro-digital-platform/src/navigation/navigation-session-bootstrap.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.test.ts"
       ],
       "contracts": []
     },
@@ -116,7 +118,9 @@
         "services/commerce/",
         "apps/morro-digital-platform/tooling/commerce-api.mjs",
         "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
-        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs",
+        "apps/morro-digital-platform/tooling/commerce-api.test.mjs",
+        "apps/morro-digital-platform/src/runtime/commerce-i18n.ts"
       ],
       "contracts": ["commerce-offering-identity", "reservation-capacity"]
     },
@@ -130,7 +134,8 @@
         "apps/morro-digital-platform/tooling/ticketing-api-startup.test.mjs",
         "apps/morro-digital-platform/tooling/ticketing-operator-authorization.test.mjs",
         "apps/morro-digital-platform/tooling/portal-business-operations.mjs",
-        "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs"
+        "apps/morro-digital-platform/tooling/portal-business-operations.test.mjs",
+        "apps/morro-digital-platform/src/ux/ticketing-v2-contract.test.ts"
       ],
       "contracts": ["ticket-fulfillment"]
     },
@@ -260,7 +265,12 @@
         "services/affiliates/src/commercial-mysql-integration.test.ts",
         "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
         "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
-        "services/content/src/content-admin-service.ts"
+        "services/content/src/content-admin-service.ts",
+        "dashboard/login.css",
+        "apps/morro-digital-platform/src/business-dashboard-client.ts",
+        "apps/morro-digital-platform/src/business-dashboard-surface.ts",
+        "packages/destinations/src/index.ts",
+        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs"
       ],
       "contracts": ["platform-authz"]
     },
