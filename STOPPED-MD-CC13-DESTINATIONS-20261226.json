@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CC13-DESTINATIONS-20261226",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-CC13-DESTINATIONS-20261226@cc13-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "fix/cc13-destinations-20261226",
+    "headSha": "526bba95e23e552bd63c5951e10a159b57a431e9",
+    "treeSha": "cc49bd79d6e1189e42ae5f7008233ddd3d05413c"
+  },
+  "receipt": {
+    "writerId": "task-MD-CC13-DESTINATIONS-20261226",
+    "requestedAt": "2026-12-26T05:03:28.948Z",
+    "acknowledgedAt": "2026-12-26T05:03:46.025Z",
+    "drainedAt": "2026-12-26T05:03:46.210Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
