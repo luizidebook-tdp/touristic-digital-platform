@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/osm-guard3-20261226",
-      "baseSha": "592ff1b89396ed248be85f5a381d34d718a63548",
+      "baseSha": "921b9155aa56d6cfcaa959eb81406a0258258237",
       "paths": [
         "tooling/render/mysql-content-osm-identity.mjs",
         "tooling/render/mysql-content-osm-identity.test.mjs",
