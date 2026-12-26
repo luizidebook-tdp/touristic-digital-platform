@@ -1,5 +1,39 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-AUTH-ACCESS973-20261226": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/auth-access973-20261226",
+      "baseSha": "89667b26e7fa182627f7096aa8503b087f9fe7b7",
+      "paths": [
+        ".github/workflows/production-mysql-backup-restore-proof.yml",
+        ".github/workflows/production-mysql-canonical-bootstrap.yml",
+        ".github/workflows/production-oci-promotion.yml",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
+        "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+        "services/auth/src/index.test.ts",
+        "services/auth/src/index.ts",
+        "services/auth/src/security-state.test.ts",
+        "services/auth/src/security-state.ts",
+        "tooling/quality/production-mysql-dr-contract.test.mjs",
+        "tooling/quality/production-twin-certification-contract.test.mjs",
+        "tooling/release/production-twin-certificate.mjs",
+        "tooling/release/production-twin-certification.sh",
+        "tooling/render/mysql-production-dr/canonical-manifest.tsv",
+        "tooling/render/mysql-production-dr/dr-proof.sh",
+        "tooling/render/staging-auth-migrate.mjs",
+        "tooling/render/staging-auth-migrate.test.mjs",
+        ".morro/changesets/MD-AUTH-ACCESS973-20261226.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-26T18:31:25.000Z"
+    }
+  }
 }
