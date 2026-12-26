@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CI-GOVERNANCE5-20261226",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-CI-GOVERNANCE5-20261226@governance5-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "chore/ci-governance5-20261226",
+    "headSha": "8ac4224508fbae559738a1478eabcf04a79bc183",
+    "treeSha": "fa1988757fc70975c88691bb157adbc1a9df216e"
+  },
+  "receipt": {
+    "writerId": "task-MD-CI-GOVERNANCE5-20261226",
+    "requestedAt": "2026-12-26T13:07:52.452Z",
+    "acknowledgedAt": "2026-12-26T13:07:52.480Z",
+    "drainedAt": "2026-12-26T13:08:19.871Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
