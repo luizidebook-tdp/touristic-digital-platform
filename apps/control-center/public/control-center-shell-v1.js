@@ -562,8 +562,10 @@ function syncScopeControls() {
           ? "Destino indisponível"
           : "Selecione um destino";
   }
-  const { view, detail } = parseControlCenterHash(globalThis.location.hash);
-  const onDocument = view === "content" && detail && state === "ready";
+  const onDocument =
+    state === "ready" &&
+    routeFromHash() === "content" &&
+    Boolean(parseControlCenterHash(globalThis.location.hash).detail);
   if (onDocument && placeholder) placeholder.textContent = "Destino na ficha";
   destinationSelector.value = available && !onDocument ? current : "";
   destinationSelector.title =
