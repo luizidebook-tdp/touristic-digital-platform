@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-AUTH-ACCESS973-20261226",
+  "objective": "verify-versioned-auth-membership-and-staging-schema-compatibility-without-operational-activation",
+  "baseSha": "89667b26e7fa182627f7096aa8503b087f9fe7b7",
+  "branch": "feat/auth-access973-20261226",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/production-mysql-backup-restore-proof.yml",
+      ".github/workflows/production-mysql-canonical-bootstrap.yml",
+      ".github/workflows/production-oci-promotion.yml",
+      "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+      "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
+      "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+      "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+      "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+      "services/auth/src/index.test.ts",
+      "services/auth/src/index.ts",
+      "services/auth/src/security-state.test.ts",
+      "services/auth/src/security-state.ts",
+      "tooling/quality/production-mysql-dr-contract.test.mjs",
+      "tooling/quality/production-twin-certification-contract.test.mjs",
+      "tooling/release/production-twin-certificate.mjs",
+      "tooling/release/production-twin-certification.sh",
+      "tooling/render/mysql-production-dr/canonical-manifest.tsv",
+      "tooling/render/mysql-production-dr/dr-proof.sh",
+      "tooling/render/staging-auth-migrate.mjs",
+      "tooling/render/staging-auth-migrate.test.mjs",
+      ".morro/changesets/MD-AUTH-ACCESS973-20261226.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": [
+      "auth_principal_admin_state",
+      "auth_business_memberships",
+      "auth_personal_identities"
+    ]
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "access973-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "access973-staging-contract",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/staging-auth-migrate.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
