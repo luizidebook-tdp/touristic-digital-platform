@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-PROVISION-20261226",
   "objective": "guard-staging-only-osm-evidence-provisioning-for-authorized-review-only-drafts-without-publication",
-  "baseSha": "9dc0a0535a7f2e0b6f1841e60ecaba3d6d4823a3",
-  "branch": "feat/osm-provision-20261226",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "e4d6021de6a935ee184a32aa6b886d0db93e625a",
+  "branch": "chore/retire-osm-provision-549",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
