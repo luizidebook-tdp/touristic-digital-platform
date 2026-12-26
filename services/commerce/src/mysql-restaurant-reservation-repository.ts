@@ -397,6 +397,8 @@ function assertReplay(
 ): void {
   if (
     reservation.id !== input.reservationId ||
+    reservation.slotId !== input.slot.id ||
+    reservation.destinationId !== input.slot.destinationId ||
     reservation.holderReference !== input.holderReference ||
     reservation.partySize !== input.partySize ||
     reservation.businessId !== input.businessId ||
@@ -722,6 +724,7 @@ export class MySqlRestaurantReservationRepository {
   }
 
   async hold(input: {
+    readonly assertDestination?: (id: string, free: boolean) => Promise<void>;
     readonly reservationId: unknown;
     readonly requestKey: unknown;
     readonly slotId: string;
@@ -761,8 +764,8 @@ export class MySqlRestaurantReservationRepository {
       if (slot.businessId !== input.businessId) {
         throw new Error("COMMERCE_RESTAURANT_BUSINESS_SCOPE_DENIED");
       }
-      await expireStaleHolds(connection, slot, heldAt);
-
+      if (!input.assertDestination)
+        throw new Error("COMMERCE_RESTAURANT_SCOPE_INVALID");
       const replay = await selectReservationByRequestKey(
         connection,
         requestKey,
@@ -775,6 +778,18 @@ export class MySqlRestaurantReservationRepository {
           businessId: input.businessId,
           slot,
         });
+        await input.assertDestination(
+          replay.destinationId,
+          replay.depositPolicy.kind === "none",
+        );
+        await expireStaleHolds(connection, slot, heldAt);
+        const refreshed = await selectReservationByRequestKey(
+          connection,
+          requestKey,
+        );
+        if (!refreshed || refreshed.id !== replay.id) {
+          throw new Error("COMMERCE_RESTAURANT_REPLAY_CONFLICT");
+        }
         const committed = await committedGuests(connection, slot.id);
         const availability = createRestaurantSlotAvailability({
           slot,
@@ -786,12 +801,17 @@ export class MySqlRestaurantReservationRepository {
         }
         await connection.commit();
         return Object.freeze({
-          reservation: replay,
+          reservation: refreshed,
           availability,
           replayed: true,
         });
       }
+      await input.assertDestination(
+        slot.destinationId,
+        slot.depositPolicy.kind === "none",
+      );
 
+      await expireStaleHolds(connection, slot, heldAt);
       if (!isRestaurantSlotBookable(slot, heldAt)) {
         throw new Error("COMMERCE_RESTAURANT_SLOT_NOT_BOOKABLE");
       }

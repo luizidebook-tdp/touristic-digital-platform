@@ -185,6 +185,8 @@ function runtimeAudit(audit, event) {
 }
 
 export function createPaymentsCardApi({
+  allowCommerce,
+  reservationPayable,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   audit = (event) => console.warn(`[payments-audit] ${JSON.stringify(event)}`),
   transport: injectedTransport,
@@ -234,6 +236,8 @@ export function createPaymentsCardApi({
         environment.PAYMENTS_STATUS_TOKEN_SECRET,
       );
       const transport = new CardPaymentHttpTransport({
+        allowCommerce,
+        reservationPayable,
         orders: new MySqlOrderRepository(orderingPool),
         payments: new MySqlPaymentRepository(financialPool),
         access: new MySqlCheckoutAccessRepository(orderingPool),

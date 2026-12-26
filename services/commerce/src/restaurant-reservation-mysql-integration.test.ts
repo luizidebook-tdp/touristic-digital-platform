@@ -45,6 +45,14 @@ function requestKey(slotId: string, attempt: string): string {
   return value;
 }
 
+function fixtureDestinationAuthority(expectedFree: boolean) {
+  return async (id: string, free: boolean): Promise<void> => {
+    if (id !== "morro-de-sao-paulo" || free !== expectedFree) {
+      throw new Error("DESTINATION_CAPABILITY_NOT_RELEASED");
+    }
+  };
+}
+
 describeMySql.sequential(
   "Morro Commerce restaurant reservation MySQL integration",
   () => {
@@ -86,6 +94,7 @@ describeMySql.sequential(
       const attempts = await Promise.allSettled([
         repository.hold({
           reservationId: "rrv_mysql_concurrent_0001",
+          assertDestination: fixtureDestinationAuthority(true),
           requestKey: requestKey(resource.id, "concurrent_0001"),
           slotId: resource.id,
           businessId: resource.businessId,
@@ -96,6 +105,7 @@ describeMySql.sequential(
         }),
         repository.hold({
           reservationId: "rrv_mysql_concurrent_0002",
+          assertDestination: fixtureDestinationAuthority(true),
           requestKey: requestKey(resource.id, "concurrent_0002"),
           slotId: resource.id,
           businessId: resource.businessId,
@@ -125,6 +135,7 @@ describeMySql.sequential(
       await repository.saveSlot(resource);
       const input = {
         reservationId: "rrv_mysql_replay_0001",
+        assertDestination: fixtureDestinationAuthority(true),
         requestKey: requestKey(resource.id, "replay_0001"),
         slotId: resource.id,
         businessId: resource.businessId,
@@ -171,6 +182,7 @@ describeMySql.sequential(
       await repository.saveSlot(resource);
       const held = await repository.hold({
         reservationId: "rrv_mysql_scoped_read_0001",
+        assertDestination: fixtureDestinationAuthority(true),
         requestKey: requestKey(resource.id, "scoped_read_0001"),
         slotId: resource.id,
         businessId: resource.businessId,
@@ -203,6 +215,7 @@ describeMySql.sequential(
       await repository.saveSlot(resource);
       const held = await repository.hold({
         reservationId: "rrv_mysql_confirm_0001",
+        assertDestination: fixtureDestinationAuthority(true),
         requestKey: requestKey(resource.id, "confirm_0001"),
         slotId: resource.id,
         businessId: resource.businessId,
@@ -227,6 +240,141 @@ describeMySql.sequential(
       });
     });
 
+    it("rejects missing, foreign or mismatched deposit authority without hold writes", async () => {
+      const repository = new MySqlRestaurantReservationRepository(pool);
+      const resources = [
+        slot({ id: "rsl_mysql_missing_guard_0001" }),
+        slot({
+          id: "rsl_mysql_foreign_0001",
+          destinationId: "itacare",
+        }),
+        slot({
+          id: "rsl_mysql_denied_deposit_0001",
+          depositPolicy: {
+            kind: "required",
+            amount: { minorUnits: 5000, currency: "BRL" },
+          },
+        }),
+      ];
+      for (const [index, resource] of resources.entries()) {
+        await repository.saveSlot(resource);
+        const input = {
+          reservationId: `rrv_mysql_denied_000${index + 1}`,
+          requestKey: requestKey(resource.id, `denied_000${index + 1}`),
+          slotId: resource.id,
+          businessId: resource.businessId,
+          holderReference: "guest_denied_0001",
+          partySize: 2,
+          heldAt: "2026-10-10T20:00:00.000Z",
+          actorReference: "reservation_api",
+        };
+        await expect(
+          repository.hold(
+            index === 0
+              ? input
+              : {
+                  ...input,
+                  assertDestination: fixtureDestinationAuthority(true),
+                },
+          ),
+        ).rejects.toThrow(
+          index === 0
+            ? "COMMERCE_RESTAURANT_SCOPE_INVALID"
+            : "DESTINATION_CAPABILITY_NOT_RELEASED",
+        );
+        const [reservations] = await pool.execute(
+          "SELECT reservation_id FROM commerce_restaurant_reservations WHERE slot_id = ?",
+          [resource.id],
+        );
+        const [events] = await pool.execute(
+          "SELECT event_id FROM commerce_restaurant_reservation_events WHERE slot_id = ?",
+          [resource.id],
+        );
+        expect(reservations).toEqual([]);
+        expect(events).toEqual([]);
+      }
+    });
+
+    it("rechecks destination authority before stale expiry on replay and new holds", async () => {
+      const repository = new MySqlRestaurantReservationRepository(pool);
+      const resource = slot();
+      await repository.saveSlot(resource);
+      const strict = fixtureDestinationAuthority(true);
+      let allowed = true;
+      const assertDestination = async (id: string, free: boolean) => {
+        await strict(id, free);
+        if (!allowed) throw new Error("DESTINATION_CAPABILITY_NOT_RELEASED");
+      };
+      const input = {
+        assertDestination,
+        reservationId: "rrv_mysql_revoked_0001",
+        requestKey: requestKey(resource.id, "revoked_0001"),
+        slotId: resource.id,
+        businessId: resource.businessId,
+        holderReference: "guest_revoked_0001",
+        partySize: 2,
+        heldAt: "2026-10-10T20:00:00.000Z",
+        actorReference: "reservation_api",
+      };
+      const initial = await repository.hold(input);
+      expect(initial.reservation.holdExpiresAt).toBe(
+        "2026-10-10T20:10:00.000Z",
+      );
+      const snapshot = async () => {
+        const [reservations] = await pool.execute(
+          "SELECT * FROM commerce_restaurant_reservations WHERE slot_id = ? ORDER BY reservation_id",
+          [resource.id],
+        );
+        const [events] = await pool.execute(
+          "SELECT * FROM commerce_restaurant_reservation_events WHERE slot_id = ? ORDER BY event_id",
+          [resource.id],
+        );
+        return { reservations, events };
+      };
+      const before = await snapshot();
+      expect(before.reservations).toEqual([
+        expect.objectContaining({ status: "held" }),
+      ]);
+      expect(before.events).toEqual([
+        expect.objectContaining({ event_type: "held" }),
+      ]);
+      allowed = false;
+      const expiredReplay = {
+        ...input,
+        heldAt: "2026-10-10T20:11:00.000Z",
+      };
+      const newAttempt = {
+        ...expiredReplay,
+        reservationId: "rrv_mysql_revoked_0002",
+        requestKey: requestKey(resource.id, "revoked_0002"),
+      };
+      for (const denied of [expiredReplay, newAttempt]) {
+        await expect(repository.hold(denied)).rejects.toThrow(
+          "DESTINATION_CAPABILITY_NOT_RELEASED",
+        );
+        expect(await snapshot()).toEqual(before);
+      }
+      // The stale hold really needed maintenance; only current authority may run it.
+      allowed = true;
+      const replayed = await repository.hold(expiredReplay);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.reservation.status).toBe("expired");
+      const after = await snapshot();
+      expect(after.reservations).toEqual([
+        expect.objectContaining({
+          reservation_id: initial.reservation.id,
+          status: "expired",
+        }),
+      ]);
+      expect(after.events).toHaveLength(2);
+      expect(after.events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ event_type: "held" }),
+          expect.objectContaining({ event_type: "expired" }),
+        ]),
+      );
+    });
+
     it("blocks direct confirmation when a server-owned deposit is required", async () => {
       const repository = new MySqlRestaurantReservationRepository(pool);
       const resource = slot({
@@ -239,6 +387,7 @@ describeMySql.sequential(
       await repository.saveSlot(resource);
       const held = await repository.hold({
         reservationId: "rrv_mysql_deposit_0001",
+        assertDestination: fixtureDestinationAuthority(false),
         requestKey: requestKey(resource.id, "deposit_0001"),
         slotId: resource.id,
         businessId: resource.businessId,

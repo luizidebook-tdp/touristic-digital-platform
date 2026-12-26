@@ -45,6 +45,8 @@ function handoff() {
 function bootstrap(overrides = {}) {
   return createPaymentsCheckoutAuthorityBootstrap({
     destinationId: "morro",
+    allowCommerce: (id, action) =>
+      Promise.resolve(id === "morro" && action === "business"),
     handoffSecret: secret,
     origins: new Set(["https://morro.digital"]),
     production: true,
@@ -98,6 +100,26 @@ describe("Payments server-issued checkout authority bootstrap", () => {
         { nowEpochSeconds: 1_787_000_000 },
       ),
     ).toBeNull();
+  });
+
+  it("denies issuance without current destination permission", async () => {
+    for (const allowCommerce of [undefined, () => Promise.resolve(false)]) {
+      let rateCalls = 0;
+      const result = await bootstrap({
+        allowCommerce,
+        rateLimits: {
+          consume: () => {
+            rateCalls += 1;
+            return Promise.resolve({ allowed: true, retryAfterSeconds: 0 });
+          },
+        },
+      }).handle(request());
+      expect(result.status).toBe(403);
+      expect(result.body).toEqual({
+        error: "DESTINATION_CAPABILITY_NOT_RELEASED",
+      });
+      expect(rateCalls).toBe(0);
+    }
   });
 
   it("rejects cross-origin issuance before signing", async () => {

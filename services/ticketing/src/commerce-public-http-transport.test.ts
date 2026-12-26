@@ -21,6 +21,8 @@ import {
   type TicketingCommerceHttpTransportDependencies,
 } from "./commerce-public-http-transport.js";
 import {
+  MySqlTicketingBusinessInventoryRepository,
+  applyTicketingPublicApiSchema,
   applyTicketingM150ReservationSchema,
   createTicketingMySqlPoolFromEnvironment,
 } from "./index.js";
@@ -955,6 +957,163 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
         if (disposableTargetVerified) await cleanup();
       } finally {
         await pool.end();
+      }
+    }
+  });
+
+  it("LOJA-03.2 published price and scope are read-only", async () => {
+    if (!disposableTargetVerified || !quoteDatabaseUrl || !quoteAdminUrl)
+      throw new Error("A01_TEST_TARGET_NOT_VERIFIED");
+    const urls = validatedQuoteTestUrls(quoteDatabaseUrl, quoteAdminUrl);
+    await applyTicketingPublicApiSchema(pool);
+    const observer = await mysql.createConnection(urls.target);
+    const tables = [
+      "ticketing_reservation_events",
+      "ticketing_reservations",
+      "ticketing_admission_profiles",
+      "ticketing_inventory_catalog_bindings",
+      "ticketing_inventory_ownership",
+      "ticketing_inventory",
+    ];
+    let id: string | undefined;
+    const observe = async (inventoryId: string) => {
+      const result = [];
+      for (const table of tables) {
+        const key =
+          table === tables[0]
+            ? "event_id"
+            : table === tables[1]
+              ? "reservation_id"
+              : "inventory_id";
+        const [rows] = await observer.execute<RowDataPacket[]>(
+          `SELECT * FROM ${table} WHERE inventory_id = ? ORDER BY ${key}`,
+          [inventoryId],
+        );
+        result.push(rows);
+      }
+      return result;
+    };
+    try {
+      const [identity] = await observer.query<RowDataPacket[]>(
+        "SELECT DATABASE() db, @@server_uuid uuid, CONNECTION_ID() cid, VERSION() ver, @@autocommit ac",
+      );
+      const [writer] = await pool.query<
+        (RowDataPacket & { uuid: string; cid: number })[]
+      >("SELECT @@server_uuid uuid, CONNECTION_ID() cid");
+      expect(identity[0]).toMatchObject({
+        db: "ticketing_m147_test",
+        uuid: writer[0]?.uuid,
+        ac: 1,
+      });
+      expect(identity[0]?.ver).toMatch(/^8\.4\./);
+      expect(identity[0]?.cid).not.toBe(writer[0]?.cid);
+      const inventory = new MySqlTicketingBusinessInventoryRepository(pool);
+      const created = await inventory.createForBusiness({
+        businessId: "business-a",
+        destinationId: "morro-de-sao-paulo",
+        requestKey: "loja03_fixture_001",
+        actorSubject: "owner:business-a",
+        recordedAt: "2026-09-17T20:00:00.000Z",
+        offer: {
+          productKind: "business_experience",
+          productReference: "fixture-loja03",
+          label: "Synthetic admission",
+          unitAmountMinor: 8000,
+          currency: "BRL",
+          pricingVersion: "loja03-v1",
+          capacity: 5,
+          maxPerReservation: 5,
+          salesStartAt: "2026-09-17T12:00:00.000Z",
+          salesEndAt: "2026-09-17T22:00:30.000Z",
+          startsAt: "2026-09-18T02:59:00.000Z",
+          endsAt: "2026-09-18T09:00:00.000Z",
+          canonicalOfferId: "event_loja03_fixture",
+          admission: {
+            placeId: "place_loja03",
+            subtype: "party",
+            ticketType: "Pista",
+            tierLabel: "Fixture",
+            displayOrder: 10,
+          },
+        },
+      });
+      expect(created.replayed).toBe(false);
+      id = created.offer.id;
+      const repo = new MySqlTicketReservationRepository(pool);
+      const before = await observe(id);
+      expect(before.map((rows) => rows.length)).toEqual([0, 0, 1, 1, 1, 1]);
+      const scope = {
+        inventoryId: id,
+        businessId: "business-a",
+        placeId: "place_loja03",
+        destinationId: "morro-de-sao-paulo",
+        offerId: "event_loja03_fixture",
+        publishedRevision: 1,
+        publishedPrice: { minorUnits: 8000, currency: "BRL" },
+      };
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const calls = vi.spyOn(pool, "execute");
+      try {
+        vi.setSystemTime(new Date(now));
+        for (const publishedPrice of [
+          { minorUnits: 0, currency: "BRL" },
+          { minorUnits: 8000.5, currency: "BRL" },
+          { minorUnits: 8000, currency: "brl" },
+        ]) {
+          expect(
+            await repo.readStorefrontAvailability({ ...scope, publishedPrice }),
+          ).toBeNull();
+          expect(calls).not.toHaveBeenCalled();
+        }
+        expect(await repo.readStorefrontAvailability(scope)).toEqual({
+          inventoryId: id,
+          observedAt: now,
+          availableQuantity: 5,
+          expiresAt: "2026-09-17T22:00:30.000Z",
+        });
+        expect(calls).toHaveBeenCalledTimes(1);
+        for (const publishedPrice of [
+          { minorUnits: 8001, currency: "BRL" },
+          { minorUnits: 8000, currency: "USD" },
+          { minorUnits: 8001, currency: "USD" },
+        ]) {
+          expect(
+            await repo.readStorefrontAvailability({ ...scope, publishedPrice }),
+          ).toBeNull();
+        }
+        expect(calls).toHaveBeenCalledTimes(4);
+        for (const delta of [
+          { businessId: "business-b" },
+          { placeId: "place_other" },
+          { destinationId: "ilheus" },
+          { offerId: "event_other" },
+        ])
+          expect(
+            await repo.readStorefrontAvailability({ ...scope, ...delta }),
+          ).toBeNull();
+        expect(calls).toHaveBeenCalledTimes(8);
+        for (const [sql] of calls.mock.calls) {
+          expect(sql).toMatch(/^SELECT\b/i);
+          expect(sql).not.toMatch(/\b(UPDATE|DELETE|INSERT|CALL|REPLACE)\b/i);
+        }
+      } finally {
+        calls.mockRestore();
+        vi.useRealTimers();
+      }
+      expect(await observe(id)).toEqual(before);
+    } finally {
+      try {
+        if (id) {
+          for (const table of tables)
+            await pool.execute(`DELETE FROM ${table} WHERE inventory_id = ?`, [
+              id,
+            ]);
+          expect((await observe(id)).every((rows) => rows.length === 0)).toBe(
+            true,
+          );
+        }
+      } finally {
+        await observer.end();
       }
     }
   });

@@ -176,7 +176,7 @@ function businessAuthorization(session, request, mutation = true) {
   return Object.freeze({ allowed: true, businessId: decision.businessId });
 }
 
-function authorizationPort({ authApi, access }) {
+function authorizationPort({ authApi, access, allowCommerce }) {
   return Object.freeze({
     async authorize(request, subscription, mutation) {
       const session = await authApi.resolveSession(request);
@@ -227,6 +227,23 @@ function authorizationPort({ authApi, access }) {
       if (
         !checkoutAccess?.tenantId ||
         checkoutAccess.tenantId !== accessDecision.businessId
+      ) {
+        return Object.freeze({
+          allowed: false,
+          reason: "business_access_denied",
+        });
+      }
+
+      const reducing =
+        request.pathname ===
+          `${subscriptionCollectionPath}/${subscription.id}/provider/pause` ||
+        request.pathname ===
+          `${subscriptionCollectionPath}/${subscription.id}/provider/cancel`;
+      if (
+        mutation &&
+        !reducing &&
+        (await allowCommerce?.(checkoutAccess.destinationId, "business")) !==
+          true
       ) {
         return Object.freeze({
           allowed: false,
@@ -297,6 +314,7 @@ function activationErrorResponse(error) {
 
 export function createPaymentsSubscriptionApi({
   authApi,
+  allowCommerce,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   audit = (event) =>
     console.warn(`[payments-subscription-audit] ${JSON.stringify(event)}`),
@@ -373,7 +391,7 @@ export function createPaymentsSubscriptionApi({
         subscriptions,
         bindings,
         provider,
-        authorization: authorizationPort({ authApi, access }),
+        authorization: authorizationPort({ authApi, access, allowCommerce }),
         audit: {
           record(event) {
             runtimeAudit(audit, event);
@@ -498,6 +516,27 @@ export function createPaymentsSubscriptionApi({
         response,
         403,
         { error: "BUSINESS_ACCESS_DENIED" },
+        correlationId,
+      );
+      return;
+    }
+
+    if (
+      (await allowCommerce?.(checkoutAccess.destinationId, "business")) !== true
+    ) {
+      runtimeAudit(audit, {
+        action: "subscription.activate",
+        result: "denied",
+        reason: "destination_capability_not_released",
+        correlationId,
+        orderId,
+        actorSubject: session.subject,
+        tenantId: business.businessId,
+      });
+      sendJson(
+        response,
+        403,
+        { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
         correlationId,
       );
       return;

@@ -151,6 +151,12 @@ export interface CheckoutHttpTransportDependencies {
   readonly provider: FinancialCheckoutProviderPort;
   readonly webhookUrl: string;
   readonly authorization: CheckoutHttpAuthorizationPort;
+  readonly allowCommerce?: (id: string, action: string) => Promise<boolean>;
+  readonly reservationPayable?: (
+    kind: "ticketing" | "restaurant",
+    id: string,
+    context: CheckoutRequestContext,
+  ) => Promise<boolean>;
   readonly returnUrls: CheckoutReturnUrlPolicy;
   readonly statusCapabilities: CheckoutStatusCapability;
   readonly rateLimits: CheckoutHttpRateLimitPort;
@@ -561,6 +567,26 @@ export class CheckoutHttpTransport {
     }
 
     try {
+      if (
+        (await this.dependencies.allowCommerce?.(
+          context.destinationId,
+          selected.kind,
+        )) !== true
+      )
+        return errorResponse(
+          403,
+          "DESTINATION_CAPABILITY_NOT_RELEASED",
+          correlationId,
+        );
+      if (
+        selected.kind !== "business" &&
+        (await this.dependencies.reservationPayable?.(
+          selected.kind,
+          selected.value.reservationReference,
+          context,
+        )) !== true
+      )
+        return errorResponse(409, "RESERVATION_NOT_PAYABLE", correlationId);
       const result =
         selected.kind === "business"
           ? await this.dependencies.application.startCheckout(selected.value)
@@ -669,6 +695,26 @@ export class CheckoutHttpTransport {
       });
       if (!providerRequest)
         throw new Error("CHECKOUT_PROVIDER_REQUEST_INVALID");
+      if (
+        (await this.dependencies.allowCommerce?.(
+          context.destinationId,
+          selected.kind,
+        )) !== true
+      )
+        return errorResponse(
+          403,
+          "DESTINATION_CAPABILITY_NOT_RELEASED",
+          correlationId,
+        );
+      if (
+        selected.kind !== "business" &&
+        (await this.dependencies.reservationPayable?.(
+          selected.kind,
+          selected.value.reservationReference,
+          context,
+        )) !== true
+      )
+        return errorResponse(409, "RESERVATION_NOT_PAYABLE", correlationId);
       const providerSession = normalizeCheckoutProviderSession(
         await this.dependencies.provider.createCheckout(providerRequest),
       );

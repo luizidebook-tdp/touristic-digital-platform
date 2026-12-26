@@ -30,6 +30,7 @@ import {
   requiresDestinationOwner,
   resolvePublicDestination,
 } from "./destination-public-projection.mjs";
+import { createDestinationCommerceGate } from "./destination-commerce-gate.mjs";
 import { parsePublicDestinationTemplates } from "./destination-public-templates.mjs";
 import { resolvePublicDestinationPage } from "./destination-page-resolver.mjs";
 import {
@@ -382,7 +383,27 @@ const businessApi = createBusinessApi({
   getEnvironmentValue,
 });
 
-const paymentsApi = createPaymentsApi({ authApi, getEnvironmentValue });
+// The V1 consumer routes are only admitted on the legacy default host.
+const paymentDestination = getEnvironmentValue("PAYMENTS_DESTINATION_ID");
+const allowCommerce = createDestinationCommerceGate(
+  destinationRuntime,
+  destinationPublicTemplates,
+  paymentDestination === publicDestinationFallback.id
+    ? paymentDestination
+    : null,
+);
+const paymentsApi = createPaymentsApi({
+  authApi,
+  getEnvironmentValue,
+  allowCommerce,
+  async reservationPayable(kind, id, context) {
+    if (kind === "ticketing")
+      return ticketingApi.reservationPayable(id, context);
+    if (kind === "restaurant")
+      return commerceApi?.reservationPayable(id, context) ?? false;
+    return false;
+  },
+});
 paymentsRuntimeReady = await paymentsApi.start();
 
 const ticketingNotificationsBridge = createTicketingNotificationsBridge({
@@ -391,6 +412,7 @@ const ticketingNotificationsBridge = createTicketingNotificationsBridge({
 });
 const { createTicketingApi } = await import("./ticketing-api.mjs");
 const ticketingApi = createTicketingApi({
+  allowCommerce,
   authApi,
   getPlacePlatformRuntime: () => placePlatformRuntime,
   getDestinationService: () => destinationRuntime.service,
@@ -399,7 +421,11 @@ const ticketingApi = createTicketingApi({
 });
 ticketingRuntimeReady = await ticketingApi.start();
 
-commerceApi = createCommerceApi({ authApi, getEnvironmentValue });
+commerceApi = createCommerceApi({
+  authApi,
+  getEnvironmentValue,
+  allowCommerce,
+});
 await commerceApi.start();
 
 // Only the admin preflight may consider the fixed private leaf prospective.

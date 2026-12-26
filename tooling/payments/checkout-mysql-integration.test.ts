@@ -274,38 +274,51 @@ describeMySql.sequential("M138 checkout application MySQL integration", () => {
       tenantId: "business-mysql",
     });
     if (!context) throw new Error("FIXTURE_INVALID");
-    const transport = new CheckoutHttpTransport({
-      application,
-      orders,
-      payments,
-      access: new MySqlCheckoutAccessRepository(orderingPool),
-      provider: {
-        createCheckout: (input) =>
-          Promise.resolve({
-            providerCheckoutId: "chk_mysql_http_" + input.paymentId,
-            checkoutUrl:
-              "https://checkout.sandbox-payments.example/pay/" +
-              input.paymentId,
-            providerReference: null,
-          }),
-      },
-      webhookUrl: "https://api.morro.digital/payments/webhook",
-      authorization: {
-        authorizeCreate: () =>
-          Promise.resolve({ allowed: true as const, context }),
-      },
-      returnUrls: createCheckoutReturnUrlPolicyFromEnvironment({
-        NODE_ENV: "production",
-        PAYMENTS_RETURN_URL_ORIGINS: "https://morro.digital",
-      }),
-      statusCapabilities: createCheckoutStatusCapability(
-        "mysql-http-status-secret-with-thirty-two-characters",
-      ),
-      rateLimits: createInMemoryCheckoutRateLimitPort(),
-      audit: { record: () => Promise.resolve() },
-      clock: { now: () => "2026-08-14T22:45:00Z" },
-      statusTtlSeconds: 3_600,
-    });
+    let providerCalls = 0;
+    const makeTransport = (commercePermission: boolean | "missing" = true) =>
+      new CheckoutHttpTransport({
+        application,
+        ...(commercePermission === "missing"
+          ? {}
+          : {
+              allowCommerce: (id, action) =>
+                Promise.resolve(
+                  commercePermission && id === "morro" && action === "business",
+                ),
+            }),
+        orders,
+        payments,
+        access: new MySqlCheckoutAccessRepository(orderingPool),
+        provider: {
+          createCheckout: (input) => {
+            providerCalls += 1;
+            return Promise.resolve({
+              providerCheckoutId: "chk_mysql_http_" + input.paymentId,
+              checkoutUrl:
+                "https://checkout.sandbox-payments.example/pay/" +
+                input.paymentId,
+              providerReference: null,
+            });
+          },
+        },
+        webhookUrl: "https://api.morro.digital/payments/webhook",
+        authorization: {
+          authorizeCreate: () =>
+            Promise.resolve({ allowed: true as const, context }),
+        },
+        returnUrls: createCheckoutReturnUrlPolicyFromEnvironment({
+          NODE_ENV: "production",
+          PAYMENTS_RETURN_URL_ORIGINS: "https://morro.digital",
+        }),
+        statusCapabilities: createCheckoutStatusCapability(
+          "mysql-http-status-secret-with-thirty-two-characters",
+        ),
+        rateLimits: createInMemoryCheckoutRateLimitPort(),
+        audit: { record: () => Promise.resolve() },
+        clock: { now: () => "2026-08-14T22:45:00Z" },
+        statusTtlSeconds: 3_600,
+      });
+    const transport = makeTransport();
     const createRequest = (
       body: CheckoutApplicationRequest,
       correlationId: string,
@@ -319,6 +332,32 @@ describeMySql.sequential("M138 checkout application MySQL integration", () => {
       clientIp: "203.0.113.30",
       correlationId,
     });
+
+    for (const commercePermission of [false, "missing"] as const) {
+      const denied = await makeTransport(commercePermission).handle(
+        createRequest(handoff(), "corr_mysql_http_scope_denied"),
+      );
+      expect(denied).toMatchObject({
+        status: 403,
+        body: { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
+      });
+      expect(providerCalls).toBe(0);
+      const [orderRows] = await orderingPool.query(
+        "SELECT order_id FROM ordering_orders WHERE order_id = ?",
+        ["ord_mysql_http_0001"],
+      );
+      const [accessRows] = await orderingPool.query(
+        "SELECT order_id FROM ordering_checkout_access WHERE order_id = ?",
+        ["ord_mysql_http_0001"],
+      );
+      const [paymentRows] = await financialPool.query(
+        "SELECT payment_id FROM financial_payments WHERE payment_id = ?",
+        ["pay_mysql_http_0001"],
+      );
+      expect(orderRows).toEqual([]);
+      expect(accessRows).toEqual([]);
+      expect(paymentRows).toEqual([]);
+    }
 
     const created = await transport.handle(
       createRequest(handoff(), "corr_mysql_http_create"),

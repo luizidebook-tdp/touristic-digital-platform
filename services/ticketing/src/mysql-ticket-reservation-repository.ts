@@ -22,6 +22,11 @@ import {
   type TicketReservationRequestKey,
 } from "@touristic/ticketing/reservations";
 
+import {
+  bindReservationHolder,
+  type TicketHolderProfile,
+} from "./mysql-ticket-holder-profile-repository.js";
+
 const ACTOR_REFERENCE = /^[A-Za-z0-9_-]{2,120}$/u;
 const EVENT_ID_BODY_LENGTH = 32;
 
@@ -364,15 +369,47 @@ function assertReplayIdentity(
   }
 }
 
+async function inTransaction<T>(
+  pool: Pool,
+  work: (connection: PoolConnection) => Promise<T>,
+): Promise<T> {
+  const connection = await pool.getConnection();
+  let reusable = false;
+  try {
+    await connection.beginTransaction();
+    let result: T;
+    try {
+      result = await work(connection);
+    } catch (error) {
+      try {
+        await connection.rollback();
+        reusable = true;
+      } catch {
+        // An unconfirmed rollback must not return this connection to the pool.
+      }
+      throw error;
+    }
+    // Lost acknowledgement: never retry or infer rollback from a later command.
+    await connection.commit();
+    reusable = true;
+    return result;
+  } finally {
+    try {
+      if (reusable) connection.release();
+      else connection.destroy();
+    } catch {
+      // Preserve the outcome. Never release after destroy or retry a release.
+    }
+  }
+}
+
 export class MySqlTicketReservationRepository {
   constructor(private readonly pool: Pool) {}
 
   async saveInventory(
     offer: TicketInventoryOffer,
   ): Promise<TicketInventoryOffer> {
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    return inTransaction(this.pool, async (connection) => {
       const existing = await selectInventory(connection, offer.id, true);
       if (existing) {
         if (
@@ -438,14 +475,8 @@ export class MySqlTicketReservationRepository {
           ],
         );
       }
-      await connection.commit();
       return offer;
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    });
   }
 
   async findInventoryById(
@@ -474,6 +505,120 @@ export class MySqlTicketReservationRepository {
     }
   }
 
+  async isPayable(
+    id: string,
+    holderReference: string,
+    destinationId: string,
+    now: () => string,
+  ): Promise<boolean> {
+    const current = await this.findReservationById(id);
+    return (
+      current?.id === id &&
+      current.holderReference === holderReference &&
+      current.destinationId === destinationId &&
+      current.status === "held" &&
+      Date.parse(current.expiresAt) > Date.parse(now())
+    );
+  }
+
+  // Internal only. Caller must authorize the current published revision.
+  async readStorefrontAvailability(
+    scope: Readonly<{
+      businessId: string;
+      destinationId: string;
+      placeId: string;
+      offerId: string;
+      inventoryId: string;
+      publishedRevision: number;
+      // Server-only snapshot price. Omission retains stock-only semantics.
+      publishedPrice?: Readonly<{ currency: string; minorUnits: number }>;
+    }>,
+  ) {
+    const id = normalizeTicketInventoryId(scope?.inventoryId);
+    if (
+      !id ||
+      id !== scope.inventoryId ||
+      !Number.isSafeInteger(scope.publishedRevision) ||
+      scope.publishedRevision <= 0 ||
+      ![
+        scope.businessId,
+        scope.destinationId,
+        scope.placeId,
+        scope.offerId,
+      ].every((v) => typeof v === "string" && v.length > 0 && v.trim() === v)
+    )
+      return null;
+    const price = scope.publishedPrice;
+    if (
+      price !== undefined &&
+      (!price ||
+        typeof price.currency !== "string" ||
+        !/^[A-Z]{3}$/u.test(price.currency) ||
+        !Number.isSafeInteger(price.minorUnits) ||
+        price.minorUnits <= 0)
+    )
+      return null;
+    const observedAt = new Date().toISOString();
+    const [rows] = await this.pool.execute<(InventoryRow & SumRow)[]>(
+      `SELECT i.*, (
+          SELECT COALESCE(SUM(r.quantity), 0) FROM ticketing_reservations r
+          WHERE r.inventory_id = i.inventory_id AND
+            (r.status = 'confirmed' OR (r.status = 'held' AND r.expires_at > ?))
+        ) AS committed_quantity
+        FROM ticketing_inventory i
+        JOIN ticketing_inventory_ownership o ON o.inventory_id = i.inventory_id
+        JOIN ticketing_inventory_catalog_bindings b ON b.inventory_id = i.inventory_id
+          AND b.business_id = o.business_id
+        JOIN ticketing_admission_profiles a ON a.inventory_id = i.inventory_id
+        WHERE i.inventory_id = ? AND i.destination_id = ?
+          AND BINARY o.business_id = BINARY ? AND BINARY b.offer_id = BINARY ?
+          AND BINARY a.place_id = BINARY ?`,
+      [
+        new Date(observedAt),
+        id,
+        scope.destinationId,
+        scope.businessId,
+        scope.offerId,
+        scope.placeId,
+      ],
+    );
+    const row = rows[0];
+    if (
+      rows.length !== 1 ||
+      !row ||
+      row.inventory_id !== id ||
+      row.destination_id !== scope.destinationId ||
+      row.committed_quantity == null ||
+      !/^[0-9]+$/u.test(String(row.committed_quantity))
+    )
+      return null;
+    if (
+      price !== undefined &&
+      (row.currency !== price.currency ||
+        String(row.unit_amount_minor) !== String(price.minorUnits))
+    )
+      return null;
+    const inventory = inventoryFromRow(row);
+    const result = createTicketInventoryAvailability({
+      inventory,
+      observedAt,
+      committedQuantity: integer(row.committed_quantity),
+    });
+    if (!result?.sellable || result.remainingQuantity <= 0) return null;
+    const expiry = Math.min(
+      Date.parse(observedAt) + 60_000,
+      Date.parse(inventory.salesEndAt),
+      Date.parse(inventory.startsAt) - 1,
+    );
+    if (!(expiry > Date.parse(observedAt))) return null;
+    return Object.freeze({
+      inventoryId: id,
+      observedAt,
+      expiresAt: new Date(expiry).toISOString(),
+      availableQuantity: result.remainingQuantity,
+    });
+  }
+
   async availability(
     inventoryIdInput: unknown,
     observedAtInput: unknown,
@@ -484,9 +629,7 @@ export class MySqlTicketReservationRepository {
       "TICKETING_RESERVATION_OBSERVED_AT_INVALID",
     );
     if (!inventoryId) throw new Error("TICKETING_INVENTORY_ID_INVALID");
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    return inTransaction(this.pool, async (connection) => {
       const inventory = await selectInventory(connection, inventoryId, true);
       if (!inventory) throw new Error("TICKETING_INVENTORY_NOT_FOUND");
       await expireStaleHolds(connection, inventoryId, observedAt);
@@ -497,14 +640,8 @@ export class MySqlTicketReservationRepository {
         observedAt,
       });
       if (!result) throw new Error("TICKETING_AVAILABILITY_INVALID");
-      await connection.commit();
       return result;
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    });
   }
 
   async hold(input: {
@@ -512,6 +649,7 @@ export class MySqlTicketReservationRepository {
     readonly requestKey: unknown;
     readonly inventoryId: unknown;
     readonly holderReference: unknown;
+    readonly holderProfile?: TicketHolderProfile;
     readonly quantity: unknown;
     readonly heldAt: unknown;
     readonly expiresAt: unknown;
@@ -547,9 +685,7 @@ export class MySqlTicketReservationRepository {
       throw new Error("TICKETING_RESERVATION_HOLD_WINDOW_INVALID");
     }
 
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    return inTransaction(this.pool, async (connection) => {
       const inventory = await selectInventory(connection, inventoryId, true);
       if (!inventory) throw new Error("TICKETING_INVENTORY_NOT_FOUND");
       await expireStaleHolds(connection, inventoryId, heldAt);
@@ -565,6 +701,14 @@ export class MySqlTicketReservationRepository {
           holderReference,
           quantity,
         });
+        if (input.holderProfile && replay.status === "held") {
+          await bindReservationHolder(
+            connection,
+            holderReference,
+            input.holderProfile,
+            true,
+          );
+        }
         const committed = await committedQuantity(connection, inventoryId);
         const availability = createTicketInventoryAvailability({
           inventory,
@@ -572,7 +716,6 @@ export class MySqlTicketReservationRepository {
           observedAt: heldAt,
         });
         if (!availability) throw new Error("TICKETING_AVAILABILITY_INVALID");
-        await connection.commit();
         return Object.freeze({
           reservation: replay,
           availability,
@@ -611,6 +754,14 @@ export class MySqlTicketReservationRepository {
         updatedAt: heldAt,
       });
       if (!reservation) throw new Error("TICKETING_RESERVATION_HOLD_INVALID");
+      if (input.holderProfile) {
+        await bindReservationHolder(
+          connection,
+          holderReference,
+          input.holderProfile,
+          false,
+        );
+      }
       await connection.execute(
         `INSERT INTO ticketing_reservations (
           reservation_id, request_key, inventory_id, destination_id, product_kind,
@@ -651,14 +802,8 @@ export class MySqlTicketReservationRepository {
         observedAt: heldAt,
       });
       if (!availability) throw new Error("TICKETING_AVAILABILITY_INVALID");
-      await connection.commit();
       return Object.freeze({ reservation, availability, replayed: false });
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    });
   }
 
   async confirmAuthoritative(input: {
@@ -676,9 +821,7 @@ export class MySqlTicketReservationRepository {
     const actorReference = actor(input.actorReference);
     if (!reservationId) throw new Error("TICKETING_RESERVATION_ID_INVALID");
 
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    return inTransaction(this.pool, async (connection) => {
       const seed = await selectReservationById(
         connection,
         reservationId,
@@ -705,7 +848,6 @@ export class MySqlTicketReservationRepository {
         ) {
           throw new Error("TICKETING_RESERVATION_CONFIRMATION_REPLAY_CONFLICT");
         }
-        await connection.commit();
         return Object.freeze({ reservation: current, replayed: true });
       }
       if (current.status !== "held") {
@@ -727,14 +869,8 @@ export class MySqlTicketReservationRepository {
         actorReference,
         confirmedAt,
       );
-      await connection.commit();
       return Object.freeze({ reservation: confirmed, replayed: false });
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    });
   }
 
   async cancelHold(input: {
@@ -750,9 +886,7 @@ export class MySqlTicketReservationRepository {
     const actorReference = actor(input.actorReference);
     if (!reservationId) throw new Error("TICKETING_RESERVATION_ID_INVALID");
 
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    return inTransaction(this.pool, async (connection) => {
       const seed = await selectReservationById(
         connection,
         reservationId,
@@ -773,7 +907,6 @@ export class MySqlTicketReservationRepository {
       );
       if (!current) throw new Error("TICKETING_RESERVATION_NOT_FOUND");
       if (current.status === "cancelled") {
-        await connection.commit();
         return Object.freeze({ reservation: current, replayed: true });
       }
       if (current.status !== "held") {
@@ -788,14 +921,8 @@ export class MySqlTicketReservationRepository {
         actorReference,
         cancelledAt,
       );
-      await connection.commit();
       return Object.freeze({ reservation: cancelled, replayed: false });
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    });
   }
 
   async listEvents(

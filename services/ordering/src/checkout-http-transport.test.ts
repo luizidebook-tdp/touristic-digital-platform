@@ -237,6 +237,8 @@ function harness(
     readonly provider?: FinancialCheckoutProviderPort;
     readonly payment?: Payment;
     readonly paymentResults?: VerifiedPaymentResultRepositoryPort;
+    readonly commercePermission?: false | "missing";
+    readonly reservationPermission?: false | "missing";
   } = {},
 ) {
   const fixture = fixtures();
@@ -258,6 +260,35 @@ function harness(
     };
   const transport = new CheckoutHttpTransport({
     application,
+    ...(options.commercePermission === "missing"
+      ? {}
+      : {
+          allowCommerce: (id, action) =>
+            Promise.resolve(
+              options.commercePermission !== false &&
+                id === "morro" &&
+                ["business", "ticketing", "restaurant"].includes(action),
+            ),
+        }),
+    ...(options.reservationPermission === "missing"
+      ? {}
+      : {
+          reservationPayable: (kind, id, requestContext) =>
+            Promise.resolve(
+              options.reservationPermission !== false &&
+                requestContext.destinationId === "morro" &&
+                ((kind === "ticketing" &&
+                  requestContext.tenantId === null &&
+                  id === ticketingHandoff().reservationReference &&
+                  requestContext.actorSubject ===
+                    "guest:0123456789abcdef0123456789abcdef") ||
+                  (kind === "restaurant" &&
+                    requestContext.tenantId === "business-restaurant" &&
+                    id === restaurantHandoff().reservationReference &&
+                    requestContext.actorSubject ===
+                      "guest:restaurant-0123456789abcdef")),
+            ),
+        }),
     ...(options.ticketingApplication
       ? { ticketingApplication: options.ticketingApplication }
       : {}),
@@ -368,6 +399,33 @@ describe("M139 checkout HTTP/Auth/security transport", () => {
     });
   });
 
+  it("denies checkout before application/provider without destination permission", async () => {
+    for (const commercePermission of [false, "missing"] as const) {
+      let applicationCalls = 0;
+      const fixture = fixtures();
+      const { transport, providerRequests } = harness({
+        commercePermission,
+        application: {
+          startCheckout: () => {
+            applicationCalls += 1;
+            return Promise.resolve({
+              order: fixture.order,
+              payment: fixture.payment,
+              replayed: false,
+            });
+          },
+        },
+      });
+      const result = await transport.handle(createRequest());
+      expect(result).toMatchObject({
+        status: 403,
+        body: { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
+      });
+      expect(applicationCalls).toBe(0);
+      expect(providerRequests).toHaveLength(0);
+    }
+  });
+
   it("routes a guest Ticketing checkout through Ticketing authority instead of Business auth", async () => {
     const fixture = fixtures();
     const guestContext = normalizeCheckoutRequestContext({
@@ -441,6 +499,30 @@ describe("M139 checkout HTTP/Auth/security transport", () => {
       destinationId: "morro",
       tenantId: null,
     });
+    for (const reservationPermission of [false, "missing"] as const) {
+      const priorApplicationCalls = ticketingApplicationCalls;
+      const denied = harness({
+        authorization,
+        ticketingApplication,
+        reservationPermission,
+      });
+      const rejected = await denied.transport.handle(
+        createRequest({
+          body: ticketingHandoff(),
+          headers: {
+            "Idempotency-Key": "ticketing:trv_http_guest_12345678",
+            "X-Checkout-Handoff-Token": "signed-guest-capability",
+            Origin: "https://morro.digital",
+          },
+        }),
+      );
+      expect(rejected).toMatchObject({
+        status: 409,
+        body: { error: "RESERVATION_NOT_PAYABLE" },
+      });
+      expect(ticketingApplicationCalls).toBe(priorApplicationCalls);
+      expect(denied.providerRequests).toHaveLength(0);
+    }
   });
 
   it("routes a Restaurant checkout through Restaurant authority and application", async () => {

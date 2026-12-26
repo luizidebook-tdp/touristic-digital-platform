@@ -420,6 +420,7 @@ describe("Restaurant Commerce API", () => {
       availability: {},
       replayed: false,
     });
+    active.repository.findForHolder.mockResolvedValue(held);
     active.reservationOrders.placeReservationOrder.mockResolvedValue({
       order: {
         id: "ord_restaurant_api_12345678",
@@ -431,6 +432,7 @@ describe("Restaurant Commerce API", () => {
       authApi: makeAuth(),
       getEnvironmentValue: env,
       runtimeFactory: vi.fn(async () => active),
+      now: () => held.createdAt,
     });
     await api.start();
     const result = await invoke(

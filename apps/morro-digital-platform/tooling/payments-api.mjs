@@ -353,6 +353,7 @@ function recordAuthorityAudit(audit, event) {
 }
 
 export function createPaymentsCheckoutAuthorityBootstrap({
+  allowCommerce,
   destinationId,
   handoffSecret,
   origins,
@@ -438,6 +439,17 @@ export function createPaymentsCheckoutAuthorityBootstrap({
         );
       }
 
+      if (
+        (await allowCommerce?.(
+          destinationContext.destinationId,
+          "business",
+        )) !== true
+      )
+        return authorityResponse(
+          403,
+          { error: "DESTINATION_CAPABILITY_NOT_RELEASED" },
+          correlationId,
+        );
       const nowMs = Number(now());
       if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
         return authorityResponse(
@@ -1088,6 +1100,8 @@ function createFinancialAdminSummaryReader(pool) {
 }
 
 export function createPaymentsApi({
+  allowCommerce,
+  reservationPayable,
   authApi,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   audit = (event) => console.warn(`[payments-audit] ${JSON.stringify(event)}`),
@@ -1270,6 +1284,7 @@ export function createPaymentsApi({
       const origins = allowedOrigins(environment.PAYMENTS_RETURN_URL_ORIGINS);
       const authorityBootstrapTransport =
         createPaymentsCheckoutAuthorityBootstrap({
+          allowCommerce,
           destinationId: destinationContext.destinationId,
           handoffSecret: environment.PAYMENTS_HANDOFF_SECRET,
           origins,
@@ -1279,6 +1294,8 @@ export function createPaymentsApi({
         });
       startupStage = "CHECKOUT_PROVIDER";
       const transport = new CheckoutHttpTransport({
+        allowCommerce,
+        reservationPayable,
         application,
         ticketingApplication,
         ...(restaurantApplication ? { restaurantApplication } : {}),

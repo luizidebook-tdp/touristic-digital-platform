@@ -622,6 +622,7 @@ export function createTicketingOwnershipPorts({
 }
 
 export function createTicketingApi({
+  allowCommerce,
   authApi,
   getPlacePlatformRuntime,
   getDestinationService,
@@ -1005,6 +1006,7 @@ export function createTicketingApi({
         },
       });
       const publicTransport = new TicketingCommerceHttpTransport({
+        allowCommerce,
         enabled: true,
         reservations,
         reads,
@@ -1122,6 +1124,8 @@ export function createTicketingApi({
 
       runtime = {
         publicTransport,
+        reservations,
+        destinationId: environment.PAYMENTS_DESTINATION_ID,
         adminService,
         businessInventory,
         pools,
@@ -1321,6 +1325,20 @@ export function createTicketingApi({
     },
     start,
     stop,
+    async reservationPayable(id, context) {
+      if (
+        !runtime?.reservations ||
+        context.tenantId !== null ||
+        context.destinationId !== runtime.destinationId
+      )
+        return false;
+      return runtime.reservations.isPayable(
+        id,
+        context.actorSubject,
+        context.destinationId,
+        () => systemCheckoutClock.now(),
+      );
+    },
     actionFactsForOffers,
     adminListContextualInventory(input) {
       return adminResult((service) => service.listContextualInventory(input));
