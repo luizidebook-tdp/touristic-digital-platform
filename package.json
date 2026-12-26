@@ -7,7 +7,8 @@
     "node": "22.x"
   },
   "scripts": {
-    "build": "turbo run build",
+    "clean:test-outputs": "node -e \"const fs = require('node:fs'), path = require('node:path'); const check = p => { const s = fs.lstatSync(p); if (s.isSymbolicLink() || fs.realpathSync.native(p) !== p) throw Error('Unsafe build path: ' + p); return s }; const walk = dir => { if (!check(dir).isDirectory()) throw Error('Invalid build directory'); for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isSymbolicLink()) { console.error('Unsafe build link: ' + p); process.exitCode = 1 } else if (f.isDirectory()) walk(p); else if (f.isFile() && /[.](test|spec)[.](js|d[.]ts)([.]map)?$/.test(f.name) && check(p).isFile()) fs.unlinkSync(p) } }; const app = path.resolve('apps/morro-digital-platform'); check(path.dirname(app)); check(app); const dist = path.join(app, 'dist'); if (fs.lstatSync(dist, { throwIfNoEntry: false })) walk(dist)\"",
+    "build": "pnpm run clean:test-outputs && turbo run build",
     "dev": "turbo run dev --parallel",
     "lint": "turbo run lint",
     "test": "turbo run test && vitest run tests/assistant-v1-baseline.test.ts",

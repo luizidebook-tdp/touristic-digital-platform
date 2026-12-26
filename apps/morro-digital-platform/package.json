@@ -34,7 +34,7 @@
     "@touristic/ticketing-server": "workspace:*"
   },
   "scripts": {
-    "build": "node tooling/build-legacy-css.mjs && node ../../tooling/ci/build-entry-css.mjs && node tooling/ensure-core-runtime.mjs && tsc -p tsconfig.json",
+    "build": "pnpm -w run clean:test-outputs && node tooling/build-legacy-css.mjs && node ../../tooling/ci/build-entry-css.mjs && node tooling/ensure-core-runtime.mjs && tsc -p tsconfig.json && pnpm -w run clean:test-outputs",
     "dev": "pnpm -w build && node tooling/dev-server.mjs",
     "lint": "eslint src",
     "test": "vitest run",
