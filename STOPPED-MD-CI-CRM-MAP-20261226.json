@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CI-CRM-MAP-20261226",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-CI-CRM-MAP-20261226@ci2-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "chore/ci-crm-map-20261226",
+    "headSha": "28a07be6d04ffc9115252560c67f76d9257ce5a3",
+    "treeSha": "fbfd5c2d43bdf23464e07ed835c68322c484a357"
+  },
+  "receipt": {
+    "writerId": "task-MD-CI-CRM-MAP-20261226",
+    "requestedAt": "2026-12-26T14:41:33.366Z",
+    "acknowledgedAt": "2026-12-26T14:41:33.382Z",
+    "drainedAt": "2026-12-26T14:41:55.129Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
