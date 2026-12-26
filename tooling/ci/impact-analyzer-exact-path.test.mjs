@@ -76,6 +76,7 @@ test("ticketing financial API impact is CRITICAL and exact-path", () => {
 
 import { existsSync, readFileSync } from "node:fs";
 import { matchesOwnershipPath } from "../fabric/ownership-path.mjs";
+import { ordinaryPrScope } from "../fabric/ordinary-pr-policy.mjs";
 
 const ownershipAdditions = [
   "apps/morro-digital-platform/src/bootstrap/geospatial.test.ts",
@@ -476,6 +477,7 @@ const mapFallback = [
 const destinationEntries = [
   "services/destinations/src/index.ts",
   "services/destinations/src/index.test.ts",
+  "packages/destinations/src/index.ts",
 ];
 
 test("map fallback and destination entries inherit exact proof and reject aliases", () => {
@@ -626,6 +628,19 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
   additions["destination-host-isolation"].push(...commerceGate);
   additions.cicd.push(...releaseChecks);
   additions.database = releaseChecks;
+  additions.payments.push(
+    "apps/morro-digital-platform/public/ticketing.css",
+    "apps/morro-digital-platform/src/ux/ticketing-v2-contract.test.ts",
+    "apps/morro-digital-platform/tooling/commerce-api.test.mjs",
+    "apps/morro-digital-platform/src/runtime/commerce-i18n.ts",
+  );
+  const authPolicyTest =
+    "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs";
+  additions["session-recovery-browser"] = [
+    "dashboard/login.css",
+    authPolicyTest,
+  ];
+  additions.auth = [authPolicyTest];
   const restored = structuredClone(after);
   for (const [domain, paths] of Object.entries(additions)) {
     assert.deepEqual(after.domains[domain].paths, [
@@ -975,3 +990,146 @@ for (const [paths, owner, domains] of [
       }
     });
 }
+
+test("pilot scopes retain exact owners and risk boundaries", () => {
+  const ownership = JSON.parse(
+    readFileSync(
+      new URL("../../.morro/ownership.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const risk = JSON.parse(
+    readFileSync(
+      new URL("../../.morro/risk-policy.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const owners = (path) =>
+    ownership.domains
+      .filter((d) =>
+        d.pathPrefixes.some((prefix) => matchesOwnershipPath(path, prefix)),
+      )
+      .map((d) => d.id);
+  for (const [path, owner, domains, level, profile, native, exactImpact] of [
+    [
+      "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.ts",
+      "map",
+      ["assistant-conversation"],
+      "MEDIUM",
+      "UI_BUGFIX_FAST",
+      true,
+      false,
+    ],
+    [
+      "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.test.ts",
+      "map",
+      ["assistant-conversation"],
+      "MEDIUM",
+      "UI_BUGFIX_FAST",
+      true,
+      false,
+    ],
+    [
+      "dashboard/login.css",
+      "auth",
+      ["session-recovery-browser"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      false,
+      true,
+    ],
+    [
+      "apps/morro-digital-platform/src/business-dashboard-client.ts",
+      "auth",
+      ["business"],
+      "HIGH",
+      "DB_BUGFIX_FAST",
+      false,
+      false,
+    ],
+    [
+      "apps/morro-digital-platform/src/business-dashboard-surface.ts",
+      "auth",
+      ["business"],
+      "HIGH",
+      "DB_BUGFIX_FAST",
+      false,
+      false,
+    ],
+    [
+      "apps/morro-digital-platform/public/ticketing.css",
+      "map",
+      ["payments"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      true,
+      true,
+    ],
+    [
+      "apps/morro-digital-platform/src/ux/ticketing-v2-contract.test.ts",
+      "ticketing",
+      ["payments"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      false,
+      true,
+    ],
+    [
+      "packages/destinations/src/index.ts",
+      "auth",
+      ["destination-host-isolation"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      false,
+      true,
+    ],
+    [
+      "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
+      "auth",
+      ["session-recovery-browser", "auth"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      false,
+      true,
+    ],
+    [
+      "apps/morro-digital-platform/tooling/commerce-api.test.mjs",
+      "commerce",
+      ["payments"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      false,
+      true,
+    ],
+    [
+      "apps/morro-digital-platform/src/runtime/commerce-i18n.ts",
+      "commerce",
+      ["payments"],
+      "CRITICAL",
+      "DEEP_PROOF",
+      true,
+      true,
+    ],
+  ]) {
+    assert.deepEqual(owners(path), [owner], path);
+    const result = analyzeFiles([path]);
+    assert.equal(result.classificationBlocked, false, path);
+    assert.deepEqual(result.domains, domains, path);
+    assert.equal(result.risk, level, path);
+    assert.equal(result.qualityProfile, profile, path);
+    assert.equal(ordinaryPrScope([path], risk, ownership), native, path);
+    if (level === "CRITICAL") {
+      assert.ok(result.needsFullRegression, path);
+      assert.ok(result.needsDatabase && result.needsFullSecurity, path);
+      assert.ok(result.needsBrowser && result.needsVisual, path);
+      assert.ok(result.needsDependencyAudit, path);
+    }
+    for (const alias of nearCollisions(path)) {
+      const aliasOwners = path.endsWith("/ticketing.css") ? ["map"] : [];
+      assert.deepEqual(owners(alias), aliasOwners, alias);
+      if (exactImpact) {
+        assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+      }
+    }
+  }
+});

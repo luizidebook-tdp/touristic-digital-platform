@@ -97,7 +97,11 @@
         "apps/morro-digital-platform/public/experience.js",
         "apps/morro-digital-platform/tooling/commerce-api.mjs",
         "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
-        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs",
+        "apps/morro-digital-platform/public/ticketing.css",
+        "apps/morro-digital-platform/src/ux/ticketing-v2-contract.test.ts",
+        "apps/morro-digital-platform/tooling/commerce-api.test.mjs",
+        "apps/morro-digital-platform/src/runtime/commerce-i18n.ts"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["assistant-conversation", "commerce", "security"],
@@ -287,7 +291,9 @@
         "apps/morro-digital-platform/src/affiliate-portal-client.test.ts",
         "apps/morro-digital-platform/src/affiliate-portal-entry.ts",
         "apps/morro-digital-platform/tooling/wp05-session-recovery-browser-contract.cjs",
-        ".github/workflows/auth-login-browser-contract.yml"
+        ".github/workflows/auth-login-browser-contract.yml",
+        "dashboard/login.css",
+        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth"],
@@ -309,7 +315,8 @@
         "apps/morro-digital-platform/tooling/admin-api.mjs",
         "apps/morro-digital-platform/tooling/admin-api.test.mjs",
         "apps/morro-digital-platform/tooling/auth-api.mjs",
-        "apps/morro-digital-platform/tooling/auth-api-logout.test.mjs"
+        "apps/morro-digital-platform/tooling/auth-api-logout.test.mjs",
+        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs"
       ],
       "risk": "HIGH",
       "dependsOn": ["security"],
@@ -907,6 +914,7 @@
         "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
         "services/destinations/src/index.ts",
         "services/destinations/src/index.test.ts",
+        "packages/destinations/src/index.ts",
         "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
         "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
       ],
