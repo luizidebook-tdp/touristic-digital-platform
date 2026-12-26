@@ -242,6 +242,7 @@ jobs:
           AFFILIATES_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/affiliates_m154_test
           CONTENT_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/affiliates_m154_test
           DESTINATIONS_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/destinations_owner_test
+          COMMERCE_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/commerce_test
         shell: bash
         run: |
           set -euo pipefail
@@ -251,7 +252,8 @@ jobs:
           run_suite() {
             local domain="$1"
             local workspace="$2"
-            pnpm --filter "$workspace" exec vitest run \
+            shift 2
+            pnpm --filter "$workspace" exec vitest run "$@" \
               --passWithNoTests \
               --no-file-parallelism \
               --reporter=json \
@@ -265,11 +267,12 @@ jobs:
           run_suite affiliates @touristic/affiliates-server
           run_suite content @touristic/content-server
           run_suite destinations @touristic/destinations-server
+          run_suite commerce @touristic/commerce-server src/restaurant-reservation-mysql-integration.test.ts
 
           node <<'NODE'
           const { readFileSync } = require('node:fs');
 
-          const domains = ['financial', 'ordering', 'crm', 'ticketing', 'affiliates', 'content', 'destinations'];
+          const domains = ['financial', 'ordering', 'crm', 'ticketing', 'affiliates', 'content', 'destinations', 'commerce'];
           let passed = 0;
           let total = 0;
 

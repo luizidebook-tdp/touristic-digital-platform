@@ -251,6 +251,49 @@ test("financial authority is classified as critical payments", () => {
   }
 });
 
+test("restaurant reservation requires actual isolated MySQL proof", () => {
+  const path =
+    "services/commerce/src/mysql-restaurant-reservation-repository.ts";
+  const report = analyzeFiles([path]);
+  assert.deepEqual(report.unknownFiles, []);
+  assert.equal(report.classificationBlocked, false);
+  assert.equal(report.risk, "CRITICAL");
+  assert.equal(report.qualityProfile, "DEEP_PROOF");
+  assert.equal(report.needsDatabase, true);
+  assert.equal(report.needsFullRegression, true);
+  assert.ok(report.domains.includes("commerce-restaurant-reservation"));
+  assert.ok(report.domains.includes("database"));
+  assert.deepEqual(report.suites, ["quality.yml"]);
+
+  const workflow = readFileSync(".github/workflows/quality.yml", "utf8");
+  assert.ok(workflow.includes("pull_request:"));
+  assert.ok(
+    workflow.includes(
+      "COMMERCE_DATABASE_URL: mysql://root:canonical-mysql@127.0.0.1:3306/commerce_test",
+    ),
+  );
+  assert.ok(
+    workflow.includes(
+      "run_suite commerce @touristic/commerce-server src/restaurant-reservation-mysql-integration.test.ts",
+    ),
+  );
+  assert.ok(
+    workflow.includes('pnpm --filter "$workspace" exec vitest run "$@"'),
+  );
+  assert.ok(workflow.includes("'destinations', 'commerce'"));
+  assert.ok(workflow.includes("domainTotal === 0"));
+  assert.ok(workflow.includes("skipped !== 0"));
+  const alias = analyzeFiles([path + ".bak"]);
+  assert.equal(
+    alias.domains.includes("commerce-restaurant-reservation"),
+    false,
+  );
+  assert.ok(alias.domains.includes("database"));
+  assert.equal(alias.risk, "CRITICAL");
+  const unknown = "services/commerce/src/restaurant-reservation-unmapped.ts";
+  assert.deepEqual(analyzeFiles([unknown]).unknownFiles, [unknown]);
+});
+
 test("nested database migrations are not missed by directory glob matching", () => {
   for (const file of [
     "packages/catalog/migrations/001.sql",
@@ -836,6 +879,62 @@ test("STAGING CRM exact file-to-suite coverage and triggered real proof", () => 
     "tooling/render/staging-crm-unmapped.mjs",
     "tooling/render/staging-crm-migrate.mjs.bak",
     "tooling/render/staging-crm-credentials.test.mjsx",
+  ]) {
+    const report = analyzeFiles([path]);
+    assert.equal(report.classificationBlocked, true, path);
+    assert.deepEqual(report.unknownFiles, [path]);
+  }
+});
+
+test("STAGING AUTH97.3 exact file-to-suite coverage and real proof", () => {
+  const paths = [
+    "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+    "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+    "tooling/render/staging-auth-migrate.mjs",
+    "tooling/render/staging-auth-migrate.test.mjs",
+  ];
+  const workflow = readFileSync(
+    ".github/workflows/render-staging-blueprint-contract.yml",
+    "utf8",
+  );
+  for (const path of paths) {
+    const report = analyzeFiles([path]);
+    assert.deepEqual(report.unknownFiles, [], path);
+    assert.equal(report.classificationBlocked, false, path);
+    assert.equal(report.risk, "CRITICAL", path);
+    assert.equal(report.needsDatabase, true, path);
+    assert.equal(report.needsFullRegression, true, path);
+    assert.equal(report.qualityProfile, "DEEP_PROOF", path);
+    assert.ok(report.domains.includes("staging-infra"), path);
+    assert.ok(
+      report.suites.includes("render-staging-blueprint-contract.yml"),
+      path,
+    );
+    assert.equal(
+      workflow.split("\n").filter((line) => line.trim() === "- " + path).length,
+      1,
+      path + " missing exact PR trigger",
+    );
+  }
+  assert.ok(workflow.includes("pull_request:"));
+  assert.ok(
+    workflow.includes(
+      "node --test tooling/render/staging-auth-migrate.test.mjs",
+    ),
+  );
+  assert.ok(workflow.includes("STAGING_AUTH97_MIGRATION_DELETED"));
+  assert.ok(workflow.includes("STAGING_AUTH97_MIGRATION_INCOMPLETE"));
+  assert.ok(
+    workflow.includes("STAGING_AUTH97_MIGRATION_NOT_RUN_IMPLEMENTATION_ABSENT"),
+  );
+  assert.ok(
+    workflow.includes('git log --format=%H -1 HEAD -- "$runner" "$proof"'),
+  );
+  assert.ok(workflow.includes('grep -Fq "$runner" "$predeploy"'));
+  for (const path of [
+    ...paths.map((path) => path + ".bak"),
+    "tooling/render/staging-auth-unmapped.mjs",
+    "apps/morro-digital-platform/tooling/staging-predeploy-unmapped.mjs",
   ]) {
     const report = analyzeFiles([path]);
     assert.equal(report.classificationBlocked, true, path);
