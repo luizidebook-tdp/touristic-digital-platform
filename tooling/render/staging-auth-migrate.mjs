@@ -228,6 +228,83 @@ function startRun(owner, ddl, start, resume) {
   return run;
 }
 
+// Keep the read-only check identical to production without loading app code.
+// The contract test compares the complete validator in both entry points.
+export async function validateAuthMetadata(pool) {
+  const [checks] =
+    await pool.query(`SELECT t.TABLE_NAME,t.CONSTRAINT_NAME,t.ENFORCED,HEX(c.CHECK_CLAUSE) AS CHECK_CLAUSE_HEX
+       FROM information_schema.TABLE_CONSTRAINTS t
+       JOIN information_schema.CHECK_CONSTRAINTS c
+         ON c.CONSTRAINT_SCHEMA=t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME=t.CONSTRAINT_NAME
+      WHERE t.TABLE_SCHEMA=DATABASE() AND t.CONSTRAINT_SCHEMA=DATABASE()
+        AND t.TABLE_NAME IN ('auth_business_memberships','auth_personal_identities')
+        AND t.CONSTRAINT_TYPE='CHECK'
+      ORDER BY BINARY t.TABLE_NAME,BINARY t.CONSTRAINT_NAME`);
+  const invalid = () => {
+    throw new Error("PRODUCTION_DATABASE_AUTH_CHECKS_INVALID");
+  };
+  if (!Array.isArray(checks) || checks.length !== 7) invalid();
+  const lines = checks.map(
+    ({
+      TABLE_NAME: table,
+      CONSTRAINT_NAME: name,
+      ENFORCED: enforced,
+      CHECK_CLAUSE_HEX: hex,
+    }) => {
+      if (
+        typeof table !== "string" ||
+        typeof name !== "string" ||
+        typeof hex !== "string" ||
+        !/^[a-z0-9_]+$/u.test(table) ||
+        !/^[a-z0-9_]+$/u.test(name) ||
+        enforced !== "YES" ||
+        !/^(?:[0-9A-F]{2})+$/u.test(hex)
+      )
+        invalid();
+      return [table, name, enforced, hex].join("\t");
+    },
+  );
+  if (
+    createHash("sha256")
+      .update(`${lines.join("\n")}\n`)
+      .digest("hex") !==
+    "66868eacbbd92e34551c78f986d7d39bb54aee4e137fa3503f4c6c9922a2a33a"
+  )
+    invalid();
+  // Use typed JSON arrays to distinguish SQL NULL, numeric positions and string defaults.
+  async function validateProjection(fields, query, expected, error) {
+    const [rows] = await pool.query(`SELECT ${fields} ${query}`);
+    const keys = fields.split(",");
+    const values = rows.map((row) =>
+      keys.map((key) => {
+        if (row[key] === undefined) throw new Error(error);
+        return row[key];
+      }),
+    );
+    if (
+      createHash("sha256").update(JSON.stringify(values)).digest("hex") !==
+      expected
+    )
+      throw new Error(error);
+  }
+  await validateProjection(
+    "TABLE_NAME,ORDINAL_POSITION,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,CHARACTER_SET_NAME,COLLATION_NAME,GENERATION_EXPRESSION",
+    `FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('auth_business_memberships','auth_personal_identities','auth_principal_admin_state')
+      ORDER BY BINARY TABLE_NAME,ORDINAL_POSITION`,
+    "62bf9bb22e6cb91e5f5e4be1b8b4f509508036ed410357d1475989605f36b423",
+    "PRODUCTION_DATABASE_AUTH_COLUMNS_INVALID",
+  );
+  await validateProjection(
+    "TABLE_NAME,INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,COLLATION,SUB_PART,INDEX_TYPE,IS_VISIBLE,EXPRESSION",
+    `FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('auth_business_memberships','auth_personal_identities','auth_principal_admin_state')
+      ORDER BY BINARY TABLE_NAME,BINARY INDEX_NAME,SEQ_IN_INDEX`,
+    "bab52b7254f6ba37b82c877a3e59b47652496b8a3ae65d1a59a23484b320918f",
+    "PRODUCTION_DATABASE_AUTH_INDEXES_INVALID",
+  );
+}
+
 export async function runStagingAuthMigration(env = process.env, deps = {}) {
   const options = connectionOptions(env);
   const statements =
@@ -235,11 +312,7 @@ export async function runStagingAuthMigration(env = process.env, deps = {}) {
     (await import("../../services/auth/dist/security-state.js"))
       .authSecuritySchemaStatements;
   const ddl = plan(statements);
-  const validate =
-    deps.validateAuthMetadata ??
-    (
-      await import("../../apps/morro-digital-platform/tooling/production-database-predeploy.mjs")
-    ).validateAuthMetadata;
+  const validate = deps.validateAuthMetadata ?? validateAuthMetadata;
   requireState(typeof validate === "function", "VALIDATOR");
   const connect =
     deps.connect ?? (await import("mysql2/promise")).default.createConnection;

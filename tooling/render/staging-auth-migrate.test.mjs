@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { runStagingAuthMigration } from "./staging-auth-migrate.mjs";
+import {
+  runStagingAuthMigration,
+  validateAuthMetadata,
+} from "./staging-auth-migrate.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const source = read("../../services/auth/src/security-state.ts");
@@ -25,7 +28,7 @@ const recorded = [
     Object.fromEntries(fields.split(",").map((k, i) => [k, values[i]])),
   ),
 );
-const [checks, columns, indexes] = recorded;
+const [checks, columns, indexes] = structuredClone(recorded);
 
 function table(name, fields, secondary) {
   const keys = { PRIMARY: [fields[0][0]], ...secondary };
@@ -391,4 +394,51 @@ test("partial resume requires exact run, previous step and server", async () => 
     /UNEXPECTED_RESUME/u,
   );
   assert.equal(fresh.trace.writes.length, 0);
+});
+
+test("standalone staging guard matches production and rejects metadata drift", async () => {
+  const authority = read(
+    "../../apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+  );
+  const start = authority.indexOf("async function validateAuthMetadata(pool)");
+  assert.ok(start >= 0);
+  assert.equal(
+    validateAuthMetadata.toString(),
+    authority.slice(start, authority.indexOf("\n}", start) + 2),
+  );
+  for (const bad of [-1, 0, 1, 2]) {
+    const h = mock(3);
+    delete h.deps.validateAuthMetadata;
+    const connect = h.deps.connect;
+    let reads = 0;
+    h.deps.connect = async (options) => {
+      const conn = await connect(options);
+      const query = conn.query.bind(conn);
+      conn.query = async (sql, params) => {
+        if (
+          !sql.includes(
+            "IN ('auth_business_memberships','auth_personal_identities'",
+          )
+        )
+          return query(sql, params);
+        const i = reads++;
+        const rows = structuredClone(recorded[i]);
+        if (i === bad) rows.pop();
+        return [rows];
+      };
+      return conn;
+    };
+    if (bad === -1) {
+      assert.equal((await h.run()).applied, 0);
+      assert.equal(reads, 3);
+    } else {
+      const failed = ["CHECKS", "COLUMNS", "INDEXES"][bad];
+      await assert.rejects(h.run(), {
+        message: "PRODUCTION_DATABASE_AUTH_" + failed + "_INVALID",
+      });
+      assert.equal(reads, bad + 1);
+    }
+    assert.equal(h.trace.writes.length, 0);
+    assert.equal(h.trace.closed, 1);
+  }
 });
