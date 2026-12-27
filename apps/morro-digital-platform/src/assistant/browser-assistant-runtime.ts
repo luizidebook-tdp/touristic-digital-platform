@@ -876,10 +876,41 @@ export function installBrowserAssistantRuntime(
   const profile = createAssistantUserProfileManager(managerOptions);
   const messages = createAssistantMessageDom({ document: options.document });
   const conversation = getAssistantConversationOrchestrator(options.document);
-  const navigationHandlers = createAssistantNavigationAppHandlers({
-    navigation: options.navigation,
-    resolver: createMorroAssistantV1DestinationResolver(),
-  });
+  const navigationHandlers = (() => {
+    const resolver = createMorroAssistantV1DestinationResolver();
+    const handlers = createAssistantNavigationAppHandlers({
+      navigation: options.navigation,
+      resolver,
+    });
+    return {
+      ...handlers,
+      confirm: (
+        request: Parameters<AssistantDialogIntentHandler>[0],
+        isCurrent: () => boolean,
+      ) =>
+        createAssistantNavigationAppHandlers({
+          resolver,
+          navigation: {
+            start: (destination) => {
+              const assertRequestCurrent = () => {
+                if (!isCurrent())
+                  throw new DOMException(
+                    "Assistant request superseded",
+                    "AbortError",
+                  );
+              };
+              assertRequestCurrent();
+              return options.navigation.start(
+                destination,
+                {},
+                assertRequestCurrent,
+              );
+            },
+            stop: () => options.navigation.stop(),
+          },
+        }).confirm(request),
+    };
+  })();
   const createDomainHandlers = (isCurrent?: () => boolean) =>
     createAssistantBrowserDomainHandlers({
       ...(isCurrent ? { isCurrent } : {}),
@@ -1020,7 +1051,7 @@ export function installBrowserAssistantRuntime(
               request.context.awaiting?.type === "confirmar_navegacao"
                 ? scopedRouteUnavailable()
                 : navigationHandlers.confirm
-                  ? navigationHandlers.confirm(request)
+                  ? navigationHandlers.confirm(request, isCurrent)
                   : (requestHandlers.confirm?.(request) ?? null),
             deny: (request: Parameters<AssistantDialogIntentHandler>[0]) =>
               localOnly &&
