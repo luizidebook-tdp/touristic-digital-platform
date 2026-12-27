@@ -23,7 +23,8 @@ input {
   font: inherit;
 }
 
-[hidden] {
+[hidden],
+.ticketing-shell [hidden] {
   display: none;
 }
 
@@ -168,12 +169,47 @@ h3 {
   font-weight: var(--md-font-weight-medium);
 }
 
+.ticketing-product-copy {
+  padding-top: var(--md-space-4);
+}
+
+.ticketing-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--md-space-2);
+  margin-bottom: var(--md-space-1);
+}
+
+.ticketing-title-row h1 {
+  flex: 1 1 14rem;
+  padding-block-end: var(--md-space-1);
+  margin: 0;
+  font-size: clamp(1.5rem, 6.6vw, 2.25rem);
+  line-height: var(--md-line-height-tight);
+  letter-spacing: -0.03em;
+}
+
+.ticketing-rating {
+  font-weight: var(--md-font-weight-bold);
+}
+
+.ticketing-product-copy .lead {
+  margin-block: var(--md-space-3) var(--md-space-2);
+}
+
+.ticketing-product-copy #product-availability {
+  color: var(--md-color-text-primary);
+}
+
 .ticketing-product-copy .ticketing-trust {
   color: var(--md-color-text-secondary);
 }
 
 .product-facts {
   display: flex;
+  color: var(--md-color-text-secondary);
+  font-size: var(--md-font-size-sm);
   flex-wrap: wrap;
   gap: var(--md-space-2);
 }
@@ -242,6 +278,7 @@ h3 {
   margin: 0 calc(var(--md-space-1) * -1) var(--md-space-4);
   padding: var(--md-space-1);
   overflow-x: auto;
+  scroll-padding-inline: var(--md-space-1);
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
   scroll-snap-type: inline proximity;
@@ -254,22 +291,24 @@ h3 {
 .date-chip {
   display: grid;
   flex: 0 0 auto;
-  min-width: 7.25rem;
-  min-height: var(--md-touch-target-min);
-  gap: 0.15rem;
+  min-width: 6.25rem;
+  max-width: 100%;
+  min-height: 4.25rem;
+  gap: var(--md-space-1);
   align-content: center;
   padding: var(--md-space-2) var(--md-space-3);
   border: 1px solid var(--md-color-border);
-  border-radius: var(--md-radius-pill);
+  border-radius: var(--md-radius-md);
   background: var(--md-color-surface-card);
   color: var(--md-color-text-primary);
+  font-size: var(--md-font-size-sm);
+  line-height: var(--md-line-height-tight);
   scroll-snap-align: start;
-  text-align: left;
+  text-align: center;
 }
 
-.date-chip[aria-selected="true"] {
-  border-color: var(--md-color-interactive-primary);
-  box-shadow: inset 0 0 0 1px var(--md-color-interactive-primary);
+.date-chip span {
+  font-weight: var(--md-font-weight-bold);
 }
 
 .date-chip small {
@@ -277,9 +316,30 @@ h3 {
   font-size: var(--md-font-size-xs);
 }
 
+.date-chip[aria-selected="true"]:enabled {
+  border-color: var(--md-color-interactive-primary);
+  background: var(--md-color-interactive-primary);
+  color: var(--md-color-text-inverse);
+}
+
+.date-chip[aria-selected="true"]:enabled small {
+  color: inherit;
+}
+
 .date-chip:disabled {
   cursor: not-allowed;
-  opacity: 0.58;
+  border-style: dashed;
+  background: var(--md-color-surface-subtle);
+  color: var(--md-color-text-secondary);
+  opacity: 1;
+}
+
+@media (forced-colors: active) {
+  .date-chip[aria-selected="true"]:enabled {
+    border-color: Highlight;
+    border-style: double;
+    border-width: var(--md-space-1);
+  }
 }
 
 .offer-grid {
@@ -324,9 +384,11 @@ h3 {
   margin-bottom: var(--md-space-2);
 }
 
-.offer-price {
+.offer-card .offer-price {
+  margin-block: var(--md-space-2);
   color: var(--md-color-text-primary);
-  font-size: var(--md-font-size-lg);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--md-font-size-xl);
   font-weight: var(--md-font-weight-bold);
 }
 
@@ -358,6 +420,7 @@ h3 {
 
 .quantity-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--md-space-4);
@@ -386,6 +449,8 @@ h3 {
 
 .price-summary {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--md-color-border);
   gap: var(--md-space-4);
   padding: var(--md-space-5);
   border-radius: var(--md-radius-lg);
@@ -393,7 +458,15 @@ h3 {
 }
 
 .price-summary-heading {
+  flex-wrap: wrap;
   align-items: center;
+  gap: var(--md-space-2);
+}
+
+#quote-badge {
+  max-width: 100%;
+  background: var(--md-color-surface-card);
+  color: var(--md-color-text-secondary);
 }
 
 .price-breakdown {
@@ -404,8 +477,10 @@ h3 {
 
 .price-breakdown > div {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--md-space-4);
+  gap: var(--md-space-1) var(--md-space-3);
 }
 
 .price-breakdown dt {
@@ -414,14 +489,21 @@ h3 {
 
 .price-breakdown dd {
   margin: 0;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
   font-weight: var(--md-font-weight-bold);
-  text-align: right;
+  text-align: end;
 }
 
 .price-breakdown > div:last-child {
+  font-weight: var(--md-font-weight-bold);
   padding-top: var(--md-space-3);
   border-top: 1px solid var(--md-color-border);
   font-size: var(--md-font-size-lg);
+}
+
+#summary-subtotal {
+  font-size: var(--md-font-size-xl);
 }
 
 .authority-note {
@@ -436,6 +518,7 @@ h3 {
 
 .reservation-form label {
   display: grid;
+  min-width: 0;
   gap: var(--md-space-2);
   color: var(--md-color-text-primary);
   font-size: var(--md-font-size-sm);
@@ -946,7 +1029,7 @@ body[data-ticketing-context="tour"] .back-link {
   min-width: 3.25rem;
   min-height: 3.25rem;
   color: var(--md-color-text-primary);
-  font-size: 3rem;
+  font-size: var(--md-font-size-3xl);
   line-height: 1;
   text-decoration: none;
 }
@@ -1040,30 +1123,6 @@ body[data-ticketing-context="tour"] .ticketing-product-copy {
   padding: 1rem 0.15rem 0.1rem;
 }
 
-body[data-ticketing-context="tour"] .ticketing-title-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.8rem;
-}
-
-body[data-ticketing-context="tour"] #ticketing-title {
-  flex: 1;
-  margin: 0;
-  color: var(--md-color-text-primary);
-  font-size: clamp(2rem, 9vw, 2.75rem);
-  line-height: 1.02;
-  letter-spacing: -0.055em;
-}
-
-body[data-ticketing-context="tour"] .ticketing-rating {
-  flex: 0 0 auto;
-  color: var(--md-color-text-primary);
-  font-size: 1rem;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
 body[data-ticketing-context="tour"] .ticketing-rating::first-letter {
   color: var(--md-color-warning);
 }
@@ -1149,40 +1208,7 @@ body[data-ticketing-context="tour"] .selection-copy h2 {
 }
 
 body[data-ticketing-context="tour"] .date-selector {
-  gap: 0.55rem;
-  margin: 0 -0.1rem 0.7rem;
-  padding: 0.1rem;
-}
-
-body[data-ticketing-context="tour"] .date-chip {
-  min-width: 6.7rem;
-  min-height: 5.4rem;
-  justify-items: center;
-  border: 1px solid var(--md-color-border);
-  border-radius: 0.85rem;
-  padding: 0.65rem;
-  color: var(--md-color-text-primary);
-  text-align: center;
-  background: var(--md-color-surface-card);
-}
-
-body[data-ticketing-context="tour"] .date-chip span {
-  font-weight: 800;
-}
-
-body[data-ticketing-context="tour"] .date-chip small {
-  color: var(--md-color-text-secondary);
-}
-
-body[data-ticketing-context="tour"] .date-chip[aria-selected="true"] {
-  border-color: var(--md-color-interactive-primary);
-  background: var(--md-color-interactive-primary);
-  color: var(--md-color-surface-card);
-  box-shadow: none;
-}
-
-body[data-ticketing-context="tour"] .date-chip[aria-selected="true"] small {
-  color: color-mix(in srgb, var(--md-color-text-inverse) 90%, transparent);
+  margin-inline: 0;
 }
 
 body[data-ticketing-context="tour"] .offer-grid {
@@ -1236,9 +1262,11 @@ body[data-ticketing-context="tour"] .quantity-stepper .md-icon-button {
   font-weight: 800;
 }
 
-body[data-ticketing-context="tour"] .quantity-stepper #quantity-increase {
+body[data-ticketing-context="tour"]
+  .quantity-stepper
+  #quantity-increase:enabled {
   background: var(--md-color-interactive-primary);
-  color: var(--md-color-surface-card);
+  color: var(--md-color-text-inverse);
 }
 
 body[data-ticketing-context="tour"] .quantity-stepper .md-input {
@@ -1252,13 +1280,6 @@ body[data-ticketing-context="tour"] .quantity-stepper .md-input {
   font-weight: 800;
 }
 
-body[data-ticketing-context="tour"] .price-summary {
-  gap: 0.75rem;
-  padding: 0.9rem 0 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 body[data-ticketing-context="tour"] .price-summary-heading {
   align-items: center;
   flex-direction: row;
@@ -1269,65 +1290,17 @@ body[data-ticketing-context="tour"] #price-summary-title {
   font-size: 1.08rem;
 }
 
-body[data-ticketing-context="tour"] #quote-badge {
-  border: 0;
-  background: transparent;
-  color: var(--md-color-success);
-  font-weight: 750;
-}
-
-body[data-ticketing-context="tour"] .price-breakdown {
-  gap: 0.45rem;
-  padding: 0.8rem 0;
-  border-top: 1px solid var(--md-color-border);
-  border-bottom: 1px solid var(--md-color-border);
-}
-
-body[data-ticketing-context="tour"] .price-breakdown > div:last-child {
-  margin-top: 0.2rem;
-  padding-top: 0.75rem;
-  color: var(--md-color-success);
-  font-size: 1.35rem;
-}
-
-body[data-ticketing-context="tour"] .authority-note {
-  position: relative;
-  margin: 0.15rem 0 0;
-  padding-left: 1.6rem;
-  color: var(--md-color-success);
-  font-size: 0.82rem;
-}
-
-body[data-ticketing-context="tour"] .authority-note::before {
-  position: absolute;
-  left: 0;
-  top: -0.1rem;
-  content: "🔒";
-}
-
 body[data-ticketing-context="tour"] .checkout-cta {
   min-height: 3.8rem;
-  border: 0;
-  border-radius: 62.4375rem;
-  background: linear-gradient(
-    180deg,
-    var(--md-color-success),
-    color-mix(
-      in srgb,
-      var(--md-color-success) 86%,
-      var(--md-color-text-primary)
-    )
-  );
-  color: var(--md-color-surface-card);
-  box-shadow: 0 0.5rem 1.25rem
-    color-mix(in srgb, var(--md-color-success) 22%, transparent);
-  font-size: 1.12rem;
-  font-weight: 850;
+  border-radius: var(--md-radius-pill);
 }
 
-body[data-ticketing-context="tour"] .checkout-cta::before {
-  content: "✹";
-  margin-right: 0.55rem;
+.checkout-cta:disabled,
+.offer-card .md-button:disabled {
+  border: 1px solid var(--md-color-border);
+  background: var(--md-color-surface-subtle);
+  color: var(--md-color-text-secondary);
+  opacity: 1;
 }
 
 body[data-ticketing-context="tour"] .identity-panel {
