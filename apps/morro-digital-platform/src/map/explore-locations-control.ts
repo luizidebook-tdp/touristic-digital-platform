@@ -2621,6 +2621,76 @@ export function installExploreLocationsControl({
     mainMenuContainer.setAttribute("aria-hidden", "false");
   };
 
+  // Reuse the same published fields for the overview and the opened section.
+  const createCatalogCard = (card: PublicCatalogCard, section: boolean) => {
+    const item = document.createElement(section ? "span" : "div");
+    item.className = "md-card md-place-catalog-card";
+    item.dataset.catalogItemId = card.id;
+    item.dataset.catalogProductId = card.productId;
+    Object.assign(item.style, {
+      display: "grid",
+      minWidth: "0",
+      gridTemplateColumns: "minmax(0, 1fr)",
+      gap: "var(--md-space-2)",
+      padding: "var(--md-space-4)",
+      whiteSpace: "normal",
+      color: "var(--md-color-text-secondary)",
+      fontSize: "var(--md-font-size-sm)",
+    });
+    // Preserve the canonical text separators without painting punctuation
+    // between the rows. Text from the catalog is never interpreted as HTML.
+    if (section) item.appendChild(document.createTextNode("\n"));
+    let first = true;
+    for (const [field, text] of [
+      ["name", card.name],
+      ["price", card.priceLabel],
+      ["schedule", card.scheduleLabel],
+      ["description", card.description],
+    ] as const) {
+      if (!text) continue;
+      if (!first) {
+        const separator = document.createElement("span");
+        separator.hidden = true;
+        separator.textContent = " — ";
+        item.appendChild(separator);
+      }
+      first = false;
+      const part = document.createElement("span");
+      part.className = "md-place-catalog-" + field;
+      part.textContent = text;
+      if (field === "name" || field === "price") {
+        part.style.color = "var(--md-color-text-primary)";
+        part.style.fontWeight = "var(--md-font-weight-bold)";
+        part.style.fontSize =
+          field === "price"
+            ? "var(--md-font-size-xl)"
+            : "var(--md-font-size-lg)";
+      }
+      if (field === "price") {
+        const line = document.createElement("span");
+        Object.assign(line.style, {
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "baseline",
+          gap: "var(--md-space-1) var(--md-space-2)",
+        });
+        const caption = document.createElement("span");
+        caption.className = "md-place-catalog-price-caption";
+        caption.textContent = {
+          pt: "Preço de catálogo",
+          en: "Catalog price",
+          es: "Precio de catálogo",
+          he: "מחיר קטלוגי",
+        }[currentLocale()];
+        line.appendChild(part);
+        line.appendChild(document.createTextNode(" "));
+        line.appendChild(caption);
+        item.appendChild(line);
+      } else item.appendChild(part);
+    }
+    return item;
+  };
+
   // Only the explicit Offers section gets a calculator. Its state lives in
   // this card, never in the conversation, saved places or a checkout.
   const appendCatalogEstimate = (
@@ -2704,27 +2774,55 @@ export function installExploreLocationsControl({
     )[detail.locale];
     const estimate = document.createElement("span");
     estimate.className = "md-place-catalog-estimate";
-    estimate.appendChild(document.createElement("br"));
+    Object.assign(estimate.style, {
+      display: "grid",
+      gridTemplateColumns: "minmax(0, 1fr)",
+      gap: "var(--md-space-3)",
+      paddingBlockStart: "var(--md-space-3)",
+      borderBlockStart: "1px solid var(--md-color-border)",
+      lineHeight: "var(--md-line-height-body)",
+    });
     const label = document.createElement("label");
+    Object.assign(label.style, {
+      display: "grid",
+      gridTemplateColumns: "minmax(0, 1fr) min(40%, 6rem)",
+      alignItems: "center",
+      gap: "var(--md-space-3)",
+      color: "var(--md-color-text-primary)",
+      fontWeight: "var(--md-font-weight-medium)",
+    });
     label.textContent = caption + " ";
     const quantity = document.createElement("input");
     quantity.className = "md-input";
     quantity.type = "number";
+    quantity.style.fontSize = "var(--md-font-size-body)";
+    quantity.style.minHeight = "max(var(--md-touch-target-min), 3.125rem)";
+    quantity.style.scrollMarginBlock = "var(--md-space-2)";
     quantity.min = "1";
     quantity.step = "1";
     quantity.autocomplete = "off";
     label.appendChild(quantity);
     estimate.appendChild(label);
     const total = document.createElement("output");
+    Object.assign(total.style, {
+      color: "var(--md-color-text-primary)",
+      fontSize: "var(--md-font-size-body)",
+      fontWeight: "var(--md-font-weight-bold)",
+      fontVariantNumeric: "tabular-nums",
+      overflowWrap: "anywhere",
+    });
+    total.hidden = true;
     estimate.appendChild(total);
-    estimate.appendChild(document.createElement("br"));
-    estimate.appendChild(document.createTextNode(notice));
+    const disclosure = document.createElement("span");
+    disclosure.textContent = notice;
+    estimate.appendChild(disclosure);
     item.appendChild(estimate);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const discard = () => {
       if (timer !== undefined) clearTimeout(timer);
       visibleEstimates.delete(discard);
       quantity.value = "";
+      total.hidden = true;
       total.textContent = "";
       estimate.remove();
     };
@@ -2744,7 +2842,14 @@ export function installExploreLocationsControl({
     };
     if (Number.isFinite(expiry)) expire();
     quantity.addEventListener("input", () => {
+      total.hidden = true;
       total.textContent = "";
+      // The shell scrolls to the newest message on output mutations. Keep
+      // the active field in view on short screens and at large text sizes.
+      queueMicrotask(() => {
+        if (document.activeElement === quantity)
+          quantity.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
       if (
         !current() ||
         item.dataset.catalogItemId !== offer.id ||
@@ -2769,6 +2874,7 @@ export function installExploreLocationsControl({
           style: "currency",
           currency: price.currency,
         }).format(amount / 100);
+      total.hidden = false;
     });
   };
 
@@ -2970,15 +3076,7 @@ export function installExploreLocationsControl({
         const nodes: Node[] = [heading];
         for (const card of catalogCards) {
           nodes.push(document.createElement("br"));
-          const item = document.createElement("span");
-          item.className = "md-card md-place-catalog-card";
-          item.dataset.catalogItemId = card.id;
-          item.dataset.catalogProductId = card.productId;
-          item.textContent =
-            "\n" +
-            [card.name, card.priceLabel, card.scheduleLabel, card.description]
-              .filter(Boolean)
-              .join(" — ");
+          const item = createCatalogCard(card, true);
           appendCatalogEstimate(item, card);
           nodes.push(item);
         }
@@ -3087,21 +3185,8 @@ export function installExploreLocationsControl({
           he: "חוויות והצעות",
         }[locale];
         section.appendChild(heading);
-        for (const card of cards) {
-          const item = document.createElement("div");
-          item.className = "md-card md-place-catalog-card";
-          item.dataset.catalogItemId = card.id;
-          item.dataset.catalogProductId = card.productId;
-          item.textContent = [
-            card.name,
-            card.priceLabel,
-            card.scheduleLabel,
-            card.description,
-          ]
-            .filter(Boolean)
-            .join(" — ");
-          section.appendChild(item);
-        }
+        for (const card of cards)
+          section.appendChild(createCatalogCard(card, false));
         content.push(section);
       }
     }

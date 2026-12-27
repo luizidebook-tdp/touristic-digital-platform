@@ -603,6 +603,7 @@ function actualPlaceDetailConsumer(
     "stateSnapshot",
     "renderPlaceDetailMessage",
     "appendCatalogEstimate",
+    "createCatalogCard",
     "returnPremiumDetailActions",
     "layoutPremiumDetailActions",
     "readActivePlaceDetail",
@@ -763,8 +764,9 @@ function actualPlaceDetailConsumer(
       let positionRequests=0,holdPosition=false,resolvePosition;
       const elements=new Map();
       let anchorOnVisualInsert=false;
+      const catalogText=node=>(node.textContent??"")+(node.children??[]).map(catalogText).join("");
       class HTMLElement {
-        constructor(){this.dataset={};this.textContent="";this.children=[];this.classList={remove(){},add(){},contains(){return false;}};this.isConnected=true;this.hidden=false;this.scrollTop=0;this.listeners=new Map();}
+        constructor(){this.dataset={};this.style={};this.textContent="";this.children=[];this.classList={remove(){},add(){},contains(){return false;}};this.isConnected=true;this.hidden=false;this.scrollTop=0;this.listeners=new Map();}
         getAttribute(name){return this[name]??null;}
         setAttribute(name,value){this[name]=value;if(name.startsWith("data-"))this.dataset[name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=value;}
         removeAttribute(name){delete this[name];if(name.startsWith("data-"))delete this.dataset[name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())];}
@@ -779,7 +781,7 @@ function actualPlaceDetailConsumer(
         replaceChildren(...nodes){
           this.children=nodes;
           if(this.id==="runtime-status")this.textContent=nodes.map(node=>node.textContent??"").join("");
-          if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.textContent).join("");
+          if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.matches?.(".md-place-catalog-card")?catalogText(node):node.textContent).join("");
           if(this.id===ASSISTANT_FLOW_MESSAGE_ID){
             if(anchorOnVisualInsert && this.dataset.placeDetailVisual==="true") queueMicrotask(()=>{area.scrollTop=23;});
             messages.push({name:nodes[0]?.textContent??"",description:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.textContent??"",lineBreaks:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.tagName==="br").length??0});
@@ -900,8 +902,8 @@ function actualPlaceDetailConsumer(
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
         sheetCategory:()=>bindingRequest?.categoryLabel,
         detailTags:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-meta")?.children.map(n=>n.textContent)??[],
-        overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
-        catalogCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:n.textContent}))??[],
+        overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:catalogText(n)}))??[],
+        catalogCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:catalogText(n)}))??[],
         descriptionDetails:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));return {text:toggle?body.children[0].textContent:body?.textContent??"",expanded:toggle?.getAttribute("aria-expanded")??undefined,label:toggle?.textContent};},
         toggleDescription:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));if(!toggle)throw Error("Missing description toggle");toggle.listeners.get("click")?.();},
         retryDetail:()=>{const region=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-detail-load-state");const retry=region?.children.find(n=>n.className?.includes("md-place-detail-retry"));if(!retry)throw Error("Missing detail retry");retry.listeners.get("click")?.();},
@@ -3808,6 +3810,16 @@ describe("published catalog actions on the selected place", () => {
         input,
         output,
         copy: nodes.map((n) => n.textContent).join(" "),
+        captions: nodes
+          .filter((n) => n.className === "md-place-catalog-price-caption")
+          .map((n) => n.textContent),
+        fields: nodes
+          .filter(
+            (n) =>
+              n.className?.startsWith("md-place-catalog-") &&
+              n.className !== "md-place-catalog-heading",
+          )
+          .map((n) => n.className),
         enter: (units: string) => {
           input!.value = units;
           input!.listeners.get("input")!();
@@ -3836,6 +3848,17 @@ describe("published catalog actions on the selected place", () => {
         c.click(action);
         const form = control(c);
         expect(form.copy).toContain(copy);
+        expect(form.captions).toEqual([
+          {
+            pt: "Preço de catálogo",
+            en: "Catalog price",
+            es: "Precio de catálogo",
+            he: "מחיר קטלוגי",
+          }[locale],
+        ]);
+        expect(form.fields).toContain("md-place-catalog-name");
+        expect(form.fields).toContain("md-place-catalog-price");
+        expect(form.output?.hidden).toBe(true);
         const before = c.snapshot();
         expect(before.detailRequests).toBe(1);
         expect(form.enter("3")).toContain(
@@ -3844,8 +3867,11 @@ describe("published catalog actions on the selected place", () => {
             currency: "BRL",
           }).format(38.7),
         );
-        for (const bad of ["", "0", "-1", "1.5", "1e3", "9007199254740991"])
+        expect(form.output?.hidden).toBe(false);
+        for (const bad of ["", "0", "-1", "1.5", "1e3", "9007199254740991"]) {
           expect(form.enter(bad)).toBe("");
+          expect(form.output?.hidden).toBe(true);
+        }
         expect(c.snapshot()).toEqual(before);
         expect(c.opened).toEqual([]);
         expect(
@@ -3853,6 +3879,44 @@ describe("published catalog actions on the selected place", () => {
         ).toBe(false);
       },
     );
+    it("keeps the published schedule and description without inventing a missing price", async () => {
+      const d = fixture();
+      const offer = d.commerce.offers[0]!;
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => ({
+          ...d,
+          commerce: {
+            ...d.commerce,
+            offers: [
+              {
+                ...offer,
+                price: null,
+                description: "Menu do dia",
+                experienceStartsAt: "2027-03-21T18:00:00Z",
+              },
+            ],
+          },
+        }),
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      await c.select(location);
+      c.click(action);
+      const form = control(c);
+      expect(form.fields).toEqual([
+        "md-place-catalog-name",
+        "md-place-catalog-schedule",
+        "md-place-catalog-description",
+      ]);
+      expect(form.copy).toContain("Menu do dia");
+      expect(form.captions).toEqual([]);
+      expect(form.input).toBeUndefined();
+      expect(form.output).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    });
     it("drops a timed price even without input and rejects imprecise totals", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       try {
@@ -4039,6 +4103,8 @@ describe("published catalog actions on the selected place", () => {
       "product-b",
     ]);
     expect(consumer.overviewCards()[0]?.text).toContain("45,00");
+    expect(consumer.overviewCards()[0]?.text).toContain("Preço de catálogo");
+    expect(consumer.overviewCards()[1]?.text).toBe("Other experience");
     const before = consumer.snapshot();
     const action = consumer.document.createElement("button");
     action.dataset.value = "place-action:offers:place-a";

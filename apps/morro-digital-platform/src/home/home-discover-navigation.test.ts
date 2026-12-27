@@ -155,6 +155,7 @@ async function fixture(
   chip.dataset.assistantCategory = "beaches";
   rail.append(chip);
   body.append(nav, profile, rail);
+  const documentListeners = new Map<string, (event: unknown) => void>();
   const document = {
     activeElement: null as ElementFixture | null,
     body,
@@ -172,9 +173,13 @@ async function fixture(
       Object.assign(new ElementFixture(tag.toUpperCase()), {
         ownerDocument: document,
       }),
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => {},
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      documentListeners.set(type, listener);
+    },
+    removeEventListener(type: string) {
+      documentListeners.delete(type);
+    },
+    dispatchEvent: vi.fn(),
   };
   let localeChanged = () => {};
   const execute = vi.fn<(command: unknown) => Promise<boolean>>(
@@ -272,6 +277,7 @@ async function fixture(
     panel().children.find((child) => child.tagName === "BUTTON")!.onclick!();
   return {
     document,
+    documentListeners,
     controller,
     execute,
     search,
@@ -291,6 +297,122 @@ async function fixture(
     },
   };
 }
+
+describe("Home promotions and cart", () => {
+  it.each([
+    [
+      "pt-BR",
+      "Promoções",
+      "Carrinho",
+      "Voltar ao mapa",
+      "As promoções ainda não estão disponíveis neste destino. Explore os locais para consultar ofertas publicadas.",
+      "O carrinho ainda não está disponível. Nenhuma compra é iniciada aqui.",
+    ],
+    [
+      "en-US",
+      "Promotions",
+      "Cart",
+      "Back to map",
+      "Promotions aren’t available at this destination yet. Explore places to see published offers.",
+      "The cart isn’t available yet. You can’t start a purchase here.",
+    ],
+    [
+      "es-ES",
+      "Promociones",
+      "Carrito",
+      "Volver al mapa",
+      "Las promociones aún no están disponibles en este destino. Explora los lugares para consultar las ofertas publicadas.",
+      "El carrito aún no está disponible. Aquí no se inicia ninguna compra.",
+    ],
+    [
+      "he-IL",
+      "מבצעים",
+      "עגלת קניות",
+      "חזרה למפה",
+      "מבצעים עדיין לא זמינים ביעד הזה. אפשר לעיין במקומות כדי לראות הצעות שפורסמו.",
+      "עגלת הקניות עדיין לא זמינה. אי אפשר להתחיל רכישה כאן.",
+    ],
+  ] as const)(
+    "localizes both panels in %s and returns focus without resetting the map",
+    async (locale, promotions, cart, backLabel, promotionsCopy, cartCopy) => {
+      const f = await fixture();
+      const tabs = f.document.querySelectorAll("[data-home-nav-action]");
+      expect(tabs.map((tab) => tab.dataset.homeNavAction)).toEqual([
+        "explore",
+        "saved",
+        "promotions",
+        "cart",
+        "profile",
+      ]);
+      const explore = tabs[0]!;
+      const mapFocus = vi.spyOn(explore, "focus");
+      for (const [action, title, message] of [
+        ["promotions", promotions, promotionsCopy],
+        ["cart", cart, cartCopy],
+      ] as const) {
+        f.locale(locale === "pt-BR" ? "en" : "pt");
+        f.open(action);
+        const back = f.field("[data-home-return-map]");
+        f.locale(locale);
+        expect(f.panel().hidden).toBe(false);
+        expect(f.field("#home-manual-title").textContent).toBe(title);
+        expect(f.field("p").attributes.get("role")).toBe("status");
+        expect(f.field("p").textContent).toBe(message);
+        expect(back.type).toBe("button");
+        expect(back.textContent).toBe(backLabel);
+        expect(f.panel().querySelector("a")).toBeNull();
+        expect(f.panel().querySelector("form")).toBeNull();
+        expect(
+          tabs.find((tab) => tab.classes.has("is-active"))?.dataset
+            .homeNavAction,
+        ).toBe(action);
+        mapFocus.mockClear();
+        back.onclick!();
+        expect(f.panel().hidden).toBe(true);
+        expect(mapFocus).toHaveBeenCalledExactlyOnceWith({
+          preventScroll: true,
+        });
+        expect(
+          tabs.filter((tab) => tab.attributes.has("aria-current")),
+        ).toEqual([explore]);
+      }
+      expect(f.document.dispatchEvent).not.toHaveBeenCalled();
+      expect(f.search).not.toHaveBeenCalled();
+      expect(f.execute).not.toHaveBeenCalled();
+      f.controller.destroy();
+    },
+  );
+
+  it("ignores a stale return button and restores the opening tab on Escape or close", async () => {
+    const f = await fixture();
+    const tab = (action: string) =>
+      f.document.querySelectorAll(`[data-home-nav-action="${action}"]`)[0]!;
+    const cartFocus = vi.spyOn(tab("cart"), "focus");
+    const promotionsFocus = vi.spyOn(tab("promotions"), "focus");
+    f.open("promotions");
+    const stale = f.field("[data-home-return-map]");
+    f.open("cart");
+    stale.onclick!();
+    expect(f.panel().hidden).toBe(false);
+    expect(tab("cart").attributes.get("aria-current")).toBe("page");
+    const event = {
+      key: "Escape",
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+    f.documentListeners.get("keydown")!(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(event.stopPropagation).toHaveBeenCalledOnce();
+    expect(f.panel().hidden).toBe(true);
+    expect(cartFocus).toHaveBeenCalledOnce();
+    expect(tab("explore").attributes.get("aria-current")).toBe("page");
+    f.open("promotions");
+    f.field("button").onclick!();
+    expect(promotionsFocus).toHaveBeenCalledOnce();
+    expect(f.document.dispatchEvent).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+});
 
 describe("Profile category focus", () => {
   it.each(["morro-de-sao-paulo", "itacare"])(
