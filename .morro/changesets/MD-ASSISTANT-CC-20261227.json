@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-ASSISTANT-CC-20261227",
+  "objective": "scope-assistant-to-published-destination-places-and-control-center-owner-audit-with-exact-coverage",
+  "baseSha": "4f806d46f360af87f82544e8c7002ce86b3dcdb6",
+  "branch": "feat/assistant-cc-20261227",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".morro/ownership.json",
+      "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts",
+      "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+      "apps/morro-digital-platform/src/assistant/browser-assistant-runtime.test.ts",
+      "apps/morro-digital-platform/src/assistant/browser-assistant-runtime.ts",
+      "apps/morro-digital-platform/tooling/admin-api.mjs",
+      "apps/morro-digital-platform/tooling/admin-api.test.mjs",
+      "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+      "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+      "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
+      "apps/morro-digital-platform/tooling/auth-api.mjs",
+      "services/analytics/src/control-center-audit.test.ts",
+      "services/analytics/src/control-center-audit.ts",
+      "tests/browser/search-canonical-place-browser-contract.mjs",
+      "tooling/ci/impact-analyzer-exact-path.test.mjs",
+      "tooling/ci/test-impact-manifest.json",
+      "tooling/fabric/ownership-path.test.mjs",
+      ".morro/changesets/MD-ASSISTANT-CC-20261227.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": ["control_center_audit_entries"]
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "assistant-cc-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "assistant-cc-suite-scheduler",
+        "argv": ["node", "--test", "tooling/ci/suite-scheduler.test.mjs"],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
