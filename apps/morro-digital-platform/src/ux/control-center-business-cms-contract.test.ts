@@ -613,16 +613,16 @@ describe("contextual portal launch and return", () => {
   // Exercise the real list renderer rather than assuming the helper receives permission.
   async function renderDirectory(read, support) {
     location.hash = "#businesses?" + filters;
-    let fallback = 0;
+    let fallback = 0, calls = 0, error;
     const listRoot = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
-    await renderBusinessCms({
+    try { await renderBusinessCms({
       content: listRoot, escapeHtml: escape, isCurrent: () => true,
       actorHasCapability: (cap) => read && cap === "business.read",
       contextualLink: contextualBusinessLink,
       supportEntityContext: () => support ? "<p>Support</p>" : "",
-      api: async () => ({ businesses: rows, filters: {} }),
-    }, null, { legacyRender: () => { fallback++; } });
-    return { listing: extract(listRoot.innerHTML), fallback };
+      api: async () => { calls++; return { businesses: rows, filters: {} }; },
+    }, null, { legacyRender: () => { fallback++; } }); } catch (cause) { error = cause.message; }
+    return { listing: extract(listRoot.innerHTML), fallback, calls, error };
   }
   const ownerList = await renderDirectory(true, false);
   const supportList = await renderDirectory(true, true);
@@ -631,7 +631,8 @@ describe("contextual portal launch and return", () => {
   check("global shortcut respects existing business.read UI gate, including legitimate support",
     ownerList.fallback === 0 && supportList.fallback === 0 && deniedList.fallback === 0 &&
     hasGlobal(ownerList.listing) && hasGlobal(supportList.listing) && !hasGlobal(deniedList.listing) &&
-    deniedList.listing.find((row) => row.text.includes("Empresa sem unidade"))?.links.length === 0);
+    deniedList.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+    deniedList.calls === 0 && deniedList.listing.length === 0);
   // New primary hashes are per-unit, so returning focus must identify the second unit.
   let onClick, focused = [], scrolled = [];
   const linkObjects = visible.slice(0, 3).map((row, index) => ({
@@ -717,6 +718,154 @@ describe("contextual portal launch and return", () => {
       { URL, URLSearchParams, location: { hash: "" } },
     )) as Array<{ name: string; pass: boolean }>;
     expect(results).toHaveLength(16);
+    expect(results.filter((result) => !result.pass)).toEqual([]);
+  });
+  it("uses the governed destination registry and rejects cross-scope directory fallback", async () => {
+    const results = (await runInNewContext(
+      source.replace(/^export /gm, "") +
+        "\n" +
+        String.raw`(async () => {
+  const checks = [];
+  function check(name, pass) { checks.push({ name, pass: Boolean(pass) }); }
+  const registry = [
+    { id: "morro-de-sao-paulo", status: "active", branding: { name: "Morro de São Paulo" } },
+    { id: "itacare", status: "active", branding: { name: "Itacaré" } },
+    { id: "ilheus", status: "active", branding: { name: "Ilhéus" } },
+    { id: "em-revisao", status: "suspended", branding: { name: "Em revisão" } },
+  ];
+  const morro = { businessId: "hotel-a", placeId: "unidade-a", destinationId: "morro-de-sao-paulo", name: "Hotel Morro" };
+  const filters = (id) => ({ destinationId: id });
+  const escape = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+  const logicalError = (code, status=503) => Object.assign(Error(code), { body: { error: code }, status });
+  async function render(options = {}) {
+    location.hash = options.hash ?? "#businesses";
+    let calls = [], legacy = 0, current = true, read = options.read !== false, mutate = true;
+    const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [],
+      prepend: () => {} };
+    const ctx = {
+      content: root, escapeHtml: escape,
+      actorHasCapability: (cap) => cap === "business.read" ? read :
+        cap === "platform.read" ? options.platform !== false : cap === "business.update" && mutate,
+      supportEntityContext: () => options.support ? "<p>Support</p>" : "",
+      isCurrent: () => current,
+      contextualLink: () => null,
+      api: async (path, init) => {
+        calls.push([path, init?.method ?? "GET", init?.cache ?? null]);
+        if (path === "/destinations") {
+          if (options.staleRegistry) current = false;
+          if (options.loseRead) read = false;
+          if (options.registryError) throw options.registryError;
+          return { destinations: options.registry ?? registry };
+        }
+        if (path.startsWith("/businesses/cms")) {
+          if (options.staleList) current = false;
+          if (options.loseMutate) mutate = false;
+          if (options.cmsError) throw options.cmsError;
+          const id = new URLSearchParams(path.split("?", 2)[1]).get("destinationId") ?? "";
+          const businesses = options.foreign ? [morro] :
+            !id || id === morro.destinationId ? [morro] : [];
+          return { filters: filters(options.mismatch ? "wrong" : id), businesses,
+            destinations: businesses.map(row => ({ id: row.destinationId, name: row.destinationId })),
+            categories: [] };
+        }
+        if (path === "/businesses/hotel-a/cms") return { ...morro, profile: { name: morro.name } };
+        throw Error("unexpected API");
+      },
+    };
+    let status, error;
+    try { status = await renderBusinessCms(ctx, options.businessId ?? null, {
+      legacyRender: async () => { legacy++; root.innerHTML = "LEGACY_DIRECTORY"; },
+    }); } catch (cause) { error = cause.message; }
+    return { status, error, calls, legacy, html: root.innerHTML };
+  }
+  const scoped = (id) => "#businesses?destinationId=" + id;
+  const paths = (r) => r.calls.map(c => c[0]).join("|");
+  const morroResult = await render({ hash: scoped("morro-de-sao-paulo") });
+  check("Morro selected but Itacare and empty Ilheus remain available", morroResult.status === true &&
+    paths(morroResult) === "/destinations|/businesses/cms?destinationId=morro-de-sao-paulo" &&
+    morroResult.calls[0][2] === "no-store" && morroResult.html.includes('option value="itacare"') &&
+    morroResult.html.includes('option value="ilheus"') && morroResult.html.includes('option value="morro-de-sao-paulo" selected'));
+  const emptyItacare = await render({ hash: scoped("itacare") });
+  check("Itacare empty list is scoped, not Morro or missing selector", emptyItacare.status === true &&
+    emptyItacare.html.includes('option value="itacare" selected') &&
+    emptyItacare.html.includes('Nenhuma empresa encontrada.') && !emptyItacare.html.includes("Hotel Morro") &&
+    paths(emptyItacare) === "/destinations|/businesses/cms?destinationId=itacare" && emptyItacare.legacy === 0);
+  const suspended = await render({ hash: scoped("em-revisao") });
+  check("legitimate administrative read of suspended registry item is explicit", suspended.status === true &&
+    suspended.html.includes('option value="em-revisao" selected>Em revisão (suspenso)') &&
+    suspended.html.includes("Nenhuma empresa encontrada.") && suspended.calls.every(c => c[1] === "GET"));
+  const gone = logicalError("DESTINATION_ADMIN_OWNER_UNAVAILABLE");
+  const globalUnavailable = await render({ registryError: gone });
+  check("registry failure preserves legitimate global directory but disables destination actions",
+    globalUnavailable.status === true && globalUnavailable.html.includes("Hotel Morro") &&
+    globalUnavailable.html.includes('select name="destinationId" disabled') &&
+    globalUnavailable.html.includes("Destinos indisponíveis") &&
+    globalUnavailable.html.includes("data-business-cms-new disabled") &&
+    !globalUnavailable.html.includes('id="business-cms-wizard"') && globalUnavailable.legacy === 0);
+  const emptyRegistry = await render({ registry: [] });
+  check("empty registry preserves global consultation without enabling destination actions",
+    emptyRegistry.status === true && emptyRegistry.html.includes("Hotel Morro") &&
+    emptyRegistry.html.includes('select name="destinationId" disabled') &&
+    !emptyRegistry.html.includes('id="business-cms-wizard"'));
+  const lostMutation = await render({ loseMutate: true });
+  check("mutation capability lost during list cannot expose create wizard", lostMutation.status === true &&
+    lostMutation.html.includes("data-business-cms-new disabled") && !lostMutation.html.includes('id="business-cms-wizard"'));
+  const scopedUnavailable = await render({ hash: scoped("itacare"), registryError: gone });
+  check("scoped registry failure no list no legacy", scopedUnavailable.error === gone.message &&
+    paths(scopedUnavailable) === "/destinations" && scopedUnavailable.legacy === 0 && scopedUnavailable.html === "");
+  const unknown = await render({ hash: scoped("desconhecido") });
+  check("unknown destination rejected before list", unknown.error === "DESTINATION_FILTER_UNAVAILABLE" &&
+    paths(unknown) === "/destinations" && unknown.legacy === 0);
+  const malformed = await render({ hash: scoped("itacare"), registry: [...registry, registry[1]] });
+  check("ambiguous registry does not expose scoped directory", malformed.error === "DESTINATION_FILTER_UNAVAILABLE" &&
+    paths(malformed) === "/destinations" && malformed.legacy === 0);
+  const malformedGlobal = await render({ registry: [...registry, { id: "itacare", status: "bad" }] });
+  check("malformed registry degrades global read without leaking invalid options", malformedGlobal.status === true &&
+    malformedGlobal.html.includes('select name="destinationId" disabled') && !malformedGlobal.html.includes('option value="itacare"'));
+  const unauth = await render({ read: false });
+  check("no business.read denies before any API or fallback", unauth.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+    unauth.calls.length === 0 && unauth.legacy === 0);
+  const support = await render({ platform: false, support: true });
+  check("legitimate support global read does not request new registry permission", support.status === true &&
+    paths(support) === "/businesses/cms" && support.html.includes("Hotel Morro") &&
+    support.html.includes('select name="destinationId" disabled') && support.legacy === 0);
+  const duplicate = await render({ hash: scoped("morro-de-sao-paulo") + "&destinationId=itacare" });
+  check("duplicate explicit destination is rejected", duplicate.error === "INVALID_DESTINATION_FILTER" &&
+    duplicate.calls.length === 0 && duplicate.legacy === 0);
+  for (const mode of ["foreign","mismatch"]) {
+    const wrong = await render({ hash: scoped("itacare"), [mode]: true });
+    check("scope mismatch "+mode+" denies render and fallback", wrong.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+      wrong.html === "" && wrong.legacy === 0);
+  }
+  const stale = await render({ hash: scoped("itacare"), staleRegistry: true });
+  check("stale registry result no list or render", stale.html === "" && paths(stale) === "/destinations" && stale.legacy === 0);
+  const staleList = await render({ hash: scoped("itacare"), staleList: true });
+  check("stale list result cannot render", staleList.html === "" && staleList.calls.length === 2 && staleList.legacy === 0);
+  const lost = await render({ hash: scoped("itacare"), loseRead: true });
+  check("capability lost during registry fails closed", lost.error === "DESTINATION_REGISTRY_UNAVAILABLE" &&
+    paths(lost) === "/destinations" && lost.legacy === 0);
+  const globalCmsError = await render({ cmsError: logicalError("PLACE_PLATFORM_UNAVAILABLE") });
+  check("global CMS unavailable keeps established legacy read", globalCmsError.legacy === 1 &&
+    globalCmsError.html === "LEGACY_DIRECTORY");
+  const cachedUnavailable = await render({ hash: scoped("itacare"), cmsError: logicalError("PLACE_PLATFORM_UNAVAILABLE") });
+  check("cached CMS unavailability cannot downgrade explicit Itacare to global", cachedUnavailable.legacy === 0 &&
+    cachedUnavailable.html === "" && paths(cachedUnavailable) === "/destinations|/businesses/cms?destinationId=itacare");
+  const recovery = await render({ hash: scoped("itacare") });
+  check("explicit scope recovers on fresh successful CMS read", recovery.status === true && recovery.legacy === 0 &&
+    recovery.html.includes("Nenhuma empresa encontrada."));
+  const globalDetail = await render({ hash: "#businesses:hotel-a?destinationId=itacare", businessId: "hotel-a" });
+  check("separate global company action preserves global identity, destination filter only for return",
+    globalDetail.status === true && paths(globalDetail) === "/businesses/hotel-a/cms" &&
+    globalDetail.html.includes("Empresa global —"));
+  return checks;
+})()`,
+      {
+        URLSearchParams,
+        location: { hash: "" },
+        document: { createElement: () => ({}) },
+      },
+    )) as Array<{ name: string; pass: boolean }>;
+    expect(results).toHaveLength(22);
     expect(results.filter((result) => !result.pass)).toEqual([]);
   });
   it("denies explicit contextual CMS without a grant without invoking a global fallback", async () => {

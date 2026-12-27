@@ -57,9 +57,13 @@ async function readOsmDraftFields(directory, binding, scope) {
     osmVersion: n.version,
     osmLatitude: n.lat,
     osmLongitude: n.lon,
-    // Reserved geographic fields survive revisions and prevent publication.
+    // Immutable origin binds the original capture, not a later config.
     ...(n.provenance === snapshotProvenance
-      ? { osmGeoSourceProvenance: snapshotProvenance }
+      ? {
+          osmGeoSourceProvenance: snapshotProvenance,
+          osmGeoSourceFileSha256: b.fileSha256,
+          osmGeoSourceRawSha256: b.rawSha256,
+        }
       : {}),
   });
 }

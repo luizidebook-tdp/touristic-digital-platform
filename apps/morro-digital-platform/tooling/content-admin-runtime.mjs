@@ -292,7 +292,7 @@ export function createContentAdminRuntime({
           source.bindings,
           source.scope,
         );
-        review = reader?.forReview(doc, reviewer);
+        review = reader?.forReview(doc, reviewer, input.reviewMode);
         if (!review) return denied;
       } catch {
         return denied;

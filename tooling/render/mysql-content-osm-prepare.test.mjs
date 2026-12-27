@@ -267,6 +267,8 @@ test("snapshot draft has a reserved source marker and requires two intact reads"
     osmLatitude: 0.001,
     osmLongitude: 0.002,
     osmGeoSourceProvenance: provenance,
+    osmGeoSourceFileSha256: plan.binding.fileSha256,
+    osmGeoSourceRawSha256: plan.binding.rawSha256,
   });
   await assert.rejects(
     prepareOsmDraft({ ...input, osmGeoSourceProvenance: null }, deps),

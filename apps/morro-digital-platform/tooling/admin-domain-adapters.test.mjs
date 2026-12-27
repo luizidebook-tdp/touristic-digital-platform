@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ContentAdminApplicationService } from "@touristic/content-server";
+import { snapshotReviewMode } from "../../../tooling/render/mysql-content-osm-identity.mjs";
+import { prepareOsmDraft } from "../../../tooling/render/mysql-content-osm-prepare.mjs";
+import { openEditorialEvidence } from "./content-osm-evidence.mjs";
 import { createBusinessPortalOperations } from "./portal-business-operations.mjs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createAffiliateAdminAdapter,
@@ -713,6 +730,91 @@ describe("Control Center Content owner adapter", () => {
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.payload)).toEqual({ error: "REASON_REQUIRED" });
     expect(runtime.adminCreate).not.toHaveBeenCalled();
+  });
+
+  it("allows snapshot review opt-in only through personal geographic authorizer", async () => {
+    const { runtime, document } = contentRuntimeFixture();
+    const snapshot = {
+      ...document,
+      sourceReference: "osm:node:900000000000001",
+      fields: {
+        title: document.fields.title,
+        osmVersion: 1,
+        osmLatitude: 0,
+        osmLongitude: 0,
+        osmGeoSourceProvenance: "source-reported-snapshot-review-only",
+      },
+    };
+    runtime.adminRead.mockResolvedValue({ status: "found", data: snapshot });
+    runtime.adminTransition.mockResolvedValue({
+      status: "updated",
+      data: { ...snapshot, status: "published" },
+    });
+    const adapter = createContentAdminAdapter(runtime);
+    const actor = Object.freeze({
+      reviewerSubject: "synthetic-owner",
+      reviewerRole: "PLATFORM_OWNER",
+      delegated: false,
+      capability: "content.manage",
+      stepUp: "confirmed",
+    });
+    const command = {
+      status: "published",
+      expectedRevision: snapshot.version,
+      expectedStatus: snapshot.status,
+      expectedUpdatedAt: snapshot.updatedAt,
+      reviewMode: "human-verified-osm-snapshot-v1",
+    };
+    const call = async (delta = {}, context = {}) => {
+      const response = responseCapture();
+      const result = await adapter.handle({
+        request: bodyRequest("POST", {
+          ...command,
+          reason: "Sintético somente para teste privado",
+          ...delta,
+        }),
+        response,
+        requestUrl: new URL(
+          "http://localhost/api/admin/v1/content/content-admin-0001/transition",
+        ),
+        contentReviewer: () => actor,
+        ...context,
+      });
+      return { response, result };
+    };
+    for (const [delta, context, expected] of [
+      [{ reviewMode: "other" }, {}, 400],
+      [{ status: "scheduled" }, {}, 400],
+      [{ evidence: { verified: true } }, {}, 400],
+      [{ expectedRevision: 2 }, {}, 409],
+      [{}, { effectiveUser: { id: "support" } }, 403],
+      [{}, { contentReviewer: () => null }, 403],
+    ]) {
+      const { response } = await call(delta, context);
+      expect(response.statusCode).toBe(expected);
+    }
+    expect(runtime.adminTransition).not.toHaveBeenCalled();
+    runtime.adminRead.mockResolvedValue({
+      status: "found",
+      data: { ...snapshot, fields: { title: "V1", osmLatitude: 0 } },
+    });
+    expect((await call()).response.statusCode).toBe(409);
+    expect(runtime.adminTransition).not.toHaveBeenCalled();
+    runtime.adminRead.mockResolvedValue({ status: "found", data: snapshot });
+    const { response, result } = await call();
+    expect(response.statusCode).toBe(200);
+    expect(runtime.adminTransition).toHaveBeenCalledTimes(1);
+    expect(runtime.adminTransition).toHaveBeenCalledWith(
+      snapshot.id,
+      { ...command, scheduledFor: undefined },
+      actor,
+    );
+    expect(result.audit).toMatchObject({
+      entityType: "content_document",
+      entityId: snapshot.id,
+      reason: "Sintético somente para teste privado",
+      previousState: snapshot,
+    });
   });
 
   it("returns immutable-audit context for successful Content mutations", async () => {
@@ -1505,5 +1607,537 @@ describe("Contextual affiliate and CMS reads", () => {
     expect((await invoke(adapter, url, { id: "other" })).status).toBe(403);
     expect((await invoke(adapter, url, null, "PUT")).status).toBe(403);
     expect(getCmsDetail).not.toHaveBeenCalled();
+  });
+});
+
+describe("Control Center OSM snapshot review integration", () => {
+  const directories = [];
+  afterEach(async () => {
+    await Promise.all(
+      directories
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  // Exact SHOW CREATE readback from ITA30, never executed.
+  const table =
+    "CREATE TABLE `content_documents` (\n  `id` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `destination_id` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `kind` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `locale` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `source_reference` varchar(240) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,\n  `status` enum('draft','preview','published','scheduled','archived') COLLATE utf8mb4_unicode_ci NOT NULL,\n  `version` int unsigned NOT NULL,\n  `fields_json` json NOT NULL,\n  `created_at` datetime(3) NOT NULL,\n  `updated_at` datetime(3) NOT NULL,\n  `scheduled_for` datetime(3) DEFAULT NULL,\n  `published_at` datetime(3) DEFAULT NULL,\n  `archived_at` datetime(3) DEFAULT NULL,\n  `osm_place_ref` varbinary(960) GENERATED ALWAYS AS ((case when ((cast(`kind` as char charset binary) = _binary'place') and (left(cast(`source_reference` as char charset binary),4) = _binary'osm:')) then cast(`source_reference` as char charset binary) else NULL end)) VIRTUAL,\n  `osm_place_dest` varbinary(640) GENERATED ALWAYS AS (if((`osm_place_ref` is null),NULL,cast(`destination_id` as char charset binary))) VIRTUAL,\n  `osm_place_lang` varbinary(160) GENERATED ALWAYS AS (if((`osm_place_ref` is null),NULL,cast(lower(replace(trim(`locale`),_utf8mb4'_',_utf8mb4'-')) as char charset binary))) VIRTUAL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_osm_place_identity` (`osm_place_ref`,`osm_place_dest`,`osm_place_lang`),\n  KEY `idx_content_destination_status` (`destination_id`,`status`,`updated_at`),\n  KEY `idx_content_kind_locale` (`kind`,`locale`,`updated_at`),\n  KEY `idx_content_source_reference` (`source_reference`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+  const sample = {
+    url: "https://api.openstreetmap.org/api/0.6/node/900000000000001/7.json",
+    status: 200,
+    receivedAt: "2024-01-02T00:00:00.000Z",
+    rawSha256:
+      "8a073989173a3a56628e5ecdc341d5db2f77c30f9e0cc55e1ab6217ba134855d",
+    rawBytes: 184,
+    node: {
+      type: "node",
+      id: 900000000000001,
+      version: 7,
+      timestamp: "2024-01-01T00:00:00Z",
+      lat: 0.001,
+      lon: 0.002,
+      tags: {
+        name: "SYNTHETIC TEST ONLY",
+        amenity: "restaurant",
+      },
+    },
+    license: "ODbL-1.0",
+    credit: "© OpenStreetMap contributors",
+    attribution: "https://www.openstreetmap.org/copyright",
+  };
+  const input = Object.freeze({
+    documentId: "fixture-document",
+    destinationId: "fixture-only",
+    locale: "pt-BR",
+    sourceReference: "osm:node:900000000000001",
+    osmVersion: 7,
+  });
+
+  async function fixture(change = {}) {
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "osm-test-")),
+    );
+    directories.push(directory);
+    const bytes = JSON.stringify({ ...sample, ...change }, null, 2) + "\n";
+    await writeFile(join(directory, sample.node.id + ".json"), bytes, {
+      mode: 0o600,
+    });
+    const plan = {
+      directory,
+      binding: {
+        ...input,
+        title: sample.node.tags.name,
+        fileSha256: createHash("sha256").update(bytes).digest("hex"),
+        rawSha256: sample.rawSha256,
+      },
+      scope: {
+        source: "destination-owner",
+        destination: {
+          id: input.destinationId,
+          modules: { map: true },
+          center: { latitude: 0, longitude: 0 },
+          radiusMeters: 1000,
+        },
+      },
+      target: { database: "fixture", serverUuid: "test-server" },
+    };
+    const rows = [];
+    const connection = {
+      threadId: 41,
+      definition: table,
+      version: "8.4.13",
+      async query(sql) {
+        if (sql.startsWith("SELECT DATABASE()"))
+          return [
+            [
+              {
+                db: "fixture",
+                uuid: "test-server",
+                cid: 41,
+                version: this.version,
+                pageSize: 16384,
+                engine: "InnoDB",
+                rowFormat: "Dynamic",
+              },
+            ],
+          ];
+        if (sql === "SHOW CREATE TABLE content_documents")
+          return [
+            [{ Table: "content_documents", "Create Table": this.definition }],
+          ];
+        assert.match(sql, /^SELECT id,/u);
+        return [structuredClone(rows)];
+      },
+    };
+    const deps = { connection, resolvePlan: async () => plan };
+    return { deps, plan, rows, run: () => prepareOsmDraft(input, deps) };
+  }
+
+  const provenance = "source-reported-snapshot-review-only";
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+  async function snapshotFixture() {
+    const f = await fixture();
+    const { directory, binding } = f.plan;
+    const query = `[out:json];node(${sample.node.id});out meta;`;
+    const raw = Buffer.from(
+      JSON.stringify({
+        version: 0.6,
+        generator: "Overpass API 0.7.62.4",
+        osm3s: {
+          timestamp_osm_base: "2026-01-02T00:00:00Z",
+          copyright:
+            "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.",
+        },
+        elements: [{ ...sample.node, timestamp: "2026-01-02T00:00:00Z" }],
+      }),
+    );
+    binding.rawSha256 = hash(raw);
+    const rawPath = join(directory, `overpass-${binding.rawSha256}.json`);
+    const envelope = JSON.stringify({
+      schema: "osm-overpass-snapshot-v2",
+      url: "https://ovp.dresel.systems/api-sa/interpreter",
+      method: "POST",
+      status: 200,
+      receivedAt: "2026-01-02T00:00:01.000Z",
+      query,
+      querySha256: hash(query),
+      rawSha256: binding.rawSha256,
+      rawBytes: raw.length,
+      license: sample.license,
+      credit: sample.credit,
+      attribution: sample.attribution,
+    });
+    binding.fileSha256 = hash(envelope);
+    await writeFile(rawPath, raw, { mode: 0o600 });
+    await writeFile(join(directory, sample.node.id + ".json"), envelope);
+    return { ...f, rawPath };
+  }
+
+  const reviewer = {
+    reviewerSubject: "fixture-owner",
+    reviewerRole: "PLATFORM_OWNER",
+    delegated: false,
+    capability: "content.manage",
+    stepUp: "confirmed",
+  };
+
+  function repositoryFor(doc) {
+    const writes = [];
+    const service = new ContentAdminApplicationService({
+      get: async (id) => (id === doc.id ? doc : null),
+      create: async (next) => writes.push(next) === 1,
+      replace: async (current, next) => {
+        assert.equal(current, doc);
+        writes.push(next);
+        return true;
+      },
+    });
+    return { service, writes };
+  }
+
+  async function snapshotReviewFixture() {
+    const fixture = await snapshotFixture();
+    const { draft } = await fixture.run();
+    const { directory, scope } = fixture.plan;
+    const binding = {
+      ...input,
+      revision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+      fileSha256: fixture.plan.binding.fileSha256,
+      rawSha256: fixture.plan.binding.rawSha256,
+    };
+    const proof = Buffer.from("SYNTHETIC independent evidence fixture only");
+    const proofSha = hash(proof);
+    await writeFile(
+      join(directory, "verification-evidence-" + proofSha),
+      proof,
+      {
+        mode: 0o600,
+      },
+    );
+    const at = new Date().toISOString();
+    const verification = {
+      ...binding,
+      schema: snapshotReviewMode,
+      title: draft.fields.title,
+      category: "restaurants",
+      latitude: draft.fields.osmLatitude,
+      longitude: draft.fields.osmLongitude,
+      sourceReportedSnapshotAt: "2026-01-02T00:00:00Z",
+      sourceReportedEditAt: "2026-01-02T00:00:00Z",
+      sourceReceivedAt: "2026-01-02T00:00:01.000Z",
+      verifierSubject: reviewer.reviewerSubject,
+      verifiedAt: at,
+      validUntil: new Date(Date.parse(at) + 600_000).toISOString(),
+      independentReference: "SYNTHETIC independent review reference only",
+      independentEvidenceSha256: proofSha,
+      facts: {
+        identity: true,
+        location: true,
+        category: true,
+        current: true,
+      },
+    };
+    async function install(delta = {}, bindingOverrides = {}) {
+      const bytes = JSON.stringify({ ...verification, ...delta });
+      const verificationSha256 = hash(bytes);
+      const path = join(
+        directory,
+        "verification-" + verificationSha256 + ".json",
+      );
+      await writeFile(path, bytes, { mode: 0o600 });
+      const bound = { ...binding, ...bindingOverrides, verificationSha256 };
+      return {
+        binding: bound,
+        path,
+        read: () => openEditorialEvidence(directory, [bound], scope),
+      };
+    }
+    return {
+      draft,
+      directory,
+      scope,
+      binding,
+      verification,
+      install,
+      proofSha,
+    };
+  }
+
+  it("human-verified snapshot publishes only with explicit mode and exact bound receipt", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, directory, scope } = f;
+    const installed = await f.install();
+    const reader = await installed.read();
+    assert.ok(reader);
+    assert.equal(reader.forReview(draft, reviewer), null);
+    assert.equal(
+      reader.forReview(
+        draft,
+        { ...reviewer, reviewerSubject: "other" },
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    assert.equal(
+      reader.forReview(
+        draft,
+        { ...reviewer, delegated: true },
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    assert.equal(
+      reader.forReview(
+        { ...draft, fields: { ...draft.fields, title: "Changed" } },
+        reviewer,
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    const review = reader.forReview(draft, reviewer, snapshotReviewMode);
+    assert.ok(review);
+    const command = {
+      status: "published",
+      expectedRevision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+    };
+    const { service, writes } = repositoryFor(draft);
+    await assert.rejects(
+      service.transition(draft.id, command, review),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    await assert.rejects(
+      service.transition(
+        draft.id,
+        { ...command, reviewMode: snapshotReviewMode },
+        { ...review, stepUp: "not-required" },
+      ),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    assert.deepEqual(writes, []);
+    const published = await service.transition(
+      draft.id,
+      { ...command, reviewMode: snapshotReviewMode },
+      review,
+    );
+    assert.equal(writes.length, 1);
+    assert.equal(published.fields.osmGeoSourceProvenance, provenance);
+    assert.equal(published.fields.osmGeoSourceFileSha256, f.binding.fileSha256);
+    assert.equal(published.fields.osmGeoSourceRawSha256, f.binding.rawSha256);
+    const receipt = JSON.parse(published.fields.osmGeoReceipt);
+    assert.equal(receipt.sourceProvenance, provenance);
+    assert.equal(
+      receipt.verificationSha256,
+      installed.binding.verificationSha256,
+    );
+    assert.equal(receipt.verificationEvidenceSha256, f.proofSha);
+    const key = {
+      documentId: draft.id,
+      destinationId: draft.destinationId,
+      locale: "pt-br",
+      sourceReference: draft.sourceReference,
+      revision: draft.version,
+      publishedAt: published.publishedAt,
+    };
+    const box = { west: -0.01, east: 0.01, south: -0.01, north: 0.01 };
+    assert.equal(reader.forMap(box)(key, published), null);
+    const map = await openEditorialEvidence(
+      directory,
+      [{ ...installed.binding, publishedAt: published.publishedAt }],
+      scope,
+    );
+    const point = map?.forMap(box)(key, published);
+    assert.ok(point);
+    assert.equal(point.latitude, draft.fields.osmLatitude);
+    assert.equal(point.longitude, draft.fields.osmLongitude);
+    for (const privateField of [
+      "verifierSubject",
+      "verifiedTitle",
+      "verificationSha256",
+      "verificationEvidenceSha256",
+      "sourceReportedEditAt",
+      "sourceReportedSnapshotAt",
+    ])
+      assert.equal(Object.hasOwn(point, privateField), false);
+    assert.equal(
+      map.forMap(box)({ ...key, destinationId: "foreign" }, published),
+      null,
+    );
+    assert.equal(
+      map.forMap(box)(key, {
+        ...published,
+        fields: {
+          ...published.fields,
+          osmGeoReceipt: JSON.stringify({
+            ...receipt,
+            verificationSha256: "0".repeat(64),
+          }),
+        },
+      }),
+      null,
+    );
+  });
+
+  it("snapshot review denies invalid independent proof, tuple, visibility and quarantine bypass", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, verification } = f;
+    const invalid = [
+      { destinationId: "foreign" },
+      { documentId: "other" },
+      { locale: "en-US" },
+      { sourceReference: "osm:node:1" },
+      { revision: 2 },
+      { osmVersion: 8 },
+      { title: "Other title" },
+      { category: "hotels" },
+      { latitude: 0 },
+      { sourceReportedEditAt: "2026-01-01T00:00:00Z" },
+      { rawSha256: "0".repeat(64) },
+      { facts: { ...verification.facts, location: false } },
+      { independentEvidenceSha256: f.binding.rawSha256 },
+      { independentEvidenceSha256: "0".repeat(64) },
+      { independentReference: "" },
+      {
+        validUntil: new Date(
+          Date.parse(verification.verifiedAt) + 90_000_000,
+        ).toISOString(),
+      },
+    ];
+    for (const delta of invalid) {
+      const installed = await f.install(delta);
+      assert.equal(await installed.read(), null);
+    }
+    const quarantined = await openEditorialEvidence(
+      f.directory,
+      [f.binding],
+      f.scope,
+    );
+    assert.equal(
+      quarantined.forReview(draft, reviewer, snapshotReviewMode),
+      null,
+    );
+    const installed = await f.install();
+    const reader = await installed.read();
+    assert.ok(reader);
+    const fields = { ...draft.fields };
+    delete fields.osmGeoSourceProvenance;
+    assert.equal(
+      reader.forReview({ ...draft, fields }, reviewer, snapshotReviewMode),
+      null,
+    );
+    const proofPath = join(f.directory, "verification-evidence-" + f.proofSha);
+    await chmod(installed.path, 0o644);
+    assert.equal(await installed.read(), null);
+    await chmod(installed.path, 0o600);
+    await writeFile(proofPath, "Changed proof");
+    assert.equal(await installed.read(), null);
+    await writeFile(proofPath, "SYNTHETIC independent evidence fixture only");
+    await writeFile(installed.path, "{}");
+    assert.equal(await installed.read(), null);
+    await unlink(installed.path);
+    await symlink(proofPath, installed.path);
+    assert.equal(await installed.read(), null);
+  });
+
+  it("snapshot capture digests are immutable across review, publication and map", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, directory, scope } = f;
+    const installed = await f.install();
+    const reader = await installed.read();
+    const review = reader.forReview(draft, reviewer, snapshotReviewMode);
+    assert.ok(review);
+    const command = {
+      status: "published",
+      expectedRevision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+      reviewMode: snapshotReviewMode,
+    };
+    const first = repositoryFor(draft);
+    const published = await first.service.transition(draft.id, command, review);
+
+    // Different valid capture bytes, same OSM ID/version/title/category/point.
+    const originalRaw = await readFile(
+      join(directory, "overpass-" + f.binding.rawSha256 + ".json"),
+    );
+    const changed = JSON.parse(originalRaw.toString("utf8"));
+    changed.generator = "Overpass API 0.7.62.5";
+    const raw = Buffer.from(JSON.stringify(changed));
+    const rawSha256 = hash(raw);
+    assert.notEqual(rawSha256, f.binding.rawSha256);
+    const envelopePath = join(directory, sample.node.id + ".json");
+    const envelope = JSON.parse(await readFile(envelopePath, "utf8"));
+    envelope.rawBytes = raw.length;
+    envelope.rawSha256 = rawSha256;
+    const envelopeBytes = JSON.stringify(envelope);
+    const fileSha256 = hash(envelopeBytes);
+    assert.notEqual(fileSha256, f.binding.fileSha256);
+    await writeFile(join(directory, "overpass-" + rawSha256 + ".json"), raw, {
+      mode: 0o600,
+    });
+    await writeFile(envelopePath, envelopeBytes);
+    const swapped = { fileSha256, rawSha256 };
+    const replacement = await f.install(swapped, swapped);
+    const later = await replacement.read();
+    assert.ok(later);
+    assert.equal(later.forReview(draft, reviewer, snapshotReviewMode), null);
+    const legacy = { ...draft.fields };
+    delete legacy.osmGeoSourceFileSha256;
+    delete legacy.osmGeoSourceRawSha256;
+    assert.equal(
+      later.forReview(
+        { ...draft, fields: legacy },
+        reviewer,
+        snapshotReviewMode,
+      ),
+      null,
+    );
+
+    // A valid server review for different stored origin cannot replace this
+    // draft at the service layer, even with identical point and CAS tuple.
+    const rebound = {
+      ...draft,
+      fields: {
+        ...draft.fields,
+        osmGeoSourceFileSha256: fileSha256,
+        osmGeoSourceRawSha256: rawSha256,
+      },
+    };
+    const wrongReview = later.forReview(rebound, reviewer, snapshotReviewMode);
+    assert.ok(wrongReview);
+    const second = repositoryFor(draft);
+    await assert.rejects(
+      second.service.transition(draft.id, command, wrongReview),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    const legacyRepo = repositoryFor({ ...draft, fields: legacy });
+    await assert.rejects(
+      legacyRepo.service.transition(draft.id, command, wrongReview),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    await assert.rejects(
+      second.service.revise(
+        draft.id,
+        {
+          osmGeoSourceFileSha256: fileSha256,
+          osmGeoSourceRawSha256: rawSha256,
+        },
+        {
+          ...command,
+          id: draft.id,
+          destinationId: draft.destinationId,
+          locale: draft.locale,
+        },
+      ),
+      /CONTENT_INVALID_FIELDS/,
+    );
+    assert.deepEqual(second.writes, []);
+    assert.deepEqual(legacyRepo.writes, []);
+
+    const map = await openEditorialEvidence(
+      directory,
+      [{ ...replacement.binding, publishedAt: published.publishedAt }],
+      scope,
+    );
+    const key = {
+      documentId: draft.id,
+      destinationId: draft.destinationId,
+      locale: "pt-br",
+      sourceReference: draft.sourceReference,
+      revision: draft.version,
+      publishedAt: published.publishedAt,
+    };
+    assert.equal(
+      map.forMap({ west: -0.01, east: 0.01, south: -0.01, north: 0.01 })(
+        key,
+        published,
+      ),
+      null,
+    );
   });
 });

@@ -109,12 +109,13 @@ function option(value, label, current) {
   return `<option value="${value}" ${selected}>${label}</option>`;
 }
 
-function filterMarkup(model, escapeHtml) {
-  const destinations = safeArray(model.destinations);
+function filterMarkup(model, escapeHtml, canMutate) {
+  const destinations = safeArray(model.filterDestinations);
   const categories = safeArray(model.categories);
 
   return `
     <section class="card section-card business-cms-toolbar">
+      ${model.registryUnavailable ? '<p role="status">Destinos indisponíveis. O filtro por destino e a criação de empresas estão temporariamente desativados.</p>' : ""}
       <form id="business-cms-filter-form" class="business-cms-filter-grid">
         <label>
           Busca
@@ -128,7 +129,7 @@ function filterMarkup(model, escapeHtml) {
         </label>
         <label>
           Destino
-          <select name="destinationId">
+          <select name="destinationId"${model.registryUnavailable ? " disabled" : ""}>
             <option value="">Todos</option>
             ${destinations
               .map((entry) =>
@@ -186,7 +187,7 @@ function filterMarkup(model, escapeHtml) {
         <div class="business-cms-toolbar-actions">
           <button class="secondary-button" type="submit">Aplicar filtros</button>
           <a class="secondary-button" href="#businesses">Limpar filtros</a>
-          <button class="primary-button" type="button" data-business-cms-new>
+          <button class="primary-button" type="button" data-business-cms-new${!canMutate || model.registryUnavailable ? " disabled" : ""}>
             + Nova empresa
           </button>
         </div>
@@ -346,7 +347,7 @@ function listMarkup(
       consumidos por contratos owner. O browser não infere tenant, não calcula
       autoridade financeira e não resolve CTA canônico.
     </div>
-    ${filterMarkup(model, escapeHtml)}
+    ${filterMarkup(model, escapeHtml, canMutate)}
     <div class="table-wrap" tabindex="0">
       <table>
         <thead>
@@ -1319,33 +1320,123 @@ export async function renderBusinessCms(
     return false;
   }
 
-  if (businessCmsRuntimeUnavailable && legacyRender) {
+  const destinationIds = !businessId
+    ? (query?.getAll("destinationId") ?? [])
+    : [];
+  if (destinationIds.length > 1) throw Error("INVALID_DESTINATION_FILTER");
+  const destinationId = destinationIds[0] ?? "";
+  if (!businessId && !ctx.actorHasCapability("business.read"))
+    throw Error("BUSINESS_DIRECTORY_SCOPE_MISMATCH");
+  if (!destinationId && businessCmsRuntimeUnavailable && legacyRender) {
     await legacyRender(businessId);
     if (ctx.isCurrent?.() === false) return;
     return false;
   }
 
   if (!businessId) {
-    const hashQuery = globalThis.location.hash.split("?", 2)[1] ?? "";
+    const hashQuery = hash.includes("?")
+      ? hash.slice(hash.indexOf("?") + 1)
+      : "";
     const query = hashQuery ? `?${hashQuery}` : "";
+    const filterDestinations = [];
+    const canListDestinations = () =>
+      ctx.actorHasCapability("business.read") &&
+      ctx.actorHasCapability("platform.read") &&
+      !ctx.supportEntityContext?.();
+    const requestedRegistry = canListDestinations();
+    const canReadList = () =>
+      ctx.actorHasCapability("business.read") &&
+      (!requestedRegistry || canListDestinations());
+    let registryUnavailable = !requestedRegistry;
+    if (requestedRegistry) {
+      let registry;
+      try {
+        registry = await ctx.api("/destinations", { cache: "no-store" });
+      } catch (error) {
+        if (ctx.isCurrent?.() === false) return;
+        if (
+          destinationId ||
+          error?.name === "AbortError" ||
+          error?.status === 401 ||
+          error?.message === "AUTH_REQUIRED"
+        )
+          throw error;
+      }
+      if (ctx.isCurrent?.() === false) return;
+      if (!canReadList()) throw Error("DESTINATION_REGISTRY_UNAVAILABLE");
+      const entries = registry?.destinations;
+      registryUnavailable = !Array.isArray(entries) || entries.length === 0;
+      const seen = new Set();
+      for (const item of safeArray(entries)) {
+        const id = item?.id;
+        if (
+          typeof id !== "string" ||
+          id.length > 120 ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) ||
+          !["active", "suspended"].includes(item.status) ||
+          (item.branding?.name != null &&
+            typeof item.branding.name !== "string") ||
+          seen.has(id)
+        ) {
+          registryUnavailable = true;
+          filterDestinations.length = 0;
+          break;
+        }
+        seen.add(id);
+        // The administrative registry includes suspended destinations for review.
+        // Listing does not activate the destination or grant any portal mutation.
+        filterDestinations.push({
+          id,
+          name:
+            (item.branding?.name || id) +
+            (item.status === "suspended" ? " (suspenso)" : ""),
+        });
+      }
+    }
+    if (
+      destinationId &&
+      (registryUnavailable ||
+        !filterDestinations.some((item) => item.id === destinationId))
+    )
+      throw Error("DESTINATION_FILTER_UNAVAILABLE");
 
     try {
       const model = await ctx.api(`${businessCmsContract.list}${query}`);
       if (ctx.isCurrent?.() === false) return;
+      if (
+        !canReadList() ||
+        !Array.isArray(model?.businesses) ||
+        (model.filters?.destinationId ?? "") !== destinationId ||
+        (destinationId &&
+          model.businesses.some(
+            (entry) => entry?.destinationId !== destinationId,
+          ))
+      )
+        throw Error("BUSINESS_DIRECTORY_SCOPE_MISMATCH");
       businessCmsRuntimeUnavailable = false;
+      const viewModel = { ...model, filterDestinations, registryUnavailable };
       ctx.content.innerHTML = listMarkup(
-        model,
+        viewModel,
         ctx.escapeHtml,
-        canMutate,
+        canMutate &&
+          ctx.actorHasCapability("business.update") &&
+          !registryUnavailable,
         (entry) => ctx.contextualLink?.(entry, hashQuery),
         suffix,
         ctx.actorHasCapability("business.read"),
       );
-      bindList(ctx.content, ctx, model);
+      bindList(ctx.content, ctx, viewModel);
       return true;
     } catch (error) {
       if (ctx.isCurrent?.() === false) return;
-      if (isCmsContractUnavailable(error) && legacyRender) {
+      if (
+        !canReadList() ||
+        error?.status === 401 ||
+        error?.status === 403 ||
+        error?.name === "AbortError"
+      )
+        throw error;
+      if (!destinationId && isCmsContractUnavailable(error) && legacyRender) {
         if (error?.body?.error === "PLACE_PLATFORM_UNAVAILABLE") {
           businessCmsRuntimeUnavailable = true;
         }
