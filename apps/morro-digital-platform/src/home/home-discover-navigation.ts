@@ -19,6 +19,9 @@ interface HomeCopy {
   readonly itineraries: string;
   readonly promotions: string;
   readonly cart: string;
+  readonly promotionsUnavailable: string;
+  readonly cartUnavailable: string;
+  readonly backToMap: string;
   readonly unavailable: string;
   readonly tickets: string;
   readonly profile: string;
@@ -43,6 +46,11 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     itineraries: "Roteiros",
     promotions: "Promoções",
     cart: "Carrinho",
+    promotionsUnavailable:
+      "As promoções ainda não estão disponíveis neste destino. Explore os locais para consultar ofertas publicadas.",
+    cartUnavailable:
+      "O carrinho ainda não está disponível. Nenhuma compra é iniciada aqui.",
+    backToMap: "Voltar ao mapa",
     unavailable: "Indisponível no momento.",
     tickets: "Reservas",
     profile: "Perfil",
@@ -66,6 +74,11 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     itineraries: "Itineraries",
     promotions: "Promotions",
     cart: "Cart",
+    promotionsUnavailable:
+      "Promotions aren’t available at this destination yet. Explore places to see published offers.",
+    cartUnavailable:
+      "The cart isn’t available yet. You can’t start a purchase here.",
+    backToMap: "Back to map",
     unavailable: "Currently unavailable.",
     tickets: "Bookings",
     profile: "Profile",
@@ -90,6 +103,11 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     itineraries: "Itinerarios",
     promotions: "Promociones",
     cart: "Carrito",
+    promotionsUnavailable:
+      "Las promociones aún no están disponibles en este destino. Explora los lugares para consultar las ofertas publicadas.",
+    cartUnavailable:
+      "El carrito aún no está disponible. Aquí no se inicia ninguna compra.",
+    backToMap: "Volver al mapa",
     unavailable: "No disponible por el momento.",
     tickets: "Reservas",
     profile: "Perfil",
@@ -113,6 +131,10 @@ const COPY: Readonly<Record<HomeLocale, HomeCopy>> = Object.freeze({
     itineraries: "מסלולים",
     promotions: "מבצעים",
     cart: "עגלת קניות",
+    promotionsUnavailable:
+      "מבצעים עדיין לא זמינים ביעד הזה. אפשר לעיין במקומות כדי לראות הצעות שפורסמו.",
+    cartUnavailable: "עגלת הקניות עדיין לא זמינה. אי אפשר להתחיל רכישה כאן.",
+    backToMap: "חזרה למפה",
     unavailable: "לא זמין כרגע.",
     tickets: "הזמנות",
     profile: "פרופיל",
@@ -504,6 +526,12 @@ export function installHomeDiscoverNavigation({
     refreshManualLocale = undefined;
     searchAbort?.abort();
     manualPanel.hidden = true;
+    if (manualAction === "promotions" || manualAction === "cart") {
+      manualPanel.style.maxInlineSize = "";
+      manualPanel.style.marginInline = "";
+      manualPanel.style.bottom = "";
+      manualPanel.style.maxBlockSize = "";
+    }
     if (restoreFocus && manualAction === "tours") profileButton?.focus();
     else if (restoreFocus)
       nav
@@ -570,10 +598,53 @@ export function installHomeDiscoverNavigation({
       return;
     }
     if (action === "promotions" || action === "cart") {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "md-button md-button--primary";
+      back.dataset.homeReturnMap = "true";
+      back.onclick = () => {
+        if (!panelIsCurrent()) return;
+        closeManual();
+        setActive("explore");
+        nav
+          ?.querySelector<HTMLElement>('[data-home-nav-action="explore"]')
+          ?.focus({ preventScroll: true });
+      };
+      manualPanel.style.maxInlineSize = "26rem";
+      manualPanel.style.marginInline = "auto";
+      const clearance =
+        "min(60dvh, calc(var(--md-shell-bottom) + var(--md-bottom-nav-min-height) + var(--md-shell-composer-height) + var(--md-unified-dock-category-height) + var(--md-space-6)))";
+      manualPanel.style.bottom = clearance;
+      manualPanel.style.maxBlockSize = `min(65dvh, 100dvh - var(--md-shell-top) - ${clearance})`;
+      const header = document.createElement("div");
+      Object.assign(header.style, {
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "var(--md-space-2)",
+      });
+      heading.style.fontSize = "var(--md-font-size-xl)";
+      heading.style.overflowWrap = "anywhere";
+      close.className = "md-button md-button--secondary";
+      header.append(heading, close);
+      Object.assign(status.style, {
+        color: "var(--md-color-text-secondary)",
+        marginBlock: "var(--md-space-3) var(--md-space-4)",
+        lineHeight: "var(--md-line-height-body)",
+        overflowWrap: "anywhere",
+      });
+      back.style.width = "100%";
+      manualPanel.replaceChildren(header, status, back);
       refreshManualLocale = () => {
-        heading.textContent = currentCopy()[action];
+        const labels = currentCopy();
+        heading.textContent = labels[action];
         close.textContent = manualCopy()[7];
-        status.textContent = currentCopy().unavailable;
+        status.textContent =
+          action === "promotions"
+            ? labels.promotionsUnavailable
+            : labels.cartUnavailable;
+        back.textContent = labels.backToMap;
       };
       refreshManualLocale();
       close.focus();

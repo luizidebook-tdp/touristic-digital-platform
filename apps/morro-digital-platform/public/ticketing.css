@@ -168,6 +168,10 @@ h3 {
   font-weight: var(--md-font-weight-medium);
 }
 
+.ticketing-product-copy .ticketing-trust {
+  color: var(--md-color-text-secondary);
+}
+
 .product-facts {
   display: flex;
   flex-wrap: wrap;
