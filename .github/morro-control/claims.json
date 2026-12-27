@@ -1,5 +1,23 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MAP-CATALOG-CAROUSEL-20261227": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/map-catalog-carousel-20261227",
+      "baseSha": "ae4a01f4a13556c07bd59cfe8993a390181a5a18",
+      "paths": [
+        "apps/morro-digital-platform/public/tourist-shell-v2.css",
+        "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
+        "apps/morro-digital-platform/src/map/explore-locations-control.ts",
+        "tooling/ci/entry-css-manifest.json",
+        ".morro/changesets/MD-MAP-CATALOG-CAROUSEL-20261227.json"
+      ],
+      "domains": ["map", "ci-release"],
+      "risk": "P1",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-27T04:53:20.583Z"
+    }
+  }
 }
