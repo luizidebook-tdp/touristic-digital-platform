@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-ASSISTANT-CC-20261227",
   "objective": "scope-assistant-to-published-destination-places-and-control-center-owner-audit-with-exact-coverage",
-  "baseSha": "a6b4e5f7ad49636221e59e6b9e83e7117d68b335",
-  "branch": "feat/assistant-cc-20261227",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "d2772b66ead8cf4b6dc92dcbcdc4bda988ca38b2",
+  "branch": "chore/retire-assistant-cc-590",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
