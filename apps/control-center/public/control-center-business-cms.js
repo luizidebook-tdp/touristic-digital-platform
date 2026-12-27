@@ -1282,14 +1282,20 @@ function bindDetail(root, ctx, detail) {
   }
 }
 
-export async function renderBusinessCms(ctx, businessId, options) {
+export async function renderBusinessCms(
+  ctx,
+  businessId,
+  { legacyRender } = {},
+) {
   if (ctx.isCurrent?.() === false) return;
   const hash = globalThis.location?.hash ?? "";
-  const query = new URLSearchParams(
-    hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "",
-  );
-  const suffix = businessListSuffix(query);
-  const explicit = [...query.keys()].some((key) => key.startsWith("cc"));
+  const query = hash.includes("?")
+    ? new URLSearchParams(hash.slice(hash.indexOf("?") + 1))
+    : null;
+  const suffix = query ? businessListSuffix(query) : "";
+  const explicit =
+    query && [...query.keys()].some((key) => key.startsWith("cc"));
+  let canMutate;
   try {
     const contextual = businessId ? ctx.contextualRoute?.(businessId) : null;
     if (
@@ -1297,13 +1303,10 @@ export async function renderBusinessCms(ctx, businessId, options) {
       (!contextual || hash.indexOf("?") !== hash.lastIndexOf("?"))
     )
       throw Error("PORTAL_CONTEXT_INVALID");
-    return await renderBusinessRoute(
-      ctx,
-      businessId,
-      contextual,
-      suffix,
-      options,
-    );
+    if (ctx.isCurrent?.() === false) return;
+    canMutate = ctx.actorHasCapability("business.update");
+    if (contextual)
+      return await renderScopedBusiness(ctx, businessId, contextual, suffix);
   } catch (error) {
     if (!explicit) throw error;
     if (ctx.isCurrent?.() === false) return;
@@ -1314,82 +1317,6 @@ export async function renderBusinessCms(ctx, businessId, options) {
         <a href="#businesses${ctx.escapeHtml(suffix)}">← Empresas</a>
       </section>`;
     return false;
-  }
-}
-
-async function renderBusinessRoute(
-  ctx,
-  businessId,
-  contextual,
-  suffix,
-  { legacyRender } = {},
-) {
-  if (ctx.isCurrent?.() === false) return;
-  const canMutate = ctx.actorHasCapability("business.update");
-
-  // Explicit place selection never uses global CMS or legacy fallback.
-  if (contextual) {
-    const c = {
-      kind: "business",
-      id: businessId,
-      placeId: contextual.placeId,
-      destinationId: contextual.placeDestinationId,
-    };
-    const before = await ctx.portalGrant?.(c);
-    if (ctx.isCurrent?.() === false) return;
-    if (!before?.tabs?.includes(contextual.tab))
-      throw Error("PORTAL_ACCESS_DENIED");
-    const query = new URLSearchParams({
-      placeId: c.placeId,
-      destinationId: c.destinationId,
-    });
-    const detail = await ctx.api(
-      businessCmsContract.detail(businessId) + "?" + query.toString(),
-      { cache: "no-store" },
-    );
-    if (ctx.isCurrent?.() === false) return;
-    if (
-      detail?.businessId !== c.id ||
-      detail.placeId !== c.placeId ||
-      detail.destinationId !== c.destinationId
-    )
-      throw Error("PORTAL_IDENTITY_MISMATCH");
-    const after = await ctx.portalGrant?.(c);
-    if (ctx.isCurrent?.() === false) return;
-    if (
-      !after ||
-      before.operatorId !== after.operatorId ||
-      JSON.stringify(before.tabs) !== JSON.stringify(after.tabs)
-    )
-      throw Error("PORTAL_ACCESS_DENIED");
-    ctx.content.innerHTML = detailTabs(
-      detail,
-      ctx.escapeHtml,
-      false,
-      after.tabs,
-    );
-    // Do not attach the legacy mutation handlers to a scoped read-only projection.
-    for (const control of ctx.content.querySelectorAll(
-      "input,textarea,select,button:not([data-business-cms-tab])",
-    ))
-      control.disabled = true;
-    for (const form of ctx.content.querySelectorAll("form"))
-      form.addEventListener("submit", (e) => e.preventDefault());
-    const back = ctx.content.querySelector(".business-cms-detail-heading a");
-    if (back)
-      back.href =
-        "#businesses" +
-        (contextual.filterQuery ? "?" + contextual.filterQuery : "");
-    const showAction = (tab) => {
-      if (ctx.isCurrent?.() === false) return;
-      ctx.content.querySelector('[aria-label="Acesso ao painel"]')?.remove();
-      ctx.appendBusinessPortal?.({ ...contextual, tab }, detail);
-    };
-    bindTabs(ctx.content, showAction);
-    ctx.content
-      .querySelector('[data-business-cms-tab="' + contextual.tab + '"]')
-      ?.click();
-    return true;
   }
 
   if (businessCmsRuntimeUnavailable && legacyRender) {
@@ -1464,4 +1391,64 @@ async function renderBusinessRoute(
     }
     throw error;
   }
+}
+
+// Explicit place selection never uses global CMS or legacy fallback.
+async function renderScopedBusiness(ctx, businessId, contextual, suffix) {
+  const c = {
+    kind: "business",
+    id: businessId,
+    placeId: contextual.placeId,
+    destinationId: contextual.placeDestinationId,
+  };
+  const before = await ctx.portalGrant?.(c);
+  if (ctx.isCurrent?.() === false) return;
+  if (!before?.tabs?.includes(contextual.tab))
+    throw Error("PORTAL_ACCESS_DENIED");
+  const query = new URLSearchParams({
+    placeId: c.placeId,
+    destinationId: c.destinationId,
+  });
+  const detail = await ctx.api(
+    businessCmsContract.detail(businessId) + "?" + query.toString(),
+    { cache: "no-store" },
+  );
+  if (ctx.isCurrent?.() === false) return;
+  if (
+    detail?.businessId !== c.id ||
+    detail.placeId !== c.placeId ||
+    detail.destinationId !== c.destinationId
+  )
+    throw Error("PORTAL_IDENTITY_MISMATCH");
+  const after = await ctx.portalGrant?.(c);
+  if (ctx.isCurrent?.() === false) return;
+  if (
+    !after ||
+    before.operatorId !== after.operatorId ||
+    JSON.stringify(before.tabs) !== JSON.stringify(after.tabs)
+  )
+    throw Error("PORTAL_ACCESS_DENIED");
+  ctx.content.innerHTML = detailTabs(detail, ctx.escapeHtml, false, after.tabs);
+  // Do not attach the legacy mutation handlers to a scoped read-only projection.
+  for (const control of ctx.content.querySelectorAll(
+    "input,textarea,select,button:not([data-business-cms-tab])",
+  ))
+    control.disabled = true;
+  for (const form of ctx.content.querySelectorAll("form"))
+    form.addEventListener("submit", (e) => e.preventDefault());
+  const back = ctx.content.querySelector(".business-cms-detail-heading a");
+  if (back)
+    back.href =
+      "#businesses" +
+      (contextual.filterQuery ? "?" + contextual.filterQuery : "");
+  const showAction = (tab) => {
+    if (ctx.isCurrent?.() === false) return;
+    ctx.content.querySelector('[aria-label="Acesso ao painel"]')?.remove();
+    ctx.appendBusinessPortal?.({ ...contextual, tab }, detail);
+  };
+  bindTabs(ctx.content, showAction);
+  ctx.content
+    .querySelector('[data-business-cms-tab="' + contextual.tab + '"]')
+    ?.click();
+  return true;
 }
