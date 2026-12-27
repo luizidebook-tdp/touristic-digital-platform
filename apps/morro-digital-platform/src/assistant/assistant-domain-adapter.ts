@@ -8,8 +8,14 @@ import {
   type AssistantProfileStorage,
 } from "@touristic/assistant";
 import { morroV1SearchCatalog, normalizeSearchText } from "@touristic/search";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { fetchMorroWeather } from "../weather/weather-widget.js";
 import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
+import {
+  createPublishedAssistantLookup,
+  photosForPublishedAssistantPlace,
+  searchPublishedAssistantPlaces,
+} from "./assistant-published-destination-adapter.js";
 import { resolveAssistantNearby } from "./assistant-nearby-adapter.js";
 import {
   askPlaceCopy,
@@ -55,6 +61,7 @@ export interface AssistantBrowserDomainAdapterOptions {
   readonly geolocation?: AssistantGeolocationPort;
   readonly fetch?: typeof globalThis.fetch;
   readonly signal?: AbortSignal;
+  readonly isCurrent?: () => boolean;
   readonly mapboxAccessToken?: string;
 }
 
@@ -86,7 +93,11 @@ export function unavailableLocalInformation(
     | "category_filtered"
     | "compare"
     | "transport"
-    | "accessibility",
+    | "accessibility"
+    | "search"
+    | "photos"
+    | "nearby"
+    | "favorites",
 ): AssistantDialogResponse {
   const text = {
     pt: "Não tenho informações locais verificadas para este destino.",
@@ -170,16 +181,74 @@ function getCurrentLocation(
   });
 }
 
+function scopedPublishedRead(
+  options: AssistantBrowserDomainAdapterOptions,
+  request: Parameters<AssistantDialogIntentHandler>[0],
+) {
+  const language = request.intent.entities.language ?? "pt";
+  return createPublishedAssistantLookup({
+    ...options,
+    isCurrent: () =>
+      (options.isCurrent?.() ?? true) &&
+      (request.intent.entities.language ?? "pt") === language,
+  });
+}
+
+// These two adapters still read the Morro-only canonical/V1 catalogs.
+// Require a verified snapshot, not the local singleton synthesized on failure.
+function scopedMorroRead(
+  options: AssistantBrowserDomainAdapterOptions,
+  request: Parameters<AssistantDialogIntentHandler>[0],
+) {
+  const active = activeMorroDestination(options.currentDestination);
+  const source = active?.source;
+  const language = request.intent.entities.language ?? "pt";
+  let invalidated =
+    !active ||
+    (source === "static-fallback" &&
+      active.destination === morroDeSaoPauloDestination);
+  const current = () => {
+    if (
+      options.signal?.aborted ||
+      (options.isCurrent && !options.isCurrent()) ||
+      (request.intent.entities.language ?? "pt") !== language ||
+      activeMorroDestination(options.currentDestination) !== active ||
+      active?.source !== source
+    ) {
+      invalidated = true;
+    }
+    return !invalidated;
+  };
+  const guardedFetch: typeof globalThis.fetch = async (input, init) => {
+    if (!current()) throw new Error("destination_unavailable");
+    const response = await (options.fetch ?? globalThis.fetch)(
+      input,
+      options.signal && !init?.signal
+        ? { ...init, signal: options.signal }
+        : init,
+    ).catch((error: unknown) => {
+      current();
+      throw error;
+    });
+    if (!current()) throw new Error("destination_unavailable");
+    return response;
+  };
+  return { current, fetch: guardedFetch };
+}
+
 async function getPhotos(
   place: string,
   language: AssistantDomainLanguage,
-  fetchImplementation: typeof globalThis.fetch,
+  lookup: ReturnType<typeof scopedMorroRead>,
 ): Promise<AssistantDialogResponse> {
+  const unavailable = () => unavailableLocalInformation(language, "photos");
+  if (!lookup.current()) return unavailable();
   const canonical = await resolveAssistantCanonicalPhotos(
     place,
-    fetchImplementation,
+    lookup.fetch,
     language,
   );
+  if (!lookup.current()) return unavailable();
   if (canonical) {
     return {
       text: photosCopy(
@@ -217,9 +286,11 @@ async function getPhotos(
       },
     };
   try {
-    const probe = await fetchImplementation(firstImage, { method: "HEAD" });
+    const probe = await lookup.fetch(firstImage, { method: "HEAD" });
+    if (!lookup.current()) return unavailable();
     if (!probe.ok) throw new Error("photo_asset_unavailable");
   } catch {
+    if (!lookup.current()) return unavailable();
     return {
       text: photosCopy(language, "asset_source_pending", photoSet.place),
       metadata: {
@@ -493,12 +564,20 @@ export function createAssistantBrowserDomainHandlers(
           request.intent.entities.language ?? "pt",
           options.geolocation,
         ),
-      photos: (place, request) =>
-        getPhotos(
-          place,
-          request.intent.entities.language ?? "pt",
-          fetchImplementation,
-        ),
+      photos: async (place, request) => {
+        const language = request.intent.entities.language ?? "pt";
+        const published = scopedPublishedRead(options, request);
+        if (published) {
+          return (
+            (await photosForPublishedAssistantPlace(
+              published,
+              place,
+              language,
+            )) ?? unavailableLocalInformation(language, "photos")
+          );
+        }
+        return getPhotos(place, language, scopedMorroRead(options, request));
+      },
       price: (place, request) => {
         const language = request.intent.entities.language ?? "pt";
         if (!activeMorroDestination(options.currentDestination))
@@ -517,7 +596,22 @@ export function createAssistantBrowserDomainHandlers(
           request.intent.entities.language ?? "pt",
           options,
         ),
-      nearby: (request) => resolveAssistantNearby(request, options.geolocation),
+      nearby: (request) => {
+        // Without a destination resolver only the category prompt is local.
+        if (
+          !options.currentDestination &&
+          !(request.intent.entities.category ?? request.context.lastCategory)
+        )
+          return resolveAssistantNearby(request);
+        // The nearby adapter is still the old Morro index. Do not use it in
+        // another destination or request GPS for an unsupported journey.
+        if (!activeMorroDestination(options.currentDestination))
+          return unavailableLocalInformation(
+            request.intent.entities.language ?? "pt",
+            "nearby",
+          );
+        return resolveAssistantNearby(request, options.geolocation);
+      },
       favorites: (request) => {
         const language = request.intent.entities.language ?? "pt";
         const operation =
@@ -525,6 +619,14 @@ export function createAssistantBrowserDomainHandlers(
           pendingFavoriteOperation(request.context.awaiting);
         const rawPlace =
           request.intent.entities.place ?? request.context.lastPlace;
+
+        // Outside Morro only the canonical place action can mutate a favorite.
+        if (
+          operation &&
+          options.currentDestination &&
+          !activeMorroDestination(options.currentDestination)
+        )
+          return unavailableLocalInformation(language, "favorites");
 
         if (operation && !rawPlace) {
           return {
@@ -675,11 +777,29 @@ export function createAssistantBrowserDomainHandlers(
     thanks: conversational("thanks"),
     confirm: conversational("confirm"),
     deny: conversational("deny"),
-    place_search: createAssistantSearchHandler({
-      ...(options.fetch ? { fetch: options.fetch } : {}),
-      ...(options.mapboxAccessToken
-        ? { mapboxAccessToken: options.mapboxAccessToken }
-        : {}),
-    }),
+    place_search: async (request) => {
+      const language = request.intent.entities.language ?? "pt";
+      const published = scopedPublishedRead(options, request);
+      const unavailable = () => unavailableLocalInformation(language, "search");
+      if (published) {
+        return (
+          (await searchPublishedAssistantPlaces(
+            published,
+            request.intent.entities.searchQuery ?? request.input,
+            language,
+          )) ?? unavailable()
+        );
+      }
+      const lookup = scopedMorroRead(options, request);
+      if (!lookup.current()) return unavailable();
+      const search = createAssistantSearchHandler({
+        fetch: lookup.fetch,
+        ...(options.mapboxAccessToken
+          ? { mapboxAccessToken: options.mapboxAccessToken }
+          : {}),
+      });
+      const response = await search(request);
+      return lookup.current() ? response : unavailable();
+    },
   };
 }

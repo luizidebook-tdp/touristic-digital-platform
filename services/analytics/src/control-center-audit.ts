@@ -128,12 +128,19 @@ export class MySqlControlCenterAuditStore {
   constructor(private readonly pool: Pool) {}
 
   async append(entry: ControlCenterAuditEntry): Promise<void> {
+    return MySqlControlCenterAuditStore.appendOn(this.pool, entry);
+  }
+
+  static async appendOn(
+    executor: Pick<Pool, "execute">,
+    entry: ControlCenterAuditEntry,
+  ): Promise<void> {
     const occurredAt = new Date(entry.timestamp);
     if (!Number.isFinite(occurredAt.getTime())) {
       throw new Error("CONTROL_CENTER_AUDIT_INVALID_TIMESTAMP");
     }
 
-    const [result] = await this.pool.execute<ResultSetHeader>(
+    const [result] = await executor.execute<ResultSetHeader>(
       `INSERT INTO control_center_audit_entries (
         actor_user_id,
         actor_role,

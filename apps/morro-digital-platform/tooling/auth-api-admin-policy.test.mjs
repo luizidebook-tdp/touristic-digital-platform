@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -274,4 +275,90 @@ describe("Auth durable administrative principal policy", () => {
 
     await api.stop();
   });
+});
+
+it("projects only a signed personal owner envelope without granting authority", async () => {
+  const api = createAuthApi({ getEnvironmentValue: environment() });
+  await api.start();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      sub: "platform-owner",
+      email: "owner@example.com",
+      role: "PLATFORM_OWNER",
+      businessIds: [],
+      jti: "fixture-owner-envelope",
+      iat: now - 1,
+      exp: now + 300,
+      av: "1",
+    };
+    function signed(overrides = {}) {
+      const part = Buffer.from(
+        JSON.stringify({ ...payload, ...overrides }),
+      ).toString("base64url");
+      const signature = createHmac("sha256", secret)
+        .update(part)
+        .digest("base64url");
+      return {
+        method: "GET",
+        headers: {
+          host: "localhost",
+          cookie: `${sessionCookieName}=${part}.${signature}`,
+        },
+      };
+    }
+    const valid = signed();
+    expect(api.matches("/api/dashboard/auth/business-access/accept")).toBe(
+      false,
+    );
+    expect(api.ownerAccessPersonalRequest).toBeUndefined();
+    expect(api.consumeOwnerInviteOriginAttempt).toBeUndefined();
+    const envelope = api.readPersonalOwnerEnvelope(valid);
+    expect(envelope).toEqual({
+      subject: payload.sub,
+      sessionId: payload.jti,
+      role: payload.role,
+      issuedAt: payload.iat,
+      expiresAt: payload.exp,
+      authorityVersion: payload.av,
+    });
+    expect(Object.isFrozen(envelope)).toBe(true);
+    // Signed metadata is not a permission: the actual principal has no policy row.
+    await expect(api.resolveSession(valid)).resolves.toBeNull();
+    for (const rejected of [
+      { av: undefined },
+      { av: "0" },
+      { av: "01" },
+      { av: "9007199254740992" },
+      { sub: "unconfigured" },
+      { role: "BUSINESS_OWNER", businessIds: ["toca-do-morcego"] },
+      { email: "other@example.invalid" },
+      { businessIds: ["unexpected"] },
+      { iat: now + 30 },
+      { exp: now - 1 },
+      { unit: {} },
+      { v: 2 },
+      { context: {} },
+    ]) {
+      expect(api.readPersonalOwnerEnvelope(signed(rejected))).toBeNull();
+    }
+    expect(
+      api.readPersonalOwnerEnvelope({
+        headers: { cookie: `${sessionCookieName}=invalid.signature` },
+      }),
+    ).toBeNull();
+
+    await api.updateUserStatus("platform-owner", "active", "platform-owner");
+    const current = signed({ jti: "fresh-owner-envelope" });
+    await expect(api.resolveSession(current)).resolves.toMatchObject({
+      role: "PLATFORM_OWNER",
+      authorityVersion: "1",
+    });
+    await api.withDelegatedSession(current, "business-owner", async () => {
+      expect(api.readPersonalOwnerEnvelope(current)).toBeNull();
+    });
+    expect(api.readPersonalOwnerEnvelope(current)).not.toBeNull();
+  } finally {
+    await api.stop();
+  }
 });

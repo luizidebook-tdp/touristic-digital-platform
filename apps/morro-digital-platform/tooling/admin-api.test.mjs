@@ -96,7 +96,10 @@ function fixture(session = platformOwner, options = {}) {
   const authApi = {
     async resolveSession() {
       options.onAuthCall?.("resolveSession");
-      return session;
+      return options.liveSession ?? session;
+    },
+    readPersonalOwnerEnvelope(request) {
+      return options.rawOwner?.(request) ?? null;
     },
     authorizeMutation() {
       if (options.rejectContentCsrf)
@@ -2783,5 +2786,148 @@ it("denies delegated and orphaned signed support even with the owner's step-up",
     expect(JSON.parse(denied.body).error).toBe(
       "DESTINATION_PERSONAL_OWNER_REQUIRED",
     );
+  }
+});
+
+it("keeps owner access internal and audits only fixed guard denial projections", async () => {
+  const actor = Object.freeze({ ...platformOwner, authorityVersion: "1" });
+  const entries = [];
+  let durable = true;
+  let failAudit = false;
+  const options = {
+    rawOwner: () => actor,
+    auditStore: {
+      durability: () =>
+        durable ? "mysql-append-only" : "runtime-projection-only",
+      async append(entry) {
+        if (failAudit) throw new Error("fixture audit unavailable");
+        entries.push(entry);
+      },
+    },
+  };
+  const { api, events } = fixture(actor, options);
+  const guard = api.ownerAccessSecurity;
+  expect(guard.authorizeUsersManage(actor)).toBe(true);
+  expect(
+    guard.authorizeUsersManage({
+      ...actor,
+      role: "BUSINESS_OWNER",
+      businessIds: businessOwner.businessIds,
+    }),
+  ).toBe(false);
+  const marker = "fixture-private-metadata";
+  const path = `/api/admin/v1/business-access/memberships/${marker}/revoke`;
+  const requestWithMetadata = request(path, {
+    method: "POST",
+    headers: { "x-causation-id": marker, "x-request-id": marker },
+    body: { reason: marker },
+  });
+  requestWithMetadata.morroCorrelationId = marker;
+  const cases = [
+    ["rateDenied", "rate_limit", "denied", "rate_limited"],
+    ["rateUnavailable", "rate_limit", "unavailable", "rate_limit_unavailable"],
+    ["keyRequired", "replay_guard", "denied", "idempotency_key_required"],
+    ["keyInvalid", "replay_guard", "denied", "invalid_idempotency_key"],
+    ["replayConflict", "replay_guard", "denied", "semantic_conflict"],
+    ["replayExact", "replay_guard", "denied", "exact_replay"],
+    [
+      "replayUnavailable",
+      "replay_guard",
+      "unavailable",
+      "replay_guard_unavailable",
+    ],
+  ];
+  const revokeTemplate =
+    "/api/admin/v1/business-access/memberships/:membershipId/revoke";
+  for (const [decision, action, result, reason] of cases) {
+    expect(
+      await guard.auditOwnerAccessGuard(
+        requestWithMetadata,
+        actor,
+        "revoke",
+        decision,
+      ),
+    ).toBe(true);
+    expect(entries.at(-1)).toMatchObject({
+      actorUserId: actor.subject,
+      effectiveUserId: null,
+      destinationId: null,
+      action: `control-center.mutation.${action}`,
+      result,
+      reason,
+      entityType: action === "rate_limit" ? "admin_namespace" : "admin_request",
+      entityId: action === "rate_limit" ? "business-access" : revokeTemplate,
+      requestId: null,
+      causationId: null,
+      correlationId: null,
+    });
+  }
+  expect(JSON.stringify({ entries, events })).not.toContain(marker);
+  const attempt = (req = requestWithMetadata, outcome = "rateDenied") =>
+    guard.auditOwnerAccessGuard(req, actor, "revoke", outcome);
+  expect(await attempt(requestWithMetadata, marker)).toBe(false);
+  expect(await attempt(request(path + "?query=1", { method: "POST" }))).toBe(
+    false,
+  );
+  options.liveSession = { ...actor, authorityVersion: "2" };
+  expect(await attempt()).toBe(false);
+  delete options.liveSession;
+  options.rawOwner = () => null;
+  expect(await attempt()).toBe(false);
+  let envelopeReads = 0;
+  options.rawOwner = () => (envelopeReads++ === 0 ? actor : null);
+  expect(await attempt()).toBe(false);
+  options.rawOwner = () => actor;
+  durable = false;
+  expect(await attempt()).toBe(false);
+  durable = true;
+  failAudit = true;
+  expect(await attempt()).toBe(false);
+  failAudit = false;
+  expect(entries).toHaveLength(cases.length);
+
+  async function post(target, body, cookie = "") {
+    const response = responseRecorder();
+    await api.handle(
+      request(target, { method: "POST", body, headers: { cookie } }),
+      response,
+      new URL("http://localhost" + target),
+    );
+    return response;
+  }
+  const support = await post("/api/admin/v1/support/session", {
+    effectiveUserId: "business-owner",
+    reason: "Verificação delegada",
+  });
+  expect(support.statusCode).toBe(201);
+  const cookie = String(support.headers.get("set-cookie")).split(";", 1)[0];
+  const supportRequest = request(path, { method: "POST", headers: { cookie } });
+  const beforeSupportDenials = entries.length;
+  for (const orphaned of [false, true]) {
+    options.orphanedSupport = orphaned;
+    expect(guard.hasSignedSupport(supportRequest, actor)).toBe(true);
+    expect(await attempt(supportRequest)).toBe(false);
+  }
+  expect(entries).toHaveLength(beforeSupportDenials);
+  const step = await post("/api/admin/v1/step-up", {
+    password: "fixture-secret",
+  });
+  expect(step.statusCode).toBe(201);
+  const stepCookie = String(step.headers.get("set-cookie")).split(";", 1)[0];
+  expect(
+    guard.stepUpContext(
+      request(path, { headers: { cookie: stepCookie } }),
+      actor,
+    ),
+  ).toMatchObject({ method: "password" });
+  expect(guard.stepUpContext(request(path), actor)).toBeNull();
+  for (const suffix of [
+    "invitations",
+    "invitations/reconcile",
+    "memberships/list",
+    "memberships/fixture/revoke",
+  ]) {
+    const response = await post(`/api/admin/v1/business-access/${suffix}`, {});
+    expect(response.statusCode).toBe(404);
   }
 });

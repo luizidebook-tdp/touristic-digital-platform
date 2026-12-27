@@ -29,7 +29,11 @@
         "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts",
         "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts"
+        "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts"
       ],
       "risk": "MEDIUM",
       "dependsOn": [
@@ -327,7 +331,11 @@
         "apps/morro-digital-platform/tooling/admin-api.test.mjs",
         "apps/morro-digital-platform/tooling/auth-api.mjs",
         "apps/morro-digital-platform/tooling/auth-api-logout.test.mjs",
-        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs"
+        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+        "services/analytics/src/control-center-audit.ts",
+        "services/analytics/src/control-center-audit.test.ts"
       ],
       "risk": "HIGH",
       "dependsOn": ["security"],
@@ -379,7 +387,11 @@
         "apps/control-center/",
         "apps/morro-digital-platform/src/ux/control-center-",
         "apps/morro-digital-platform/tooling/control-center-",
-        "tests/visual-regression/control-center-v1/"
+        "tests/visual-regression/control-center-v1/",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+        "services/analytics/src/control-center-audit.ts",
+        "services/analytics/src/control-center-audit.test.ts"
       ],
       "excludePaths": [
         "**/package.json",

@@ -21,7 +21,10 @@ export type AssistantV1ResidualCommand =
   | Readonly<{ type: "map_show_all" }>
   | Readonly<{ type: "map_zoom"; direction: "in" | "out" }>
   | Readonly<{ type: "map_overview" }>
-  | Readonly<{ type: "map_focus_place"; place: MorroV1SearchCatalogItem }>;
+  | Readonly<{
+      type: "map_focus_place";
+      place: Pick<MorroV1SearchCatalogItem, "name" | "latitude" | "longitude">;
+    }>;
 
 export interface AssistantV1MapCommandMap {
   getCenter?(): Readonly<{ lng: number; lat: number }>;
@@ -52,6 +55,10 @@ export interface ExecuteAssistantV1ResidualCommandOptions {
   readonly explore?: Pick<ExploreLocationsControl, "execute">;
   readonly defaultMapStyle?: string;
   readonly navigationActive?: boolean;
+  readonly overview?: Readonly<{
+    name: string;
+    center: readonly [number, number];
+  }>;
 }
 
 const MAP_STYLES = Object.freeze({
@@ -739,7 +746,10 @@ export async function executeAssistantV1ResidualCommand(
 
   if (command.type === "map_overview") {
     bumpCameraGeneration(map);
-    const center: [number, number] = [-38.9145, -13.382];
+    const center: [number, number] = options.overview
+      ? [...options.overview.center]
+      : [-38.9145, -13.382];
+    const name = options.overview?.name ?? "Morro de São Paulo";
     if (map.flyTo) {
       map.flyTo({ center, zoom: 14, duration: 800, essential: true });
     } else {
@@ -748,10 +758,12 @@ export async function executeAssistantV1ResidualCommand(
     }
     return mapResponse(
       {
-        pt: "🗺️ Visão geral de Morro de São Paulo.",
-        en: "🗺️ Overview of Morro de São Paulo.",
-        es: "🗺️ Vista general de Morro de São Paulo.",
-        he: "🗺️ מבט כללי על מורו דה סאו פאולו.",
+        pt: `🗺️ Visão geral de ${name}.`,
+        en: `🗺️ Overview of ${name}.`,
+        es: `🗺️ Vista general de ${name}.`,
+        he: options.overview
+          ? `🗺️ מבט כללי על ${name}.`
+          : "🗺️ מבט כללי על מורו דה סאו פאולו.",
       }[language],
       language,
       "map_overview",

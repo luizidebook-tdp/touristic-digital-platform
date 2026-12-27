@@ -377,6 +377,7 @@ export function createAdminApi({
     actor,
     event,
     destinationId = platformOperations.destinationId,
+    { omitRequestMetadata = false } = {},
   ) {
     const entry = Object.freeze({
       actorUserId: actor?.subject ?? null,
@@ -391,9 +392,15 @@ export function createAdminApi({
       reason: event.reason ? bounded(event.reason, 240) : null,
       previousState: event.previousState ?? null,
       newState: event.newState ?? null,
-      correlationId: request?.morroCorrelationId ?? null,
-      causationId: firstHeader(request?.headers?.["x-causation-id"]) || null,
-      requestId: firstHeader(request?.headers?.["x-request-id"]) || null,
+      correlationId: omitRequestMetadata
+        ? null
+        : (request?.morroCorrelationId ?? null),
+      causationId: omitRequestMetadata
+        ? null
+        : firstHeader(request?.headers?.["x-causation-id"]) || null,
+      requestId: omitRequestMetadata
+        ? null
+        : firstHeader(request?.headers?.["x-request-id"]) || null,
       timestamp: new Date().toISOString(),
       result: bounded(event.result ?? "unknown", 40),
     });
@@ -2392,6 +2399,123 @@ export function createAdminApi({
   }
 
   return Object.freeze({
+    // Internal guard-only bridge. No public endpoint or credential access.
+    ownerAccessSecurity: Object.freeze({
+      stepUpContext,
+      hasSignedSupport(request, actor) {
+        if (!actor || supportSecret.length < 32) return null;
+        return signedSupportSession(request, actor) !== null;
+      },
+      authorizeUsersManage(actor) {
+        return (
+          authorizeCapability(actor, "users.manage", { mutation: true })
+            .allowed === true
+        );
+      },
+      async auditOwnerAccessGuard(request, actor, routeKind, outcome) {
+        // Only private dispatcher enums. No arbitrary supplied action, reason,
+        // state, destination, tenant, membership ID, exception or headers.
+        const templates = Object.freeze({
+          issue: "/api/admin/v1/business-access/invitations",
+          reconcileIssue: "/api/admin/v1/business-access/invitations/reconcile",
+          revoke:
+            "/api/admin/v1/business-access/memberships/:membershipId/revoke",
+        });
+        const decisions = Object.freeze({
+          rateDenied: ["rate_limit", "denied", "rate_limited"],
+          rateUnavailable: [
+            "rate_limit",
+            "unavailable",
+            "rate_limit_unavailable",
+          ],
+          keyRequired: ["replay_guard", "denied", "idempotency_key_required"],
+          keyInvalid: ["replay_guard", "denied", "invalid_idempotency_key"],
+          replayUnavailable: [
+            "replay_guard",
+            "unavailable",
+            "replay_guard_unavailable",
+          ],
+          replayConflict: ["replay_guard", "denied", "semantic_conflict"],
+          replayExact: ["replay_guard", "denied", "exact_replay"],
+        });
+        if (
+          !Object.hasOwn(templates, routeKind) ||
+          !Object.hasOwn(decisions, outcome) ||
+          !request ||
+          typeof request.url !== "string" ||
+          request.method !== "POST" ||
+          request.aborted ||
+          !actor ||
+          actor.role !== "PLATFORM_OWNER" ||
+          actor.unit !== undefined ||
+          supportSecret.length < 32 ||
+          auditStore.durability?.() !== "mysql-append-only" ||
+          typeof authApi.readPersonalOwnerEnvelope !== "function"
+        )
+          return false;
+        const pathMatches = () =>
+          routeKind === "revoke"
+            ? /^\/api\/admin\/v1\/business-access\/memberships\/[A-Za-z0-9_-]{1,191}\/revoke$/u.test(
+                request.url,
+              )
+            : request.url === templates[routeKind];
+        const fields = [
+          "subject",
+          "sessionId",
+          "role",
+          "authorityVersion",
+          "issuedAt",
+          "expiresAt",
+        ];
+        const sameActor = (other) =>
+          other &&
+          other.unit === undefined &&
+          fields.every(
+            (key) => actor[key] !== undefined && other[key] === actor[key],
+          );
+        try {
+          if (
+            !pathMatches() ||
+            !sameActor(authApi.readPersonalOwnerEnvelope(request)) ||
+            signedSupportSession(request, actor)
+          )
+            return false;
+          const current = await authApi.resolveSession(request);
+          if (
+            request.aborted ||
+            request.method !== "POST" ||
+            !pathMatches() ||
+            !sameActor(current) ||
+            !sameActor(authApi.readPersonalOwnerEnvelope(request)) ||
+            signedSupportSession(request, actor) ||
+            auditStore.durability?.() !== "mysql-append-only"
+          )
+            return false;
+          const [event, result, reason] = decisions[outcome];
+          const namespace = event === "rate_limit";
+          // Pass the original request identity to the canonical helper but
+          // deliberately suppress all request metadata, including correlation
+          // values which may have originated from headers.
+          return (
+            (await audit(
+              request,
+              actor,
+              {
+                action: "control-center.mutation." + event,
+                result,
+                reason,
+                entityType: namespace ? "admin_namespace" : "admin_request",
+                entityId: namespace ? "business-access" : templates[routeKind],
+              },
+              null,
+              { omitRequestMetadata: true },
+            )) === true && auditStore.durability?.() === "mysql-append-only"
+          );
+        } catch {
+          return false;
+        }
+      },
+    }),
     matches(pathname) {
       return pathname === adminPrefix || pathname.startsWith(`${adminPrefix}/`);
     },
