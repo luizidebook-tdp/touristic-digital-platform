@@ -1,40 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-ASSISTANT-CC-20261227": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/assistant-cc-20261227",
-      "baseSha": "a6b4e5f7ad49636221e59e6b9e83e7117d68b335",
-      "paths": [
-        ".morro/ownership.json",
-        "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.test.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-domain-adapter.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
-        "apps/morro-digital-platform/src/assistant/browser-assistant-runtime.test.ts",
-        "apps/morro-digital-platform/src/assistant/browser-assistant-runtime.ts",
-        "apps/morro-digital-platform/tooling/admin-api.mjs",
-        "apps/morro-digital-platform/tooling/admin-api.test.mjs",
-        "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
-        "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
-        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
-        "apps/morro-digital-platform/tooling/auth-api.mjs",
-        "services/analytics/src/control-center-audit.test.ts",
-        "services/analytics/src/control-center-audit.ts",
-        "tests/browser/search-canonical-place-browser-contract.mjs",
-        "tooling/ci/impact-analyzer-exact-path.test.mjs",
-        "tooling/ci/test-impact-manifest.json",
-        "tooling/fabric/ownership-path.test.mjs",
-        ".morro/changesets/MD-ASSISTANT-CC-20261227.json"
-      ],
-      "domains": ["map", "auth", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-27T02:48:25.306Z"
-    }
-  }
+  "claims": {}
 }
