@@ -4,7 +4,7 @@
   "objective": "preserve-destination-and-unit-context-in-control-center-and-reject-nonvisible-osm-node-evidence",
   "baseSha": "f3082823ea8e813f5bf36d66a615b1e93e96ac97",
   "branch": "fix/cc-osm-20261227",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
