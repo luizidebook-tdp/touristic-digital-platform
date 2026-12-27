@@ -1,5 +1,24 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-ITACARE-OSM-V2-20261227": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/itacare-osm-v2-20261227",
+      "baseSha": "b9298f4aad6b60be2aebafce1779890b82710a9a",
+      "paths": [
+        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+        "tooling/render/mysql-content-osm-identity.mjs",
+        "tooling/render/mysql-content-osm-identity.test.mjs",
+        "tooling/render/mysql-content-osm-prepare.mjs",
+        "tooling/render/mysql-content-osm-prepare.test.mjs",
+        ".morro/changesets/MD-ITACARE-OSM-V2-20261227.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-27T08:29:41.433Z"
+    }
+  }
 }
