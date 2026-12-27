@@ -1458,6 +1458,7 @@ export function installExploreLocationsControl({
         placeId: string;
         location: ExploreMapLocation;
         ticketValue?: string;
+        pricedOffers?: boolean;
         publishedLocation?: ExploreSearchResult;
         categoryLabel: string;
         description: string;
@@ -1826,7 +1827,12 @@ export function installExploreLocationsControl({
     () => exploreFlowBottomSheet?.getContextualState() ?? null,
     (height) => exploreFlowBottomSheet?.setState(height),
   );
+  const visibleEstimates = new Set<() => void>();
+  const clearCatalogEstimates = () => {
+    for (const discard of visibleEstimates) discard();
+  };
   const invalidateDetailPresentation = (): void => {
+    clearCatalogEstimates();
     if (activeStage !== "detail") return;
     detailPresentationEpoch += 1;
     viewportRestorer.cancel();
@@ -2615,6 +2621,157 @@ export function installExploreLocationsControl({
     mainMenuContainer.setAttribute("aria-hidden", "false");
   };
 
+  // Only the explicit Offers section gets a calculator. Its state lives in
+  // this card, never in the conversation, saved places or a checkout.
+  const appendCatalogEstimate = (
+    item: HTMLElement,
+    card: PublicCatalogCard,
+  ): void => {
+    const detail = activePlaceDetail;
+    const row = detail?.publishedLocation;
+    if (
+      !card.priceLabel ||
+      !detail?.pricedOffers ||
+      !detail.revisionId ||
+      !row ||
+      row.source !== "canonical" ||
+      row.placeId !== detail.placeId ||
+      typeof row.businessId !== "string" ||
+      !row.businessId.trim() ||
+      !inScope(row, scope) ||
+      !("placeId" in detail.location) ||
+      detail.location.placeId !== row.placeId ||
+      ("businessId" in detail.location &&
+        detail.location.businessId !== row.businessId) ||
+      typeof card.id !== "string" ||
+      !card.id.trim() ||
+      typeof card.productId !== "string" ||
+      !card.productId.trim()
+    )
+      return;
+    const action = "place-action:offers:" + detail.placeId;
+    const offers = detail.commerce?.offers.filter((o) => o.id === card.id);
+    const offer = offers?.[0];
+    const price = offer?.price;
+    if (
+      offers?.length !== 1 ||
+      !offer ||
+      offer.productId !== card.productId ||
+      detail.commerce?.products?.filter((p) => p.id === card.productId)
+        .length !== 1 ||
+      !price ||
+      !Number.isSafeInteger(price.minorUnits) ||
+      price.minorUnits < 0 ||
+      !/^[A-Z]{3}$/u.test(price.currency)
+    )
+      return;
+
+    const expiry =
+      offer.salesEndsAt === null ? Infinity : Date.parse(offer.salesEndsAt);
+    const current = () =>
+      activeDestinationContext() &&
+      ownsVisiblePresentation() &&
+      ticketModules?.map === true &&
+      ticketModules.marketplace === true &&
+      readActivePlaceDetail(action) === detail &&
+      activePlaceActionValues.includes(action) &&
+      row.destinationId === context() &&
+      expiry > Date.now();
+    if (!current()) return;
+    const [tag, caption, notice] = (
+      {
+        pt: [
+          "pt-BR",
+          "Simulação local · Quantidade",
+          "Preço de catálogo. Sem reserva, pagamento ou ingresso. Disponibilidade não garantida.",
+        ],
+        en: [
+          "en-US",
+          "Local estimate · Quantity",
+          "Catalog price. No booking, payment or ticket. Availability is not guaranteed.",
+        ],
+        es: [
+          "es-ES",
+          "Simulación local · Cantidad",
+          "Precio de catálogo. Sin reserva, pago ni entrada. La disponibilidad no está garantizada.",
+        ],
+        he: [
+          "he-IL",
+          "הדמיה מקומית · כמות",
+          "מחיר קטלוגי. אין הזמנה, תשלום או הנפקת כרטיס. הזמינות אינה מובטחת.",
+        ],
+      } as const
+    )[detail.locale];
+    const estimate = document.createElement("span");
+    estimate.className = "md-place-catalog-estimate";
+    estimate.appendChild(document.createElement("br"));
+    const label = document.createElement("label");
+    label.textContent = caption + " ";
+    const quantity = document.createElement("input");
+    quantity.className = "md-input";
+    quantity.type = "number";
+    quantity.min = "1";
+    quantity.step = "1";
+    quantity.autocomplete = "off";
+    label.appendChild(quantity);
+    estimate.appendChild(label);
+    const total = document.createElement("output");
+    estimate.appendChild(total);
+    estimate.appendChild(document.createElement("br"));
+    estimate.appendChild(document.createTextNode(notice));
+    item.appendChild(estimate);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const discard = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      visibleEstimates.delete(discard);
+      quantity.value = "";
+      total.textContent = "";
+      estimate.remove();
+    };
+    visibleEstimates.add(discard);
+    const expire = () => {
+      if (!current()) {
+        const focused = document.activeElement === quantity;
+        discard();
+        if (focused)
+          document
+            .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
+            ?.querySelector<HTMLButtonElement>(".md-place-section-return")
+            ?.focus();
+        return;
+      }
+      timer = setTimeout(expire, Math.min(expiry - Date.now(), 2_147_483_647));
+    };
+    if (Number.isFinite(expiry)) expire();
+    quantity.addEventListener("input", () => {
+      total.textContent = "";
+      if (
+        !current() ||
+        item.dataset.catalogItemId !== offer.id ||
+        item.dataset.catalogProductId !== offer.productId ||
+        !document.getElementById(ASSISTANT_FLOW_MESSAGE_ID)?.contains(estimate)
+      )
+        return discard();
+      const count = Number(quantity.value);
+      const amount = count * price.minorUnits;
+      if (
+        !/^[1-9]\d*$/u.test(quantity.value) ||
+        !Number.isSafeInteger(count) ||
+        // Above this bound, division by 100 can lose a cent even for safe integers.
+        amount >= 2 ** 52
+      )
+        return;
+      total.textContent =
+        " × " +
+        card.priceLabel +
+        " = " +
+        new Intl.NumberFormat(tag, {
+          style: "currency",
+          currency: price.currency,
+        }).format(amount / 100);
+    });
+  };
+
   const renderPlaceDetailMessage = (
     location: ExploreMapLocation,
     categoryLabel: string,
@@ -2628,6 +2785,7 @@ export function installExploreLocationsControl({
     }>,
     catalogCards?: readonly PublicCatalogCard[],
   ): void => {
+    clearCatalogEstimates();
     const area = assistantMessagesArea(document);
     if (!area) return;
 
@@ -2821,6 +2979,7 @@ export function installExploreLocationsControl({
             [card.name, card.priceLabel, card.scheduleLabel, card.description]
               .filter(Boolean)
               .join(" — ");
+          appendCatalogEstimate(item, card);
           nodes.push(item);
         }
         body.replaceChildren(...nodes);
@@ -4299,6 +4458,20 @@ export function installExploreLocationsControl({
             categoryLabel,
             description: detailDescription?.trim() ?? "",
             commerce: detail.commerce,
+            pricedOffers:
+              Number.isSafeInteger(detail.revision.number) &&
+              detail.partial?.commerce === "ready" &&
+              detail.partial?.actions === "ready" &&
+              [
+                detail.actions.primaryAction,
+                ...detail.actions.secondaryActions,
+              ].some(
+                (action) =>
+                  action?.id === "offers" &&
+                  action.value === "place-action:offers:" + canonicalPlaceId &&
+                  action.disabled === false &&
+                  action.availability === "available",
+              ),
             media:
               detail.media?.placeId === canonicalPlaceId ? detail.media : null,
             ...(typeof detail.revision.id === "string" &&
@@ -5809,6 +5982,7 @@ export function installExploreLocationsControl({
   const MutationObserverCtor = document.defaultView?.MutationObserver;
   const localeObserver = MutationObserverCtor
     ? new MutationObserverCtor((records) => {
+        clearCatalogEstimates();
         if (!records.some((record) => record.attributeName === "lang")) return;
         refreshCategoryPresentation();
         if (activeStage === "menu") restoreCategoryRail();
@@ -5829,7 +6003,12 @@ export function installExploreLocationsControl({
     : null;
   localeObserver?.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["lang"],
+    attributeFilter: [
+      "lang",
+      "data-destination-id",
+      "data-destination-state",
+      "data-destination-source",
+    ],
   });
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -6136,6 +6315,7 @@ export function installExploreLocationsControl({
       };
     },
     destroy() {
+      clearCatalogEstimates();
       viewportRestorer.cancel();
       detailLifecycle?.dispose();
       detailLifecycle = undefined;

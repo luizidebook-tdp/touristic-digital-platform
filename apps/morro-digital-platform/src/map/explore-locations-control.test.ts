@@ -1,4 +1,5 @@
 import * as canonicalIdentity from "./explore-canonical-identity.js";
+import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
 import type { PublicPlaceMediaProjection } from "@touristic/business";
 import { activeMorroDestination } from "../assistant/assistant-domain-adapter.js";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
@@ -524,6 +525,7 @@ interface PlaceDetailConsumer {
   returnFromSection(): void;
   select(location: ExploreMapLocation): Promise<void>;
   changeLocale(locale: string): void;
+  changeDestination(id: string): void;
   execute(
     command: ExploreLocationsCommand,
     onSuperseded?: () => void,
@@ -582,6 +584,9 @@ function actualPlaceDetailConsumer(
   styleReady?: Promise<void>,
   contextualEvents = false,
   canonicalRuntime = false,
+  destination?: Parameters<typeof canonicalIdentity.exploreScope>[0] & {
+    modules: Record<string, boolean>;
+  },
 ): PlaceDetailConsumer {
   const sourcePath = new URL("./explore-locations-control.ts", import.meta.url);
   const ast = ts.createSourceFile(
@@ -597,6 +602,7 @@ function actualPlaceDetailConsumer(
     "setExploreRuntimeStatus",
     "stateSnapshot",
     "renderPlaceDetailMessage",
+    "appendCatalogEstimate",
     "returnPremiumDetailActions",
     "layoutPremiumDetailActions",
     "readActivePlaceDetail",
@@ -685,10 +691,16 @@ function actualPlaceDetailConsumer(
     )
       throw Error("Explore identity exports missing");
     destinationBindings = `
-      const {inScope,morroScope}=dependencies.canonicalIdentity;
+      const {inScope,morroScope,exploreScope}=dependencies.canonicalIdentity;
+      if(dependencies.destination) Object.assign(document.documentElement.dataset,{destinationId:dependencies.destination.id,destinationSource:"destination-owner"});
       ${legacy.getText(ast).replace(/^export /u, "")}
       let ${binding("scope")};
       const ${binding("context")};
+      const ${binding("activeDestinationContext")};
+      let ${binding("ticketModules")};
+      const ${binding("catalog")};
+      const ${binding("onPlaceDestination")};
+      if(dependencies.destination)onPlaceDestination(dependencies.destination);
     `;
   } else if (
     ast.statements
@@ -773,7 +785,9 @@ function actualPlaceDetailConsumer(
             messages.push({name:nodes[0]?.textContent??"",description:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.textContent??"",lineBreaks:nodes.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.tagName==="br").length??0});
           }
         }
-        querySelector(selector){return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
+        querySelector(selector){
+          if(selector===".md-place-section-return")return this.children.find(node=>node.matches?.(selector))??null;
+          return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
         querySelectorAll(selector){
           const nodes=this.children.flatMap(child=>[child,...(child.querySelectorAll?.("*")??[])]);
           if(selector==="*")return nodes;
@@ -825,7 +839,15 @@ function actualPlaceDetailConsumer(
       const sectionOrigins=new WeakMap();
       const removeAssistantFlowResults=()=>{},requestAssistantOpen=()=>{surface.setAttribute("aria-hidden","false");};
       const renderContextualRail=(stage,label,options,onSelect)=>{rails.push(options);railCallbacks.push(onSelect);bindContextualSheet(stage,label,++contextualRailEpoch);return null;};
-      const createPublicPlaceMapClient=()=>({getDetail:(id,options)=>{detailRequests+=1;return getDetail(id,options);}});
+      const createPublicPlaceMapClient=(_,context)=>({getDetail:(id,options)=>{
+        if(!dependencies.destination){detailRequests++;return getDetail(id,options);}
+        return dependencies.createPublicPlaceMapClient(async(url,init)=>{
+          detailRequests++;
+          if(url!=="/d/"+dependencies.destination.id+"/api/places/v1/"+id+"?locale="+options.locale ||
+            init.method!=="GET" || init.redirect!=="error") throw Error("Unexpected scope or method");
+          return Response.json(await getDetail(id,options));
+        },context).getDetail(id,options);
+      }});
       let destroyed=false,renderGeneration=0,datasetGeneration=0,datasetGeometryGeneration=0;
       let externalTourOwnsMap=false,retainedMenuContext=false,activeMarkerMembers,datasetCategory,visibleLocations=[],initialLocations=[];
       let activeCategoryButton,activeSearchQuery="",restoreCurrentFlow,closeMarkerList,refreshMarkerList,returnToMarkerList,markerReturn;
@@ -866,6 +888,7 @@ function actualPlaceDetailConsumer(
         setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
         holdMarkers:()=>{let release;markerProviderReady=new Promise(resolve=>{release=resolve;});return ()=>{markerProviderReady=Promise.resolve();release();};},
         holdPosition:()=>{holdPosition=true;return ()=>{holdPosition=false;resolvePosition?.({coords:{latitude:-13.38,longitude:-38.91}});};},
+        changeDestination:id=>{document.documentElement.dataset.destinationId=id;localeObserver.callback([{attributeName:"data-destination-id"}]);},
         changeLocale:locale=>{document.documentElement.lang=locale;localeObserver.callback([{attributeName:"lang"}]);},
         conversation:getAssistantConversationOrchestrator(document),
         presenter:()=>({...elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.dataset}),
@@ -891,6 +914,8 @@ function actualPlaceDetailConsumer(
   const dependencies = {
     readSavedPlaces,
     canonicalIdentity,
+    createPublicPlaceMapClient,
+    destination,
     canonicalRuntime,
     resolveExplorePlaceIdentity,
     mergeExplorePlaceCatalog,
@@ -1164,6 +1189,8 @@ describe("canonical command lookup causality", () => {
           "renderContextualRail",
           "renderFlow",
           "renderPlaces",
+          "visibleEstimates",
+          "clearCatalogEstimates",
           "localeObserver",
         ].includes(node.name.getText(ast))
       )
@@ -3709,6 +3736,262 @@ describe("published catalog actions on the selected place", () => {
     },
   );
 
+  describe("local catalog estimate", () => {
+    const destination = {
+      id: "itacare",
+      center: { latitude: -14.278, longitude: -39 },
+      radiusMeters: 35000,
+      modules: {
+        map: true,
+        marketplace: true,
+        booking: false,
+        payments: false,
+      },
+    };
+    const location = {
+      ...canonicalLocation("place-a"),
+      ...destination.center,
+      category: "restaurants" as const,
+      destinationId: destination.id,
+    };
+    const action = "place-action:offers:place-a";
+    const fixture = () => {
+      const detail = canonicalDetail("place-a");
+      return {
+        ...detail,
+        profile: {
+          ...detail.profile,
+          destinationId: destination.id,
+          categoryId: location.category,
+          location: { ...detail.profile.location, ...destination.center },
+        },
+        partial: { actions: "ready", commerce: "ready" },
+        actions: {
+          ...detail.actions,
+          destinationId: destination.id,
+          secondaryActions: [
+            {
+              id: "offers",
+              value: action,
+              label: "Offers",
+              availability: "available",
+              disabled: false,
+            },
+          ],
+        },
+        commerce: {
+          products: [{ id: "p", name: "Menu", description: "" }],
+          offers: [
+            {
+              id: "o",
+              productId: "p",
+              name: "Menu",
+              description: "",
+              price: { minorUnits: 1290, currency: "BRL" },
+              salesEndsAt: null as string | null,
+            },
+          ],
+          menu: null,
+        },
+      };
+    };
+    function control(c: PlaceDetailConsumer) {
+      const nodes = Array.from(
+        c.document
+          .getElementById("assistant-category-results-message")!
+          .querySelectorAll<HTMLElement>("*"),
+      );
+      const input = nodes.find((n) => n.tagName === "input") as
+        (HTMLInputElement & { listeners: Map<string, () => void> }) | undefined;
+      const output = nodes.find((n) => n.tagName === "output");
+      return {
+        input,
+        output,
+        copy: nodes.map((n) => n.textContent).join(" "),
+        enter: (units: string) => {
+          input!.value = units;
+          input!.listeners.get("input")!();
+          return output!.textContent;
+        },
+      };
+    }
+    it.each([
+      ["pt", "Simulação local", "pt-BR"],
+      ["en", "Local estimate", "en-US"],
+      ["es", "Simulación local", "es-ES"],
+      ["he", "הדמיה מקומית", "he-IL"],
+    ] as const)(
+      "uses the published price in %s without checkout or extra requests",
+      async (locale, copy, tag) => {
+        const c = actualPlaceDetailConsumer(
+          locale,
+          fixture,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        await c.select(location);
+        expect(control(c).input).toBeUndefined();
+        c.click(action);
+        const form = control(c);
+        expect(form.copy).toContain(copy);
+        const before = c.snapshot();
+        expect(before.detailRequests).toBe(1);
+        expect(form.enter("3")).toContain(
+          new Intl.NumberFormat(tag, {
+            style: "currency",
+            currency: "BRL",
+          }).format(38.7),
+        );
+        for (const bad of ["", "0", "-1", "1.5", "1e3", "9007199254740991"])
+          expect(form.enter(bad)).toBe("");
+        expect(c.snapshot()).toEqual(before);
+        expect(c.opened).toEqual([]);
+        expect(
+          c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+        ).toBe(false);
+      },
+    );
+    it("drops a timed price even without input and rejects imprecise totals", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const d = fixture();
+        const offer = d.commerce.offers[0]!;
+        offer.salesEndsAt = new Date(Date.now() + 1000).toISOString();
+        offer.price.minorUnits = 1;
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => d,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        await c.select(location);
+        c.click(action);
+        const form = control(c);
+        expect(form.enter("9007199254740991")).toBe("");
+        expect(form.enter("2")).toContain("0,02");
+        form.input!.focus();
+        vi.advanceTimersByTime(1000);
+        expect(control(c).input).toBeUndefined();
+        expect(
+          c.document.activeElement?.matches(".md-place-section-return"),
+        ).toBe(true);
+        expect(form.output?.textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it("invalidates changed revisions, language, destination and detached inputs", async () => {
+      let detail = fixture();
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => detail,
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      await c.select(location);
+      c.click(action);
+      const before = control(c);
+      expect(before.enter("2")).toContain("25,80");
+      detail = fixture();
+      detail.revision = { id: "new", number: 2 };
+      detail.commerce.offers[0]!.price.minorUnits = 750;
+      await c.select(location);
+      c.click(action);
+      expect(before.enter("2")).toBe("");
+      const fresh = control(c);
+      expect(fresh.output?.textContent).toBe("");
+      expect(fresh.enter("2")).toContain("15,00");
+      c.changeLocale("en");
+      expect(control(c).input).toBeUndefined();
+      expect(fresh.enter("1")).toBe("");
+      await c.select(location);
+      c.click(action);
+      const current = control(c);
+      expect(current.enter("2")).toContain("15.00");
+      c.changeDestination("other");
+      expect(control(c).input).toBeUndefined();
+      expect(current.enter("3")).toBe("");
+    });
+    it("requires owner, map, marketplace, exact scope, enabled action and unique published pair", async () => {
+      const owner = { ...destination, modules: { ...destination.modules } };
+      let d = fixture();
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+        owner,
+      );
+      const show = async (row: ExploreSearchResult = location) => {
+        await c.select(row);
+        c.click(action);
+        return control(c).input;
+      };
+      expect(await show()).toBeDefined();
+      for (const flag of ["map", "marketplace"] as const) {
+        owner.modules[flag] = false;
+        expect(await show()).toBeUndefined();
+        owner.modules[flag] = true;
+      }
+      c.document.documentElement.dataset.destinationSource = "fallback";
+      expect(await show()).toBeUndefined();
+      c.document.documentElement.dataset.destinationSource =
+        "destination-owner";
+      expect(
+        await show({ ...location, businessId: "foreign" }),
+      ).toBeUndefined();
+      expect(await show({ ...location, businessId: "" })).toBeUndefined();
+      for (const invalidate of [
+        () => {
+          d.actions.businessId = "";
+        },
+        () => {
+          d.actions.placeId = "other";
+        },
+        () => {
+          d.profile.destinationId = "other";
+        },
+        () => {
+          d.revision.number = 0;
+        },
+        () => {
+          d.partial.commerce = "unavailable";
+        },
+        () => {
+          d.actions.secondaryActions[0]!.disabled = true;
+        },
+        () => {
+          d.actions.secondaryActions[0]!.availability = "sold_out";
+        },
+        () => {
+          d.commerce.products = [];
+        },
+        () => {
+          d.commerce.offers[0]!.productId = "foreign";
+        },
+        () => {
+          d.commerce.offers[0]!.salesEndsAt = "2020-01-01T00:00:00Z";
+        },
+        () => {
+          d.commerce.offers.push(d.commerce.offers[0]!);
+        },
+        () => {
+          d.commerce.offers = [];
+        },
+      ]) {
+        d = fixture();
+        invalidate();
+        expect(await show()).toBeUndefined();
+      }
+    });
+  });
   it("shows the authorized published catalog directly in the pilot overview and preserves the place", async () => {
     const detailFor = (id: string) => {
       const detail = canonicalDetail(id, "");
