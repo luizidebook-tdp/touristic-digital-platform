@@ -399,6 +399,7 @@ async function proveBusinessNavigation(page) {
   const records = [
     {
       businessId: "wp02-one",
+      placeId: "wp02-morro-restaurante",
       name: "Sambass A:B?C&D",
       destinationId: "morro",
       categoryId: "restaurants",
@@ -407,6 +408,7 @@ async function proveBusinessNavigation(page) {
     },
     {
       businessId: "wp02-two",
+      placeId: "wp02-itacare-loja",
       name: "Outra empresa",
       destinationId: "itacare",
       categoryId: "shops",

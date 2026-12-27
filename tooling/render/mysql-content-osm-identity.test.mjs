@@ -206,6 +206,35 @@ const envelope = JSON.stringify({
   },
 });
 
+test("readOsmNode rejects explicit non-visible evidence", async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), "osm-visible-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const binding = {
+    sourceReference: "osm:node:71",
+    osmVersion: 2,
+    rawSha256: raw,
+  };
+  for (const [visibility, accepted] of [
+    [undefined, true],
+    [true, true],
+    [false, false],
+    [0, false],
+    ["true", false],
+    [null, false],
+  ]) {
+    const item = JSON.parse(envelope);
+    if (visibility !== undefined) item.node.visible = visibility;
+    const bytes = JSON.stringify(item);
+    await fs.writeFile(join(root, "71.json"), bytes);
+    const node = await readOsmNode(root, {
+      ...binding,
+      fileSha256: sha(bytes),
+    });
+    if (accepted) assert.equal(node?.category, "hotels");
+    else assert.equal(node, null);
+  }
+});
+
 async function sandbox(t) {
   const env = process.env;
   process.env = { ...staging };

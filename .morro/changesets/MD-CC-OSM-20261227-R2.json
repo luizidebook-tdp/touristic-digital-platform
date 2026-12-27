@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-OSM-20261227-R2",
   "objective": "preserve-control-center-unit-context-reject-hidden-osm-evidence-and-bind-isolated-staging-drill-to-mysql-socket-identity",
-  "baseSha": "10a9806f053c7b945570526337d2142cb6dfaf34",
+  "baseSha": "16ffac90ff4ec67371e0f71922d4aa861f09102b",
   "branch": "fix/cc-osm-20261227-r2",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

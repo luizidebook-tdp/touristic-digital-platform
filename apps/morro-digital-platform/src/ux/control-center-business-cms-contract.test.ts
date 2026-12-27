@@ -542,6 +542,183 @@ describe("contextual portal launch and return", () => {
     ).toEqual(["morro", "itacare"]);
     expect(result[0]?.returnHash).toContain("query=Toca");
   });
+  it("keeps linked units distinct in the directory and never downgrades scoped entry", async () => {
+    const results = (await runInNewContext(
+      contract +
+        "\n" +
+        source.replace(/^export /gm, "") +
+        "\n" +
+        String.raw`(async () => {
+  const result = [];
+  function check(name, actual) { result.push({ name, pass: !!actual }); }
+  const escape = (value) => String(value ?? "")
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+  const rows = [
+    { businessId: "hotel-grupo", placeId: "hotel-unidade-a", destinationId: "morro-de-sao-paulo", name: "Hotel A" },
+    { businessId: "hotel-grupo", placeId: "hotel-unidade-b", destinationId: "morro-de-sao-paulo", name: "Hotel B" },
+    { businessId: "hotel-grupo", placeId: "hotel-unidade-c", destinationId: "itacare", name: "Hotel C" },
+    { businessId: "hotel-global", placeId: null, destinationId: null, name: "Empresa sem unidade" },
+    { businessId: "hotel-parcial", placeId: "place-incompleto", destinationId: null },
+    { businessId: "hotel-invalido", placeId: "invalid!", destinationId: "itacare" },
+    { businessId: "hotel-ausente" },
+  ];
+  const filters = "query=Hotel+Grupo&categoryId=hotel&publicationState=draft&locationStatus=confirmed";
+  function extract(markup) {
+    return [...markup.matchAll(/<tr>([\s\S]*?)<\/tr>/gu)].map((match) => ({
+      text: match[1],
+      links: [...match[1].matchAll(/href="([^"]+)"/gu)].map((a) =>
+        a[1].replaceAll("&amp;", "&")),
+    }));
+  }
+  function list(query, allowGlobal, modelDestination) {
+    return extract(businessRows(
+      { businesses: rows, filters: { destinationId: modelDestination } },
+      escape,
+      (entry) => contextualBusinessLink(entry, query),
+      "?" + query,
+      allowGlobal,
+    ));
+  }
+  const visible = list(filters, true);
+  const valid = rows.slice(0, 3);
+  check("three primary links carry exact distinct unit identity", valid.every((row, i) => {
+    try {
+      const route = contextualBusinessRoute(visible[i].links[0], row.businessId);
+      return route?.placeId === row.placeId &&
+        route?.placeDestinationId === row.destinationId &&
+        route?.filterQuery === filters;
+    } catch { return false; }
+  }));
+  check("one explicit global administration separate from the unit", visible.slice(0, 3).every((row) =>
+    row.text.includes(">Empresa global</a>") &&
+    row.links.filter((href) => href === "#businesses:hotel-grupo?" + filters).length === 1));
+  const restricted = list(filters, false);
+  check("no global shortcut when not permitted",
+    restricted.slice(0, 3).every((row) => row.links.every((href) => href.includes("ccPlace="))) && restricted[3].links.length === 0);
+  check("true unlinked row has global principal and filters",
+    visible[3].links[0] === "#businesses:hotel-global?" + filters &&
+    visible[3].text.includes("Empresa global"));
+  check("partial invalid missing identities have no fallback links",
+    visible.slice(4).every((row) => row.links.length === 0 && row.text.includes("indisponível")));
+  const scoped = list(filters + "&destinationId=itacare", true, "itacare");
+  check("filter mismatch excludes foreign and unlinked shortcuts",
+    [0, 1, 3, 4, 5, 6].every((i) => scoped[i].links.length === 0) &&
+    scoped[2].links[0]?.includes("ccPlace=hotel-unidade-c"));
+  const inconsistent = list(filters, true, "itacare");
+  check("server-declared destination mismatch also fails closed",
+    inconsistent[0].links.length === 0 && inconsistent[2].links[0]?.includes("ccPlace=hotel-unidade-c"));
+  const primary = visible[1].links[0];
+  // Exercise the real list renderer rather than assuming the helper receives permission.
+  async function renderDirectory(read, support) {
+    location.hash = "#businesses?" + filters;
+    let fallback = 0;
+    const listRoot = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+    await renderBusinessCms({
+      content: listRoot, escapeHtml: escape, isCurrent: () => true,
+      actorHasCapability: (cap) => read && cap === "business.read",
+      contextualLink: contextualBusinessLink,
+      supportEntityContext: () => support ? "<p>Support</p>" : "",
+      api: async () => ({ businesses: rows, filters: {} }),
+    }, null, { legacyRender: () => { fallback++; } });
+    return { listing: extract(listRoot.innerHTML), fallback };
+  }
+  const ownerList = await renderDirectory(true, false);
+  const supportList = await renderDirectory(true, true);
+  const deniedList = await renderDirectory(false, true);
+  const hasGlobal = (listing) => listing.find((row) => row.text.includes("Hotel A"))?.text.includes(">Empresa global</a>");
+  check("global shortcut respects existing business.read UI gate, including legitimate support",
+    ownerList.fallback === 0 && supportList.fallback === 0 && deniedList.fallback === 0 &&
+    hasGlobal(ownerList.listing) && hasGlobal(supportList.listing) && !hasGlobal(deniedList.listing) &&
+    deniedList.listing.find((row) => row.text.includes("Empresa sem unidade"))?.links.length === 0);
+  // New primary hashes are per-unit, so returning focus must identify the second unit.
+  let onClick, focused = [], scrolled = [];
+  const linkObjects = visible.slice(0, 3).map((row, index) => ({
+    getAttribute: () => row.links[0],
+    focus: () => focused.push(index),
+    scrollIntoView: () => scrolled.push(index),
+  }));
+  const table = { addEventListener: (type, callback) => { if (type === "click") onClick = callback; } };
+  const listRoot = {
+    querySelector: (selector) => selector === ".table-wrap" ? table : null,
+    querySelectorAll: () => linkObjects,
+  };
+  bindList(listRoot, { isCurrent: () => true }, {});
+  onClick?.({ target: { closest: () => linkObjects[1] }, button: 0 });
+  bindList(listRoot, { isCurrent: () => true }, {});
+  check("list return focus selects the same specific unit rather than first business",
+    focused.length === 1 && focused[0] === 1 && scrolled.length === 1 && scrolled[0] === 1);
+  const back = { href: "" };
+  const root = {
+    innerHTML: "",
+    querySelector: (selector) => selector === ".business-cms-detail-heading a" ? back : null,
+    querySelectorAll: () => [],
+  };
+  async function open(hash, mode) {
+    location.hash = hash;
+    root.innerHTML = "";
+    back.href = "";
+    const requests = [];
+    let grants = 0, fallbacks = 0;
+    const ctx = {
+      content: root, escapeHtml: escape,
+      actorHasCapability: () => true, isCurrent: () => true,
+      contextualRoute: (id) => contextualBusinessRoute(location.hash, id),
+      contextualLink: contextualBusinessLink,
+      portalGrant: async (c) => {
+        grants++;
+        if (c.placeId !== rows[1].placeId || c.destinationId !== rows[1].destinationId)
+          throw Error("WRONG_UNIT");
+        if (mode === "denied") return null;
+        if (mode === "revoked" && grants === 2) return null;
+        return { operatorId: "operator", tabs: ["overview"] };
+      },
+      api: async (path, init) => {
+        requests.push([path, init?.method ?? "GET"]);
+        if (mode === "unavailable") throw Object.assign(Error("PLACE_PLATFORM_UNAVAILABLE"), {
+          body: { error: "PLACE_PLATFORM_UNAVAILABLE" },
+        });
+        return { ...rows[1], profile: { name: rows[1].name } };
+      },
+    };
+    let status;
+    try { status = await renderBusinessCms(ctx, rows[1].businessId, {
+      legacyRender: () => { fallbacks++; },
+    }); } catch { status = false; }
+    return { status, requests, grants, fallbacks, back: back.href,
+      html: root.innerHTML };
+  }
+  const chosen = await open(primary, "ok");
+  const selectedPath = "/businesses/hotel-grupo/cms?placeId=hotel-unidade-b&destinationId=morro-de-sao-paulo";
+  check("following emitted primary reads exactly selected unit, two grants, no mutation/fallback",
+    chosen.status === true && chosen.requests.length === 1 &&
+    chosen.requests[0][0] === selectedPath && chosen.requests[0][1] === "GET" &&
+    chosen.grants === 2 && chosen.fallbacks === 0);
+  check("contextual Back uses exact original filters", chosen.back === "#businesses?" + filters);
+  const replay = await open(primary, "ok");
+  check("same saved hash is deterministic on re-entry/refresh analogue",
+    replay.requests[0]?.[0] === selectedPath && replay.back === chosen.back);
+  for (const mode of ["denied", "revoked", "unavailable"]) {
+    const negative = await open(primary, mode);
+    check("emitted link " + mode + " never opens global/legacy or writes",
+      negative.status === false && negative.fallbacks === 0 &&
+      negative.requests.every((request) => request[0] === selectedPath && request[1] === "GET") &&
+      negative.html.includes("Não foi possível confirmar o acesso"));
+  }
+  const global = await open("#businesses:hotel-grupo?" + filters, "ok");
+  check("separate global action keeps established editable route and distinct heading",
+    global.status === true && global.requests.length === 1 &&
+    global.requests[0][0] === "/businesses/hotel-grupo/cms" &&
+    global.grants === 0 && global.html.includes("Empresa global —") &&
+    global.back === "#businesses?" + filters);
+  return result;
+})()`,
+      { URL, URLSearchParams, location: { hash: "" } },
+    )) as Array<{ name: string; pass: boolean }>;
+    expect(results).toHaveLength(16);
+    expect(results.filter((result) => !result.pass)).toEqual([]);
+  });
   it("denies explicit contextual CMS without a grant without invoking a global fallback", async () => {
     let calls = 0;
     const ctx = {
