@@ -300,6 +300,7 @@ export function createPlaceDetailMedia(
   name: string,
   locale: AssistantLocale,
   categoryLabel?: string,
+  initialPhoto?: string | null,
 ): HTMLElement {
   const gallery = resolvePlaceDetailGallery(media, placeId, name);
   const figure = document.createElement("figure");
@@ -370,7 +371,11 @@ export function createPlaceDetailMedia(
       dialog.showModal();
       close.focus({ preventScroll: true });
     });
-    let index = 0;
+    // Start on the tapped slide only if it belongs to this published gallery.
+    let index = Math.max(
+      0,
+      gallery.findIndex((item) => item.src === initialPhoto),
+    );
     const failed = new Set<number>();
     let previous: HTMLButtonElement | undefined;
     let next: HTMLButtonElement | undefined;
@@ -392,7 +397,9 @@ export function createPlaceDetailMedia(
         const restoreFocus =
           document.activeElement === previous ||
           document.activeElement === next ||
-          document.activeElement === enlarge;
+          document.activeElement === enlarge ||
+          (document.activeElement?.parentElement === figure &&
+            document.activeElement?.hasAttribute("data-gallery-entry"));
         failed.add(requestedIndex);
         if (status) status.textContent = galleryCopy[locale].failed;
         if (failed.size === gallery.length) {
@@ -415,6 +422,13 @@ export function createPlaceDetailMedia(
       image = requestedImage;
       figure.prepend(requestedImage);
       requestedImage.src = item.src;
+      requestedImage.addEventListener("click", () => {
+        if (
+          image === requestedImage &&
+          !figure.querySelector("[data-gallery-entry]")
+        )
+          enlargeButton.click();
+      });
       const remaining = gallery.length - failed.size;
       if (previous) previous.hidden = remaining < 2;
       if (next) next.hidden = remaining < 2;
@@ -424,6 +438,17 @@ export function createPlaceDetailMedia(
           .slice(0, index + 1)
           .filter((_, itemIndex) => !failed.has(itemIndex)).length;
         counter.textContent = `${visibleIndex} ${galleryCopy[locale].of} ${remaining}`;
+        if (remaining > 1 && remaining <= 7) {
+          const dots = document.createElement("span");
+          dots.className = "md-place-gallery-dots";
+          dots.setAttribute("aria-hidden", "true");
+          for (let i = 1; i <= remaining; i++) {
+            const dot = document.createElement("span");
+            if (i === visibleIndex) dot.className = "is-current";
+            dots.appendChild(dot);
+          }
+          counter.appendChild(dots);
+        }
       }
     };
     const move = (direction: number): void => {
@@ -1462,6 +1487,8 @@ export function installExploreLocationsControl({
         location: ExploreMapLocation;
         ticketValue?: string;
         pricedOffers?: boolean;
+        visitLines?: readonly string[];
+        shortDescription?: string;
         publishedLocation?: ExploreSearchResult;
         categoryLabel: string;
         description: string;
@@ -1902,6 +1929,42 @@ export function installExploreLocationsControl({
           next = Math.min(next, end);
         }
       }
+      const shortcuts = message.querySelector<HTMLElement>(
+        ".md-place-catalog-links",
+      );
+      if (shortcuts && !hasOffers) {
+        if (shortcuts.contains(document.activeElement)) focusMessage();
+        shortcuts.remove();
+        const heading = section.querySelector<HTMLElement>(
+          ".md-place-catalog-heading",
+        );
+        if (heading)
+          heading.textContent = {
+            pt: "Experiências",
+            en: "Experiences",
+            es: "Experiencias",
+            he: "חוויות",
+          }[currentLocale()];
+        const intro = message.querySelector<HTMLElement>(
+          ".md-assistant-place-detail-description",
+        );
+        if (intro) intro.hidden = false;
+        const offer =
+          contextualRail?.querySelector<HTMLButtonElement>(
+            '[data-value^="place-action:offers:"]',
+          ) ??
+          message.querySelector<HTMLButtonElement>(
+            '[data-value^="place-action:offers:"]',
+          );
+        if (
+          offer &&
+          offer.dataset.value ===
+            "place-action:offers:" + message.dataset.placeId
+        ) {
+          if (document.activeElement === offer) focusMessage();
+          offer.hidden = true;
+        }
+      }
       if (!section.querySelector(".md-place-catalog-card")) {
         if (section.contains(document.activeElement)) focusMessage();
         section.remove();
@@ -2032,11 +2095,23 @@ export function installExploreLocationsControl({
                   )?.label ||
                   activeCategory?.label ||
                   "",
-            onDismiss: () => {
-              if (isCurrent()) void returnFromPlaceDetail();
-            },
           }
         : {}),
+      onDismiss: () => {
+        if (!isCurrent()) return;
+        if (stage === "detail") {
+          void returnFromPlaceDetail();
+        } else if (closeMarkerList) {
+          closeMarkerList();
+        } else {
+          const category = activeCategory?.value;
+          backToMenu();
+          if (!category)
+            document
+              .getElementById("assistantInput")
+              ?.focus({ preventScroll: true });
+        }
+      },
       isCurrent,
       onBound: () => {
         if (stage === "detail" && isCurrent()) viewportRestorer.apply();
@@ -2098,6 +2173,10 @@ export function installExploreLocationsControl({
   const returnPremiumDetailActions = (): void => {
     if (!contextualRailScroll) return;
     const message = document.getElementById(ASSISTANT_FLOW_MESSAGE_ID);
+    const entry = message?.querySelector<HTMLButtonElement>(
+      "button[data-gallery-entry]",
+    );
+    if (entry) contextualRailScroll.appendChild(entry);
     for (const button of Array.from(
       message?.querySelectorAll<HTMLButtonElement>(
         ".md-place-detail-title-favorite > button, .md-place-detail-secondary-actions > button",
@@ -2130,9 +2209,63 @@ export function installExploreLocationsControl({
         '[data-context-rail-option="true"]',
       ),
     );
+    // Keep the authorized CTA in the existing fixed rail. A real primary
+    // action always has priority. Never create another contact handler.
+    const contact = activePlaceDetail.contactAuthorization?.value;
+    const hasPrimary = buttons.some(
+      (button) => button.dataset.railVariant === "primary",
+    );
     for (const button of buttons) {
       const value = button.dataset.value ?? "";
-      if (value.startsWith("place-action:save:")) {
+      // The published gallery itself is the photo action. Its original button
+      // keeps the rail epoch, native keyboard activation and section return.
+      if (value === "place-action:photos:" + activePlaceDetail.placeId) {
+        const gallery = message.querySelector<HTMLElement>(
+          '.md-place-detail-media[data-media-state="ready"]',
+        );
+        if (gallery && !button.disabled) {
+          button.setAttribute(
+            "aria-label",
+            galleryCopy[activePlaceDetail.locale].gallery +
+              " · " +
+              activePlaceDetail.location.name,
+          );
+          button.dataset.galleryEntry = "true";
+          gallery.appendChild(button);
+        } else button.remove();
+        continue;
+      }
+      if (!hasPrimary && !button.disabled && contact) {
+        if (value === contact) {
+          button.dataset.pageIcon = "contact";
+          continue;
+        }
+        if (value.startsWith("place-action:directions:"))
+          button.dataset.pageIcon = "directions";
+      }
+      if (
+        value === "place-action:offers:" + activePlaceDetail.placeId &&
+        !button.disabled
+      ) {
+        if (
+          activePlaceDetail.pricedOffers &&
+          !currentOfferCatalog(activePlaceDetail.commerce)?.offers.length
+        ) {
+          button.hidden = true;
+          continue;
+        }
+        if (message.querySelector(".md-place-catalog-links") && !hasPrimary) {
+          button.dataset.pageOffers = "true";
+          continue;
+        }
+      }
+      if (
+        value === "place-action:share:" + activePlaceDetail.placeId &&
+        !button.disabled
+      ) {
+        button.title = button.textContent ?? "";
+        favorite.prepend(button);
+      } else if (value.startsWith("place-action:save:")) {
         favorite.appendChild(button);
       } else if (
         button.dataset.railVariant !== "primary" &&
@@ -2267,11 +2400,23 @@ export function installExploreLocationsControl({
       label.className =
         "md-assistant-category-label md-assistant-context-label";
       label.textContent = option.label;
+      if (
+        stage === "detail" &&
+        !button.disabled &&
+        activePlaceDetail?.contactAuthorization?.value === option.value
+      ) {
+        label.textContent = "WhatsApp";
+        button.setAttribute("aria-label", "WhatsApp · " + option.label);
+        button.title = option.label;
+      }
       button.appendChild(label);
       button.addEventListener("click", (event) => {
         event.stopImmediatePropagation();
-        if (ownsRail() && button.isConnected && !button.disabled)
+        if (ownsRail() && button.isConnected && !button.disabled) {
+          if (button.dataset.galleryEntry || button.dataset.pageOffers)
+            button.focus({ preventScroll: true });
           onSelect(option);
+        }
       });
       buttons.push(button);
     }
@@ -3095,6 +3240,8 @@ export function installExploreLocationsControl({
     }
     const title = document.createElement("strong");
     title.className = "md-assistant-place-detail-title";
+    title.setAttribute("role", "heading");
+    title.setAttribute("aria-level", "2");
     title.textContent = displayLocation.name;
 
     const meta = document.createElement("span");
@@ -3126,9 +3273,27 @@ export function installExploreLocationsControl({
         ) === index,
     );
     if (visual) {
+      const page = document.documentElement.dataset;
+      const destinationName =
+        page.destinationId &&
+        page.destinationId ===
+          activePlaceDetail?.publishedLocation?.destinationId &&
+        page.destinationSource === "destination-owner" &&
+        page.destinationState !== "unavailable"
+          ? document.getElementById("destination-name")?.textContent?.trim()
+          : undefined;
+      if (
+        destinationName &&
+        uniqueTags.length === 1 &&
+        !awaitingClassification &&
+        uniqueTags[0] !== destinationName
+      )
+        uniqueTags.push(destinationName);
       for (const label of uniqueTags) {
         const tag = document.createElement("span");
         tag.className = "md-place-detail-tag";
+        if (label === displayCategory.trim())
+          tag.dataset.placeCategory = "true";
         tag.textContent = label;
         meta.appendChild(tag);
       }
@@ -3137,6 +3302,7 @@ export function installExploreLocationsControl({
     }
 
     const content: Node[] = [title];
+    let intro: HTMLElement | undefined;
     if (visual) {
       const favorite = document.createElement("div");
       favorite.className = "md-place-detail-title-favorite";
@@ -3214,6 +3380,7 @@ export function installExploreLocationsControl({
         renderDescriptionText(body, description);
       }
       content.push(body);
+      if (visual) intro = body;
     }
     if (visual) {
       message.dataset.placeDetailVisual = "true";
@@ -3232,11 +3399,6 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeDetailVisual;
     }
-    if (visual) {
-      const secondary = document.createElement("div");
-      secondary.className = "md-place-detail-secondary-actions";
-      content.push(secondary);
-    }
     // The pilot overview displays only the selected place's published catalog.
     // A card is read-only: existing authorized actions remain the only way
     // into commercial flows, and beaches never gain related-tour cards.
@@ -3249,7 +3411,9 @@ export function installExploreLocationsControl({
       overviewDetail.locale === currentLocale() &&
       activeStage === "detail" &&
       (displayLocation.category === "nightlife" ||
-        displayLocation.category === "restaurants") &&
+        displayLocation.category === "restaurants" ||
+        (displayLocation.category === "hotels" &&
+          currentOfferSelection()?.detail === overviewDetail)) &&
       overviewDetail.commerce
     ) {
       const locale = overviewDetail.locale;
@@ -3274,16 +3438,124 @@ export function installExploreLocationsControl({
         : [];
       const cards = [...offers, ...products];
       if (cards.length) {
+        const heading = document.createElement("h3");
+        // Keep the real rail buttons as the only owners of commercial actions.
+        // The shortcuts are optional and belong to this live publication only.
+        const storefront =
+          offers.length > 0 &&
+          currentOfferSelection()?.detail === overviewDetail;
+        if (storefront) {
+          const copy = {
+            pt: ["Informações", "Ofertas", "Experiências"],
+            en: ["Information", "Offers", "Experiences"],
+            es: ["Información", "Ofertas", "Experiencias"],
+            he: ["מידע", "הצעות", "חוויות"],
+          } as const;
+          const [infoLabel, offerLabel, productLabel] = copy[locale];
+          const links = document.createElement("div");
+          links.className = "md-place-catalog-links";
+          links.setAttribute("role", "group");
+          links.setAttribute("aria-label", displayLocation.name);
+          const shortcut = (key: string, label: string) => {
+            const link = document.createElement("button");
+            link.type = "button";
+            link.dataset.section = key;
+            link.textContent = label;
+            links.appendChild(link);
+            return link;
+          };
+          if (intro) {
+            const descriptionNode = intro;
+            descriptionNode.hidden = true;
+            descriptionNode.id = ASSISTANT_FLOW_MESSAGE_ID + "-intro";
+            const info = shortcut("info", infoLabel);
+            info.setAttribute("aria-controls", descriptionNode.id);
+            info.setAttribute("aria-expanded", "false");
+            info.addEventListener("click", () => {
+              descriptionNode.hidden = !descriptionNode.hidden;
+              info.setAttribute(
+                "aria-expanded",
+                String(!descriptionNode.hidden),
+              );
+            });
+          }
+          const addSection = (kind: "offers" | "products", label: string) => {
+            const value = "place-action:" + kind + ":" + overviewDetail.placeId;
+            if (!activePlaceActionValues.includes(value)) return;
+            const link = shortcut(kind, label);
+            link.addEventListener("click", () => {
+              if (
+                !message.contains(link) ||
+                currentOfferSelection()?.detail !== overviewDetail ||
+                !currentOfferCatalog(overviewDetail.commerce)?.offers.length
+              )
+                return;
+              if (
+                kind === "offers" &&
+                contextualRail?.querySelector("[data-page-offers]")
+              ) {
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+                heading.scrollIntoView({ block: "nearest" });
+                return;
+              }
+              const parents = [contextualRail, message];
+              const button = parents
+                .flatMap((parent) =>
+                  Array.from(
+                    parent?.querySelectorAll<HTMLButtonElement>(
+                      '[data-context-rail-option="true"]',
+                    ) ?? [],
+                  ),
+                )
+                .find((option) => option.dataset.value === value);
+              if (!button || button.disabled || button.hidden) return;
+              link.focus({ preventScroll: true });
+              button.click();
+            });
+          };
+          addSection("offers", offerLabel);
+          if (overviewDetail.commerce.products?.length)
+            addSection("products", productLabel);
+          const leading: HTMLElement[] = [];
+          const summary = overviewDetail.shortDescription;
+          if (intro && summary && summary !== overviewDetail.description) {
+            const lead = document.createElement("p");
+            lead.className = "md-place-lead";
+            lead.dir = "auto";
+            lead.textContent = summary;
+            leading.push(lead);
+          }
+          content.splice(
+            intro ? content.indexOf(intro) : content.length,
+            0,
+            ...leading,
+            links,
+          );
+        }
         const section = document.createElement("section");
         section.className = "md-place-catalog-overview";
-        const heading = document.createElement("h3");
         heading.className = "md-place-catalog-heading";
-        heading.textContent = {
-          pt: "Experiências e ofertas",
-          en: "Experiences and offers",
-          es: "Experiencias y ofertas",
-          he: "חוויות והצעות",
-        }[locale];
+        heading.textContent = !offers.length
+          ? {
+              pt: "Experiências",
+              en: "Experiences",
+              es: "Experiencias",
+              he: "חוויות",
+            }[locale]
+          : storefront && products.length === 0
+            ? {
+                pt: "Ofertas em destaque",
+                en: "Featured offers",
+                es: "Ofertas destacadas",
+                he: "הצעות מובילות",
+              }[locale]
+            : {
+                pt: "Experiências e ofertas",
+                en: "Experiences and offers",
+                es: "Experiencias y ofertas",
+                he: "חוויות והצעות",
+              }[locale];
         section.appendChild(heading);
         // A single item needs neither a scroll target nor a truncated row.
         const track =
@@ -3341,10 +3613,68 @@ export function installExploreLocationsControl({
             handlePlaceAction(action);
           });
           controls.appendChild(all);
+          if (storefront) {
+            const advance = document.createElement("button");
+            advance.type = "button";
+            advance.className = "md-place-catalog-advance";
+            advance.setAttribute(
+              "aria-label",
+              {
+                pt: "Avançar destaques",
+                en: "Next highlights",
+                es: "Avanzar destacados",
+                he: "מעבר לפריטים הבאים",
+              }[locale],
+            );
+            advance.textContent = locale === "he" ? "‹" : "›";
+            advance.addEventListener("click", () => {
+              if (controls.hidden || !message.contains(advance)) return;
+              const end =
+                Math.abs(track.scrollLeft) + track.clientWidth >=
+                track.scrollWidth - 1;
+              const width =
+                track.firstElementChild?.getBoundingClientRect().width ??
+                track.clientWidth;
+              track.scrollLeft = end
+                ? 0
+                : track.scrollLeft + (locale === "he" ? -width : width);
+            });
+            controls.appendChild(advance);
+          }
           section.appendChild(controls);
         }
         content.push(section);
       }
+    }
+    if (
+      visual?.placeId &&
+      overviewDetail?.placeId === visual.placeId &&
+      overviewDetail.location === location &&
+      overviewDetail.locale === currentLocale() &&
+      overviewDetail.visitLines?.length
+    ) {
+      const visit = document.createElement("details");
+      visit.className = "md-place-visit";
+      const summary = document.createElement("summary");
+      summary.textContent = {
+        pt: "Informações para a visita",
+        en: "Plan your visit",
+        es: "Prepara tu visita",
+        he: "מידע לביקור",
+      }[overviewDetail.locale];
+      visit.appendChild(summary);
+      for (const line of overviewDetail.visitLines) {
+        const row = document.createElement("p");
+        row.dir = "auto";
+        row.textContent = line;
+        visit.appendChild(row);
+      }
+      content.push(visit);
+    }
+    if (visual) {
+      const secondary = document.createElement("div");
+      secondary.className = "md-place-detail-secondary-actions";
+      content.push(secondary);
     }
     if (contextualCopy) content.push(contextualCopy);
     message.replaceChildren(...content);
@@ -3603,9 +3933,6 @@ export function installExploreLocationsControl({
     const view = document.defaultView;
     if (!location || !view) return;
 
-    const shareText = [location.name, location.area]
-      .filter(Boolean)
-      .join(" · ");
     const detail = activePlaceDetail;
     const published =
       detail &&
@@ -3618,6 +3945,8 @@ export function installExploreLocationsControl({
       canonicalPlaceRuntimeAvailable()
         ? detail.publishedLocation
         : undefined;
+    const place = published ?? location;
+    const shareText = [place.name, place.area].filter(Boolean).join(" · ");
     const shareUrl = publicPlaceShareUrl(view.location.href, published);
     const navigator = view.navigator as Navigator & {
       share?: (data: ShareData) => Promise<void>;
@@ -3628,7 +3957,7 @@ export function installExploreLocationsControl({
       try {
         if (navigator.share) {
           await navigator.share({
-            title: location.name,
+            title: place.name,
             text: shareText,
             ...(shareUrl ? { url: shareUrl } : {}),
           });
@@ -3870,9 +4199,12 @@ export function installExploreLocationsControl({
           const isSection = kind !== "info";
           const focused = document.activeElement;
           const fromOverview =
-            kind === "offers" &&
+            isSection &&
             focused instanceof HTMLElement &&
-            focused.matches(".md-place-catalog-view-all");
+            ((kind === "offers" &&
+              focused.matches(".md-place-catalog-view-all")) ||
+              (focused.dataset.section === kind &&
+                message?.contains(focused) === true));
           const openedFromAction =
             fromOverview ||
             (isSection &&
@@ -3909,6 +4241,12 @@ export function installExploreLocationsControl({
             };
           };
           const context = isSection ? current() : null;
+          const initialPhoto =
+            kind === "photos"
+              ? context?.message
+                  .querySelector(".md-place-detail-image")
+                  ?.getAttribute("src")
+              : null;
           const prior = sectionOrigins.get(detail);
           const origin = context
             ? (capturePlaceSectionOrigin(context) ??
@@ -3980,6 +4318,7 @@ export function installExploreLocationsControl({
                   detail.location.name,
                   detail.locale,
                   detail.categoryLabel,
+                  initialPhoto,
                 ),
               );
             }
@@ -3999,7 +4338,7 @@ export function installExploreLocationsControl({
               message.focus({ preventScroll: true });
             }
             const sequence = conversation.observability().asyncSequence;
-            if (fromOverview) {
+            if (openedFromAction) {
               // The shell's message observer scrolls to the latest chat line.
               // Start this list at the first item only if it still owns the turn.
               queueMicrotask(() => {
@@ -4072,6 +4411,15 @@ export function installExploreLocationsControl({
                     !conversation.isCurrentSequence(restoreSequence)
                   )
                     return;
+                  if (
+                    openedFromAction &&
+                    focused instanceof HTMLElement &&
+                    focused.isConnected &&
+                    !focused.hidden &&
+                    (restoredContext.message.contains(focused) ||
+                      contextualRail?.contains(focused))
+                  )
+                    focused.focus({ preventScroll: true });
                   restoredContext.area.scrollTop = saved.scrollTop;
                 });
               }
@@ -4376,7 +4724,12 @@ export function installExploreLocationsControl({
         : undefined;
     const first = renderContextualRail(
       "detail",
-      `Ações para ${placeName}`,
+      {
+        pt: "Ações para ",
+        en: "Actions for ",
+        es: "Acciones para ",
+        he: "פעולות עבור ",
+      }[locale] + placeName,
       options,
       (option) => {
         if (!railIsCurrent() || option.disabled === true) return;
@@ -4772,7 +5125,61 @@ export function installExploreLocationsControl({
             contactAction && contactUrl
               ? Object.freeze({ value: contactAction.value, url: contactUrl })
               : undefined;
+          // Render published local wall times as supplied. Do not infer
+          // opening status, fill missing days or consult the device clock.
+          const visitLines: string[] = [];
+          const { location: published, openingHours: hours } = detail.profile;
+          if (typeof published.address === "string" && published.address.trim())
+            visitLines.push(published.address.trim());
+          const list = (value: unknown): boolean => Array.isArray(value);
+          if (hours && list(hours.days)) {
+            const days = [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday",
+            ];
+            const weekday = new Intl.DateTimeFormat(locale, {
+              weekday: "long",
+              timeZone: "UTC",
+            });
+            const validTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
+            for (const day of hours.days) {
+              const index = days.indexOf(day?.day);
+              if (index < 0 || typeof day.closed !== "boolean") continue;
+              const closed = {
+                pt: "Fechado",
+                en: "Closed",
+                es: "Cerrado",
+                he: "סגור",
+              }[locale];
+              const periods: string[] = [];
+              if (!day.closed && list(day.periods)) {
+                for (const period of day.periods) {
+                  if (
+                    typeof period?.opensAt === "string" &&
+                    typeof period.closesAt === "string" &&
+                    validTime.test(period.opensAt) &&
+                    validTime.test(period.closesAt)
+                  )
+                    periods.push(period.opensAt + "–" + period.closesAt);
+                }
+              }
+              const times = day.closed ? closed : periods.join(", ");
+              // 1 January 2024 was Monday. Only the weekday is displayed.
+              if (times)
+                visitLines.push(
+                  weekday.format(Date.UTC(2024, 0, index + 1)) + " · " + times,
+                );
+            }
+          }
+          if (typeof hours?.note === "string" && hours.note.trim())
+            visitLines.push(hours.note.trim());
           activePlaceDetail = Object.freeze({
+            visitLines,
             ...(ticket ? { ticketValue: ticket.value } : {}),
             ...(contactAuthorization ? { contactAuthorization } : {}),
             placeId: canonicalPlaceId,
@@ -4790,6 +5197,10 @@ export function installExploreLocationsControl({
             }),
             categoryLabel,
             description: detailDescription?.trim() ?? "",
+            shortDescription:
+              typeof detail.profile.shortDescription === "string"
+                ? detail.profile.shortDescription.trim()
+                : "",
             commerce: detail.commerce,
             pricedOffers:
               Number.isSafeInteger(detail.revision.number) &&
