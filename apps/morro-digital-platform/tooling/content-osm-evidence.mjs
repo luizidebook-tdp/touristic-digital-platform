@@ -75,7 +75,7 @@ export async function openEditorialEvidence(directory, bindings, scope) {
       )
         return null;
       const category = n.category;
-      if (!category) {
+      if (!category || Object.hasOwn(n, "provenance")) {
         rows.set(b.documentId, null);
         continue;
       }
@@ -97,7 +97,9 @@ export async function openEditorialEvidence(directory, bindings, scope) {
     }
     function match(doc) {
       const row = rows.get(doc?.id);
-      if (!row) return null;
+      // Rebinding a snapshot draft to a direct source cannot upgrade its provenance.
+      if (!row || Object.hasOwn(doc.fields ?? {}, "osmGeoSourceProvenance"))
+        return null;
       const { evidence: e } = row;
       return doc.kind === "place" &&
         doc.destinationId === id &&

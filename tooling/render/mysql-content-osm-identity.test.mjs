@@ -412,3 +412,230 @@ test("provision: a concurrent winner is never overwritten", async (t) => {
   assert.equal(await fs.readFile(file, "utf8"), "winner");
   assert.deepEqual(await fs.readdir(out), ["71.json"]);
 });
+
+const sampleNode = JSON.parse(envelope).node;
+const snapshot = {
+  version: 0.6,
+  generator: "Overpass API 0.7.62.4",
+  osm3s: {
+    timestamp_osm_base: "2020-01-01T00:05:00Z",
+    copyright:
+      "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.",
+  },
+  elements: [
+    { ...sampleNode, uid: 1, user: "fixture only", changeset: 1 },
+    { ...sampleNode, id: 72, visible: true, tags: { amenity: "restaurant" } },
+  ],
+};
+
+function capture(body = snapshot, change = {}) {
+  const bytes = Buffer.from(
+    typeof body === "string" ? body : JSON.stringify(body),
+  );
+  const query = "[out:json];node(id:71,72);out meta;";
+  const receipt = {
+    schema: "osm-overpass-snapshot-v2",
+    url: "https://ovp.dresel.systems/api-sa/interpreter",
+    method: "POST",
+    status: 200,
+    receivedAt: "2020-01-01T00:06:00.000Z",
+    query,
+    querySha256: sha(query),
+    rawBytes: bytes.length,
+    rawSha256: sha(bytes),
+    license: "ODbL-1.0",
+    credit: "© OpenStreetMap contributors",
+    attribution: "https://www.openstreetmap.org/copyright",
+    ...change,
+  };
+  const json = JSON.stringify(receipt);
+  const binding = {
+    sourceReference: "osm:node:71",
+    osmVersion: 2,
+    rawSha256: sha(bytes),
+    fileSha256: sha(json),
+  };
+  return { bytes, json, binding, name: "overpass-" + sha(bytes) + ".json" };
+}
+
+test("snapshot: private shared bytes, immutable installation and no contributor projection", async (t) => {
+  const { root, src, run, out, file } = await sandbox(t);
+  const dir = root + "/etc/secrets";
+  const { bytes, json, name, binding } = capture();
+  await fs.writeFile(join(dir, name), bytes);
+  await fs.writeFile(src, json);
+  await fs.writeFile(join(dir, "72.json"), json);
+  const other = {
+    ...binding,
+    sourceReference: "osm:node:72",
+    documentId: "test-72",
+  };
+  assert.equal(await run(binding), true);
+  const data = join(out, name);
+  const rawStat = await fs.stat(data);
+  assert.equal(rawStat.mode & 0o777, 0o600);
+  assert.equal(await run(other), true);
+  assert.equal((await fs.stat(data)).ino, rawStat.ino);
+  assert.deepEqual((await fs.readdir(out)).sort(), [
+    "71.json",
+    "72.json",
+    name,
+  ]);
+  assert.deepEqual(await fs.readFile(data), bytes);
+  const expected = {
+    lat: 1,
+    lon: 2,
+    version: 2,
+    category: "hotels",
+    provenance: "source-reported-snapshot-review-only",
+  };
+  assert.deepEqual(await readOsmNode(out, binding), expected);
+  assert.deepEqual(await readOsmNode(out, other), {
+    ...expected,
+    visible: true,
+    category: "restaurants",
+  });
+  await fs.chmod(data, 0o644);
+  await assert.rejects(run(binding));
+  await assert.rejects(readOsmNode(out, binding));
+  await fs.chmod(data, 0o600);
+  await fs.writeFile(data, "conflict");
+  await assert.rejects(run(binding));
+  assert.equal(await fs.readFile(data, "utf8"), "conflict");
+  assert.equal(await fs.readFile(file, "utf8"), json);
+});
+
+test("snapshot: exact source, integrity, node identity and reported times", async (t) => {
+  const { root, out, src, run } = await sandbox(t);
+  const dir = root + "/etc/secrets";
+  await fs.chmod(dir, 0o700);
+  await fs.chmod(src, 0o600);
+  async function deny({ bytes, json, name, binding }) {
+    await fs.writeFile(join(dir, name), bytes, { mode: 0o600 });
+    await fs.writeFile(src, json);
+    await assert.rejects(run(binding));
+    assert.equal(await readOsmNode(dir, binding), null);
+  }
+  for (const invalid of [
+    { schema: undefined },
+    { schema: "unknown" },
+    { node: sampleNode },
+    { url: "https://ovp.dresel.systems.example/api-sa/interpreter" },
+    { url: "https://ovp.dresel.systems/api-sa/interpreter?query=1" },
+    { method: "GET" },
+    { status: 302 },
+    { querySha256: raw },
+    { query: "", querySha256: sha("") },
+    { rawSha256: raw },
+    { rawBytes: 2 },
+    { receivedAt: "2019-12-31T00:00:00.000Z" },
+    { receivedAt: "2020-01-01" },
+    { credit: "" },
+    { license: "unknown" },
+    { attribution: "unknown" },
+  ])
+    await deny(capture(snapshot, invalid));
+  const direct = JSON.parse(envelope);
+  for (const mixed of [
+    { schema: "other" },
+    { method: "POST" },
+    { query: "node" },
+  ]) {
+    const json = JSON.stringify({ ...direct, ...mixed });
+    await fs.writeFile(src, json);
+    await assert.rejects(run({ fileSha256: sha(json) }));
+  }
+  const rawText = JSON.stringify(snapshot);
+  for (const invalid of [
+    "<html>",
+    rawText.slice(0, -1),
+    rawText.replace('"visible":true', '"vis\\u0069ble":false,"visible":true'),
+    { version: "0.6" },
+    { generator: "not Overpass" },
+    { osm3s: {} },
+    { remark: "timed out" },
+    { error: "partial" },
+    { elements: [] },
+    { elements: [snapshot.elements[1]] },
+    { elements: [sampleNode, { ...sampleNode, version: 3 }] },
+    { elements: [sampleNode, { ...sampleNode, id: 72, type: "way" }] },
+    {
+      osm3s: { ...snapshot.osm3s, timestamp_osm_base: "2020-01-01T00:07:00Z" },
+    },
+    { osm3s: { ...snapshot.osm3s, copyright: "unknown" } },
+  ])
+    await deny(
+      capture(
+        typeof invalid === "string" ? invalid : { ...snapshot, ...invalid },
+      ),
+    );
+  for (const change of [
+    { id: 0 },
+    { id: "71" },
+    { id: Number.MAX_SAFE_INTEGER + 1 },
+    { version: "2" },
+    { version: 3 },
+    { version: undefined },
+    { lat: "1" },
+    { lon: 181 },
+    { lat: -91 },
+    { timestamp: undefined },
+    { timestamp: "2020-01-01T00:05:01Z" },
+    { timestamp: "2020-01-01" },
+    { tags: { tourism: "hotel", natural: "beach" } },
+    ...[false, 0, "true", null].map((visible) => ({ visible })),
+  ])
+    await deny(
+      capture({ ...snapshot, elements: [{ ...sampleNode, ...change }] }),
+    );
+  const valid = capture();
+  const dup = valid.json.replace('"method":', '"method":"GET","method":');
+  await deny({
+    ...valid,
+    json: dup,
+    binding: { ...valid.binding, fileSha256: sha(dup) },
+  });
+  await deny({ ...valid, binding: { ...valid.binding, rawSha256: raw } });
+  await deny({ ...valid, binding: { ...valid.binding, fileSha256: raw } });
+  await deny({
+    ...valid,
+    bytes: Buffer.from(valid.bytes.toString().replace("71", "70")),
+  });
+  await assert.rejects(fs.stat(out), { code: "ENOENT" });
+});
+
+test("snapshot: missing, linked, nonregular and oversized raw never install an envelope", async (t) => {
+  const { src, root, out, run } = await sandbox(t);
+  const { json, name, binding } = capture();
+  const file = join(root, "etc/secrets", name);
+  await fs.writeFile(src, json);
+  await assert.rejects(run(binding));
+  await fs.symlink(src, file);
+  await assert.rejects(run(binding));
+  await fs.unlink(file);
+  await fs.mkdir(file);
+  await assert.rejects(run(binding));
+  const big = capture(JSON.stringify(snapshot).padEnd(524289));
+  await fs.writeFile(src, big.json);
+  await fs.writeFile(join(root, "etc/secrets", big.name), big.bytes);
+  await assert.rejects(run(big.binding));
+  await assert.rejects(fs.stat(out), { code: "ENOENT" });
+});
+test("snapshot: a raw replacement during the envelope link cannot report success", async (t) => {
+  const { src, root, out, run } = await sandbox(t);
+  const { json, name, bytes, binding } = capture();
+  await fs.writeFile(src, json);
+  await fs.writeFile(join(root, "etc/secrets", name), bytes);
+  const link = fs.link;
+  let replaced = false;
+  t.mock.method(fs, "link", async (from, to) => {
+    await link(from, to);
+    if (to.endsWith("/71.json")) {
+      await fs.writeFile(join(out, name), Buffer.alloc(bytes.length));
+      replaced = true;
+    }
+  });
+  await assert.rejects(run(binding), /OSM_PROVISION_INVALID/);
+  assert.ok(replaced);
+  assert.equal(await readOsmNode(out, binding), null);
+});

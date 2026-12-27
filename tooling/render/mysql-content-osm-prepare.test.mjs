@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { ContentAdminApplicationService } from "../../services/content/dist/index.js";
 import { prepareOsmDraft } from "./mysql-content-osm-prepare.mjs";
 
 // Exact SHOW CREATE readback from ITA30, never executed.
@@ -43,7 +44,9 @@ async function fixture(t, change = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "osm-test-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const bytes = JSON.stringify({ ...sample, ...change }, null, 2) + "\n";
-  await writeFile(join(directory, sample.node.id + ".json"), bytes);
+  await writeFile(join(directory, sample.node.id + ".json"), bytes, {
+    mode: 0o600,
+  });
   const plan = {
     directory,
     binding: {
@@ -209,4 +212,160 @@ test("changed source after the scan invalidates the draft", async (t) => {
     return plan;
   };
   await assert.rejects(run(), /OSM_NODE_UNPROVEN/);
+});
+
+const provenance = "source-reported-snapshot-review-only";
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+async function snapshotFixture(t) {
+  const f = await fixture(t);
+  const { directory, binding } = f.plan;
+  const query = `[out:json];node(${sample.node.id});out meta;`;
+  const raw = Buffer.from(
+    JSON.stringify({
+      version: 0.6,
+      generator: "Overpass API 0.7.62.4",
+      osm3s: {
+        timestamp_osm_base: "2026-01-02T00:00:00Z",
+        copyright:
+          "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.",
+      },
+      elements: [{ ...sample.node, timestamp: "2026-01-02T00:00:00Z" }],
+    }),
+  );
+  binding.rawSha256 = hash(raw);
+  const rawPath = join(directory, `overpass-${binding.rawSha256}.json`);
+  const envelope = JSON.stringify({
+    schema: "osm-overpass-snapshot-v2",
+    url: "https://ovp.dresel.systems/api-sa/interpreter",
+    method: "POST",
+    status: 200,
+    receivedAt: "2026-01-02T00:00:01.000Z",
+    query,
+    querySha256: hash(query),
+    rawSha256: binding.rawSha256,
+    rawBytes: raw.length,
+    license: sample.license,
+    credit: sample.credit,
+    attribution: sample.attribution,
+  });
+  binding.fileSha256 = hash(envelope);
+  await writeFile(rawPath, raw, { mode: 0o600 });
+  await writeFile(join(directory, sample.node.id + ".json"), envelope);
+  return { ...f, rawPath };
+}
+
+test("snapshot draft has a reserved source marker and requires two intact reads", async (t) => {
+  const { deps, plan, run, rawPath } = await snapshotFixture(t);
+  const { draft, decision } = await run();
+  assert.equal(decision, "review_only");
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.version, 1);
+  assert.deepEqual(draft.fields, {
+    title: sample.node.tags.name,
+    osmVersion: 7,
+    osmLatitude: 0.001,
+    osmLongitude: 0.002,
+    osmGeoSourceProvenance: provenance,
+  });
+  await assert.rejects(
+    prepareOsmDraft({ ...input, osmGeoSourceProvenance: null }, deps),
+    /OSM_SELECTION_INVALID/,
+  );
+  let reads = 0;
+  deps.resolvePlan = async () => {
+    if (++reads === 2) await writeFile(rawPath, "{}");
+    return plan;
+  };
+  await assert.rejects(run(), /OSM_NODE_UNPROVEN/);
+  assert.equal(reads, 2);
+});
+
+const reviewer = {
+  reviewerSubject: "fixture-owner",
+  reviewerRole: "PLATFORM_OWNER",
+  delegated: false,
+  capability: "content.manage",
+  stepUp: "confirmed",
+};
+
+function repositoryFor(doc) {
+  const writes = [];
+  const service = new ContentAdminApplicationService({
+    get: async (id) => (id === doc.id ? doc : null),
+    create: async (next) => writes.push(next) === 1,
+    replace: async (current, next) => {
+      assert.equal(current, doc);
+      writes.push(next);
+      return true;
+    },
+  });
+  return { service, writes };
+}
+
+test("server denies publication, scheduling and marker overrides, even with matching direct evidence", async (t) => {
+  const { draft } = await (await snapshotFixture(t)).run();
+  const direct = await fixture(t);
+  const original = { ...draft, fields: (await direct.run()).draft.fields };
+  const review = {
+    ...reviewer,
+    evidence: {
+      ...direct.plan.binding,
+      revision: draft.version,
+      latitude: sample.node.lat,
+      longitude: sample.node.lon,
+      category: "restaurants",
+      role: "representative",
+    },
+  };
+  const expected = {
+    id: draft.id,
+    destinationId: draft.destinationId,
+    locale: draft.locale,
+    expectedRevision: draft.version,
+    expectedStatus: draft.status,
+    expectedUpdatedAt: draft.updatedAt,
+  };
+  const publish = { ...expected, status: "published" };
+  const { service, writes } = repositoryFor(draft);
+  await assert.rejects(
+    service.transition(draft.id, publish, review),
+    /CONTENT_TRANSITION_INVALID/,
+  );
+  await assert.rejects(
+    service.transition(draft.id, {
+      ...expected,
+      status: "scheduled",
+      scheduledFor: "2099-01-01T00:00:00.000Z",
+    }),
+    /CONTENT_TRANSITION_INVALID/,
+  );
+  for (const osmGeoSourceProvenance of [null, "direct-versioned"]) {
+    const fields = { osmGeoSourceProvenance };
+    await assert.rejects(
+      service.create({ ...draft, fields }),
+      /CONTENT_INVALID_FIELDS/,
+    );
+    await assert.rejects(
+      service.revise(draft.id, fields, expected),
+      /CONTENT_INVALID_FIELDS/,
+    );
+  }
+  assert.deepEqual(writes, []);
+  const revised = await service.revise(draft.id, { title: "Edited" }, expected);
+  assert.equal(revised.fields.osmGeoSourceProvenance, provenance);
+  assert.deepEqual(writes, [revised]);
+
+  const v1Repo = repositoryFor(original);
+  const published = await v1Repo.service.transition(
+    original.id,
+    publish,
+    review,
+  );
+  assert.deepEqual(v1Repo.writes, [published]);
+  assert.equal(published.status, "published");
+  assert.equal(
+    JSON.parse(published.fields.osmGeoReceipt).fileSha256,
+    direct.plan.binding.fileSha256,
+  );
 });

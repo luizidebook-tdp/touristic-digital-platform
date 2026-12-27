@@ -1,4 +1,4 @@
-import fs, { open } from "node:fs/promises";
+import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -20,63 +20,203 @@ function verifiedCategory(tags) {
   return null;
 }
 
-export async function readOsmNode(dir, b) {
+export const snapshotProvenance = "source-reported-snapshot-review-only";
+const rawLimit = 512 * 1024;
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// JSON.parse validates syntax, but silently folds duplicate member names.
+// Count delimiters outside strings and compare to the surviving object keys.
+function parseEvidence(bytes) {
+  try {
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    let keys = 0;
+    const data = JSON.parse(text, (_, value) => {
+      if (value && typeof value === "object" && !Array.isArray(value))
+        keys += Object.keys(value).length;
+      return value;
+    });
+    const unquoted = text.replace(/"(?:[^"\\]|\\.)*"/gu, "");
+    return (unquoted.match(/:/gu) ?? []).length === keys ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+const fieldsOnly = (record, keys) =>
+  !!record &&
+  typeof record === "object" &&
+  !Array.isArray(record) &&
+  Object.keys(record).every((key) => keys.includes(key));
+
+const instant = (v) =>
+  typeof v === "string" &&
+  Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString().replace(".000Z", "Z") === v;
+
+function validNode(n) {
+  return (
+    n?.type === "node" &&
+    positive(n.id) &&
+    positive(n.version) &&
+    (!Object.hasOwn(n, "visible") || n.visible === true) &&
+    axis(n.lat, 90) &&
+    axis(n.lon, 180) &&
+    instant(n.timestamp)
+  );
+}
+
+// Snapshot clocks are source-reported, never a claim of canonical edit time.
+function selectSnapshot(raw, id, receivedAt) {
+  const body = parseEvidence(raw);
+  if (
+    !fieldsOnly(body, ["version", "generator", "osm3s", "elements"]) ||
+    body.version !== 0.6 ||
+    typeof body.generator !== "string" ||
+    !/^Overpass API 0\.7\.\d+(?:\.\d+)?(?: [a-f0-9]+)?$/u.test(
+      body.generator,
+    ) ||
+    !fieldsOnly(body.osm3s, ["timestamp_osm_base", "copyright"]) ||
+    body.osm3s.copyright !==
+      "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL." ||
+    !instant(body.osm3s.timestamp_osm_base) ||
+    Date.parse(body.osm3s.timestamp_osm_base) > Date.parse(receivedAt) ||
+    !Array.isArray(body.elements)
+  )
+    return null;
+  const ids = new Set();
+  let selected;
+  for (const n of body.elements) {
+    if (
+      !validNode(n) ||
+      ids.has(n.id) ||
+      Date.parse(n.timestamp) > Date.parse(body.osm3s.timestamp_osm_base) ||
+      !fieldsOnly(n, [
+        "type",
+        "id",
+        "version",
+        "timestamp",
+        "lat",
+        "lon",
+        "visible",
+        "tags",
+        "uid",
+        "user",
+        "changeset",
+      ])
+    )
+      return null;
+    ids.add(n.id);
+    if (String(n.id) === id) selected = n;
+  }
+  return selected;
+}
+
+export async function readOsmNode(dir, binding) {
+  const b = { ...binding };
   if (
     typeof b.sourceReference !== "string" ||
     !/^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference)
   )
     return null;
   const id = b.sourceReference.slice(9);
-  const h = await open(
-    join(dir, id + ".json"),
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const handle = await fs.open(dir, flags | constants.O_DIRECTORY);
   try {
-    const stat = await h.stat();
-    if (!stat.isFile() || stat.size > 16384 || stat.size < 1) return null;
-    const bytes = await h.readFile();
-    return bytes.length === stat.size ? decodeNode(bytes, b, id) : null;
+    const evidence = await readEvidence(handle, b, id, true);
+    return evidence?.node ?? null;
   } finally {
-    await h.close();
+    await handle.close();
   }
 }
 
-function decodeNode(bytes, b, id) {
-  if (createHash("sha256").update(bytes).digest("hex") !== b.fileSha256)
-    return null;
-  const r = JSON.parse(bytes.toString("utf8")),
-    n = r.node;
+async function readEvidence(dir, b, id, local) {
+  const envelope = await readBounded(join(pinned(dir), id + ".json"));
+  if (!envelope) return null;
+  const { bytes, stat } = envelope;
+  if (sha(bytes) !== b.fileSha256) return null;
+  const r = parseEvidence(bytes);
   if (
-    r.status !== 200 ||
-    r.url !==
-      "https://api.openstreetmap.org/api/0.6/node/" +
-        id +
-        "/" +
-        b.osmVersion +
-        ".json" ||
+    r?.status !== 200 ||
     r.credit !== "© OpenStreetMap contributors" ||
     r.license !== "ODbL-1.0" ||
     r.attribution !== "https://www.openstreetmap.org/copyright" ||
     !digest(r.rawSha256) ||
-    r.rawSha256 !== b.rawSha256 ||
-    n.type !== "node" ||
-    !positive(n.id) ||
-    String(n.id) !== id ||
-    n.version !== b.osmVersion ||
-    (Object.hasOwn(n, "visible") && n.visible !== true) ||
-    !axis(n.lat, 90) ||
-    !axis(n.lon, 180) ||
-    typeof n.timestamp !== "string" ||
-    !Number.isFinite(Date.parse(n.timestamp)) ||
-    new Date(n.timestamp).toISOString().replace(".000Z", "Z") !== n.timestamp
+    r.rawSha256 !== b.rawSha256
   )
     return null;
+  let n, raw;
+  if (Object.hasOwn(r, "schema")) {
+    if (
+      r.schema !== "osm-overpass-snapshot-v2" ||
+      !fieldsOnly(r, [
+        "schema",
+        "url",
+        "method",
+        "status",
+        "receivedAt",
+        "query",
+        "querySha256",
+        "rawSha256",
+        "rawBytes",
+        "license",
+        "credit",
+        "attribution",
+      ]) ||
+      r.url !== "https://ovp.dresel.systems/api-sa/interpreter" ||
+      r.method !== "POST" ||
+      typeof r.query !== "string" ||
+      !r.query.trim() ||
+      sha(r.query) !== r.querySha256 ||
+      !positive(r.rawBytes) ||
+      r.rawBytes > rawLimit ||
+      typeof r.receivedAt !== "string" ||
+      !Number.isFinite(Date.parse(r.receivedAt)) ||
+      new Date(r.receivedAt).toISOString() !== r.receivedAt
+    )
+      return null;
+    if (local) {
+      privateMode(await dir.stat(), 0o700);
+      privateMode(stat, 0o600);
+    }
+    const name = "overpass-" + r.rawSha256 + ".json";
+    const file = await readBounded(join(pinned(dir), name), rawLimit);
+    if (!file) return null;
+    if (local) privateMode(file.stat, 0o600);
+    if (file.bytes.length !== r.rawBytes || sha(file.bytes) !== r.rawSha256)
+      return null;
+    n = selectSnapshot(file.bytes, id, r.receivedAt);
+    if (!n || !verifiedCategory(n.tags)) return null;
+    raw = { name, bytes: file.bytes };
+  } else {
+    if (
+      ["query", "querySha256", "method", "provenance"].some((key) =>
+        Object.hasOwn(r, key),
+      ) ||
+      r.url !==
+        "https://api.openstreetmap.org/api/0.6/node/" +
+          id +
+          "/" +
+          b.osmVersion +
+          ".json"
+    )
+      return null;
+    n = r.node;
+    if (!validNode(n) || String(n.id) !== id) return null;
+  }
+  if (n.version !== b.osmVersion) return null;
   return {
-    lat: n.lat,
-    lon: n.lon,
-    version: n.version,
-    category: verifiedCategory(n.tags),
-    ...(Object.hasOwn(n, "visible") ? { visible: n.visible } : {}),
+    bytes,
+    raw,
+    node: {
+      lat: n.lat,
+      lon: n.lon,
+      version: n.version,
+      category: verifiedCategory(n.tags),
+      ...(Object.hasOwn(n, "visible") ? { visible: n.visible } : {}),
+      ...(raw ? { provenance: snapshotProvenance } : {}),
+    },
   };
 }
 
@@ -102,7 +242,10 @@ function osmProvisionEnabled() {
 }
 
 function privateMode(stat, mode) {
-  requireProof(stat.uid === process.getuid() && (stat.mode & 0o7777) === mode);
+  requireProof(
+    Number(stat.uid) === process.getuid() &&
+      (Number(stat.mode) & 0o7777) === mode,
+  );
 }
 
 function disjoint(root) {
@@ -193,12 +336,12 @@ async function openDir(path, expected) {
   }
 }
 
-async function readBounded(path, local) {
+async function readBounded(path, limit = 16384) {
   const h = await fs.open(path, flags);
   try {
     const before = await h.stat({ bigint: true });
-    requireProof(before.isFile() && before.size > 0n && before.size <= 16384n);
-    if (local) privateMode(await h.stat(), 0o600);
+    if (!before.isFile() || before.size < 1n || before.size > BigInt(limit))
+      return null;
     const size = Number(before.size);
     const bytes = Buffer.alloc(size + 1);
     const { bytesRead } = await h.read(bytes, 0, size + 1, 0);
@@ -209,16 +352,20 @@ async function readBounded(path, local) {
         before.mtimeNs === after.mtimeNs &&
         before.ctimeNs === after.ctimeNs,
     );
-    return bytes.subarray(0, size);
+    return { bytes: bytes.subarray(0, size), stat: before };
   } finally {
     await h.close();
   }
 }
 
-async function installEnvelope(dir, name, bytes) {
+async function installImmutable(dir, name, bytes, limit) {
   const file = join(pinned(dir), name);
-  const verify = async (path) =>
-    requireProof((await readBounded(path, true)).equals(bytes));
+  const verify = async (path) => {
+    const installed = await readBounded(path, limit);
+    requireProof(installed);
+    privateMode(installed.stat, 0o600);
+    requireProof(installed.bytes.equals(bytes));
+  };
   try {
     await verify(file);
     await dir.sync();
@@ -257,17 +404,22 @@ async function installEnvelope(dir, name, bytes) {
 
 export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
   if (!(await checkOsmProvision(plan, repositoryRoot, media))) return false;
-  const b = plan.binding;
+  const b = { ...plan.binding };
+  requireProof(
+    typeof b.sourceReference === "string" &&
+      /^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference),
+  );
   const id = b.sourceReference.slice(9);
   const name = id + ".json";
   const secrets = await openDir(source, source);
-  let bytes;
+  let evidence;
   try {
-    bytes = await readBounded(join(pinned(secrets), name), false);
+    evidence = await readEvidence(secrets, b, id, false);
   } finally {
     await secrets.close();
   }
-  const node = decodeNode(bytes, b, id);
+  requireProof(evidence);
+  const { node, bytes, raw } = evidence;
   const d = plan.scope.destination;
   requireProof(
     node?.category &&
@@ -291,7 +443,11 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
     }
     const dir = await openDir(leaf, directory);
     try {
-      await installEnvelope(dir, name, bytes);
+      // A partial installation can leave only inert, content-addressed raw bytes.
+      if (raw) await installImmutable(dir, raw.name, raw.bytes, rawLimit);
+      await installImmutable(dir, name, bytes);
+      // Validate the pair again after linking the envelope to a shared snapshot.
+      if (raw) requireProof(await readEvidence(dir, b, id, true));
       requireProof((await fs.realpath(pinned(dir))) === directory);
     } finally {
       await dir.close();
