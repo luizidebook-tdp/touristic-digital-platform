@@ -751,7 +751,7 @@ function actualPlaceDetailConsumer(
   const javascript = ts.transpileModule(
     `
       const {readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
-      const canonicalPlaceRuntimeAvailable=()=>canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
+      const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
       let styleGeneration=0;
@@ -788,6 +788,7 @@ function actualPlaceDetailConsumer(
           }
         }
         querySelector(selector){
+          if(selector.startsWith(".md-place-catalog-"))return this.querySelectorAll("*").find(node=>node.matches?.(selector))??null;
           if(selector===".md-place-section-return")return this.children.find(node=>node.matches?.(selector))??null;
           return selector===":scope > .md-assistant-contextual-copy"?this.children.find(node=>node.className==="md-assistant-contextual-copy")??null:null;}
         querySelectorAll(selector){
@@ -807,6 +808,7 @@ function actualPlaceDetailConsumer(
       const ASSISTANT_FLOW_MESSAGE_ID="assistant-category-results-message";
       const ASSISTANT_FLOW_RESULTS_ID="assistant-category-results";
       const area=new HTMLElement();
+      area.scrollTo=({top})=>{area.scrollTop=top;};
       const surface=new HTMLElement();surface.id="assistant-messages";surface.setAttribute("aria-hidden","false");surface.appendChild(area);elements.set(surface.id,surface);
       const dock=new HTMLElement();dock.id="unified-assistant-dock";dock.appendChild(surface);elements.set(dock.id,dock);
       dock.getBoundingClientRect=()=>({left:8,top:600,width:374,height:236,right:382,bottom:836});
@@ -902,7 +904,7 @@ function actualPlaceDetailConsumer(
         detailOrder:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.map(node=>node.className)??[],
         sheetCategory:()=>bindingRequest?.categoryLabel,
         detailTags:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-meta")?.children.map(n=>n.textContent)??[],
-        overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:catalogText(n)}))??[],
+        overviewCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-place-catalog-overview")?.querySelectorAll("*").filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:catalogText(n)}))??[],
         catalogCards:()=>elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description")?.children.filter(n=>n.className?.includes("md-place-catalog-card")).map(n=>({id:n.dataset.catalogItemId,productId:n.dataset.catalogProductId,text:catalogText(n)}))??[],
         descriptionDetails:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));return {text:toggle?body.children[0].textContent:body?.textContent??"",expanded:toggle?.getAttribute("aria-expanded")??undefined,label:toggle?.textContent};},
         toggleDescription:()=>{const body=elements.get(ASSISTANT_FLOW_MESSAGE_ID)?.children.find(n=>n.className==="md-assistant-place-detail-description");const toggle=body?.children.find(n=>n.className?.includes("md-place-detail-description-toggle"));if(!toggle)throw Error("Missing description toggle");toggle.listeners.get("click")?.();},
@@ -1191,8 +1193,8 @@ describe("canonical command lookup causality", () => {
           "renderContextualRail",
           "renderFlow",
           "renderPlaces",
-          "visibleEstimates",
-          "clearCatalogEstimates",
+          "catalogCleanups",
+          "clearCatalogControls",
           "localeObserver",
         ].includes(node.name.getText(ast))
       )
@@ -3797,6 +3799,171 @@ describe("published catalog actions on the selected place", () => {
         },
       };
     };
+    function catalogOverview(c: PlaceDetailConsumer) {
+      const message = c.document.getElementById(
+        "assistant-category-results-message",
+      )!;
+      const track = message.querySelector<HTMLElement>(
+        ".md-place-catalog-track",
+      );
+      const button = message.querySelector<
+        HTMLButtonElement & { listeners: Map<string, () => void> }
+      >(".md-place-catalog-view-all");
+      return {
+        message,
+        track,
+        button,
+        open: () => button!.listeners.get("click")!(),
+      };
+    }
+
+    function manyOffers() {
+      const d = fixture();
+      d.commerce.offers = ["first", "second", "third"].map((id) => ({
+        ...d.commerce.offers[0]!,
+        id,
+      }));
+      return d;
+    }
+
+    it.each([
+      ["pt", "Ver todas"],
+      ["en", "View all"],
+      ["es", "Ver todas"],
+      ["he", "הצגת כל ההצעות"],
+    ] as const)(
+      "exposes all offers only for a measured overflowing overview in %s",
+      async (locale, label) => {
+        const c = actualPlaceDetailConsumer(
+          locale,
+          manyOffers,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        let resize: (() => void) | undefined;
+        Object.assign(c.document.defaultView!, {
+          ResizeObserver: class {
+            constructor(callback: () => void) {
+              resize = callback;
+            }
+            observe() {}
+            disconnect() {
+              resize = undefined;
+            }
+          },
+        });
+        await c.select(location);
+        const before = c.snapshot();
+        const selected = c.getSelectedMarkerIds();
+        const { track, button, open, message } = catalogOverview(c);
+        expect(track!.getAttribute("role")).toBe("region");
+        expect(track!.getAttribute("aria-label")).toBeTruthy();
+        expect(track!.children).toHaveLength(3);
+        const ids = ["first", "second", "third"];
+        expect(c.overviewCards().map((card) => card.id)).toEqual(ids);
+        expect(button!.textContent).toBe(label);
+        expect(button!.type).toBe("button");
+        expect(button!.parentElement!.hidden).toBe(true);
+        Object.assign(track!, { clientWidth: 600, scrollWidth: 600 });
+        resize!();
+        expect(track!.tabIndex).toBe(-1);
+        expect(button!.parentElement!.hidden).toBe(true);
+        open();
+        expect(c.catalogCards()).toEqual([]);
+        Object.assign(track!, { clientWidth: 310 });
+        resize!();
+        expect(track!.tabIndex).toBe(0);
+        expect(button!.parentElement!.hidden).toBe(false);
+        c.setReadingScroll(37);
+        button!.focus();
+        // The shell observes the new message before the list settles.
+        queueMicrotask(() => c.setReadingScroll(900));
+        open();
+        await Promise.resolve();
+        expect(c.readingScroll()).toBe(0);
+        expect(c.document.activeElement).toBe(message);
+        expect(c.conversation.recentTurns().at(-1)?.userAction).toBe(action);
+        expect(catalogOverview(c).track).toBeNull();
+        expect(resize).toBeUndefined();
+        expect(c.catalogCards().map((card) => card.id)).toEqual(ids);
+        expect(control(c).input).toBeDefined();
+        Object.assign(track!, { clientWidth: 600 });
+        c.returnFromSection();
+        expect(c.readingScroll()).toBe(37);
+        expect(catalogOverview(c).track).toBe(track);
+        expect(button!.parentElement!.hidden).toBe(true);
+        expect(resize).toBeDefined();
+        expect(c.snapshot()).toEqual(before);
+        expect(c.getSelectedMarkerIds()).toEqual(selected);
+        expect(c.opened).toEqual([]);
+        expect(
+          c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+        ).toBe(false);
+      },
+    );
+    it("ignores detached, superseded and foreign catalog shortcuts", async () => {
+      const d = manyOffers();
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      let resize: () => void;
+      Object.assign(c.document.defaultView!, {
+        ResizeObserver: class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe(node: HTMLElement) {
+            Object.assign(node, { clientWidth: 280, scrollWidth: 760 });
+            resize();
+          }
+          disconnect() {}
+        },
+      });
+      await c.select(location);
+      const old = catalogOverview(c);
+      expect(old.button!.parentElement!.hidden).toBe(false);
+      d.revision = { id: "revised", number: 2 };
+      await c.select(location);
+      const current = catalogOverview(c);
+      expect(current.button).not.toBe(old.button);
+      old.open();
+      expect(c.catalogCards()).toEqual([]);
+      c.changeDestination("other");
+      current.open();
+      expect(c.catalogCards()).toEqual([]);
+      expect(c.opened).toEqual([]);
+    });
+    it("keeps one card full width and skips empty or unauthorized offer controls", async () => {
+      const d = fixture();
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      await c.select(location);
+      expect(c.overviewCards()).toHaveLength(1);
+      expect(catalogOverview(c).track).toBeNull();
+      expect(catalogOverview(c).button).toBeNull();
+      d.commerce.offers = [];
+      await c.select(location);
+      expect(c.overviewCards()).toEqual([]);
+      expect(catalogOverview(c).button).toBeNull();
+      d.commerce.offers = manyOffers().commerce.offers;
+      d.actions.secondaryActions[0]!.disabled = true;
+      await c.select(location);
+      expect(c.overviewCards()).toEqual([]);
+      expect(catalogOverview(c).button).toBeNull();
+    });
     function control(c: PlaceDetailConsumer) {
       const nodes = Array.from(
         c.document
