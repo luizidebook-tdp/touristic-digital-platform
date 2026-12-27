@@ -11,6 +11,9 @@ import {
 } from "@touristic/assistant";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
+import { createPublishedAssistantLookup } from "./assistant-published-destination-adapter.js";
+import { fetchPublishedAssistantPlaceDetails } from "./assistant-place-details-adapter.js";
+import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 
 function fetchInputUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
@@ -770,6 +773,318 @@ describe("destination-bound hours and more info", () => {
       }
     });
   }
+});
+
+describe("governed destination published details and hours", () => {
+  const weekdays = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+  ] as const;
+  const schedule = () => ({
+    timezone: "America/Bahia",
+    note: null,
+    days: weekdays.map((day) => ({
+      day,
+      closed: day !== "saturday",
+      periods:
+        day === "saturday" ? [{ opensAt: "22:00", closesAt: "02:00" }] : [],
+    })),
+  });
+  function owner(id: string): ResolvedPublicDestination {
+    return {
+      source: "destination-owner",
+      destination: {
+        id,
+        name: "Destino QA",
+        countryCode: "BR",
+        timezone: "America/Bahia",
+        currency: "BRL",
+        center:
+          id === "itacare"
+            ? { latitude: -14.27, longitude: -38.99 }
+            : { latitude: -14.79, longitude: -39.03 },
+        radiusMeters: 3000,
+        modules: { map: true, assistant: true, navigation: false },
+      },
+    };
+  }
+  function item(id: string, placeId = "qa-place") {
+    const { latitude: lat, longitude: lng } = owner(id).destination.center;
+    return {
+      id: placeId,
+      name: "Local QA",
+      category: "attractions",
+      lat,
+      lng,
+      destinationId: id,
+      presentation: { markerKey: "qa", priority: 1 },
+    };
+  }
+  function detail(id: string, openingHours: unknown = null) {
+    return {
+      profile: {
+        id: "qa-place",
+        destinationId: id,
+        name: "Local QA",
+        categoryId: "attractions",
+        shortDescription: "Descrição publicada QA",
+        location: {
+          ...owner(id).destination.center,
+          address: "Endereço QA",
+          area: "",
+        },
+        contact: { phone: null, whatsapp: null, website: null },
+        openingHours,
+      },
+      actions: {
+        placeId: "qa-place",
+        destinationId: id,
+        secondaryActions: [],
+      },
+      partial: {},
+      revision: { id: "qa-revision", number: 1 },
+    };
+  }
+  const page = (items: unknown[]) => ({ items, nextCursor: null });
+  const response = (value: unknown) =>
+    new Response(JSON.stringify(value), { status: 200 });
+  function fixture(id: string, responses: Response[]) {
+    let active: ResolvedPublicDestination | null = owner(id);
+    let current = true;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      expect(fetchInputUrl(input)).toContain(`/d/${id}/api/places/v1/`);
+      expect(init).toMatchObject({ method: "GET", redirect: "error" });
+      const next = responses.shift();
+      if (!next) throw new Error("Unexpected lookup");
+      return next;
+    });
+    const options = {
+      currentDestination: () => active,
+      isCurrent: () => current,
+      fetch,
+      mapboxAccessToken: "pk.test",
+    };
+    return {
+      options,
+      fetch,
+      replaceOwner() {
+        active = owner(id);
+      },
+      supersede() {
+        current = false;
+      },
+    };
+  }
+
+  it.each(["itacare", "ilheus-qa"])(
+    "uses published local descriptions and scoped IDs in %s without routing or Mapbox",
+    async (id) => {
+      const f = fixture(id, [response(page([item(id)])), response(detail(id))]);
+      const handlers = createAssistantBrowserDomainHandlers(f.options);
+      const result = await handlers.more_info?.(
+        request("more_info", "Local QA"),
+      );
+      expect(result?.text).toBe(
+        "Local QA · Endereço QA · Descrição publicada QA",
+      );
+      expect(result?.metadata).toMatchObject({
+        domain: "more_info",
+        state: "resolved",
+        place: "Local QA",
+        details: {
+          source: "canonical",
+          placeId: "qa-place",
+          destinationId: id,
+          openNow: null,
+        },
+      });
+      expect(result?.text).not.toContain("Morro");
+      expect(
+        result?.options?.some((option) => option.value === "como chegar"),
+      ).toBe(false);
+      expect(f.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("reuses the published weekly schedule, including an overnight period, regardless of day ordering", async () => {
+    const id = "itacare";
+    const hours = schedule();
+    hours.days.reverse();
+    const f = fixture(id, [
+      response(page([item(id)])),
+      response(detail(id, hours)),
+    ]);
+    const lookup = createPublishedAssistantLookup(f.options);
+    if (!lookup) throw new Error("Missing governed lookup");
+    const result = await fetchPublishedAssistantPlaceDetails(
+      lookup,
+      "Local QA",
+      "pt",
+      new Date("2026-09-27T04:30:00Z"),
+    );
+    expect(result?.openNow).toBe(true);
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers hours in the display language as an estimate from the published schedule", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-27T06:30:00Z"));
+    try {
+      const id = "ilheus-qa";
+      const f = fixture(id, [
+        response(page([item(id)])),
+        response(detail(id, schedule())),
+      ]);
+      const handlers = createAssistantBrowserDomainHandlers(f.options);
+      const base = request("hours", "Local QA");
+      const result = await handlers.hours?.({
+        ...base,
+        intent: {
+          ...base.intent,
+          entities: { ...base.intent.entities, language: "en" },
+        },
+      });
+      expect(result?.text).toBe(
+        "Local QA is closed now. Based on the published schedule; please confirm with the place.",
+      );
+      expect(result?.metadata).toMatchObject({
+        domain: "hours",
+        state: "resolved",
+        openNow: false,
+      });
+      expect(f.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    "incomplete",
+    "ambiguous-time",
+    "timezone",
+    "note",
+    "null",
+  ] as const)(
+    "does not invent an open or closed state from %s hours",
+    async (mode) => {
+      const id = "itacare";
+      const hours = schedule();
+      if (mode === "incomplete") hours.days.pop();
+      if (mode === "ambiguous-time")
+        hours.days.find((day) => day.day === "saturday")!.periods = [
+          { opensAt: "22:00", closesAt: "22:00" },
+        ];
+      const value =
+        mode === "timezone"
+          ? { ...hours, timezone: "UTC" }
+          : mode === "note"
+            ? { ...hours, note: "Confirmar horário especial" }
+            : mode === "null"
+              ? null
+              : hours;
+      const f = fixture(id, [
+        response(page([item(id)])),
+        response(detail(id, value)),
+      ]);
+      const handlers = createAssistantBrowserDomainHandlers(f.options);
+      const result = await handlers.hours?.(request("hours", "Local QA"));
+      expect(result?.metadata).toEqual({
+        domain: "hours",
+        state: "unavailable",
+        place: "Local QA",
+      });
+      expect(result?.text).toContain("Não encontrei um horário");
+      expect(f.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["homonym", "foreign-detail", "renamed-detail", "empty"] as const)(
+    "never falls back to Morro for %s",
+    async (mode) => {
+      const id = "itacare";
+      const renamed = detail(id);
+      renamed.profile.name = "Outro local";
+      const responses =
+        mode === "homonym"
+          ? [response(page([item(id), item(id, "qa-other")]))]
+          : mode === "empty"
+            ? [response(page([]))]
+            : [
+                response(page([item(id)])),
+                response(
+                  mode === "foreign-detail"
+                    ? detail("morro-de-sao-paulo")
+                    : renamed,
+                ),
+              ];
+      const f = fixture(id, responses);
+      const handlers = createAssistantBrowserDomainHandlers(f.options);
+      const result = await handlers.more_info?.(
+        request("more_info", "Local QA"),
+      );
+      expect(result?.metadata?.state).toBe("unavailable");
+      expect(
+        result?.options?.some((option) => option.value === "como chegar"),
+      ).toBe(false);
+      expect(f.fetch).toHaveBeenCalledTimes(
+        mode === "foreign-detail" || mode === "renamed-detail" ? 2 : 1,
+      );
+    },
+  );
+
+  it("preserves the navigation option for an unavailable ficha in the current Morro destination", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
+      fetch,
+    });
+    const result = await handlers.more_info?.(
+      request("more_info", "Segunda Praia"),
+    );
+    expect(result?.metadata?.state).toBe("unavailable");
+    expect(
+      result?.options?.some((option) => option.value === "como chegar"),
+    ).toBe(true);
+  });
+
+  it.each(["owner", "turn", "language"] as const)(
+    "drops a pending detail when the %s is superseded",
+    async (mode) => {
+      const id = "itacare";
+      const f = fixture(id, [response(page([item(id)]))]);
+      let finish!: (value: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      f.fetch
+        .mockImplementationOnce(async () => response(page([item(id)])))
+        .mockImplementationOnce(() => pending);
+      const handlers = createAssistantBrowserDomainHandlers(f.options);
+      const base = request("more_info", "Local QA");
+      const input = {
+        ...base,
+        intent: {
+          ...base.intent,
+          entities: { ...base.intent.entities, language: "pt" as "pt" | "en" },
+        },
+      };
+      const result = handlers.more_info?.(input);
+      await vi.waitFor(() => expect(f.fetch).toHaveBeenCalledTimes(2));
+      if (mode === "owner") f.replaceOwner();
+      else if (mode === "turn") f.supersede();
+      else input.intent.entities.language = "en";
+      finish(response(detail(id)));
+      expect((await result)?.metadata?.state).toBe("unavailable");
+      expect(f.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
 });
 
 // Morro's free-text search and photos still use its dedicated catalogs.
