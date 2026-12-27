@@ -3953,7 +3953,7 @@ describe("published catalog actions on the selected place", () => {
       }
     });
 
-    it.each(["visible", "return", "single"])(
+    it.each(["visible", "return", "single", "focused"])(
       "expires the overview offer without losing products or position (%s)",
       async (mode) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -3962,7 +3962,9 @@ describe("published catalog actions on the selected place", () => {
           d.commerce.offers[0]!.salesEndsAt = new Date(
             Date.now() + 1000,
           ).toISOString();
-          if (mode !== "single") {
+          if (mode === "focused")
+            d.commerce.offers.push({ ...d.commerce.offers[0]!, id: "second" });
+          else if (mode !== "single") {
             d.actions.secondaryActions.push({
               ...d.actions.secondaryActions[0]!,
               id: "products",
@@ -3989,6 +3991,7 @@ describe("published catalog actions on the selected place", () => {
           const before = c.snapshot();
           const { message, track } = catalogOverview(c);
           const product = track?.children[1];
+          if (mode === "focused") track!.focus();
           vi.advanceTimersByTime(999);
           expect(c.overviewCards()[0]?.text).toContain("12,90");
           if (mode === "return") {
@@ -3998,7 +4001,10 @@ describe("published catalog actions on the selected place", () => {
             c.returnFromSection();
             expect(c.document.activeElement).toBe(message);
           } else vi.advanceTimersByTime(1);
-          if (mode === "single") expect(c.overviewCards()).toEqual([]);
+          if (mode === "focused")
+            expect(c.document.activeElement).toBe(message);
+          if (mode === "single" || mode === "focused")
+            expect(c.overviewCards()).toEqual([]);
           else {
             expect(c.overviewCards()).toEqual([
               { id: "o", productId: "o", text: "Other" },

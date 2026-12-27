@@ -1865,6 +1865,10 @@ export function installExploreLocationsControl({
       ".md-place-catalog-action",
     );
     let hasOffers = false;
+    const focusMessage = () => {
+      message.tabIndex = -1;
+      message.focus({ preventScroll: true });
+    };
     const update = () => {
       if (!track) return;
       const overflow =
@@ -1873,7 +1877,7 @@ export function installExploreLocationsControl({
       if (action) {
         const focused = action.contains(document.activeElement);
         action.hidden = !overflow || !hasOffers;
-        if (focused && action.hidden) message.focus({ preventScroll: true });
+        if (focused && action.hidden) focusMessage();
       }
     };
     const Observer = document.defaultView?.ResizeObserver;
@@ -1898,12 +1902,13 @@ export function installExploreLocationsControl({
           next = Math.min(next, end);
         }
       }
-      update();
       if (!section.querySelector(".md-place-catalog-card")) {
+        if (section.contains(document.activeElement)) focusMessage();
         section.remove();
         discard();
         return;
       }
+      update();
       if (Number.isFinite(next))
         timer = setTimeout(refresh, Math.min(next - now, 2_147_483_647));
     };
