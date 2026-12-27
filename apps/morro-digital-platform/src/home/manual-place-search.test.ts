@@ -58,6 +58,31 @@ describe("manual search without an assistant or AI endpoint", () => {
       ),
     ).toBe("page2");
   });
+  it("does not present a legacy beach area for published nightlife on return", async () => {
+    const run = client([
+      {
+        items: [
+          {
+            ...place("place-toca-do-morcego", "Toca do Morcego"),
+            category: "nightlife",
+            lat: -13.3766787,
+            lng: -38.9172057,
+          },
+        ],
+        nextCursor: null,
+      },
+    ]);
+    const result = await run.search("Toca", "");
+    expect(result.results).toHaveLength(1);
+    const row = result.results[0]!;
+    expect(row).toMatchObject({
+      name: "Toca do Morcego",
+      placeId: "place-toca-do-morcego",
+      source: "canonical",
+    });
+    expect(row.area).toBeUndefined();
+  });
+
   it.each(["nightlife", "restaurants"])(
     "retains a published Toca identity in selected %s category",
     async (category) => {

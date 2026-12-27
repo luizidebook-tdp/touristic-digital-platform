@@ -408,7 +408,9 @@ export function installHomeDiscoverNavigation({
   };
 
   let returnConversation: (() => void) | undefined;
+  let returnFromSearch: (() => void) | undefined;
   const cancelReturn = (): void => {
+    returnFromSearch = undefined;
     returnConversation = undefined;
   };
   const restoreConversation = (): void => {
@@ -495,6 +497,7 @@ export function installHomeDiscoverNavigation({
   manualPanel.setAttribute("aria-labelledby", "home-manual-title");
   document.body.append(manualPanel);
   let searchAbort: AbortController | undefined;
+  let releaseEstimate: (() => void) | undefined;
   let manualAction = "tours";
   let manualPanelGeneration = 0;
   let manualOperationSequence = 0;
@@ -515,6 +518,8 @@ export function installHomeDiscoverNavigation({
   let refreshEditorial: (() => void) | undefined;
   let showingEditorial = false;
   const closeManual = (restoreFocus = false): void => {
+    releaseEstimate?.();
+    releaseEstimate = undefined;
     captureManualDraft?.();
     captureManualDraft = undefined;
     if (showingEditorial || (refreshEditorial && editorial))
@@ -525,6 +530,8 @@ export function installHomeDiscoverNavigation({
     manualPanelGeneration += 1;
     refreshManualLocale = undefined;
     searchAbort?.abort();
+    const restore = returnFromSearch;
+    returnFromSearch = undefined;
     manualPanel.hidden = true;
     if (manualAction === "promotions" || manualAction === "cart") {
       manualPanel.style.maxInlineSize = "";
@@ -532,8 +539,11 @@ export function installHomeDiscoverNavigation({
       manualPanel.style.bottom = "";
       manualPanel.style.maxBlockSize = "";
     }
-    if (restoreFocus && manualAction === "tours") profileButton?.focus();
-    else if (restoreFocus)
+    if (restoreFocus && manualAction === "tours") {
+      profileButton?.focus();
+      if (document.documentElement.dataset.destinationState !== "unavailable")
+        restore?.();
+    } else if (restoreFocus)
       nav
         ?.querySelector<HTMLElement>(`[data-home-nav-action="${manualAction}"]`)
         ?.focus();
@@ -542,16 +552,29 @@ export function installHomeDiscoverNavigation({
   let searchDestination = destination();
   const syncSearchDestination = () => {
     if (searchDestination === destination()) return;
-    if (!manualPanel.hidden && manualAction === "tours") closeManual();
+    if (
+      !manualPanel.hidden &&
+      (manualAction === "tours" ||
+        manualAction === "cart" ||
+        manualAction === "promotions")
+    ) {
+      closeManual();
+      setActive("explore");
+    }
     searchDestination = destination();
     manualSearchDraft = { query: "", category: "" };
     manualSearchState = undefined;
     manualOperationSequence += 1;
   };
   const showManual = (action: string, editorialKey?: string): void => {
+    const restore =
+      action === "tours" && !editorialKey && destination()
+        ? returnConversation
+        : undefined;
     closeProfile();
     closeManual();
     syncSearchDestination();
+    returnFromSearch = restore;
     const panelDestination = searchDestination;
     const panelGeneration = manualPanelGeneration;
     const panelIsCurrent = () =>
@@ -598,6 +621,12 @@ export function installHomeDiscoverNavigation({
       return;
     }
     if (action === "promotions" || action === "cart") {
+      const explore = getMorroDigitalApplication(document)?.exploreLocations;
+      if (action === "promotions" && explore?.openCurrentOffers?.()) {
+        closeManual();
+        setActive("explore");
+        return;
+      }
       const back = document.createElement("button");
       back.type = "button";
       back.className = "md-button md-button--primary";
@@ -636,6 +665,20 @@ export function installHomeDiscoverNavigation({
       });
       back.style.width = "100%";
       manualPanel.replaceChildren(header, status, back);
+      const review =
+        action === "cart" ? explore?.readLocalEstimate?.() : undefined;
+      if (review) {
+        status.style.whiteSpace = "pre-line";
+        const expired = () => {
+          if (panelIsCurrent())
+            status.textContent = currentCopy().cartUnavailable;
+        };
+        review.signal.addEventListener("abort", expired, { once: true });
+        releaseEstimate = () => {
+          review.signal.removeEventListener("abort", expired);
+          status.textContent = "";
+        };
+      }
       refreshManualLocale = () => {
         const labels = currentCopy();
         heading.textContent = labels[action];
@@ -643,7 +686,11 @@ export function installHomeDiscoverNavigation({
         status.textContent =
           action === "promotions"
             ? labels.promotionsUnavailable
-            : labels.cartUnavailable;
+            : review &&
+                !review.signal.aborted &&
+                explore?.readLocalEstimate?.()?.signal === review.signal
+              ? review.text
+              : labels.cartUnavailable;
         back.textContent = labels.backToMap;
       };
       refreshManualLocale();
@@ -1245,14 +1292,24 @@ export function installHomeDiscoverNavigation({
     profileButton?.focus();
   };
 
-  const localeObserver = new MutationObserver(() => {
+  const localeObserver = new MutationObserver((records) => {
+    // A destination may change and return before the observer runs.
+    if (
+      records.some((record) => record.attributeName === "data-destination-id")
+    )
+      returnFromSearch = undefined;
     syncSearchDestination();
     renderLocale();
     if (!manualPanel.hidden) refreshManualLocale?.();
   });
   localeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["lang", "data-destination-id"],
+    attributeFilter: [
+      "lang",
+      "data-destination-id",
+      "data-destination-state",
+      "data-destination-source",
+    ],
   });
 
   renderLocale();

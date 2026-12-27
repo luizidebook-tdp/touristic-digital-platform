@@ -181,6 +181,15 @@ export function createManualPlaceSearch(
               "placeId" in row &&
               Boolean(row.placeId && items.has(row.placeId)),
           );
+          // Rank with legacy metadata, but never label a published non-beach
+          // with the generic local "praia" tag on return from its detail.
+          const present = (row: ExploreSearchResult): ExploreSearchResult => {
+            const current = row.placeId && items.get(row.placeId);
+            if (!current || current.area || current.category === "beaches")
+              return row;
+            const { area, ...rest } = row;
+            return area === "praia" ? rest : row;
+          };
           const normalized = normalizeSearchText(query);
           // Named beaches are map features even when they have no business profile.
           const beach =
@@ -207,11 +216,16 @@ export function createManualPlaceSearch(
               source: first.source === "canonical" ? "canonical" : "map",
               results: [
                 first,
-                ...filter(published).filter((row) => row !== first),
+                ...filter(published)
+                  .filter((row) => row !== first)
+                  .map(present),
               ],
             };
           }
-          return { source: "canonical", results: filter(published) };
+          return {
+            source: "canonical",
+            results: filter(published).map(present),
+          };
         }
         if (cursors.has(result.nextCursor))
           throw new Error("MANUAL_SEARCH_CURSOR_CYCLE");
