@@ -90,3 +90,89 @@ describe("Control Center audit runtime", () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 });
+
+it("borrows only the verified staging Auth writer without owning its transaction", async () => {
+  const dbUrl = "mysql://auth_fixture@db.invalid/auth_fixture";
+  const env = {
+    NODE_ENV: "production",
+    RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+    CONTROL_CENTER_AUDIT_DATABASE_URL: dbUrl,
+    AUTH_DATABASE_URL: dbUrl,
+    STAGING_AUTH_DATABASE_NAME: "auth_fixture",
+    STAGING_AUTH_DATABASE_USER: "auth_fixture",
+  };
+  const appendOn = vi.fn().mockResolvedValue(undefined);
+  const append = vi.fn().mockResolvedValue(undefined);
+  const pool = { end: vi.fn().mockResolvedValue(undefined) };
+  class Store {
+    static appendOn = appendOn;
+    append = append;
+  }
+  const runtime = createAdminAuditRuntime({
+    getEnvironmentValue: (key) => env[key] ?? "",
+    async loadRuntime() {
+      return {
+        createAnalyticsMySqlPool: () => pool,
+        applyControlCenterAuditSchema: vi.fn().mockResolvedValue(undefined),
+        MySqlControlCenterAuditStore: Store,
+      };
+    },
+  });
+  const identity = {
+    database_name: "auth_fixture",
+    principal: "auth_fixture@%",
+  };
+  const connection = {
+    execute: vi.fn().mockResolvedValue([[identity]]),
+    beginTransaction: vi.fn(),
+    commit: vi.fn(),
+    rollback: vi.fn(),
+    destroy: vi.fn(),
+  };
+  const entry = { action: "test.owner-access", result: "success" };
+  const deny = (c = connection) =>
+    expect(runtime.appendOn(c, entry)).rejects.toThrow(
+      "CONTROL_CENTER_AUDIT_TRANSACTION_UNAVAILABLE",
+    );
+  await deny();
+  await runtime.start();
+  await deny(pool);
+  env.RENDER_SERVICE_NAME = "other-service";
+  await deny();
+  env.RENDER_SERVICE_NAME = "morro-digital-v2-staging";
+  env.AUTH_DATABASE_URL = "mysql://different@db.invalid/auth_fixture";
+  await deny();
+  env.AUTH_DATABASE_URL = dbUrl;
+  connection.execute.mockResolvedValueOnce([
+    [{ ...identity, principal: "other@%" }],
+  ]);
+  await deny();
+  connection.execute.mockResolvedValueOnce([
+    [{ ...identity, database_name: "other" }],
+  ]);
+  await deny();
+  connection.execute.mockImplementationOnce(async () => {
+    env.RENDER_SERVICE_NAME = "other-service";
+    return [[identity]];
+  });
+  await deny();
+  env.RENDER_SERVICE_NAME = "morro-digital-v2-staging";
+  expect(appendOn).not.toHaveBeenCalled();
+  expect(await runtime.appendOn(connection, entry)).toBe(true);
+  expect(connection.execute).toHaveBeenLastCalledWith(
+    "SELECT DATABASE() AS database_name, CURRENT_USER() AS principal",
+  );
+  expect(appendOn).toHaveBeenCalledTimes(1);
+  expect(appendOn).toHaveBeenCalledWith(connection, entry);
+  appendOn.mockRejectedValueOnce(new Error("fixture borrowed write failure"));
+  await expect(runtime.appendOn(connection, entry)).rejects.toThrow(
+    "fixture borrowed write failure",
+  );
+  expect(append).not.toHaveBeenCalled();
+  for (const method of ["beginTransaction", "commit", "rollback", "destroy"]) {
+    expect(connection[method]).not.toHaveBeenCalled();
+  }
+  await runtime.stop();
+  expect(await runtime.list()).toEqual([]);
+  await deny();
+});

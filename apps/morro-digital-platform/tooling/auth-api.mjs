@@ -424,6 +424,59 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     }
   }
 
+  // Internal signed envelope only: NOT authorization. The caller must hold
+  // the personal session registry, revocation and pinned issuer authority
+  // on its own Auth writer transaction, and reject signed Support Mode.
+  function readPersonalOwnerEnvelope(request) {
+    if (
+      !configured() ||
+      !request ||
+      typeof request !== "object" ||
+      delegatedSessions.has(request)
+    )
+      return null;
+    const cookies = parseCookies(firstHeader(request.headers?.cookie));
+    const active = verifySessionToken(cookies[sessionCookieName], secret);
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !active ||
+      active.unit !== undefined ||
+      active.role !== "PLATFORM_OWNER" ||
+      typeof active.subject !== "string" ||
+      !active.subject ||
+      typeof active.sessionId !== "string" ||
+      !active.sessionId ||
+      typeof active.authorityVersion !== "string" ||
+      !/^[1-9][0-9]{0,15}$/u.test(active.authorityVersion) ||
+      !Number.isSafeInteger(Number(active.authorityVersion)) ||
+      String(Number(active.authorityVersion)) !== active.authorityVersion ||
+      !Number.isSafeInteger(active.issuedAt) ||
+      active.issuedAt > now ||
+      !Number.isSafeInteger(active.expiresAt) ||
+      active.expiresAt <= now
+    )
+      return null;
+    const owner = configuredUserById(active.subject);
+    if (
+      owner?.id !== active.subject ||
+      owner.role !== "PLATFORM_OWNER" ||
+      owner.email !== active.email ||
+      !Array.isArray(owner.businessIds) ||
+      !Array.isArray(active.businessIds) ||
+      owner.businessIds.length !== active.businessIds.length ||
+      !active.businessIds.every((id) => owner.businessIds.includes(id))
+    )
+      return null;
+    return Object.freeze({
+      subject: active.subject,
+      sessionId: active.sessionId,
+      role: active.role,
+      issuedAt: active.issuedAt,
+      expiresAt: active.expiresAt,
+      authorityVersion: active.authorityVersion,
+    });
+  }
+
   async function currentSession(request) {
     if (!configured()) return null;
     const delegated = delegatedSessions.get(request);
@@ -886,6 +939,7 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
   return Object.freeze({
     authorizeBusinessRequest,
     authorizeMutation,
+    readPersonalOwnerEnvelope,
     consumeAdminMutationAttempt,
     claimAdminMutationReplay,
     listAdminUsers,

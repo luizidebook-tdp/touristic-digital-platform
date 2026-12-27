@@ -95,3 +95,27 @@ describe("MySqlControlCenterAuditStore", () => {
     expect(controlCenterAuditSchemaSql).not.toMatch(/\bDROP\b/u);
   });
 });
+
+it("appends on the borrowed executor without committing or reopening the transaction", async () => {
+  const execute = vi.fn().mockResolvedValue([{ affectedRows: 1 }]);
+  const connection = { execute, commit: vi.fn(), rollback: vi.fn() };
+  await MySqlControlCenterAuditStore.appendOn(connection as never, entry);
+  expect(execute).toHaveBeenCalledTimes(1);
+  const [sql, params] = execute.mock.calls[0] as [string, unknown[]];
+  expect(sql).toContain("INSERT INTO control_center_audit_entries");
+  expect(sql).not.toMatch(/\b(?:UPDATE|DELETE|COMMIT|ROLLBACK)\b/u);
+  expect(params).toContain(entry.actorUserId);
+  await expect(
+    MySqlControlCenterAuditStore.appendOn(connection as never, {
+      ...entry,
+      timestamp: "invalid",
+    }),
+  ).rejects.toThrow("CONTROL_CENTER_AUDIT_INVALID_TIMESTAMP");
+  expect(execute).toHaveBeenCalledTimes(1);
+  execute.mockRejectedValueOnce(new Error("fixture write failure"));
+  await expect(
+    MySqlControlCenterAuditStore.appendOn(connection as never, entry),
+  ).rejects.toThrow("fixture write failure");
+  expect(connection.commit).not.toHaveBeenCalled();
+  expect(connection.rollback).not.toHaveBeenCalled();
+});

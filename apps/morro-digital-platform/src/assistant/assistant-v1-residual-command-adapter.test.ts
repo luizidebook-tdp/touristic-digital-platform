@@ -395,3 +395,43 @@ describe("current-main residual command hardening", () => {
     expect(flyTo).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("published destination camera commands", () => {
+  it("centers and labels the confirmed destination rather than Morro", async () => {
+    const map = fakeMap();
+    const response = await executeAssistantV1ResidualCommand({
+      command: { type: "map_overview" },
+      language: "pt",
+      history: [],
+      map,
+      overview: { name: "Destino QA", center: [-38.99, -14.27] },
+    });
+    expect(map.flyTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        center: [-38.99, -14.27],
+        zoom: 14,
+      }),
+    );
+    expect(response.text).toBe("🗺️ Visão geral de Destino QA.");
+  });
+
+  it("focuses the unique canonical coordinate supplied by the scoped lookup", async () => {
+    const map = fakeMap();
+    const response = await executeAssistantV1ResidualCommand({
+      command: {
+        type: "map_focus_place",
+        place: { name: "Local QA", longitude: -38.98, latitude: -14.28 },
+      },
+      language: "en",
+      history: [],
+      map,
+    });
+    expect(map.flyTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        center: [-38.98, -14.28],
+        zoom: 17,
+      }),
+    );
+    expect(response.text).toBe("📍 Showing Local QA on the map.");
+  });
+});

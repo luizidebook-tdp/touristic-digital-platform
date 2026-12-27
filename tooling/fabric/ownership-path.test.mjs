@@ -847,7 +847,7 @@ test("session recovery paths belong only to auth and do not claim adjacent files
   }
 });
 
-test("assistant profile, context, V1 and domain i18n ownership adds only seven exact map paths", () => {
+test("assistant profile, context, V1 and published-destination ownership adds only eleven exact map paths", () => {
   const canonical = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
   const paths = [
     "packages/assistant/src/context-manager.ts",
@@ -857,6 +857,10 @@ test("assistant profile, context, V1 and domain i18n ownership adds only seven e
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.ts",
     "apps/morro-digital-platform/src/assistant/assistant-v1-intelligence-adapter.test.ts",
     "apps/morro-digital-platform/src/assistant/assistant-domain-i18n-integration.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts",
   ];
   const owners = (file, registry) =>
     registry.domains
@@ -892,6 +896,35 @@ test("assistant profile, context, V1 and domain i18n ownership adds only seven e
       owners(path, before),
       `unrelated ownership changed: ${path}`,
     );
+  }
+});
+
+test("Control Center audit paths have only exact auth ownership", () => {
+  const registry = JSON.parse(readFileSync(".morro/ownership.json", "utf8"));
+  const paths = [
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+    "services/analytics/src/control-center-audit.ts",
+    "services/analytics/src/control-center-audit.test.ts",
+  ];
+  for (const path of paths) {
+    const owners = registry.domains.filter((domain) =>
+      domain.pathPrefixes.some((prefix) => matchesOwnershipPath(path, prefix)),
+    );
+    assert.deepEqual(
+      owners.map((domain) => domain.id),
+      ["auth"],
+      path,
+    );
+    assert.deepEqual(owners[0].contracts, ["platform-authz"]);
+    assert.deepEqual(assertOwnershipCoverage([path], registry), {
+      covered: 1,
+    });
+    for (const alias of [path + ".bak", path + "/nested.ts"])
+      assert.throws(
+        () => assertOwnershipCoverage([alias], registry),
+        /FAST_GATE_OWNERSHIP_UNCOVERED/,
+      );
   }
 });
 

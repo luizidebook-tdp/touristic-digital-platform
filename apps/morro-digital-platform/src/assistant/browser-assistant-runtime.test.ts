@@ -208,6 +208,7 @@ function failureFixture(
     return { processInput, submitInput, onComposerInput, onCompositionStart, onCompositionEnd, onInputKeyDown, onOptionSelected, onVoiceResult, onVoiceError, onVoiceClick,
       destroy() { destroyed = true; },
       setTurn(turn) { executeInputTurn = turn; },
+      setLocalOnly() { executeInputTurn = (value) => controller.processUserInput(value, undefined, undefined, true); },
       failTurn() { executeInputTurn = async () => { throw new Error("turn failed"); }; } };
   `,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
@@ -221,6 +222,7 @@ function failureFixture(
     failTurn(): void;
     destroy(): void;
     setTurn(turn: () => Promise<AssistantDialogResponse>): void;
+    setLocalOnly(): void;
     onComposerInput(): void;
     onCompositionStart(): void;
     onCompositionEnd(): void;
@@ -559,6 +561,7 @@ function pendingAssistantFixture(
   resolveMenu?: typeof resolveAssistantMenuCommand,
   retainFlow = false,
   fallback?: AssistantDialogIntentHandler,
+  focus?: { uniquePlace: () => Promise<unknown>; execute: () => unknown },
 ) {
   const pending = deferredTurn();
   const handler = vi.fn<AssistantDialogIntentHandler>(() => pending.promise);
@@ -620,9 +623,15 @@ function pendingAssistantFixture(
     place: "Praia A",
     category: "beaches",
   });
+  const scoped = { destination: { id: "itacare" } };
   const dependencies = {
     activeMorroDestination,
-    managerOptions: { currentDestination },
+    managerOptions: {
+      currentDestination: focus ? () => scoped : currentDestination,
+    },
+    createPublishedAssistantLookup: () => ({ ...focus, current: () => true }),
+    executeAssistantV1ResidualCommand: focus?.execute,
+    navigationActive: false,
     document,
     conversation,
     options: { document, explore: { execute, getState: exploreState } },
@@ -754,6 +763,7 @@ function pendingAssistantFixture(
     "readRuntimeAction",
     "isUnknownArray",
     "readDeterministicExploreCommands",
+    "readPublishedAssistantFocusQuery",
   ]
     .map(runtimeFunction)
     .join("\n");
@@ -1868,6 +1878,7 @@ describe("canonical saved place action", () => {
     const append = vi.fn();
     const refresh = vi.fn();
     const parameters = {
+      managerOptions: { currentDestination },
       conversation: { issueSequence: vi.fn() },
       options: {
         document: {},
@@ -2353,6 +2364,7 @@ describe("contextual typed photo ownership", () => {
         speak = vi.fn(),
         removePhotoPresentation = vi.fn();
       const deps = {
+        managerOptions: { currentDestination },
         options: {
           document: Object.assign(document, {
             getElementById: () => ({
@@ -2694,4 +2706,89 @@ describe("canonical homonym selection", () => {
       expect(f.handler).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("governed local assistant runtime scope", () => {
+  it("discards a pending published focus after a newer Explore selection", async () => {
+    const wait = deferredTurn();
+    const focus = {
+      uniquePlace: vi.fn(async () => {
+        await wait.promise;
+        return { placeId: "qa-a", destinationId: "itacare" };
+      }),
+      execute: vi.fn(() => ({ text: "unexpected move" })),
+    };
+    const f = pendingAssistantFixture(undefined, false, undefined, focus);
+    const turn = f.process("mostrar no mapa Local QA");
+    await Promise.resolve();
+    f.conversation.issueSequence();
+    wait.resolve({ text: "resolved" });
+    const result = await turn;
+    expect(focus.uniquePlace).toHaveBeenCalledTimes(1);
+    expect(focus.execute).not.toHaveBeenCalled();
+    expect(result.metadata?.state).toBe("superseded");
+  });
+  it("preserves destination identity in deterministic canonical search commands", () => {
+    const compiled = ts.transpileModule(
+      [
+        runtimeFunction("isUnknownArray"),
+        runtimeFunction("readDeterministicExploreCommands"),
+        "return readDeterministicExploreCommands;",
+      ].join("\n"),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+    ).outputText;
+    const createReader = compileFunction(compiled) as () => (
+      response: AssistantDialogResponse,
+    ) => unknown;
+    const read = createReader();
+    expect(
+      read({
+        text: "Local QA",
+        metadata: {
+          deterministic: true,
+          exploreCommands: [
+            {
+              type: "show_search_results",
+              query: "Local",
+              results: [
+                {
+                  source: "canonical",
+                  placeId: "qa-a",
+                  destinationId: "itacare",
+                  name: "Local QA",
+                  category: "attractions",
+                  latitude: -14.27,
+                  longitude: -38.99,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toMatchObject([
+      {
+        type: "show_search_results",
+        results: [{ placeId: "qa-a", destinationId: "itacare" }],
+      },
+    ]);
+  });
+
+  it("does not ask the Morro resolver or provider for unavailable free-text routes", async () => {
+    const f = failureFixture(
+      "pt-BR",
+      ensureFeatureStyles,
+      {},
+      "itacare",
+      true,
+      "Itacaré",
+    );
+    f.setLocalOnly();
+    const response = await f.processInput("como chegar à Segunda Praia");
+    expect(response.metadata).toMatchObject({
+      navigation: "destination_not_found",
+    });
+    expect(f.resolveDestination).not.toHaveBeenCalled();
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.llm).not.toHaveBeenCalled();
+  });
 });

@@ -298,8 +298,13 @@ try {
       document,
       focusDelayMs: 0,
     });
+    const morroSnapshot = {
+      source: "destination-owner",
+      destination: { id: "morro-de-sao-paulo", modules: { assistant: true } },
+    };
     globalThis.__canonicalProof.runtime = installBrowserAssistantRuntime({
       document,
+      currentDestination: () => morroSnapshot,
       explore: application.exploreLocations,
       fetch: globalThis.fetch.bind(globalThis),
       navigation: {

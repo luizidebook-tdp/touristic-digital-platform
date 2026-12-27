@@ -108,7 +108,11 @@
         "apps/morro-digital-platform/src/assistant/assistant-place-details-adapter.test.ts",
         "apps/morro-digital-platform/src/navigation/navigation-session-bootstrap.ts",
         "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.ts",
-        "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.test.ts"
+        "apps/morro-digital-platform/src/assistant/assistant-conversation-orchestrator.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+        "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts"
       ],
       "contracts": []
     },
@@ -272,7 +276,11 @@
         "apps/morro-digital-platform/src/business-dashboard-client.ts",
         "apps/morro-digital-platform/src/business-dashboard-surface.ts",
         "packages/destinations/src/index.ts",
-        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs"
+        "apps/morro-digital-platform/tooling/auth-api-admin-policy.test.mjs",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+        "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+        "services/analytics/src/control-center-audit.ts",
+        "services/analytics/src/control-center-audit.test.ts"
       ],
       "contracts": ["platform-authz"]
     },

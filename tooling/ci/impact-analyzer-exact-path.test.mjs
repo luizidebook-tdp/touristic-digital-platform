@@ -640,7 +640,21 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
     "dashboard/login.css",
     authPolicyTest,
   ];
-  additions.auth = [authPolicyTest];
+  const assistantPublishedPaths = [
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts",
+  ];
+  const controlCenterAuditPaths = [
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+    "services/analytics/src/control-center-audit.ts",
+    "services/analytics/src/control-center-audit.test.ts",
+  ];
+  additions["assistant-conversation"].push(...assistantPublishedPaths);
+  additions.auth = [authPolicyTest, ...controlCenterAuditPaths];
+  additions["control-center"] = controlCenterAuditPaths;
   // These paths are registered at their exact positions, not appended.
   const positionalAdditions = {
     "assistant-conversation": {
@@ -685,6 +699,47 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
   delete restored.domains["commerce-restaurant-reservation"];
   delete restored.domains["control-center-contextual-portals"];
   assert.deepEqual(restored, before);
+});
+
+test("Assistant published places and Control Center audit have exact impact coverage", () => {
+  const assistant = [
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-published-destination-adapter.test.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.ts",
+    "apps/morro-digital-platform/src/assistant/assistant-v1-residual-command-adapter.test.ts",
+  ];
+  const audit = [
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.mjs",
+    "apps/morro-digital-platform/tooling/admin-audit-runtime.test.mjs",
+    "services/analytics/src/control-center-audit.ts",
+    "services/analytics/src/control-center-audit.test.ts",
+  ];
+  for (const path of [...assistant, ...audit]) {
+    const result = analyzeFiles([path]);
+    assert.equal(result.classificationBlocked, false, path);
+    assert.equal(result.needsBrowser, true, path);
+    assert.equal(result.needsVisual, true, path);
+    if (assistant.includes(path)) {
+      assert.deepEqual(result.domains, ["assistant-conversation"], path);
+      assert.equal(result.risk, "MEDIUM", path);
+      assert.ok(
+        result.suites.includes(
+          "assistant-conversation-continuity-browser-contract.yml",
+        ),
+        path,
+      );
+    } else {
+      assert.deepEqual(result.domains, ["auth", "control-center"], path);
+      assert.equal(result.risk, "HIGH", path);
+      assert.ok(
+        result.suites.includes("control-center-browser-contract.yml"),
+        path,
+      );
+      assert.ok(result.needsDatabase && result.needsFullSecurity, path);
+    }
+    for (const alias of [path + ".bak", path + "/nested.ts"])
+      assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
+  }
 });
 
 const manualImpactCases = [

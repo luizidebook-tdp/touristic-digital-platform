@@ -37,6 +37,7 @@ import {
   createAssistantBrowserDomainHandlers,
 } from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
+import { createPublishedAssistantLookup } from "./assistant-published-destination-adapter.js";
 import { createAssistantMessageDom } from "./assistant-message-dom.js";
 import {
   installAssistantContextualMessaging,
@@ -231,6 +232,15 @@ function isUnknownArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
 }
 
+function readPublishedAssistantFocusQuery(input: string): string | null {
+  const value = normalizeAssistantText(input);
+  return (
+    /^(?:mostrar no mapa|ver no mapa|localizar|onde fica|show on map|locate|where is|mostrar en el mapa|ubicar|donde esta) (.+)$/u.exec(
+      value,
+    )?.[1] ?? null
+  );
+}
+
 function readDeterministicExploreCommands(
   response: AssistantDialogResponse,
 ): readonly ExploreLocationsCommand[] {
@@ -308,6 +318,8 @@ function readDeterministicExploreCommands(
             item.source !== "local" &&
             item.source !== "mapbox") ||
           (item.placeId !== undefined && typeof item.placeId !== "string") ||
+          (item.destinationId !== undefined &&
+            typeof item.destinationId !== "string") ||
           (item.area !== undefined && typeof item.area !== "string") ||
           (item.description !== undefined &&
             typeof item.description !== "string")
@@ -322,6 +334,9 @@ function readDeterministicExploreCommands(
             longitude: item.longitude,
             ...(typeof item.placeId === "string"
               ? { placeId: item.placeId }
+              : {}),
+            ...(typeof item.destinationId === "string"
+              ? { destinationId: item.destinationId }
               : {}),
             ...(typeof item.area === "string" ? { area: item.area } : {}),
             ...(typeof item.description === "string"
@@ -865,16 +880,19 @@ export function installBrowserAssistantRuntime(
     navigation: options.navigation,
     resolver: createMorroAssistantV1DestinationResolver(),
   });
-  const domainHandlers = createAssistantBrowserDomainHandlers({
-    profile,
-    currentDestination: managerOptions.currentDestination,
-    ...(storage ? { storage } : {}),
-    ...(options.document.defaultView?.navigator.geolocation
-      ? { geolocation: options.document.defaultView.navigator.geolocation }
-      : {}),
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    ...(mapboxAccessToken ? { mapboxAccessToken } : {}),
-  });
+  const createDomainHandlers = (isCurrent?: () => boolean) =>
+    createAssistantBrowserDomainHandlers({
+      ...(isCurrent ? { isCurrent } : {}),
+      profile,
+      currentDestination: managerOptions.currentDestination,
+      ...(storage ? { storage } : {}),
+      ...(options.document.defaultView?.navigator.geolocation
+        ? { geolocation: options.document.defaultView.navigator.geolocation }
+        : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(mapboxAccessToken ? { mapboxAccessToken } : {}),
+    });
+  const domainHandlers = createDomainHandlers();
   const intelligenceHandlers = createAssistantV1IntelligenceHandlers({
     profile,
     currentDestination: managerOptions.currentDestination,
@@ -923,11 +941,23 @@ export function installBrowserAssistantRuntime(
     processUserInput(
       input: string,
       isCurrent: () => boolean = () => true,
+      requestHandlers = domainHandlers,
+      localOnly = false,
     ): Promise<AssistantDialogResponse> {
       const language = normalizeAssistantVoiceLanguage(
         options.document.documentElement.lang,
       );
       const bind = withPresentationLanguage(language, isCurrent);
+      const scopedRouteUnavailable = (): AssistantDialogResponse => {
+        const response = unavailableLocalInformation(language, "transport");
+        return {
+          ...response,
+          metadata: {
+            ...response.metadata,
+            navigation: "destination_not_found",
+          },
+        };
+      };
       // Bind writes to this request: a late handler must not replace the
       // context or append history after a newer shared conversation action.
       return createAssistantDialogController({
@@ -943,7 +973,7 @@ export function installBrowserAssistantRuntime(
         profile,
         handlers: Object.fromEntries(
           Object.entries({
-            ...domainHandlers,
+            ...requestHandlers,
             ...intelligenceHandlers,
             ...navigationHandlers,
             navigate: (
@@ -979,17 +1009,37 @@ export function installBrowserAssistantRuntime(
                     return unavailableLocalInformation(language, "transport");
                 }
               }
+              // Free-text route confirmation still uses a Morro-only resolver.
+              // New destinations navigate from their verified canonical fichas
+              // until the scoped confirmation binding is implemented.
+              if (localOnly) return scopedRouteUnavailable();
               return navigationHandlers.navigate(request);
             },
+            confirm: (request: Parameters<AssistantDialogIntentHandler>[0]) =>
+              localOnly &&
+              request.context.awaiting?.type === "confirmar_navegacao"
+                ? scopedRouteUnavailable()
+                : navigationHandlers.confirm
+                  ? navigationHandlers.confirm(request)
+                  : (requestHandlers.confirm?.(request) ?? null),
+            deny: (request: Parameters<AssistantDialogIntentHandler>[0]) =>
+              localOnly &&
+              request.context.awaiting?.type === "confirmar_navegacao"
+                ? scopedRouteUnavailable()
+                : navigationHandlers.deny
+                  ? navigationHandlers.deny(request)
+                  : (requestHandlers.deny?.(request) ?? null),
           }).map(([intent, handler]) => [
             intent,
             handler ? bind(handler) : undefined,
           ]),
         ),
         llm: bind(
-          createAssistantLlmHandler({
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }),
+          localOnly
+            ? () => null
+            : createAssistantLlmHandler({
+                ...(options.fetch ? { fetch: options.fetch } : {}),
+              }),
         ),
         defaultResponse: () => assistantRecoveryResponse(language),
         errorResponse: runtimeErrorResponse,
@@ -1398,11 +1448,14 @@ export function installBrowserAssistantRuntime(
     const generation = ++requestGeneration;
     releaseLanguageObservers();
     const requestLanguage = presentationLanguage();
+    const turnDestination = managerOptions.currentDestination();
+    const localOnly = turnDestination?.destination.id !== "morro-de-sao-paulo";
     const isCurrentTurn = () =>
       !destroyed &&
       generation === requestGeneration &&
-      presentationLanguage() === requestLanguage;
-    conversation.issueSequence();
+      presentationLanguage() === requestLanguage &&
+      (!localOnly || managerOptions.currentDestination() === turnDestination);
+    const inputSequence = conversation.issueSequence();
     let exploreSuperseded = false;
     const executeExplore = async (
       command: ExploreLocationsCommand,
@@ -1594,25 +1647,100 @@ export function installBrowserAssistantRuntime(
     }
 
     const residualCommand = resolveAssistantV1ResidualCommand(value);
-    if (residualCommand) {
+    const focusQuery = localOnly
+      ? readPublishedAssistantFocusQuery(value)
+      : null;
+    if (residualCommand || focusQuery) {
       const residualContext = context.getContext();
       const runtimeGlobal = globalThis as typeof globalThis &
         AssistantRuntimeEnvironmentGlobal;
       const defaultMapStyle =
         runtimeGlobal.__MORRO_RUNTIME_ENV__?.VITE_MAPBOX_STYLE?.trim();
-      const response = await executeAssistantV1ResidualCommand({
-        command: residualCommand,
-        language: presentationLanguage(),
-        history: residualContext.history,
-        ...(runtimeGlobal.mapboxPrimaryInstance
-          ? { map: runtimeGlobal.mapboxPrimaryInstance }
-          : {}),
-        ...(options.explore ? { explore: { execute: executeExplore } } : {}),
-        ...(defaultMapStyle ? { defaultMapStyle } : {}),
-        navigationActive,
+      const map = runtimeGlobal.mapboxPrimaryInstance;
+      const needsPublishedScope =
+        localOnly &&
+        (focusQuery !== null ||
+          residualCommand?.type === "map_focus_place" ||
+          residualCommand?.type === "map_overview");
+      let languageChanged = false;
+      const checkLanguage = (records: MutationRecord[]) => {
+        if (
+          presentationLanguage() !== requestLanguage ||
+          records.some(
+            ({ oldValue }) =>
+              normalizeAssistantVoiceLanguage(oldValue) !== requestLanguage,
+          )
+        )
+          languageChanged = true;
+      };
+      const Observer = options.document.defaultView?.MutationObserver;
+      const observer =
+        needsPublishedScope && Observer ? new Observer(checkLanguage) : null;
+      observer?.observe(options.document.documentElement, {
+        attributeFilter: ["lang"],
+        attributeOldValue: true,
       });
-      if (!isCurrentTurn() || exploreSuperseded) {
-        return dropStaleResponse();
+      if (observer) languageObservers.add(observer);
+      const current = () => {
+        checkLanguage(observer?.takeRecords() ?? []);
+        return (
+          !languageChanged &&
+          isCurrentTurn() &&
+          (!needsPublishedScope ||
+            (conversation.isCurrentSequence(inputSequence) &&
+              runtimeGlobal.mapboxPrimaryInstance === map))
+        );
+      };
+      let response: AssistantDialogResponse;
+      try {
+        let command = residualCommand;
+        const published = needsPublishedScope
+          ? createPublishedAssistantLookup({
+              currentDestination: managerOptions.currentDestination,
+              ...(options.fetch ? { fetch: options.fetch } : {}),
+              isCurrent: current,
+            })
+          : null;
+        if (needsPublishedScope && focusQuery && published) {
+          const place = await published.uniquePlace(focusQuery);
+          if (!current() || !published.current()) return dropStaleResponse();
+          command = place ? { type: "map_focus_place", place } : null;
+        } else if (
+          needsPublishedScope &&
+          (!published || residualCommand?.type === "map_focus_place")
+        ) {
+          // Never use the static Morro alias/coordinate in another destination.
+          command = null;
+        }
+        const overview = published?.destination;
+        response = command
+          ? await executeAssistantV1ResidualCommand({
+              command,
+              language: presentationLanguage(),
+              history: residualContext.history,
+              ...(map ? { map } : {}),
+              ...(options.explore
+                ? { explore: { execute: executeExplore } }
+                : {}),
+              ...(defaultMapStyle ? { defaultMapStyle } : {}),
+              ...(overview
+                ? {
+                    overview: {
+                      name: overview.name,
+                      center: [
+                        overview.center.longitude,
+                        overview.center.latitude,
+                      ],
+                    },
+                  }
+                : {}),
+              navigationActive,
+            })
+          : unavailableLocalInformation(requestLanguage, "search");
+        if (!current() || exploreSuperseded) return dropStaleResponse();
+      } finally {
+        if (observer && languageObservers.delete(observer))
+          observer.disconnect();
       }
 
       clearAssistantDomOptions(options.document);
@@ -1633,14 +1761,14 @@ export function installBrowserAssistantRuntime(
       );
       context.updateContext({
         lastIntent:
-          residualCommand.type === "history" ? "history" : "map_command",
+          residualCommand?.type === "history" ? "history" : "map_command",
         fallbackCount: 0,
       });
       context.addToHistory({ input: submittedValue, response: response.text });
       options.document.dispatchEvent(
         new CustomEvent("morro:assistant-residual-command-routed", {
           detail: {
-            command: residualCommand.type,
+            command: focusQuery ? "map_focus_place" : residualCommand?.type,
             source,
             state: response.metadata?.state ?? null,
           },
@@ -1651,12 +1779,14 @@ export function installBrowserAssistantRuntime(
     }
 
     const placeActionContext = context.getContext();
-    const placeAction = resolveAssistantV1PlaceAction({
-      input: value,
-      lastPlace: placeActionContext.lastPlace,
-      lastCategory: placeActionContext.lastCategory,
-      language: presentationLanguage(),
-    });
+    const placeAction = localOnly
+      ? null
+      : resolveAssistantV1PlaceAction({
+          input: value,
+          lastPlace: placeActionContext.lastPlace,
+          lastCategory: placeActionContext.lastCategory,
+          language: presentationLanguage(),
+        });
 
     if (placeAction) {
       if (!isCurrentTurn() || exploreSuperseded) {
@@ -1872,111 +2002,131 @@ export function installBrowserAssistantRuntime(
       );
     };
     let response: AssistantDialogResponse;
+    let retainObserver = false;
     try {
-      response = await controller.processUserInput(value, isCurrentResponse);
+      response = await controller.processUserInput(
+        value,
+        isCurrentResponse,
+        localOnly ? createDomainHandlers(isCurrentResponse) : undefined,
+        localOnly,
+      );
       if (!isCurrentResponse()) return dropStaleResponse();
+      retainObserver = localOnly;
     } catch (error) {
       if (!isCurrentResponse()) return dropStaleResponse();
       throw error;
     } finally {
-      if (observer && languageObservers.delete(observer)) observer.disconnect();
+      if (!retainObserver && observer && languageObservers.delete(observer))
+        observer.disconnect();
     }
 
-    appendStandardMessage("assistant", response.text, submittedValue);
-    const suppressedValues = new Set([
-      ...suppressOptionValues.map((value) => value.trim()).filter(Boolean),
-      ...readPlaceOwnedActionValues(options.document),
-    ]);
-    const rawResponseOptions =
-      optionOverride ?? readAssistantResponseOptions(response);
-    const responseOptions = rawResponseOptions.filter(
-      (option) => !suppressedValues.has(option.value),
-    );
-    const photoPresentation = readPhotoPresentation(response);
-    const photoResponse = isPhotoResponse(response);
+    const scopedPresentationCurrent = () => {
+      if (localOnly) checkLanguage(observer?.takeRecords() ?? []);
+      return isCurrentTurn() && (!localOnly || !languageChanged);
+    };
+    try {
+      appendStandardMessage("assistant", response.text, submittedValue);
+      const suppressedValues = new Set([
+        ...suppressOptionValues.map((value) => value.trim()).filter(Boolean),
+        ...readPlaceOwnedActionValues(options.document),
+      ]);
+      const rawResponseOptions =
+        optionOverride ?? readAssistantResponseOptions(response);
+      const responseOptions = rawResponseOptions.filter(
+        (option) => !suppressedValues.has(option.value),
+      );
+      const photoPresentation = readPhotoPresentation(response);
+      const photoResponse = isPhotoResponse(response);
 
-    if (photoPresentation) {
-      appendPhotoCarousel(options.document, photoPresentation);
-    }
-
-    if (photoResponse) {
-      const previousOptions =
-        preservePreviousOptions && previousPresentation
-          ? previousPresentation.options.filter(
-              (option) => !suppressedValues.has(option.value),
-            )
-          : [];
-      const photoOptions =
-        responseOptions.length > 0 ? responseOptions : previousOptions;
-      if (photoOptions.length > 0) {
-        renderPhotoActionOptions(options.document, photoOptions);
-        currentPresentation = snapshotPresentation(response.text, photoOptions);
-      } else {
-        currentPresentation = snapshotPresentation(response.text, []);
+      if (photoPresentation) {
+        appendPhotoCarousel(options.document, photoPresentation);
       }
-    } else {
-      if (responseOptions.length > 0) {
-        const renderedOptions = renderAssistantDomOptions(
-          options.document,
+
+      if (photoResponse) {
+        const previousOptions =
+          preservePreviousOptions && previousPresentation
+            ? previousPresentation.options.filter(
+                (option) => !suppressedValues.has(option.value),
+              )
+            : [];
+        const photoOptions =
+          responseOptions.length > 0 ? responseOptions : previousOptions;
+        if (photoOptions.length > 0) {
+          renderPhotoActionOptions(options.document, photoOptions);
+          currentPresentation = snapshotPresentation(
+            response.text,
+            photoOptions,
+          );
+        } else {
+          currentPresentation = snapshotPresentation(response.text, []);
+        }
+      } else {
+        if (responseOptions.length > 0) {
+          const renderedOptions = renderAssistantDomOptions(
+            options.document,
+            responseOptions,
+          );
+          revealLatestAssistantContent(options.document, renderedOptions);
+        }
+        currentPresentation = snapshotPresentation(
+          response.text,
           responseOptions,
         );
-        revealLatestAssistantContent(options.document, renderedOptions);
       }
-      currentPresentation = snapshotPresentation(
-        response.text,
-        responseOptions,
-      );
-    }
 
-    const runtimeAction = readRuntimeAction(response);
-    const deterministicCommands = readDeterministicExploreCommands(response);
-    let actionExecuted = false;
-    if (deterministicCommands.length > 0 && options.explore) {
-      actionExecuted = true;
-      for (const command of deterministicCommands) {
-        const executed = await executeExplore(command);
-        if (!isCurrentTurn() || exploreSuperseded) {
-          return dropStaleResponse();
+      const runtimeAction = readRuntimeAction(response);
+      const deterministicCommands = readDeterministicExploreCommands(response);
+      let actionExecuted = false;
+      if (deterministicCommands.length > 0 && options.explore) {
+        actionExecuted = true;
+        for (const command of deterministicCommands) {
+          const executed = await executeExplore(command);
+          if (!scopedPresentationCurrent() || exploreSuperseded) {
+            return dropStaleResponse();
+          }
+          if (!executed) {
+            actionExecuted = false;
+            break;
+          }
         }
-        if (!executed) {
-          actionExecuted = false;
-          break;
+      } else if (runtimeAction) {
+        if (options.explore) {
+          const command = resolveAssistantRuntimeAction(runtimeAction);
+          actionExecuted = command ? await executeExplore(command) : false;
+        } else {
+          actionExecuted = executeAssistantRuntimeAction(
+            options.document,
+            runtimeAction,
+          );
         }
       }
-    } else if (runtimeAction) {
-      if (options.explore) {
-        const command = resolveAssistantRuntimeAction(runtimeAction);
-        actionExecuted = command ? await executeExplore(command) : false;
-      } else {
-        actionExecuted = executeAssistantRuntimeAction(
-          options.document,
-          runtimeAction,
+      if (actionExecuted && scopedPresentationCurrent()) {
+        syncExploreContext();
+        options.document.dispatchEvent(
+          new CustomEvent("morro:assistant-action-executed", {
+            detail:
+              deterministicCommands.length > 0
+                ? { commands: deterministicCommands, source: "deterministic" }
+                : {
+                    action: runtimeAction,
+                    source:
+                      response.metadata?.fromLLM === true
+                        ? "llm"
+                        : "deterministic",
+                  },
+          }),
         );
       }
-    }
-    if (actionExecuted && isCurrentTurn()) {
-      syncExploreContext();
-      options.document.dispatchEvent(
-        new CustomEvent("morro:assistant-action-executed", {
-          detail:
-            deterministicCommands.length > 0
-              ? { commands: deterministicCommands, source: "deterministic" }
-              : {
-                  action: runtimeAction,
-                  source:
-                    response.metadata?.fromLLM === true
-                      ? "llm"
-                      : "deterministic",
-                },
-        }),
-      );
-    }
 
-    if (!isCurrentTurn() || exploreSuperseded) {
-      return dropStaleResponse();
+      if (!scopedPresentationCurrent() || exploreSuperseded) {
+        return dropStaleResponse();
+      }
+      voice?.speak(response.text, voiceLanguage());
+      return response;
+    } finally {
+      if (retainObserver && observer && languageObservers.delete(observer))
+        observer.disconnect();
     }
-    voice?.speak(response.text, voiceLanguage());
-    return response;
   };
 
   const processInputTurn = async (

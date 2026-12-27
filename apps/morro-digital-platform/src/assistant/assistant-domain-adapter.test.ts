@@ -6,8 +6,10 @@ import {
   analyzeAssistantIntent,
   createDefaultAssistantContext,
   type AssistantDialogIntentHandlerContext,
+  type AssistantDialogResponse,
   type AssistantProfileStorage,
 } from "@touristic/assistant";
+import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { createAssistantBrowserDomainHandlers } from "./assistant-domain-adapter.js";
 
 function fetchInputUrl(input: RequestInfo | URL): string {
@@ -533,6 +535,7 @@ describe("assistant browser domain adapter", () => {
       },
     );
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
 
@@ -561,6 +564,7 @@ describe("assistant browser domain adapter", () => {
       async () => new Response(null, { status: 200 }),
     );
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
 
@@ -590,6 +594,7 @@ describe("assistant browser domain adapter", () => {
     const fetchImplementation: typeof globalThis.fetch = async () =>
       new Response(null, { status: 404 });
     const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
       fetch: fetchImplementation,
     });
 
@@ -765,4 +770,299 @@ describe("destination-bound hours and more info", () => {
       }
     });
   }
+});
+
+// Morro's free-text search and photos still use its dedicated catalogs.
+describe("destination-bound search and photos", () => {
+  const legacyMorro = {
+    ...parityMorro,
+    source: "static-fallback" as const,
+  };
+  const itacare = {
+    ...parityMorro,
+    destination: { ...parityMorro.destination, id: "itacare" },
+  };
+  function assertUnavailable(
+    response: AssistantDialogResponse | null | undefined,
+    domain: "search" | "photos",
+  ) {
+    expect(response).toEqual({
+      text: "Não tenho informações locais verificadas para este destino.",
+      metadata: { domain, state: "destination_unavailable" },
+    });
+  }
+  const searchRequest = () =>
+    request("place_search", undefined, "Toca do Morcego");
+  const photoRequest = () => request("photos", "segunda");
+
+  it.each([
+    null,
+    itacare,
+    {
+      ...parityMorro,
+      destination: { id: "ilheus", modules: { assistant: true } },
+    },
+    {
+      ...parityMorro,
+      destination: {
+        ...parityMorro.destination,
+        modules: { assistant: false },
+      },
+    },
+    { ...legacyMorro, destination: morroDeSaoPauloDestination },
+  ])(
+    "returns no data or requests outside a verified Morro scope: %j",
+    async (active) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(null, { status: 404 }));
+      const handlers = createAssistantBrowserDomainHandlers({
+        currentDestination: () => active,
+        fetch,
+        mapboxAccessToken: "pk.test",
+      });
+      assertUnavailable(
+        await handlers.place_search?.(searchRequest()),
+        "search",
+      );
+      assertUnavailable(await handlers.photos?.(photoRequest()), "photos");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([parityMorro, legacyMorro])(
+    "preserves verified Morro local data: %j",
+    async (active) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) =>
+        init?.method === "HEAD"
+          ? new Response(null, { status: 200 })
+          : Response.json({ items: [], nextCursor: null }),
+      );
+      const handlers = createAssistantBrowserDomainHandlers({
+        currentDestination: () => active,
+        fetch,
+      });
+      const search = await handlers.place_search?.(searchRequest());
+      expect(search?.metadata).toMatchObject({
+        domain: "search",
+        state: "resolved",
+      });
+      expect(search?.text).toContain("Toca do Morcego");
+      const photos = await handlers.photos?.(photoRequest());
+      expect(photos?.metadata).toMatchObject({
+        domain: "photos",
+        state: "resolved",
+      });
+      expect(fetch).toHaveBeenCalledWith("/images/fotos/segunda_praia1.jpg", {
+        method: "HEAD",
+      });
+    },
+  );
+
+  it.each(["place_search", "photos"] as const)(
+    "discards a late %s and blocks further requests after destination changes",
+    async (intent) => {
+      let active = parityMorro;
+      let finish!: (value: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockReturnValueOnce(pending)
+        .mockResolvedValue(new Response(null, { status: 404 }));
+      const handlers = createAssistantBrowserDomainHandlers({
+        currentDestination: () => active,
+        fetch,
+        mapboxAccessToken: "pk.test",
+      });
+      const old = handlers[intent]?.(
+        intent === "photos" ? photoRequest() : searchRequest(),
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      active = itacare;
+      finish(
+        Response.json({
+          items: [
+            {
+              id: "place-x",
+              name: intent === "photos" ? "Segunda Praia" : "Toca do Morcego",
+              category: "beaches",
+              lat: -13.38,
+              lng: -38.91,
+              presentation: { markerKey: "beaches", priority: 1 },
+            },
+          ],
+          nextCursor: null,
+        }),
+      );
+      assertUnavailable(await old, intent === "photos" ? "photos" : "search");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("discards the V1 photo carousel when an asset probe expires after abort", async () => {
+    const controller = new AbortController();
+    let finish!: (value: Response) => void;
+    let started!: () => void;
+    const asset = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const probeStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (init?.method === "HEAD") {
+        started();
+        expect(init.signal).toBe(controller.signal);
+        return asset;
+      }
+      return Response.json({ items: [], nextCursor: null });
+    });
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
+      signal: controller.signal,
+      fetch,
+    });
+    const old = handlers.photos?.(photoRequest());
+    await probeStarted;
+    controller.abort();
+    finish(new Response(null, { status: 200 }));
+    assertUnavailable(await old, "photos");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late search when the request locale changes", async () => {
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => parityMorro,
+      fetch,
+      mapboxAccessToken: "pk.test",
+    });
+    const query = searchRequest();
+    query.intent.entities.language = "pt";
+    const old = handlers.place_search?.(query);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    query.intent.entities.language = "en";
+    finish(Response.json({ items: [], nextCursor: null }));
+    assertUnavailable(await old, "search");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an already aborted or absent scope before any lookup", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    for (const currentDestination of [undefined, () => parityMorro]) {
+      const handlers = createAssistantBrowserDomainHandlers({
+        ...(currentDestination
+          ? { currentDestination, signal: controller.signal }
+          : {}),
+        fetch,
+      });
+      assertUnavailable(await handlers.photos?.(photoRequest()), "photos");
+      assertUnavailable(
+        await handlers.place_search?.(searchRequest()),
+        "search",
+      );
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("published destination browser-domain wiring", () => {
+  const active = {
+    source: "destination-owner" as const,
+    destination: {
+      id: "itacare",
+      name: "Destino sintético",
+      countryCode: "BR",
+      timezone: "America/Bahia",
+      currency: "BRL",
+      center: { latitude: -14.27, longitude: -38.99 },
+      radiusMeters: 3000,
+      modules: { assistant: true, map: true, navigation: true },
+    },
+  };
+
+  it("queries only the active published catalog for a normal search intent", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "canonical-qa",
+                name: "Local QA",
+                category: "attractions",
+                lat: -14.27,
+                lng: -38.99,
+                destinationId: "itacare",
+                presentation: { markerKey: "qa", priority: 1 },
+              },
+            ],
+            nextCursor: null,
+          }),
+        ),
+    );
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => active,
+      fetch,
+      mapboxAccessToken: "synthetic-not-a-token",
+    });
+    const response = await handlers.place_search?.(
+      request("place_search", undefined, "Local"),
+    );
+    expect(response?.metadata).toMatchObject({
+      domain: "search",
+      state: "resolved",
+      count: 1,
+      exploreCommands: [
+        {
+          results: [{ placeId: "canonical-qa", destinationId: "itacare" }],
+        },
+      ],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetchInputUrl(fetch.mock.calls[0]![0])).toContain(
+      "/d/itacare/api/places/v1/map?",
+    );
+  });
+
+  it("declines repeated name-only favorites outside Morro without another pending operation", async () => {
+    const setItem = vi.fn();
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => active,
+      storage: { getItem: () => null, setItem },
+    });
+    const response = await handlers.favorites?.(
+      request("favorites", "Farol", "adicionar aos favoritos"),
+    );
+    expect(response?.metadata).toEqual({
+      domain: "favorites",
+      state: "destination_unavailable",
+    });
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("does not query the Morro nearby index or ask for GPS in Itacaré", async () => {
+    const geolocation = { getCurrentPosition: vi.fn() };
+    const handlers = createAssistantBrowserDomainHandlers({
+      currentDestination: () => active,
+      geolocation,
+    });
+    const response = await handlers.nearby?.(request("nearby"));
+    expect(response?.metadata).toMatchObject({
+      domain: "nearby",
+      state: "destination_unavailable",
+    });
+    expect(geolocation.getCurrentPosition).not.toHaveBeenCalled();
+  });
 });
