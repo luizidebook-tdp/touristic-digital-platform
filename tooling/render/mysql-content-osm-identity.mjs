@@ -63,6 +63,7 @@ function decodeNode(bytes, b, id) {
     !positive(n.id) ||
     String(n.id) !== id ||
     n.version !== b.osmVersion ||
+    (Object.hasOwn(n, "visible") && n.visible !== true) ||
     !axis(n.lat, 90) ||
     !axis(n.lon, 180) ||
     typeof n.timestamp !== "string" ||

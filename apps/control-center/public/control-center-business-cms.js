@@ -21,6 +21,22 @@ export const businessCmsContract = Object.freeze({
 });
 
 let businessCmsRuntimeUnavailable = false;
+let returnToBusiness;
+
+function businessListSuffix(query) {
+  const filters = new URLSearchParams();
+  for (const key of [
+    "query",
+    "destinationId",
+    "categoryId",
+    "publicationState",
+    "locationStatus",
+  ]) {
+    if (query.getAll(key).length === 1 && query.get(key))
+      filters.set(key, query.get(key));
+  }
+  return filters.size ? "?" + filters.toString() : "";
+}
 
 const lifecycleLabels = Object.freeze({
   draft: "Draft",
@@ -178,32 +194,57 @@ function filterMarkup(model, escapeHtml) {
     </section>`;
 }
 
-function businessRows(model, escapeHtml, contextualLink = () => null) {
+function businessRows(
+  model,
+  escapeHtml,
+  contextualLink = () => null,
+  suffix = "",
+  canOpenGlobal = false,
+) {
   const rows = safeArray(model.businesses);
   if (!rows.length) {
     return '<tr><td colspan="7" class="empty">Nenhuma empresa encontrada.</td></tr>';
   }
 
+  const requestedDestination = new URLSearchParams(suffix).get("destinationId");
+  const listedDestination = model.filters?.destinationId;
   return rows
     .map((entry) => {
       const businessId = entry.businessId ?? entry.id;
-      const contextual = contextualLink(entry);
+      const scopeMatches =
+        (!requestedDestination ||
+          entry.destinationId === requestedDestination) &&
+        (!listedDestination || entry.destinationId === listedDestination);
+      const contextual = scopeMatches ? contextualLink(entry) : null;
+      // The directory is a LEFT JOIN: only two explicit nulls identify
+      // a business without a linked Place. Invalid/partial rows are not global.
+      const unlinked =
+        scopeMatches && entry.placeId === null && entry.destinationId === null;
+      const globalHref =
+        typeof businessId === "string" &&
+        /^[a-z0-9][a-z0-9_-]{1,159}$/u.test(businessId)
+          ? `#businesses:${encodeURIComponent(businessId)}${suffix}`
+          : null;
+      const primaryHref =
+        contextual ?? (unlinked && canOpenGlobal ? globalHref : null);
+      const name = escapeHtml(entry.name ?? businessId);
+      const primaryLabel = contextual
+        ? "Abrir ficha da unidade"
+        : "Empresa global";
       return `
         <tr>
           <td>
-            <a href="#businesses:${encodeURIComponent(businessId)}">
-              <strong>${escapeHtml(entry.name ?? businessId)}</strong>
-            </a>
+            ${primaryHref ? `<a href="${escapeHtml(primaryHref)}"><strong>${name}</strong></a>` : `<strong>${name}</strong>`}
             <br />
-            <small>${escapeHtml(businessId)}</small>
+            <small>${escapeHtml(businessId)}${unlinked ? " · Empresa global" : ""}</small>
           </td>
           <td>${escapeHtml(entry.destinationName ?? entry.destinationId ?? "—")}</td>
           <td>${escapeHtml(entry.categoryName ?? entry.categoryId ?? "—")}</td>
           <td><span class="badge">${escapeHtml(statusLabel(entry.publicationState))}</span></td>
           <td>${escapeHtml(entry.locationStatus ?? (entry.placeId ? "confirmed" : "missing"))}</td>
           <td>${escapeHtml(entry.productCount ?? 0)} / ${escapeHtml(entry.offerCount ?? 0)}</td>
-          <td><a href="#businesses:${encodeURIComponent(businessId)}">Administrar</a>
-          ${contextual ? `<a href="${escapeHtml(contextual)}">Abrir ficha contextual</a>` : ""}</td>
+          <td>${primaryHref ? `<a href="${escapeHtml(primaryHref)}">${primaryLabel}</a>` : `<span>${unlinked ? "Acesso global indisponível" : "Ficha da unidade indisponível"}</span>`}
+          ${contextual && canOpenGlobal && globalHref ? `<a href="${escapeHtml(globalHref)}" title="Administração global, não a unidade selecionada">Empresa global</a>` : ""}</td>
         </tr>`;
     })
     .join("");
@@ -290,7 +331,14 @@ function wizardMarkup(model, escapeHtml) {
     </dialog>`;
 }
 
-function listMarkup(model, escapeHtml, canMutate, contextualLink) {
+function listMarkup(
+  model,
+  escapeHtml,
+  canMutate,
+  contextualLink,
+  suffix,
+  canOpenGlobal,
+) {
   return `
     <div class="callout">
       <strong>Business / Place CMS:</strong>
@@ -312,7 +360,7 @@ function listMarkup(model, escapeHtml, canMutate, contextualLink) {
             <th></th>
           </tr>
         </thead>
-        <tbody>${businessRows(model, escapeHtml, contextualLink)}</tbody>
+        <tbody>${businessRows(model, escapeHtml, contextualLink, suffix, canOpenGlobal)}</tbody>
       </table>
     </div>
     ${canMutate ? wizardMarkup(model, escapeHtml) : ""}`;
@@ -769,6 +817,28 @@ function bindTabs(root, onActivate = () => {}) {
 }
 
 function bindList(root, ctx, model) {
+  const table = root.querySelector(".table-wrap");
+  if (returnToBusiness) {
+    const link = [...root.querySelectorAll('a[href^="#businesses:"]')].find(
+      (a) => a.getAttribute("href") === returnToBusiness,
+    );
+    returnToBusiness = undefined;
+    link?.focus({ preventScroll: true });
+    link?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  table?.addEventListener("click", (event) => {
+    if (
+      event.button ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    returnToBusiness = event.target
+      .closest('a[href^="#businesses:"]')
+      ?.getAttribute("href");
+  });
   root
     .querySelector("#business-cms-filter-form")
     ?.addEventListener("submit", (event) => {
@@ -1212,16 +1282,52 @@ function bindDetail(root, ctx, detail) {
   }
 }
 
-export async function renderBusinessCms(
+export async function renderBusinessCms(ctx, businessId, options) {
+  if (ctx.isCurrent?.() === false) return;
+  const hash = globalThis.location?.hash ?? "";
+  const query = new URLSearchParams(
+    hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "",
+  );
+  const suffix = businessListSuffix(query);
+  const explicit = [...query.keys()].some((key) => key.startsWith("cc"));
+  try {
+    const contextual = businessId ? ctx.contextualRoute?.(businessId) : null;
+    if (
+      explicit &&
+      (!contextual || hash.indexOf("?") !== hash.lastIndexOf("?"))
+    )
+      throw Error("PORTAL_CONTEXT_INVALID");
+    return await renderBusinessRoute(
+      ctx,
+      businessId,
+      contextual,
+      suffix,
+      options,
+    );
+  } catch (error) {
+    if (!explicit) throw error;
+    if (ctx.isCurrent?.() === false) return;
+    ctx.content.innerHTML = `
+      <section class="card empty" role="alert">
+        <strong>Não foi possível carregar este módulo</strong>
+        <p>Não foi possível confirmar o acesso à ficha desta unidade. Confira a empresa e o destino ou tente novamente.</p>
+        <a href="#businesses${ctx.escapeHtml(suffix)}">← Empresas</a>
+      </section>`;
+    return false;
+  }
+}
+
+async function renderBusinessRoute(
   ctx,
   businessId,
+  contextual,
+  suffix,
   { legacyRender } = {},
 ) {
   if (ctx.isCurrent?.() === false) return;
   const canMutate = ctx.actorHasCapability("business.update");
 
   // Explicit place selection never uses global CMS or legacy fallback.
-  const contextual = businessId ? ctx.contextualRoute?.(businessId) : null;
   if (contextual) {
     const c = {
       kind: "business",
@@ -1305,6 +1411,8 @@ export async function renderBusinessCms(
         ctx.escapeHtml,
         canMutate,
         (entry) => ctx.contextualLink?.(entry, hashQuery),
+        suffix,
+        ctx.actorHasCapability("business.read"),
       );
       bindList(ctx.content, ctx, model);
       return true;
@@ -1333,7 +1441,10 @@ export async function renderBusinessCms(
     businessCmsRuntimeUnavailable = false;
     ctx.content.innerHTML =
       (ctx.supportEntityContext?.() ?? "") +
+      '<p class="callout">Empresa global — esta administração não representa a ficha de uma unidade selecionada.</p>' +
       detailTabs(detail, ctx.escapeHtml, canMutate);
+    const back = ctx.content.querySelector(".business-cms-detail-heading a");
+    if (back) back.href = "#businesses" + suffix;
     bindDetail(ctx.content, ctx, detail);
     return true;
   } catch (error) {
