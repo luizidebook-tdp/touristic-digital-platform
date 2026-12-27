@@ -1,5 +1,23 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-OSM-20261227": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/cc-osm-20261227",
+      "baseSha": "a92a16163ba359c529b7ab21e71d7b1c608b9219",
+      "paths": [
+        "apps/control-center/public/control-center-business-cms.js",
+        "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
+        "tooling/render/mysql-content-osm-identity.mjs",
+        "tooling/render/mysql-content-osm-identity.test.mjs",
+        ".morro/changesets/MD-CC-OSM-20261227.json"
+      ],
+      "domains": ["auth", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-27T06:16:49.017Z"
+    }
+  }
 }
