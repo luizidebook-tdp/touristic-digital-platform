@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/map-detail-shell-v8-20261227",
-      "baseSha": "a72f68b601b0edb358c7cbfed9f39a5fa8aab59d",
+      "baseSha": "5f597c18e7103dcdc7f08c7952557c8ac42c4ec2",
       "paths": [
         "apps/morro-digital-platform/public/explore-locations.css",
         "apps/morro-digital-platform/public/tourist-shell-v2.css",
