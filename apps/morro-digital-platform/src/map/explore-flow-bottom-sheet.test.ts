@@ -549,6 +549,71 @@ describe("explore flow bottom sheet states", () => {
     controller.destroy();
   });
 
+  it.each([
+    ["pt-BR", "Fechar painel"],
+    ["en-US", "Close panel"],
+    ["es-ES", "Cerrar panel"],
+    ["he-IL", "סגירת הלוח"],
+  ] as const)(
+    "keeps only one contextual toolbar action in %s, while standalone controls remain",
+    (lang, closeLabel) => {
+      const document = createDocument(lang);
+      const controller = installSheet(document);
+      const dock = document.createElement("div") as unknown as FixtureElement;
+      document.body.appendChild(dock);
+      const dismiss = vi.fn();
+      let current = true;
+      controller.showContextualControls({
+        dock: dock as unknown as HTMLElement,
+        contextKey: "places:1",
+        accessibleLabel: "Resultados",
+        initialState: "half",
+        isCurrent: () => current,
+        onDismiss: dismiss,
+      });
+      const toolbar = elementWithClass(
+        dock.descendants(),
+        "explore-flow-sheet-toolbar",
+      )!;
+      const controls = elementWithClass(
+        toolbar.descendants(),
+        "explore-flow-sheet-state-controls",
+      )!;
+      const handle = elementWithClass(
+        toolbar.descendants(),
+        "explore-flow-sheet-drag-handle",
+      )!;
+      const close = elementWithClass(
+        toolbar.descendants(),
+        "explore-flow-sheet-close",
+      )!;
+      const category = elementWithClass(
+        toolbar.descendants(),
+        "md-place-detail-header-category",
+      )!;
+      expect(
+        toolbar.descendants().filter((node) => node instanceof FixtureButton),
+      ).toEqual([close]);
+      expect(controls.hidden).toBe(true);
+      expect(handle.hidden).toBe(false);
+      expect(close.hidden).toBe(false);
+      expect(close.getAttribute("aria-label")).toBe(closeLabel);
+      expect(category.textContent).toBe("");
+      expect(category.hidden).toBe(true);
+      close.listeners.get("click")!();
+      expect(dismiss).toHaveBeenCalledTimes(1);
+      current = false;
+      close.listeners.get("click")!();
+      expect(dismiss).toHaveBeenCalledTimes(1);
+      controller.hideContextualControls();
+      show(controller, new FixtureElement("div"));
+      expect(controls.hidden).toBe(false);
+      expect(handle.hidden).toBe(false);
+      expect(controls.children).toHaveLength(3);
+      controller.destroy();
+    },
+  );
+
   it("restores focus when the close button invokes a consumer that hides the panel", () => {
     const document = createDocument();
     const origin = document.createElement("button") as unknown as FixtureButton;

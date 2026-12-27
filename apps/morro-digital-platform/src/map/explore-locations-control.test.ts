@@ -790,8 +790,8 @@ function actualPlaceDetailConsumer(
         prepend(node){this.children.unshift(node);}
         replaceChildren(...nodes){
           this.children=nodes;
-          // Like appendChild, the description must own its mounted cards for child.remove().
-          if(this.className==="md-assistant-place-detail-description")for(const node of nodes)if(node instanceof HTMLElement)node.parentNode=this;
+          // Both the overview and its inner description own removable published nodes.
+          if(this.id===ASSISTANT_FLOW_MESSAGE_ID||this.className==="md-assistant-place-detail-description")for(const node of nodes)if(node instanceof HTMLElement)node.parentNode=this;
           if(this.id==="runtime-status")this.textContent=nodes.map(node=>node.textContent??"").join("");
           if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.matches?.(".md-place-catalog-card")?catalogText(node):node.textContent).join("");
           if(this.id===ASSISTANT_FLOW_MESSAGE_ID){
@@ -3575,6 +3575,26 @@ describe("public place sharing URL boundary", () => {
     },
   );
 
+  it("shares the published place and area rather than a provisional map label", () => {
+    const consumer = shareConsumer("https://morro.example/", {
+      activeDestination: "morro-de-sao-paulo",
+      published: {
+        ...canonicalLocation("place-a"),
+        name: "Mirante",
+        area: "Centro",
+        destinationId: "morro-de-sao-paulo",
+      },
+    });
+    consumer.share();
+    expect(consumer.payloads).toEqual([
+      {
+        title: "Mirante",
+        text: "Mirante · Centro",
+        url: "https://morro.example/?placeId=place-a",
+      },
+    ]);
+  });
+
   it("does not share an ID from a stale or cross-destination detail", () => {
     const published = {
       ...canonicalLocation("place-a"),
@@ -3851,6 +3871,49 @@ describe("published catalog actions on the selected place", () => {
         open: () => button!.listeners.get("click")!(),
       };
     }
+
+    it("withdraws the storefront shortcuts on expiry without removing other products", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const d = fixture();
+        d.actions.secondaryActions.push({
+          ...d.actions.secondaryActions[0]!,
+          id: "products",
+          label: "Products",
+          value: "place-action:products:place-a",
+        });
+        d.commerce.products.push({
+          id: "another",
+          name: "Other",
+          description: "",
+        });
+        d.commerce.offers[0]!.salesEndsAt = new Date(
+          Date.now() + 1000,
+        ).toISOString();
+        const c = actualPlaceDetailConsumer(
+          "en",
+          () => d,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        await c.select(location);
+        const { message } = catalogOverview(c);
+        const links = () => message.querySelector(".md-place-catalog-links");
+        expect(Array.from(links()!.children, (n) => n.textContent)).toEqual([
+          "Information",
+          "Offers",
+          "Experiences",
+        ]);
+        vi.advanceTimersByTime(1000);
+        expect(links()).toBeNull();
+        expect(c.overviewCards().map((card) => card.id)).toEqual(["another"]);
+        expect(c.opened).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it("invalidates an open cart before reading after a detail closes", async () => {
       const c = actualPlaceDetailConsumer(
@@ -4532,6 +4595,58 @@ describe("published catalog actions on the selected place", () => {
       }
     });
   });
+  it.each([
+    ["pt", "Informações para a visita"],
+    ["en", "Plan your visit"],
+    ["es", "Prepara tu visita"],
+    ["he", "מידע לביקור"],
+  ] as const)(
+    "discloses only the current published visit details in %s",
+    async (locale, label) => {
+      const c = actualPlaceDetailConsumer(locale, (id) => {
+        const d = canonicalDetail(id);
+        return id !== "place-a"
+          ? d
+          : {
+              ...d,
+              profile: {
+                ...d.profile,
+                location: {
+                  ...d.profile.location,
+                  address: "Rua de teste, 12",
+                },
+                openingHours: {
+                  days: [
+                    {
+                      day: "monday",
+                      closed: false,
+                      periods: [{ opensAt: "08:00", closesAt: "16:00" }],
+                    },
+                  ],
+                  note: null,
+                },
+              },
+            };
+      });
+      await c.select(canonicalLocation("place-a"));
+      const visit = () =>
+        Array.from(
+          c.document.getElementById("assistant-category-results-message")!
+            .children,
+        ).find((node) => node.className === "md-place-visit");
+      const children = Array.from(visit()!.children).map(
+        (node) => node.textContent,
+      );
+      expect(children[0]).toBe(label);
+      expect(children[1]).toBe("Rua de teste, 12");
+      expect(children[2]).toContain("08:00–16:00");
+      expect(c.overviewCards()).toEqual([]);
+      await c.select(canonicalLocation("place-b"));
+      expect(visit()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    },
+  );
+
   it("shows the authorized published catalog directly in the pilot overview and preserves the place", async () => {
     const detailFor = (id: string) => {
       const detail = canonicalDetail(id, "");
@@ -4574,6 +4689,11 @@ describe("published catalog actions on the selected place", () => {
       ...canonicalLocation("place-a"),
       category: "nightlife",
     });
+    expect(
+      consumer.detailOrder().indexOf("md-place-catalog-overview"),
+    ).toBeLessThan(
+      consumer.detailOrder().indexOf("md-place-detail-secondary-actions"),
+    );
     expect(consumer.overviewCards().map((card) => card.id)).toEqual([
       "offer-a",
       "product-b",
@@ -5857,6 +5977,39 @@ describe("canonical detail media presentation", () => {
       ).toEqual([]);
     });
 
+    it.each([
+      ["/images/toca2.jpg", "/images/toca2.jpg"],
+      ["/images/foreign.jpg", "/images/toca.jpg"],
+    ])("opens only a published tapped slide: %s", (initial, expected) => {
+      const fixture = dom();
+      const input = media();
+      const figure = createPlaceDetailMedia(
+        fixture.document,
+        {
+          ...input,
+          gallery: [
+            {
+              ...input.coverImage!,
+              mediaId: "second",
+              providerReference: "/images/toca2.jpg",
+            },
+          ],
+        },
+        "place-toca",
+        "Toca",
+        "pt",
+        "Vida Noturna",
+        initial,
+      ) as unknown as ElementFixture;
+      expect(figure.children.find((node) => node.tagName === "img")?.src).toBe(
+        expected,
+      );
+      const count = figure.children.find(
+        (node) => node.className === "md-place-detail-gallery-counter",
+      )!;
+      expect(count.attributes["aria-live"]).toBe("polite");
+      expect(count.children[0]?.attributes["aria-hidden"]).toBe("true");
+    });
     it("ignores an obsolete image failure after switching photos", () => {
       const fixture = dom();
       const input = media();
