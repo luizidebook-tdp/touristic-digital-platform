@@ -1,34 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-CC-OSM-HUMAN-20261227": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/cc-osm-human-review-20261227",
-      "baseSha": "cfedce2cd0d5894406269d6cd56dff21b96f7943",
-      "paths": [
-        "apps/control-center/public/control-center-business-cms.js",
-        "apps/control-center/public/control-center.js",
-        "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
-        "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
-        "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
-        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
-        "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
-        "apps/morro-digital-platform/tooling/control-center-accessibility-browser-contract.mjs",
-        "services/content/src/content-admin-service.ts",
-        "services/content/src/mysql-content-repository.ts",
-        "services/content/src/mysql-integration.test.ts",
-        "tooling/render/mysql-content-osm-identity.mjs",
-        "tooling/render/mysql-content-osm-prepare.mjs",
-        "tooling/render/mysql-content-osm-prepare.test.mjs",
-        ".morro/changesets/MD-CC-OSM-HUMAN-20261227.json"
-      ],
-      "domains": ["auth", "business", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-27T12:09:50.098Z"
-    }
-  }
+  "claims": {}
 }
