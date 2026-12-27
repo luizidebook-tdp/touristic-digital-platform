@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-OSM-HUMAN-20261227-R2",
   "objective": "preserve-control-center-destination-directory-and-editorial-context-and-bind-verified-osm-v2-source-to-human-review",
-  "baseSha": "d0b001f20def4fd517ffc238a1a00fd998136de9",
-  "branch": "fix/cc-osm-human-review-20261227-r2",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "e48c69f5ec0873b8a93923ddfa2e46dc999358a6",
+  "branch": "chore/retire-cc-osm-human-r2-614",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
