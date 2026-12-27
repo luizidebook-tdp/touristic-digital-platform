@@ -386,6 +386,8 @@ export function installExploreFlowBottomSheet({
     boundContext = undefined;
     sheet.prepend(toolbar);
     close.hidden = false;
+    handle.hidden = false;
+    stateControls.hidden = false;
     category.hidden = true;
     category.textContent = "";
   };
@@ -402,13 +404,7 @@ export function installExploreFlowBottomSheet({
     if (next) setState(next);
   };
   handle.addEventListener("pointerdown", (event) => {
-    if (
-      destroyed ||
-      activeKind !== "explore" ||
-      (boundDock &&
-        (requestedContext !== boundContext || !boundContext?.isCurrent()))
-    )
-      return;
+    if (destroyed || activeKind !== "explore" || boundDock) return;
     resetDrag();
     dragStartY = event.clientY;
     dragPointerId = event.pointerId;
@@ -435,12 +431,18 @@ export function installExploreFlowBottomSheet({
       kind === "tour" ? copy.tourActions : copy.exploreActions,
     );
     stateControls.replaceChildren();
-    for (const target of ["peek", "half", "full"] as const) {
-      const button = createStateButton(document, target, copy);
-      button.addEventListener("click", () => {
-        if (button.isConnected && activeKind) setState(target);
-      });
-      stateControls.appendChild(button);
+    // The unified map dock grows with content and scrolls internally. Its
+    // only toolbar action is dismissal; standalone sheets keep height controls.
+    stateControls.hidden = Boolean(boundDock);
+    handle.hidden = false;
+    if (!boundDock) {
+      for (const target of ["peek", "half", "full"] as const) {
+        const button = createStateButton(document, target, copy);
+        button.addEventListener("click", () => {
+          if (button.isConnected && activeKind && !boundDock) setState(target);
+        });
+        stateControls.appendChild(button);
+      }
     }
     close.setAttribute("aria-label", copy.close);
     close.title = copy.close;
@@ -566,15 +568,7 @@ export function installExploreFlowBottomSheet({
           category.hidden = !category.textContent;
           if (!sameContext) setState(presentation.initialState, false);
           rebuildStateControls("explore");
-          if (sameContext && focusState) {
-            Array.from(stateControls.children)
-              .find(
-                (child): child is HTMLButtonElement =>
-                  child instanceof HTMLButtonElement &&
-                  child.dataset.sheetStateTarget === focusState,
-              )
-              ?.focus({ preventScroll: true });
-          }
+          if (focusState && !close.hidden) close.focus({ preventScroll: true });
           if (requestedContext === presentation && presentation.isCurrent())
             presentation.onBound?.();
         },

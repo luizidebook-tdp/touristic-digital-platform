@@ -1482,7 +1482,7 @@ body:has(#map[data-tour-flow-stage="stop"])
 
 /* Contextual Map dock: the active surface owns the height, not a second sheet. */
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
-  --md-unified-dock-message-max-height: min(38dvh, 24rem);
+  --md-unified-dock-message-max-height: min(52dvh, 28rem);
   --md-unified-dock-rich-max-height: var(--md-unified-dock-message-max-height);
 }
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state="peek"] {
@@ -1498,7 +1498,6 @@ body:has(#map[data-tour-flow-stage="stop"])
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
   > [data-explore-sheet-toolbar="true"] {
   flex: 0 0 auto;
-  grid-template-columns: 1fr;
   min-height: var(--md-touch-target-min);
 }
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
@@ -1521,7 +1520,7 @@ body:has(#map[data-tour-flow-stage="stop"])
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
   > #assistant-messages.md-assistant-message-region {
   flex: 0 1 auto;
-  min-height: 0 !important;
+  min-height: var(--md-dock-message-min, 0) !important;
 }
 #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
   > #assistant-messages
@@ -1557,15 +1556,15 @@ body:has(#map[data-tour-flow-stage="stop"])
       #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
     )
     #globe-map-control.md-map-control-stack {
-    top: calc(var(--md-shell-top) + 4rem);
+    top: var(--md-map-controls-top);
     right: var(--md-shell-gutter-end);
     bottom: auto;
-    flex-direction: row;
-    align-items: center;
+    flex-direction: column;
   }
   #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
     max-height: calc(
-      100dvh - var(--md-shell-top) - var(--md-shell-bottom) - 7.5rem
+      100dvh - var(--md-map-controls-end) - var(--md-shell-bottom) -
+        var(--md-space-2)
     );
   }
 }
@@ -1581,7 +1580,8 @@ body:has(#map[data-tour-flow-stage="stop"])
       #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
     )
     #globe-map-control.md-map-control-stack {
-    bottom: var(--md-shell-bottom);
+    top: var(--md-map-controls-top);
+    bottom: auto;
   }
 }
 
@@ -1604,6 +1604,7 @@ body:has(#map[data-tour-flow-stage="stop"])
 #unified-assistant-dock
   > [data-explore-sheet-toolbar="true"]
   .md-place-detail-header-category {
+  unicode-bidi: plaintext;
   grid-column: 1;
   grid-row: 1;
   color: var(--md-color-text-secondary);
@@ -1664,5 +1665,96 @@ body:has(#map[data-tour-flow-stage="stop"])
     )
     :is(.explore-flow-sheet-state-controls, .explore-flow-sheet-drag-handle) {
     display: none;
+  }
+}
+
+/* Map-first Assistant toolbar: content grows within its own scroll region. */
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"] {
+  direction: ltr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-height: var(--md-touch-target-min);
+  padding: 0 var(--md-space-3);
+  column-gap: var(--md-space-2);
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-state-controls {
+  display: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-drag-handle {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  align-self: start;
+  width: 2rem;
+  height: 0.25rem;
+  margin-top: var(--md-space-2);
+  pointer-events: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category[hidden]
+  ) {
+  border-bottom: 0;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]
+  .explore-flow-sheet-close:not([hidden]) {
+  grid-column: 3;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  color: var(--md-color-brand-strong);
+  background: transparent;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category:not([hidden])
+  )
+  .explore-flow-sheet-close:not([hidden]) {
+  grid-column: 2;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > [data-explore-sheet-toolbar="true"]:has(
+    .md-place-detail-header-category:not([hidden])
+  )
+  .explore-flow-sheet-drag-handle {
+  display: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  > #assistant-messages.md-assistant-message-region.has-rich-content
+  .minimize-button {
+  display: none;
+}
+#unified-assistant-dock[data-explore-sheet-kind="explore"]
+  #assistant-category-results-message:not(.md-assistant-place-detail-message) {
+  max-height: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  text-overflow: clip;
+  line-height: 1.45;
+}
+
+/* Short portrait can fit all four controls in one fixed row. */
+@media (max-height: 38rem) and (orientation: portrait) {
+  body:is(
+      [data-md-mode="discover"],
+      [data-md-mode="assistant"],
+      [data-md-mode="place"]
+    ):has(
+      #unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state]
+    )
+    #globe-map-control.md-map-control-stack {
+    top: calc(var(--md-shell-top) + 4rem);
+    flex-direction: row;
+    align-items: center;
+  }
+  #unified-assistant-dock.md-unified-assistant-dock[data-explore-sheet-kind="explore"][data-explore-sheet-state] {
+    max-height: calc(
+      100dvh - var(--md-shell-top) - 7.5rem - var(--md-shell-bottom)
+    );
   }
 }
