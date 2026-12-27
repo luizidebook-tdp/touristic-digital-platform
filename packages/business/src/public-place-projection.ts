@@ -29,7 +29,32 @@ export interface PublicOfferPrice {
   readonly currency: string;
 }
 
+/** One published offer is one lot. No reservation, payment or redemption token. */
+export type PublicAdmission = Readonly<
+  {
+    destinationId: string;
+    placeId: string;
+    businessId: string;
+    publishedRevision: number;
+    productKind: "business_experience";
+    subtype: "sunset" | "event" | "party";
+    ticketType: string;
+    tierLabel: string | null;
+    displayOrder: number;
+  } & (
+    | {
+        availability: "available";
+        price: PublicOfferPrice;
+        maxQuantity: number;
+        observedAt: string;
+        expiresAt: string;
+      }
+    | { availability: "sold_out" | "unavailable" }
+  )
+>;
+
 export interface PublicOfferSummary {
+  readonly admission?: PublicAdmission;
   readonly id: string;
   readonly productId: string;
   readonly name: string;
@@ -269,6 +294,192 @@ export interface PublicPlaceDetail {
     readonly id: string;
     readonly number: number;
   };
+}
+
+export interface AdmissionPreviewOwner {
+  readonly id: string;
+  readonly timezone: string;
+  readonly currency: string;
+  readonly modules: {
+    readonly map: boolean;
+    readonly marketplace: boolean;
+    readonly payments: boolean;
+  };
+}
+
+/** Sessions only, in the destination's local calendar. No rows means no evidence for that day. */
+export function publishedAdmissionSessions(
+  detail: PublicPlaceDetail,
+  owner: AdmissionPreviewOwner,
+) {
+  const { profile, actions, commerce, revision, partial } = detail;
+  if (
+    !owner.id?.trim() ||
+    owner.id !== profile.destinationId ||
+    actions.destinationId !== owner.id ||
+    !actions.businessId?.trim() ||
+    actions.placeId !== profile.id ||
+    !revision.id?.trim() ||
+    !Number.isSafeInteger(revision.number) ||
+    revision.number < 1 ||
+    owner.modules?.map !== true ||
+    owner.modules.marketplace !== true ||
+    owner.modules.payments !== false ||
+    !/^[A-Z]{3}$/u.test(owner.currency) ||
+    !owner.timezone?.trim() ||
+    !profile.capabilities.includes("tickets") ||
+    partial.commerce !== "ready" ||
+    partial.actions !== "ready" ||
+    !commerce
+  )
+    return Object.freeze([]);
+  let calendar;
+  try {
+    calendar = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: owner.timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    return Object.freeze([]);
+  }
+  const now = Date.now();
+  const sessions = [];
+  for (const offer of commerce.offers) {
+    const { admission, experienceStartsAt, experienceEndsAt } = offer;
+    if (
+      !admission ||
+      !offer.id?.trim() ||
+      !offer.productId?.trim() ||
+      offer.price !== null ||
+      commerce.offers.filter((row) => row.id === offer.id).length !== 1 ||
+      commerce.products?.filter((p) => p.id === offer.productId).length !== 1 ||
+      admission.productKind !== "business_experience" ||
+      admission.destinationId !== owner.id ||
+      admission.businessId !== actions.businessId ||
+      admission.placeId !== profile.id ||
+      admission.publishedRevision !== revision.number ||
+      !["sunset", "event", "party"].includes(admission.subtype) ||
+      !experienceStartsAt ||
+      !experienceEndsAt
+    )
+      continue;
+    const start = Date.parse(experienceStartsAt);
+    const salesEnd =
+      offer.salesEndsAt === null ? Infinity : Date.parse(offer.salesEndsAt);
+    if (!(
+      now < salesEnd &&
+      now < start &&
+      start < Date.parse(experienceEndsAt)
+    ))
+      continue;
+    let verified = null;
+    if (admission.availability === "available") {
+      const observed = Date.parse(admission.observedAt),
+        expiry = Date.parse(admission.expiresAt);
+      if (
+        observed <= now &&
+        now < expiry &&
+        expiry <= observed + 60_000 &&
+        expiry <= start &&
+        expiry <= salesEnd &&
+        Number.isSafeInteger(admission.maxQuantity) &&
+        admission.maxQuantity > 0 &&
+        admission.price?.currency === owner.currency &&
+        Number.isSafeInteger(admission.price.minorUnits) &&
+        admission.price.minorUnits > 0
+      )
+        verified = admission;
+    }
+    sessions.push(
+      Object.freeze({
+        offer,
+        day: calendar.format(start),
+        start,
+        experienceStartsAt,
+        experienceEndsAt,
+        subtype: admission.subtype,
+        ticketType: admission.ticketType,
+        tierLabel: admission.tierLabel,
+        displayOrder: admission.displayOrder,
+        availability: verified
+          ? ("available" as const)
+          : admission.availability === "sold_out"
+            ? ("sold_out" as const)
+            : ("unavailable" as const),
+        price: verified?.price ?? null,
+        maxQuantity: verified?.maxQuantity ?? 0,
+        expiresAt: verified?.expiresAt ?? null,
+      }),
+    );
+  }
+  return Object.freeze(
+    sessions.sort(
+      (a, b) =>
+        a.start - b.start ||
+        a.displayOrder - b.displayOrder ||
+        a.offer.id.localeCompare(b.offer.id),
+    ),
+  );
+}
+
+/** The exact offer references bind the in-memory cart to the open detail. No payment or hold. */
+export function previewAdmissionCart(
+  detail: PublicPlaceDetail,
+  owner: AdmissionPreviewOwner,
+  quantities: ReadonlyMap<PublicOfferSummary, number>,
+) {
+  if (!quantities.size) return null;
+  const sessions = publishedAdmissionSessions(detail, owner);
+  const lines = [];
+  let subtotalMinorUnits = 0;
+  for (const [offer, quantity] of quantities) {
+    const session = sessions.find((s) => s.offer === offer);
+    if (
+      !session?.price ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > session.maxQuantity
+    )
+      return null;
+    const {
+      price,
+      experienceStartsAt,
+      experienceEndsAt,
+      subtype,
+      ticketType,
+      tierLabel,
+    } = session;
+    const amountMinorUnits = price.minorUnits * quantity;
+    subtotalMinorUnits += amountMinorUnits;
+    if (!Number.isSafeInteger(subtotalMinorUnits)) return null;
+    lines.push(
+      Object.freeze({
+        offerId: offer.id,
+        productId: offer.productId,
+        name: offer.name,
+        experienceStartsAt,
+        experienceEndsAt,
+        subtype,
+        ticketType,
+        tierLabel,
+        quantity,
+        unitMinorUnits: price.minorUnits,
+        amountMinorUnits,
+      }),
+    );
+  }
+  return Object.freeze({
+    mode: "demo" as const,
+    destinationId: owner.id,
+    businessId: detail.actions.businessId,
+    placeId: detail.profile.id,
+    revisionId: detail.revision.id,
+    currency: owner.currency,
+    lines: Object.freeze(lines),
+    subtotalMinorUnits,
+  });
 }
 
 export interface PublicPlaceBoundingBox {
@@ -656,10 +867,37 @@ export function createPublicPlaceReadModel(
         throw new Error("PUBLIC_PLACE_ACTION_SCOPE_MISMATCH");
       }
 
+      // Media and action resolution can outlive an earlier inventory observation.
+      const now = Date.now();
+      const currentCommerce = commerce?.offers.some((offer) => offer.admission)
+        ? Object.freeze({
+            ...commerce,
+            offers: Object.freeze(
+              commerce.offers.filter((offer) => {
+                const a = offer.admission;
+                if (!a) return true;
+                return (
+                  !!scope &&
+                  actionsResult.status === "fulfilled" &&
+                  a.placeId === profile.id &&
+                  a.businessId === actions.businessId &&
+                  a.destinationId === profile.destinationId &&
+                  a.publishedRevision === record.publishedRevision &&
+                  now < Date.parse(offer.experienceStartsAt ?? "") &&
+                  (offer.salesEndsAt === null ||
+                    now < Date.parse(offer.salesEndsAt)) &&
+                  (a.availability !== "available" ||
+                    (Date.parse(a.observedAt) <= now &&
+                      now < Date.parse(a.expiresAt)))
+                );
+              }),
+            ),
+          })
+        : commerce;
       const detail = Object.freeze<PublicPlaceDetail>({
         profile,
         media,
-        commerce,
+        commerce: currentCommerce,
         actions,
         partial: Object.freeze({
           media: mediaInScope ? "ready" : "unavailable",

@@ -551,7 +551,7 @@ async function assertOwnedPlace(
   }
 }
 
-export function createCatalogRuntime(pool) {
+export function createCatalogRuntime(pool, admissionReader = null) {
   const repository = createMySqlCatalogRepository(pool);
   const service = createCatalogService(repository);
 
@@ -850,7 +850,7 @@ export function createCatalogRuntime(pool) {
         )
         .map((product) =>
           Object.freeze({
-            // Scoped public detail has no authoritative inventory facts.
+            // Availability belongs to an individual session, never the whole product.
             ...(scoped ? { from: null } : {}),
             id: String(product.id),
             name: product.name,
@@ -858,10 +858,52 @@ export function createCatalogRuntime(pool) {
           }),
         ),
     );
-    const now = new Date().toISOString();
+    let asOf = Date.now();
     const productById = new Map(
       products.map((product) => [product.id, product]),
     );
+    const caps = place.capabilities?.enabled ?? place.capabilities;
+    const ticketVenue =
+      scoped && Array.isArray(caps) && caps.includes("tickets");
+    const ticketPreview =
+      ticketVenue &&
+      destination?.id === place.destinationId &&
+      destination.modules?.map === true &&
+      destination.modules.marketplace === true &&
+      destination.modules.payments === false;
+    // Older snapshots omit sale fields. Preserve their description, never infer a live price.
+    const hasWindow = (offer) =>
+      offer.salesStartsAt !== undefined && offer.salesEndsAt !== undefined;
+    const inWindow = (offer) =>
+      (offer.salesStartsAt == null ||
+        Date.parse(offer.salesStartsAt) <= asOf) &&
+      (offer.salesEndsAt == null || Date.parse(offer.salesEndsAt) > asOf) &&
+      (offer.capacity == null ||
+        (Number.isSafeInteger(offer.capacity) && offer.capacity > 0));
+    let sessions = new Map();
+    if (ticketPreview && admissionReader?.readPublishedAdmissions) {
+      try {
+        sessions = await admissionReader.readPublishedAdmissions({
+          businessId: place.businessId,
+          destinationId: place.destinationId,
+          placeId: place.id,
+          publishedRevision,
+          currency: destination.currency,
+          offers: context.offers.filter(
+            (o) =>
+              (o.status === "active" || o.status === "sold_out") &&
+              hasWindow(o) &&
+              inWindow(o) &&
+              Date.parse(o.experienceStartsAt) > asOf,
+          ),
+        });
+      } catch {
+        // Keep the published catalog and menu usable when Ticketing is unavailable.
+      }
+    }
+    // A later lot may have taken longer to read than an earlier observation lives.
+    asOf = Date.now();
+    const now = new Date(asOf).toISOString();
     const offers = context.offers
       .filter((offer) => {
         if (
@@ -874,16 +916,35 @@ export function createCatalogRuntime(pool) {
           return false;
         }
         const result = evaluateOfferSellability(offer, { now });
-        return result.reason !== "EXPIRED" && result.reason !== "NOT_ACTIVE";
+        if (!scoped)
+          return result.reason !== "EXPIRED" && result.reason !== "NOT_ACTIVE";
+        return (
+          inWindow(offer) &&
+          (result.sellable ||
+            sessions.get(offer.id)?.availability === "sold_out")
+        );
       })
       .map((offer) => {
         const product = productById.get(String(offer.productId));
+        const session = sessions.get(offer.id);
+        const admission =
+          session?.availability === "available" &&
+          !(
+            Date.parse(session.observedAt) <= asOf &&
+            asOf < Date.parse(session.expiresAt)
+          )
+            ? null
+            : session;
+        const needsStock = ticketVenue && offer.experienceStartsAt != null;
         return Object.freeze({
           id: String(offer.id),
           productId: String(offer.productId),
           name: product?.name ?? "",
           description: product?.description ?? "",
-          price: offer.price,
+          ...(admission ? { admission } : {}),
+          // Older catalog estimators do not know the stock TTL or per-lot limit.
+          price:
+            needsStock || (scoped && !hasWindow(offer)) ? null : offer.price,
           salesEndsAt: offer.salesEndsAt,
           experienceStartsAt:
             typeof offer.experienceStartsAt === "string" &&
