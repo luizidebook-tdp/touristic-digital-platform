@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-MAP-DETAIL-SHELL-V8-20261227-R2",
   "objective": "refine-place-details-and-tourist-shell-using-v8-approved-design",
-  "baseSha": "cd7bb463198d98725e5e386b3a3b9abc689e1c2a",
+  "baseSha": "0f6a9a8cf390581b4be9978f5837e5b792ceb8d1",
   "branch": "feat/map-detail-shell-v8-20261227-r2",
   "state": "IMPLEMENTING",
   "risk": "high",
