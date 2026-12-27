@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-CATALOG-CAROUSEL-20261227",
   "objective": "compact-published-place-photos-and-catalog-preview-with-authorized-offer-list",
-  "baseSha": "ae4a01f4a13556c07bd59cfe8993a390181a5a18",
+  "baseSha": "9ab12b83a9e28864e47671f9cafbd544e12bbb6b",
   "branch": "feat/map-catalog-carousel-20261227",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {

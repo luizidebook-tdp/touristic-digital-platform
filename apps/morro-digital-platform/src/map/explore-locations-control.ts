@@ -1827,12 +1827,37 @@ export function installExploreLocationsControl({
     () => exploreFlowBottomSheet?.getContextualState() ?? null,
     (height) => exploreFlowBottomSheet?.setState(height),
   );
-  const visibleEstimates = new Set<() => void>();
-  const clearCatalogEstimates = () => {
-    for (const discard of visibleEstimates) discard();
+  const catalogCleanups = new Set<() => void>();
+  const clearCatalogControls = () => {
+    for (const discard of catalogCleanups) discard();
+  };
+  // Restoring a section reuses its nodes. Measure the connected track again
+  // because the viewport may have changed while the full catalog was open.
+  const observeCatalogTrack = (message: HTMLElement) => {
+    const track = message.querySelector<HTMLElement>(".md-place-catalog-track");
+    if (!track) return;
+    const action = message.querySelector<HTMLElement>(
+      ".md-place-catalog-action",
+    );
+    const update = () => {
+      const overflow =
+        track.clientWidth > 0 && track.scrollWidth > track.clientWidth;
+      track.tabIndex = overflow ? 0 : -1;
+      if (action) action.hidden = !overflow;
+    };
+    update();
+    const Observer = document.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    const observer = new Observer(update);
+    observer.observe(track);
+    const discard = () => {
+      observer.disconnect();
+      catalogCleanups.delete(discard);
+    };
+    catalogCleanups.add(discard);
   };
   const invalidateDetailPresentation = (): void => {
-    clearCatalogEstimates();
+    clearCatalogControls();
     if (activeStage !== "detail") return;
     detailPresentationEpoch += 1;
     viewportRestorer.cancel();
@@ -2820,13 +2845,13 @@ export function installExploreLocationsControl({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const discard = () => {
       if (timer !== undefined) clearTimeout(timer);
-      visibleEstimates.delete(discard);
+      catalogCleanups.delete(discard);
       quantity.value = "";
       total.hidden = true;
       total.textContent = "";
       estimate.remove();
     };
-    visibleEstimates.add(discard);
+    catalogCleanups.add(discard);
     const expire = () => {
       if (!current()) {
         const focused = document.activeElement === quantity;
@@ -2891,7 +2916,7 @@ export function installExploreLocationsControl({
     }>,
     catalogCards?: readonly PublicCatalogCard[],
   ): void => {
-    clearCatalogEstimates();
+    clearCatalogControls();
     const area = assistantMessagesArea(document);
     if (!area) return;
 
@@ -2994,6 +3019,7 @@ export function installExploreLocationsControl({
       message.setAttribute("aria-hidden", "false");
       requestAssistantOpen(document);
       layoutPremiumDetailActions();
+      observeCatalogTrack(message);
       area.scrollTop = restored.scrollTop;
       return;
     }
@@ -3185,8 +3211,55 @@ export function installExploreLocationsControl({
           he: "חוויות והצעות",
         }[locale];
         section.appendChild(heading);
+        // A single item needs neither a scroll target nor a truncated row.
+        const track =
+          cards.length > 1 ? document.createElement("div") : section;
+        if (track !== section) {
+          track.className = "md-place-catalog-track";
+          track.setAttribute("role", "region");
+          track.setAttribute("aria-label", heading.textContent);
+          section.appendChild(track);
+        }
         for (const card of cards)
-          section.appendChild(createCatalogCard(card, false));
+          track.appendChild(createCatalogCard(card, false));
+        if (
+          track !== section &&
+          offers.length &&
+          overviewDetail.pricedOffers &&
+          overviewDetail.revisionId
+        ) {
+          const action = "place-action:offers:" + overviewDetail.placeId;
+          const controls = document.createElement("div");
+          controls.className = "md-place-catalog-action";
+          controls.hidden = true;
+          const all = document.createElement("button");
+          all.type = "button";
+          all.className =
+            "md-button md-button--secondary md-place-catalog-view-all";
+          all.textContent = {
+            pt: "Ver todas",
+            en: "View all",
+            es: "Ver todas",
+            he: "הצגת כל ההצעות",
+          }[locale];
+          all.addEventListener("click", () => {
+            if (
+              controls.hidden ||
+              track.clientWidth <= 0 ||
+              track.scrollWidth <= track.clientWidth ||
+              !message.contains(all) ||
+              !ownsVisiblePresentation() ||
+              !canonicalPlaceRuntimeAvailable() ||
+              readActivePlaceDetail(action) !== overviewDetail ||
+              !activePlaceActionValues.includes(action)
+            )
+              return;
+            all.focus({ preventScroll: true });
+            handlePlaceAction(action);
+          });
+          controls.appendChild(all);
+          section.appendChild(controls);
+        }
         content.push(section);
       }
     }
@@ -3198,6 +3271,7 @@ export function installExploreLocationsControl({
     // The shell anchors a new rich detail once and preserves subsequent reading.
     if (!visual) area.scrollTop = area.scrollHeight;
     requestAssistantOpen(document);
+    if (visual) observeCatalogTrack(message);
   };
 
   const renderFlow = <
@@ -3661,11 +3735,16 @@ export function installExploreLocationsControl({
           const generation = interactionGeneration;
           const isSection = kind !== "info";
           const focused = document.activeElement;
-          const openedFromAction =
-            isSection &&
+          const fromOverview =
+            kind === "offers" &&
             focused instanceof HTMLElement &&
-            focused.dataset.contextRailOption === "true" &&
-            focused.dataset.value === value;
+            focused.matches(".md-place-catalog-view-all");
+          const openedFromAction =
+            fromOverview ||
+            (isSection &&
+              focused instanceof HTMLElement &&
+              focused.dataset.contextRailOption === "true" &&
+              focused.dataset.value === value);
           const current = (): PlaceSectionContext | null => {
             if (
               destroyed ||
@@ -3771,6 +3850,19 @@ export function installExploreLocationsControl({
               message.focus({ preventScroll: true });
             }
             const sequence = conversation.observability().asyncSequence;
+            if (fromOverview) {
+              // The shell's message observer scrolls to the latest chat line.
+              // Start this list at the first item only if it still owns the turn.
+              queueMicrotask(() => {
+                const view = current();
+                if (
+                  view?.message.contains(button) &&
+                  view.message.dataset.conversationTurnId === turn.id &&
+                  conversation.isCurrentSequence(sequence)
+                )
+                  view.area.scrollTo({ top: 0, behavior: "instant" });
+              });
+            }
             const section = { turnId: turn.id, sequence, button };
             const overview = (
               saved?: NonNullable<ReturnType<typeof capturePlaceSectionOrigin>>,
@@ -6067,7 +6159,7 @@ export function installExploreLocationsControl({
   const MutationObserverCtor = document.defaultView?.MutationObserver;
   const localeObserver = MutationObserverCtor
     ? new MutationObserverCtor((records) => {
-        clearCatalogEstimates();
+        clearCatalogControls();
         if (!records.some((record) => record.attributeName === "lang")) return;
         refreshCategoryPresentation();
         if (activeStage === "menu") restoreCategoryRail();
@@ -6400,7 +6492,7 @@ export function installExploreLocationsControl({
       };
     },
     destroy() {
-      clearCatalogEstimates();
+      clearCatalogControls();
       viewportRestorer.cancel();
       detailLifecycle?.dispose();
       detailLifecycle = undefined;

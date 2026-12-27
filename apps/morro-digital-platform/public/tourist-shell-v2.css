@@ -3413,7 +3413,7 @@ body[data-md-mode="discover"] .md-home-header h1 {
   padding: 0.25rem 0.5rem;
   border-radius: 1rem;
   background: var(--md-color-text-primary);
-  color: var(--md-color-text-inverse);
+  color: var(--md-color-surface);
   font-size: 0.8125rem;
   line-height: 1.125rem;
 }
@@ -3958,4 +3958,47 @@ html
   ):focus-visible {
   outline: 2px solid var(--md-focus-ring-color);
   outline-offset: 2px;
+}
+
+/* Compact published catalog overview: full authorized listing stays vertical. */
+#unified-assistant-dock .md-place-catalog-track {
+  display: flex;
+  margin-block-end: var(--md-space-3);
+  min-inline-size: 0;
+  gap: var(--md-space-3);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+}
+#unified-assistant-dock .md-place-catalog-track > .md-place-catalog-card {
+  flex: 0 0 min(76%, 19rem);
+  min-inline-size: 0;
+  margin-block: 0;
+  scroll-snap-align: start;
+}
+#unified-assistant-dock .md-place-catalog-track:focus-visible {
+  outline: var(--md-focus-ring-width) solid var(--md-focus-ring-color);
+  outline-offset: var(--md-focus-ring-offset);
+}
+@media (max-width: 47.99rem) {
+  #unified-assistant-dock
+    [data-place-detail-visual="true"]
+    .md-place-detail-media[data-media-state="ready"] {
+    max-height: 11rem;
+    aspect-ratio: 2 / 1;
+  }
+}
+
+@media (min-width: 48rem) {
+  #unified-assistant-dock .md-place-catalog-track > .md-place-catalog-card {
+    flex-basis: calc((100% - var(--md-space-3)) / 2);
+  }
+}
+
+/* A full-width catalog cannot also reserve the chat bubble's outer margin. */
+#unified-assistant-dock
+  .md-assistant-place-detail-message:has(
+    > .md-assistant-place-detail-description > .md-place-catalog-card
+  ) {
+  margin-inline: 0;
 }
