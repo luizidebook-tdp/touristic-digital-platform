@@ -4,6 +4,8 @@ import { normalizeSearchText } from "@touristic/search";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
 import { createPublicPlaceMapClient } from "../map/public-place-map-client-v2.js";
 import { resolveMorroAssistantDestinationV1 } from "./assistant-v1-place-resolver.js";
+import type { PublishedAssistantLookup } from "./assistant-published-destination-adapter.js";
+import type { AssistantDomainLanguage } from "./assistant-domain-copy.js";
 
 const CANONICAL_DESTINATION_ID = "morro-de-sao-paulo";
 const CANONICAL_DESTINATION_BBOX = Object.freeze([
@@ -21,6 +23,8 @@ export interface AssistantPlaceDetails {
   readonly mapboxId: string | null;
   readonly source?: "canonical";
   readonly placeId?: string;
+  readonly destinationId?: string;
+  readonly description?: string | null;
 }
 
 export interface AssistantPlaceDetailsAdapterOptions {
@@ -227,6 +231,113 @@ function canonicalOpenNow(
       }
     }
     return false;
+  } catch {
+    return null;
+  }
+}
+
+/** Only a complete, unambiguous published weekly schedule supports an open-state estimate. */
+function publishedOpenNow(
+  value: unknown,
+  timezone: string,
+  now: Date,
+): boolean | null {
+  const hours = asRecord(value);
+  if (
+    !hours ||
+    hours.timezone !== timezone ||
+    !Array.isArray(hours.days) ||
+    hours.days.length !== 7 ||
+    (hours.note !== null &&
+      (typeof hours.note !== "string" || Boolean(hours.note.trim())))
+  )
+    return null;
+  const weekdays = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+  ];
+  const days: {
+    day: string;
+    closed: boolean;
+    periods: { opensAt: string; closesAt: string }[];
+  }[] = [];
+  for (const weekday of weekdays) {
+    const matches = hours.days
+      .map(asRecord)
+      .filter((day) => day?.day === weekday);
+    const day = matches[0];
+    if (
+      matches.length !== 1 ||
+      !day ||
+      typeof day.closed !== "boolean" ||
+      !Array.isArray(day.periods) ||
+      (day.closed ? day.periods.length !== 0 : day.periods.length === 0)
+    )
+      return null;
+    const periods: { opensAt: string; closesAt: string }[] = [];
+    for (const raw of day.periods) {
+      const period = asRecord(raw);
+      if (
+        !period ||
+        typeof period.opensAt !== "string" ||
+        typeof period.closesAt !== "string"
+      )
+        return null;
+      const opens = parseMinutes(period.opensAt);
+      const closes = parseMinutes(period.closesAt);
+      if (opens === null || closes === null || opens === closes) return null;
+      periods.push({ opensAt: period.opensAt, closesAt: period.closesAt });
+    }
+    days.push({ day: weekday, closed: day.closed, periods });
+  }
+  return canonicalOpenNow({ timezone, days }, now);
+}
+
+/** Read the same canonical ficha that owns the published place in this destination. */
+export async function fetchPublishedAssistantPlaceDetails(
+  lookup: PublishedAssistantLookup,
+  place: string,
+  language: AssistantDomainLanguage,
+  now = new Date(),
+): Promise<AssistantPlaceDetails | null> {
+  try {
+    const row = await lookup.uniquePlace(place);
+    if (!row || !lookup.current()) return null;
+    const detail = await lookup.detail(row, language);
+    if (
+      !detail ||
+      !lookup.current() ||
+      normalizeSearchText(detail.profile.name) !== normalizeSearchText(row.name)
+    )
+      return null;
+    const profile = detail.profile;
+    const contact = asRecord(profile.contact);
+    return Object.freeze({
+      name: profile.name,
+      address:
+        stringValue(profile.location.address) ??
+        stringValue(profile.location.area),
+      category: null,
+      openNow: publishedOpenNow(
+        profile.openingHours,
+        lookup.destination.timezone,
+        now,
+      ),
+      phone: stringValue(contact?.phone) ?? stringValue(contact?.whatsapp),
+      website: stringValue(contact?.website),
+      description:
+        stringValue(profile.shortDescription) ??
+        stringValue(profile.description),
+      mapboxId: null,
+      source: "canonical" as const,
+      placeId: row.placeId,
+      destinationId: row.destinationId,
+    });
   } catch {
     return null;
   }

@@ -31,7 +31,10 @@ import {
   type AssistantDomainLanguage,
 } from "./assistant-domain-copy.js";
 import { resolveAssistantCanonicalPhotos } from "./assistant-canonical-photo-adapter.js";
-import { fetchAssistantPlaceDetails } from "./assistant-place-details-adapter.js";
+import {
+  fetchAssistantPlaceDetails,
+  fetchPublishedAssistantPlaceDetails,
+} from "./assistant-place-details-adapter.js";
 import { resolveAssistantV1Photos } from "./assistant-v1-photo-catalog.js";
 import {
   assistantWeatherFallback,
@@ -341,23 +344,74 @@ function scopedDetails(options: AssistantBrowserDomainAdapterOptions) {
   };
 }
 
-async function getPlaceDetails(
+async function readScopedAssistantDetails(
   place: string,
-  language: AssistantDomainLanguage,
+  request: Parameters<AssistantDialogIntentHandler>[0],
   options: AssistantBrowserDomainAdapterOptions,
-): Promise<AssistantDialogResponse> {
+) {
+  const language = request.intent.entities.language ?? "pt";
+  const published = scopedPublishedRead(options, request);
+  if (published) {
+    const details = await fetchPublishedAssistantPlaceDetails(
+      published,
+      place,
+      language,
+    );
+    return published.current() ? details : null;
+  }
   const lookup = scopedDetails(options);
   const result = await lookup.read(place, language);
-  const details = lookup.current() ? result : null;
-  if (!details)
+  return lookup.current() ? result : null;
+}
+
+const publishedScheduleNotice: Readonly<
+  Record<AssistantDomainLanguage, string>
+> = {
+  pt: "Com base no horário publicado; confirme com o local.",
+  en: "Based on the published schedule; please confirm with the place.",
+  es: "Según el horario publicado; confirma con el lugar.",
+  he: "לפי השעות שפורסמו; מומלץ לוודא מול המקום.",
+};
+
+async function getPlaceDetails(
+  place: string,
+  request: Parameters<AssistantDialogIntentHandler>[0],
+  options: AssistantBrowserDomainAdapterOptions,
+): Promise<AssistantDialogResponse> {
+  const language = request.intent.entities.language ?? "pt";
+  const morro = activeMorroDestination(options.currentDestination);
+  const details = await readScopedAssistantDetails(place, request, options);
+  if (
+    !details ||
+    (details.destinationId &&
+      !details.address &&
+      !details.description &&
+      !details.phone &&
+      !details.website &&
+      details.openNow === null)
+  )
     return {
       text: moreInfoUnavailable(language, place),
-      options: [...placeDetailsOptions(language)],
+      options:
+        morro && activeMorroDestination(options.currentDestination) === morro
+          ? [...placeDetailsOptions(language)]
+          : placeDetailsOptions(language).slice(1),
       metadata: { domain: "more_info", state: "unavailable", place },
     };
   return {
-    text: formatPlaceDetailsCopy(language, details),
-    options: [...placeDetailsOptions(language)],
+    text: [
+      formatPlaceDetailsCopy(language, details),
+      details.description,
+      details.destinationId && details.openNow !== null
+        ? publishedScheduleNotice[language]
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    // The first option is free-text navigation, not yet released for new destinations.
+    options: details.destinationId
+      ? placeDetailsOptions(language).slice(1)
+      : [...placeDetailsOptions(language)],
     metadata: {
       domain: "more_info",
       state: "resolved",
@@ -369,20 +423,23 @@ async function getPlaceDetails(
 
 async function getPlaceHours(
   place: string,
-  language: AssistantDomainLanguage,
+  request: Parameters<AssistantDialogIntentHandler>[0],
   options: AssistantBrowserDomainAdapterOptions,
 ): Promise<AssistantDialogResponse> {
-  const lookup = scopedDetails(options);
-  const result = await lookup.read(place, language);
-  const details = lookup.current() ? result : null;
+  const language = request.intent.entities.language ?? "pt";
+  const details = await readScopedAssistantDetails(place, request, options);
   if (!details || details.openNow === null)
     return {
       text: hoursCopy(language, place, null),
       metadata: { domain: "hours", state: "unavailable", place },
     };
   return {
-    text: hoursCopy(language, details.name, details.openNow),
-    options: [...placeDetailsOptions(language)],
+    text: details.destinationId
+      ? `${hoursCopy(language, details.name, details.openNow)} ${publishedScheduleNotice[language]}`
+      : hoursCopy(language, details.name, details.openNow),
+    options: details.destinationId
+      ? placeDetailsOptions(language).slice(1)
+      : [...placeDetailsOptions(language)],
     metadata: {
       domain: "hours",
       state: "resolved",
@@ -588,14 +645,8 @@ export function createAssistantBrowserDomainHandlers(
           metadata: { domain: "price", state: "v1_guidance", place },
         };
       },
-      hours: (place, request) =>
-        getPlaceHours(place, request.intent.entities.language ?? "pt", options),
-      moreInfo: (place, request) =>
-        getPlaceDetails(
-          place,
-          request.intent.entities.language ?? "pt",
-          options,
-        ),
+      hours: (place, request) => getPlaceHours(place, request, options),
+      moreInfo: (place, request) => getPlaceDetails(place, request, options),
       nearby: (request) => {
         // Without a destination resolver only the category prompt is local.
         if (
