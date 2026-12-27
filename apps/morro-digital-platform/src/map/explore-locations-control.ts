@@ -1853,30 +1853,62 @@ export function installExploreLocationsControl({
   const clearCatalogControls = () => {
     for (const discard of catalogCleanups) discard();
   };
-  // Restoring a section reuses its nodes. Measure the connected track again
-  // because the viewport may have changed while the full catalog was open.
+  // Restored cards keep their original deadline, even if a product has the same ID.
+  const overviewOfferEnds = new WeakMap<Element, number>();
   const observeCatalogTrack = (message: HTMLElement) => {
-    const track = message.querySelector<HTMLElement>(".md-place-catalog-track");
-    if (!track) return;
-    const action = message.querySelector<HTMLElement>(
+    const section = message.querySelector<HTMLElement>(
+      ".md-place-catalog-overview",
+    );
+    if (!section) return;
+    const track = section.querySelector<HTMLElement>(".md-place-catalog-track");
+    const action = section.querySelector<HTMLElement>(
       ".md-place-catalog-action",
     );
+    let hasOffers = false;
     const update = () => {
+      if (!track) return;
       const overflow =
         track.clientWidth > 0 && track.scrollWidth > track.clientWidth;
       track.tabIndex = overflow ? 0 : -1;
-      if (action) action.hidden = !overflow;
+      if (action) {
+        const focused = action.contains(document.activeElement);
+        action.hidden = !overflow || !hasOffers;
+        if (focused && action.hidden) message.focus({ preventScroll: true });
+      }
     };
-    update();
     const Observer = document.defaultView?.ResizeObserver;
-    if (!Observer) return;
-    const observer = new Observer(update);
-    observer.observe(track);
+    const observer = track && Observer ? new Observer(update) : undefined;
+    if (track) observer?.observe(track);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const discard = () => {
-      observer.disconnect();
+      if (timer !== undefined) clearTimeout(timer);
+      observer?.disconnect();
       catalogCleanups.delete(discard);
     };
+    const refresh = () => {
+      const now = Date.now();
+      let next = Infinity;
+      hasOffers = false;
+      for (const item of Array.from((track ?? section).children)) {
+        const end = overviewOfferEnds.get(item);
+        if (end === undefined) continue;
+        if (end <= now) item.remove();
+        else {
+          hasOffers = true;
+          next = Math.min(next, end);
+        }
+      }
+      update();
+      if (!section.querySelector(".md-place-catalog-card")) {
+        section.remove();
+        discard();
+        return;
+      }
+      if (Number.isFinite(next))
+        timer = setTimeout(refresh, Math.min(next - now, 2_147_483_647));
+    };
     catalogCleanups.add(discard);
+    refresh();
   };
   const invalidateDetailPresentation = (): void => {
     clearCatalogControls();
@@ -3050,9 +3082,9 @@ export function installExploreLocationsControl({
       message.replaceChildren(...restored.nodes);
       message.classList.remove("hidden");
       message.setAttribute("aria-hidden", "false");
+      observeCatalogTrack(message);
       requestAssistantOpen(document);
       layoutPremiumDetailActions();
-      observeCatalogTrack(message);
       area.scrollTop = restored.scrollTop;
       return;
     }
@@ -3257,8 +3289,17 @@ export function installExploreLocationsControl({
           track.setAttribute("aria-label", heading.textContent);
           section.appendChild(track);
         }
-        for (const card of cards)
-          track.appendChild(createCatalogCard(card, false));
+        for (const card of cards) {
+          const item = createCatalogCard(card, false);
+          if (offers.includes(card)) {
+            const end = overviewDetail.commerce.offers.find(
+              (offer) =>
+                offer.id === card.id && offer.productId === card.productId,
+            )?.salesEndsAt;
+            overviewOfferEnds.set(item, end ? Date.parse(end) : Infinity);
+          }
+          track.appendChild(item);
+        }
         if (
           track !== section &&
           offers.length &&

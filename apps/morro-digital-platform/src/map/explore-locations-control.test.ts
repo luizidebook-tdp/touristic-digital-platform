@@ -3953,6 +3953,68 @@ describe("published catalog actions on the selected place", () => {
       }
     });
 
+    it.each(["visible", "return", "single"])(
+      "expires the overview offer without losing products or position (%s)",
+      async (mode) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        try {
+          const d = fixture();
+          d.commerce.offers[0]!.salesEndsAt = new Date(
+            Date.now() + 1000,
+          ).toISOString();
+          if (mode !== "single") {
+            d.actions.secondaryActions.push({
+              ...d.actions.secondaryActions[0]!,
+              id: "products",
+              value: "place-action:products:place-a",
+              label: "Products",
+            });
+            // The product and the expiring offer share an ID, not an identity.
+            d.commerce.products.push({
+              id: "o",
+              name: "Other",
+              description: "",
+            });
+          }
+          const c = actualPlaceDetailConsumer(
+            "pt",
+            () => d,
+            undefined,
+            false,
+            true,
+            destination,
+          );
+          await c.select(location);
+          c.setReadingScroll(37);
+          const before = c.snapshot();
+          const { message, track } = catalogOverview(c);
+          const product = track?.children[1];
+          vi.advanceTimersByTime(999);
+          expect(c.overviewCards()[0]?.text).toContain("12,90");
+          if (mode === "return") {
+            expect(c.openCurrentOffers()).toBe(true);
+            // Cross the deadline while detached, without firing a timer.
+            vi.setSystemTime(Date.now() + 1);
+            c.returnFromSection();
+            expect(c.document.activeElement).toBe(message);
+          } else vi.advanceTimersByTime(1);
+          if (mode === "single") expect(c.overviewCards()).toEqual([]);
+          else {
+            expect(c.overviewCards()).toEqual([
+              { id: "o", productId: "o", text: "Other" },
+            ]);
+            expect(catalogOverview(c).track).toBe(track);
+            expect(track!.children[0]).toBe(product);
+          }
+          expect(c.readingScroll()).toBe(37);
+          expect(c.snapshot()).toEqual(before);
+          expect(c.opened).toEqual([]);
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     function manyOffers() {
       const d = fixture();
       d.commerce.offers = ["first", "second", "third"].map((id) => ({
