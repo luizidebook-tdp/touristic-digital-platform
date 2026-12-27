@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/map-catalog-carousel-20261227",
-      "baseSha": "ae4a01f4a13556c07bd59cfe8993a390181a5a18",
+      "baseSha": "9ab12b83a9e28864e47671f9cafbd544e12bbb6b",
       "paths": [
         "apps/morro-digital-platform/public/tourist-shell-v2.css",
         "apps/morro-digital-platform/src/map/explore-locations-control.test.ts",
