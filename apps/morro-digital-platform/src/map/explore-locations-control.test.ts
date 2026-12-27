@@ -506,6 +506,13 @@ describe("external tour criteria publication", () => {
 
 interface PlaceDetailConsumer {
   document: Document;
+  openCurrentOffers(): boolean;
+  readLocalEstimate(): { text: string; signal: AbortSignal } | undefined;
+  setOwner(
+    owner: Parameters<typeof canonicalIdentity.exploreScope>[0] & {
+      modules: Record<string, boolean>;
+    },
+  ): void;
   conversation: AssistantConversationOrchestrator;
   presenter(): Record<string, string>;
   media(): { state: string; src?: string } | undefined;
@@ -607,6 +614,9 @@ function actualPlaceDetailConsumer(
     "returnPremiumDetailActions",
     "layoutPremiumDetailActions",
     "readActivePlaceDetail",
+    "currentOfferSelection",
+    "currentOfferCatalog",
+    "openCurrentOffers",
     "handlePlaceAction",
     "renderPlaceActionsRail",
     "selectLocation",
@@ -780,6 +790,8 @@ function actualPlaceDetailConsumer(
         prepend(node){this.children.unshift(node);}
         replaceChildren(...nodes){
           this.children=nodes;
+          // Like appendChild, the description must own its mounted cards for child.remove().
+          if(this.className==="md-assistant-place-detail-description")for(const node of nodes)if(node instanceof HTMLElement)node.parentNode=this;
           if(this.id==="runtime-status")this.textContent=nodes.map(node=>node.textContent??"").join("");
           if(this.className==="md-assistant-place-detail-description")this.textContent=nodes.map(node=>node.matches?.(".md-place-catalog-card")?catalogText(node):node.textContent).join("");
           if(this.id===ASSISTANT_FLOW_MESSAGE_ID){
@@ -878,7 +890,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
@@ -1377,6 +1389,29 @@ describe("canonical place action projection fails closed", () => {
     expect(consumer.rails.at(-1)?.map(({ value }) => value)).toContain(
       "como chegar",
     );
+  });
+
+  it("keeps unregistered tour actions out of the local learn-more response", async () => {
+    const c = actualPlaceDetailConsumer("pt", () => null);
+    const tour = morroV1SearchCatalog.find((v) => v.category === "tours")!;
+    await c.select(tour);
+    const before = c.rails.at(-1)?.map((action) => action.value);
+    expect(before).toContain("saiba mais");
+    c.clickRail("saiba mais");
+    const detail = c.events.find(
+      (event) => event.type === "morro:assistant-option-selected",
+    )?.detail;
+    expect(detail?.value).toBe("saiba mais");
+    expect(detail?.suppressOptionValues).toEqual(
+      expect.arrayContaining([
+        "reservar passeio",
+        "ver horários",
+        "ponto de encontro",
+        "whatsapp",
+      ]),
+    );
+    expect(c.opened).toEqual([]);
+    expect(c.snapshot().detailRequests).toBe(0);
   });
 
   it("keeps unavailable photos out of local learn-more options without moving focus", async () => {
@@ -3817,6 +3852,107 @@ describe("published catalog actions on the selected place", () => {
       };
     }
 
+    it("invalidates an open cart before reading after a detail closes", async () => {
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        fixture,
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      await c.select(location);
+      expect(c.openCurrentOffers()).toBe(true);
+      control(c).enter("2");
+      const p = c.readLocalEstimate()!;
+      const onAbort = vi.fn();
+      p.signal.addEventListener("abort", onAbort);
+      c.back();
+      expect(c.readState().stage).toBe("menu");
+      expect(p.signal.aborted).toBe(true);
+      expect(onAbort).toHaveBeenCalledOnce();
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    });
+    it("drops an open cart when marketplace authority is withdrawn", async () => {
+      const owner = { ...destination, id: "morro-de-sao-paulo" };
+      const d = fixture();
+      d.profile.destinationId = d.actions.destinationId = owner.id;
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+      );
+      c.setOwner(owner);
+      c.document.documentElement.dataset.destinationSource =
+        "destination-owner";
+      await c.select({
+        ...canonicalLocation("place-a"),
+        destinationId: owner.id,
+        category: location.category,
+      });
+      expect(c.openCurrentOffers()).toBe(true);
+      control(c).enter("2");
+      const p = c.readLocalEstimate()!;
+      c.setOwner({
+        ...owner,
+        modules: { ...owner.modules, marketplace: false },
+      });
+      expect(p.signal.aborted).toBe(true);
+      c.setOwner(owner);
+      expect(c.readLocalEstimate()).toBeUndefined();
+    });
+    it("keeps expired, ambiguous and foreign offers out of mixed promotions", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const d = fixture();
+        const a = d.commerce.offers[0]!;
+        const old = {
+          ...a,
+          name: "Antiga",
+          price: { minorUnits: 12345, currency: "BRL" },
+        };
+        d.commerce.offers.push(
+          {
+            ...old,
+            id: "end",
+            salesEndsAt: new Date(Date.now() + 1000).toISOString(),
+          },
+          {
+            ...old,
+            id: "duplicated",
+            salesEndsAt: new Date(Date.now() - 1).toISOString(),
+          },
+          { ...old, id: "duplicated" },
+          { ...old, id: "foreign", productId: "missing" },
+        );
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => d,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        await c.select(location);
+        expect(c.overviewCards().map((card) => card.id)).toEqual(["o", "end"]);
+        expect(c.openCurrentOffers()).toBe(true);
+        expect(c.catalogCards().map((card) => card.id)).toEqual(["o", "end"]);
+        vi.advanceTimersByTime(1000);
+        expect(c.catalogCards().map((card) => card.id)).toEqual(["o"]);
+        expect(c.openCurrentOffers()).toBe(true);
+        expect(c.catalogCards().map((card) => card.id)).toEqual(["o"]);
+        expect(c.messages.at(-1)?.description).toContain("12,90");
+        expect(c.messages.at(-1)?.description).not.toMatch(/Antiga|123,45/u);
+        expect(c.snapshot().detailRequests).toBe(1);
+        expect(c.opened).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     function manyOffers() {
       const d = fixture();
       d.commerce.offers = ["first", "second", "third"].map((id) => ({
@@ -4046,6 +4182,111 @@ describe("published catalog actions on the selected place", () => {
         ).toBe(false);
       },
     );
+    it.each(["itacare", "morro-de-sao-paulo"])(
+      "reviews only the current public offer in %s without booking",
+      async (id) => {
+        const morro = id === "morro-de-sao-paulo";
+        const owner = {
+          ...destination,
+          id,
+          modules: { ...destination.modules },
+        };
+        const d = fixture();
+        d.profile.destinationId = d.actions.destinationId = id;
+        const point = morro ? canonicalLocation("place-a") : location;
+        Object.assign(d.profile.location, {
+          latitude: point.latitude,
+          longitude: point.longitude,
+        });
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => d,
+          undefined,
+          false,
+          true,
+          morro ? undefined : owner,
+        );
+        if (morro) c.setOwner(owner);
+        const page = c.document.documentElement.dataset;
+        await c.select({
+          ...point,
+          destinationId: id,
+          category: location.category,
+        });
+        page.destinationSource = "fallback";
+        expect(c.openCurrentOffers()).toBe(false);
+        page.destinationSource = "destination-owner";
+        for (const module of ["marketplace", "map"] as const) {
+          owner.modules[module] = false;
+          expect(c.openCurrentOffers()).toBe(false);
+          owner.modules[module] = true;
+        }
+        expect(c.openCurrentOffers()).toBe(true);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        const form = control(c);
+        form.enter("2");
+        const preview = c.readLocalEstimate()!;
+        expect(preview.text).toContain("Menu");
+        expect(preview.text).toContain("25,80");
+        expect(preview.text).toContain("Sem reserva, pagamento ou ingresso");
+        expect(Object.keys(preview)).toEqual(["text", "signal"]);
+        expect(preview.signal.aborted).toBe(false);
+        form.enter("0");
+        expect(preview.signal.aborted).toBe(true);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        form.enter("3");
+        const next = c.readLocalEstimate()!;
+        expect(next.text).toContain("38,70");
+        c.changeDestination("other");
+        expect(next.signal.aborted).toBe(true);
+        expect(c.openCurrentOffers()).toBe(false);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(c.snapshot().detailRequests).toBe(1);
+        expect(c.opened).toEqual([]);
+        expect(
+          c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+        ).toBe(false);
+      },
+    );
+
+    it("rejects expired offers, ambiguous IDs and cross-business promotion shortcuts", async () => {
+      let detail = fixture();
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => detail,
+        undefined,
+        false,
+        true,
+        destination,
+      );
+      await c.select({ ...location, businessId: "another" });
+      expect(c.openCurrentOffers()).toBe(false);
+      for (const change of [
+        () => {
+          detail.commerce.offers[0]!.salesEndsAt = "2022-01-01T00:00:00Z";
+        },
+        () => {
+          detail.commerce.offers.push(detail.commerce.offers[0]!);
+        },
+        () => {
+          detail.commerce.products = [];
+        },
+        () => {
+          detail.actions.secondaryActions[0]!.disabled = true;
+        },
+        () => {
+          detail.profile.destinationId = "other";
+        },
+      ]) {
+        detail = fixture();
+        change();
+        await c.select(location);
+        expect(c.openCurrentOffers()).toBe(false);
+        expect(c.readLocalEstimate()).toBeUndefined();
+      }
+      expect(c.opened).toEqual([]);
+    });
+
     it("keeps the published schedule and description without inventing a missing price", async () => {
       const d = fixture();
       const offer = d.commerce.offers[0]!;

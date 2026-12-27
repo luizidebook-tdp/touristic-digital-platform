@@ -677,6 +677,9 @@ export interface ExploreLocationsControl {
     onSuperseded?: () => void,
   ): Promise<boolean>;
   canOpenTicketing?(value: string): boolean;
+  openCurrentOffers?(): boolean;
+  readLocalEstimate?():
+    Readonly<{ text: string; signal: AbortSignal }> | undefined;
   getState(): ExploreLocationsStateSnapshot;
   refreshSavedPlaceActions?(): void;
   close(): void;
@@ -1827,6 +1830,25 @@ export function installExploreLocationsControl({
     () => exploreFlowBottomSheet?.getContextualState() ?? null,
     (height) => exploreFlowBottomSheet?.setState(height),
   );
+  // A view onto one live card. It never survives the card or enters shared state.
+  let lastEstimate:
+    | {
+        controller: AbortController;
+        current(): boolean;
+        text: string;
+      }
+    | undefined;
+  const discardStaleEstimate = () => {
+    if (!lastEstimate || lastEstimate.current()) return;
+    const { controller } = lastEstimate;
+    lastEstimate = undefined;
+    controller.abort();
+  };
+  const readLocalEstimate = () => {
+    discardStaleEstimate();
+    if (!lastEstimate) return;
+    return { text: lastEstimate.text, signal: lastEstimate.controller.signal };
+  };
   const catalogCleanups = new Set<() => void>();
   const clearCatalogControls = () => {
     for (const discard of catalogCleanups) discard();
@@ -2335,6 +2357,7 @@ export function installExploreLocationsControl({
   };
 
   const emitStateChange = (): void => {
+    discardStaleEstimate();
     syncLocationCounts();
     document.dispatchEvent(
       new CustomEvent("morro:explore-state-changed", {
@@ -2722,29 +2745,17 @@ export function installExploreLocationsControl({
     item: HTMLElement,
     card: PublicCatalogCard,
   ): void => {
-    const detail = activePlaceDetail;
-    const row = detail?.publishedLocation;
+    const selection = currentOfferSelection();
     if (
+      !selection ||
       !card.priceLabel ||
-      !detail?.pricedOffers ||
-      !detail.revisionId ||
-      !row ||
-      row.source !== "canonical" ||
-      row.placeId !== detail.placeId ||
-      typeof row.businessId !== "string" ||
-      !row.businessId.trim() ||
-      !inScope(row, scope) ||
-      !("placeId" in detail.location) ||
-      detail.location.placeId !== row.placeId ||
-      ("businessId" in detail.location &&
-        detail.location.businessId !== row.businessId) ||
       typeof card.id !== "string" ||
       !card.id.trim() ||
       typeof card.productId !== "string" ||
       !card.productId.trim()
     )
       return;
-    const action = "place-action:offers:" + detail.placeId;
+    const { detail, row } = selection;
     const offers = detail.commerce?.offers.filter((o) => o.id === card.id);
     const offer = offers?.[0];
     const price = offer?.price;
@@ -2764,14 +2775,7 @@ export function installExploreLocationsControl({
     const expiry =
       offer.salesEndsAt === null ? Infinity : Date.parse(offer.salesEndsAt);
     const current = () =>
-      activeDestinationContext() &&
-      ownsVisiblePresentation() &&
-      ticketModules?.map === true &&
-      ticketModules.marketplace === true &&
-      readActivePlaceDetail(action) === detail &&
-      activePlaceActionValues.includes(action) &&
-      row.destinationId === context() &&
-      expiry > Date.now();
+      currentOfferSelection()?.detail === detail && expiry > Date.now();
     if (!current()) return;
     const [tag, caption, notice] = (
       {
@@ -2843,7 +2847,15 @@ export function installExploreLocationsControl({
     estimate.appendChild(disclosure);
     item.appendChild(estimate);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let review: AbortController | undefined;
+    const clearReview = () => {
+      if (review && lastEstimate?.controller === review)
+        lastEstimate = undefined;
+      review?.abort();
+      review = undefined;
+    };
     const discard = () => {
+      clearReview();
       if (timer !== undefined) clearTimeout(timer);
       catalogCleanups.delete(discard);
       quantity.value = "";
@@ -2856,6 +2868,7 @@ export function installExploreLocationsControl({
       if (!current()) {
         const focused = document.activeElement === quantity;
         discard();
+        if (expiry <= Date.now()) item.remove();
         if (focused)
           document
             .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
@@ -2867,6 +2880,7 @@ export function installExploreLocationsControl({
     };
     if (Number.isFinite(expiry)) expire();
     quantity.addEventListener("input", () => {
+      clearReview();
       total.hidden = true;
       total.textContent = "";
       // The shell scrolls to the newest message on output mutations. Keep
@@ -2900,6 +2914,25 @@ export function installExploreLocationsControl({
           currency: price.currency,
         }).format(amount / 100);
       total.hidden = false;
+      lastEstimate?.controller.abort();
+      review = new AbortController();
+      lastEstimate = {
+        controller: review,
+        current: () =>
+          current() &&
+          quantity.value === String(count) &&
+          item.dataset.catalogItemId === offer.id &&
+          item.dataset.catalogProductId === offer.productId &&
+          !!document
+            .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
+            ?.contains(estimate),
+        text: [
+          row.name,
+          card.name,
+          caption + " " + count + total.textContent,
+          notice,
+        ].join("\n"),
+      };
     });
   };
 
@@ -3186,7 +3219,11 @@ export function installExploreLocationsControl({
       const offers = activePlaceActionValues.includes(
         "place-action:offers:" + overviewDetail.placeId,
       )
-        ? publicPlaceCatalogCards("offers", overviewDetail.commerce, locale)
+        ? publicPlaceCatalogCards(
+            "offers",
+            currentOfferCatalog(overviewDetail.commerce),
+            locale,
+          )
         : [];
       const offeredProducts = new Set(offers.map((card) => card.productId));
       const products = activePlaceActionValues.includes(
@@ -3585,6 +3622,68 @@ export function installExploreLocationsControl({
   };
 
   let ticketModules: Readonly<Record<string, boolean>> | undefined;
+  // Morro uses the legacy URL, but only a live owner can authorize this view.
+  const currentOfferSelection = () => {
+    const page = document.documentElement.dataset;
+    const detail = activePlaceDetail;
+    const row = detail?.publishedLocation;
+    if (!detail?.pricedOffers || !detail.revisionId || !row) return;
+    const action = "place-action:offers:" + detail.placeId;
+    if (
+      destroyed ||
+      !canonicalPlaceRuntimeAvailable() ||
+      !row.destinationId ||
+      row.destinationId !== scope?.destinationId ||
+      page.destinationId !== row.destinationId ||
+      page.destinationState === "unavailable" ||
+      page.destinationSource !== "destination-owner" ||
+      ticketModules?.map !== true ||
+      ticketModules.marketplace !== true ||
+      !ownsVisiblePresentation() ||
+      row.source !== "canonical" ||
+      row.placeId !== detail.placeId ||
+      typeof row.businessId !== "string" ||
+      !row.businessId.trim() ||
+      !inScope(row, scope) ||
+      !("placeId" in detail.location) ||
+      detail.location.placeId !== row.placeId ||
+      ("businessId" in detail.location &&
+        detail.location.businessId !== row.businessId) ||
+      readActivePlaceDetail(action) !== detail ||
+      !activePlaceActionValues.includes(action)
+    )
+      return;
+    return { detail, row, action };
+  };
+  // Check identity against the entire publication before dropping expired rows.
+  const currentOfferCatalog = (
+    commerce: PublicPlaceCommerceProjection | null | undefined,
+  ) => {
+    if (!commerce) return commerce;
+    const now = Date.now();
+    const offers = commerce.offers.filter(
+      (offer) =>
+        typeof offer.id === "string" &&
+        offer.id.trim() &&
+        typeof offer.productId === "string" &&
+        offer.productId.trim() &&
+        commerce.offers.filter((o) => o.id === offer.id).length === 1 &&
+        commerce.products?.filter((p) => p.id === offer.productId).length ===
+          1 &&
+        (offer.salesEndsAt === null || Date.parse(offer.salesEndsAt) > now),
+    );
+    return { ...commerce, offers };
+  };
+  const openCurrentOffers = (): boolean => {
+    const selection = currentOfferSelection();
+    if (
+      !selection ||
+      !currentOfferCatalog(selection.detail.commerce)?.offers.length
+    )
+      return false;
+    handlePlaceAction(selection.action);
+    return true;
+  };
   const canOpenTicketing = (value: string): boolean => {
     const detail = activePlaceDetail;
     const row = detail?.publishedLocation;
@@ -3699,17 +3798,6 @@ export function installExploreLocationsControl({
                 detail.location.name,
               ).length
             : 0;
-        const description =
-          kind === "photos"
-            ? photosCopy(
-                detail.locale,
-                photoCount ? "resolved" : "unavailable",
-                detail.location.name,
-                photoCount,
-              )
-            : kind === "menu" || kind === "products" || kind === "offers"
-              ? publicPlaceCatalogText(kind, detail.commerce, detail.locale)
-              : detail.description;
         const conversation = getAssistantConversationOrchestrator(document);
         // Repeating an explicit action still supersedes a pending answer,
         // even when the conversation deduplicates the unchanged details turn.
@@ -3789,6 +3877,21 @@ export function installExploreLocationsControl({
             : null;
           if (origin) sectionOrigins.set(detail, origin);
           else sectionOrigins.delete(detail);
+          const catalog =
+            kind === "offers"
+              ? currentOfferCatalog(detail.commerce)
+              : detail.commerce;
+          const description =
+            kind === "photos"
+              ? photosCopy(
+                  detail.locale,
+                  photoCount ? "resolved" : "unavailable",
+                  detail.location.name,
+                  photoCount,
+                )
+              : kind === "menu" || kind === "products" || kind === "offers"
+                ? publicPlaceCatalogText(kind, catalog, detail.locale)
+                : detail.description;
           const turn = conversation.transition({
             cause: "place_details",
             messageKey: "place_details",
@@ -3815,7 +3918,7 @@ export function installExploreLocationsControl({
               ? { placeId: detail.placeId, media: detail.media ?? null }
               : undefined,
             kind === "products" || kind === "offers"
-              ? publicPlaceCatalogCards(kind, detail.commerce, detail.locale)
+              ? publicPlaceCatalogCards(kind, catalog, detail.locale)
               : undefined,
           );
           if (isSection && current() && message instanceof HTMLElement) {
@@ -4080,7 +4183,14 @@ export function installExploreLocationsControl({
               normalized === "saiba mais" &&
               location &&
               (!("source" in location) || location.source !== "canonical")
-                ? [...activePlaceActionValues, "ver fotos"]
+                ? [
+                    ...activePlaceActionValues,
+                    ...getV1ExplorePlaceActionOptions(location.category, locale)
+                      .filter(({ actionId }) =>
+                        UNREGISTERED_COMMERCIAL_ACTION_IDS.has(actionId),
+                      )
+                      .map(({ value }) => value),
+                  ]
                 : activePlaceActionValues,
           };
     document.dispatchEvent(
@@ -5056,6 +5166,7 @@ export function installExploreLocationsControl({
   let pendingSearchReturn: (() => boolean) | undefined;
   const returnFromPlaceDetail = async (): Promise<void> => {
     if (pendingSearchReturn?.()) return;
+    clearCatalogControls();
     viewportRestorer.cancel();
     interactionGeneration += 1;
     if (returnToMarkerList) {
@@ -6299,6 +6410,7 @@ export function installExploreLocationsControl({
   ): void => {
     catalog.setPlaceDestination(d);
     ticketModules = d.modules;
+    discardStaleEstimate();
   };
 
   return Object.freeze({
@@ -6401,6 +6513,8 @@ export function installExploreLocationsControl({
     },
     execute,
     canOpenTicketing,
+    openCurrentOffers,
+    readLocalEstimate,
     getState: stateSnapshot,
     loadPublishedLocations,
     refreshSavedPlaceActions: () => refreshSavedPlaceActions(),

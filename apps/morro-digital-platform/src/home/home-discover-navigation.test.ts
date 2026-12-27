@@ -63,6 +63,9 @@ class ElementFixture {
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
   }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
   removeAttribute(name: string) {
     this.attributes.delete(name);
   }
@@ -192,6 +195,9 @@ async function fixture(
       signal: AbortSignal,
     ) => Promise<{ source: string; results: typeof places }>
   >(async () => ({ source: "map", results: places }));
+  const openCurrentOffers = vi.fn(() => false);
+  const readLocalEstimate =
+    vi.fn<() => { text: string; signal: AbortSignal } | undefined>();
   const exports: Record<string, (...args: unknown[]) => { destroy(): void }> =
     {};
   const source = await readFile(
@@ -206,11 +212,11 @@ async function fixture(
       exports,
       AbortController,
       Element: ElementFixture,
-      Event: class {},
-      CustomEvent: class {},
+      Event,
+      CustomEvent,
       MutationObserver: class {
-        constructor(callback: () => void) {
-          localeChanged = callback;
+        constructor(callback: (records: MutationRecord[]) => void) {
+          localeChanged = () => callback([]);
         }
         observe() {}
         disconnect() {}
@@ -231,7 +237,11 @@ async function fixture(
         if (name === "../main.js")
           return {
             getMorroDigitalApplication: () => ({
-              exploreLocations: { execute },
+              exploreLocations: {
+                execute,
+                openCurrentOffers,
+                readLocalEstimate,
+              },
             }),
           };
         if (name === "@touristic/assistant")
@@ -280,6 +290,8 @@ async function fixture(
     documentListeners,
     controller,
     execute,
+    openCurrentOffers,
+    readLocalEstimate,
     search,
     panel,
     field,
@@ -383,6 +395,41 @@ describe("Home promotions and cart", () => {
     },
   );
 
+  it("routes promotions only to current offers and clears the local cart on invalidation", async () => {
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() };
+    const f = await fixture([], storage);
+    f.destination("itacare");
+    f.openCurrentOffers.mockReturnValue(true);
+    f.open("promotions");
+    expect(f.openCurrentOffers).toHaveBeenCalledOnce();
+    expect(f.panel().hidden).toBe(true);
+    const source = new AbortController();
+    const text = "<b>Oferta</b> · Simulação local";
+    f.readLocalEstimate.mockReturnValue({ text, signal: source.signal });
+    f.open("cart");
+    expect(f.field("p").textContent).toBe(text);
+    expect(f.panel().querySelector("a")).toBeNull();
+    expect(f.panel().querySelector("form")).toBeNull();
+    source.abort();
+    expect(f.field("p").textContent).not.toContain("Oferta");
+    f.readLocalEstimate.mockReturnValue({
+      text,
+      signal: new AbortController().signal,
+    });
+    f.open("cart");
+    const status = f.field("p");
+    expect(status.textContent).toBe(text);
+    f.destination("morro-de-sao-paulo");
+    expect(f.panel().hidden).toBe(true);
+    expect(status.textContent).toBe("");
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.search).not.toHaveBeenCalled();
+    expect(storage.getItem).not.toHaveBeenCalled();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(f.document.dispatchEvent).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+
   it("ignores a stale return button and restores the opening tab on Escape or close", async () => {
     const f = await fixture();
     const tab = (action: string) =>
@@ -445,6 +492,77 @@ describe("Profile category focus", () => {
 });
 
 describe("Home search return context", () => {
+  it.each([
+    ["pt", "Escape"],
+    ["en", "close"],
+    ["pt", "destination"],
+    ["en", "route"],
+    ["pt", "mode"],
+    ["pt", "hidden"],
+    ["pt", "unavailable"],
+    ["en", "selection"],
+    ["pt", "closed"],
+  ] as const)("search conversation %s / %s", async (locale, outcome) => {
+    const f = await fixture();
+    const doc = f.document;
+    f.destination("itacare");
+    doc.defaultView.location.href = "/d/itacare/";
+    f.locale(locale);
+    const conversation = new ElementFixture("SECTION");
+    conversation.id = "assistant-messages";
+    conversation.isConnected = true;
+    conversation.setAttribute("aria-hidden", String(outcome === "hidden"));
+    doc.body.append(conversation);
+    const profile = doc.getElementById("home-profile-button")!;
+    const focus = vi.spyOn(profile, "focus");
+    doc.dispatchEvent.mockImplementation((event: Event) => {
+      f.documentListeners.get(event.type)?.(event);
+      if (event.type === "morro:assistant-close-request")
+        conversation.classList.add("hidden");
+    });
+    if (outcome !== "selection")
+      f.search.mockResolvedValueOnce({ source: "canonical", results: [] });
+    f.open();
+    await f.submit("Concha", "");
+    expect(conversation.classList.contains("hidden")).toBe(true);
+    expect(f.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "show_search_results" }),
+    );
+    doc.dispatchEvent.mockClear();
+    if (outcome === "route") doc.defaultView.location.href = "/";
+    if (outcome === "mode") doc.body.dataset.mdMode = "navigation";
+    if (outcome === "unavailable")
+      Object.assign(doc.documentElement.dataset, {
+        destinationState: "unavailable",
+      });
+    if (outcome === "closed")
+      f.documentListeners.get("morro:assistant-close-request")!({});
+    if (outcome === "destination") {
+      f.destination("morro-de-sao-paulo");
+      f.destination("itacare");
+    } else if (outcome === "selection") {
+      f.rows()[0]!.onclick!();
+      await settle();
+    } else if (outcome === "Escape") {
+      f.documentListeners.get("keydown")!({
+        key: "Escape",
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    } else f.close();
+    expect(f.panel().hidden).toBe(true);
+    if (outcome === "Escape" || outcome === "close") {
+      expect(focus).toHaveBeenCalledOnce();
+      expect(doc.dispatchEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: "morro:assistant-open-request",
+          detail: { preserveFocus: true },
+        }),
+      );
+    } else expect(doc.dispatchEvent).not.toHaveBeenCalled();
+    f.controller.destroy();
+  });
+
   it("returns focus to Profile when closing manual search", async () => {
     const f = await fixture();
     const profile = f.document.getElementById("home-profile-button")!;
