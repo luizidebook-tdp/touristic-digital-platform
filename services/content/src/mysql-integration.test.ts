@@ -271,6 +271,144 @@ describe.skipIf(!databaseUrl)("Content owner MySQL acceptance", () => {
     ).toBe(false);
   });
 
+  it("publishes one human-verified synthetic V2 snapshot under concurrent CAS", async () => {
+    const draft = {
+      id: "synthetic-v2-review",
+      destinationId: "fixture-only",
+      kind: "place",
+      locale: "pt-BR",
+      sourceReference: "osm:node:900000000000001",
+      status: "draft",
+      version: 1,
+      fields: {
+        title: "Synthetic only",
+        osmVersion: 2,
+        osmLatitude: 1,
+        osmLongitude: 2,
+        osmGeoSourceProvenance: "source-reported-snapshot-review-only",
+        osmGeoSourceFileSha256: "a".repeat(64),
+        osmGeoSourceRawSha256: "b".repeat(64),
+      },
+      createdAt: clock,
+      updatedAt: clock,
+    } as const;
+    expect(await repository.create(draft)).toBe(true);
+    const mode = "human-verified-osm-snapshot-v1";
+    const review = {
+      reviewerSubject: "fixture-owner",
+      reviewerRole: "PLATFORM_OWNER",
+      delegated: false,
+      capability: "content.manage",
+      stepUp: "confirmed",
+      evidence: {
+        documentId: draft.id,
+        destinationId: draft.destinationId,
+        locale: draft.locale,
+        sourceReference: draft.sourceReference,
+        revision: draft.version,
+        osmVersion: draft.fields.osmVersion,
+        category: "restaurants",
+        latitude: draft.fields.osmLatitude,
+        longitude: draft.fields.osmLongitude,
+        role: "representative",
+        fileSha256: "a".repeat(64),
+        rawSha256: "b".repeat(64),
+        sourceProvenance: draft.fields.osmGeoSourceProvenance,
+        verificationSha256: "c".repeat(64),
+        verificationEvidenceSha256: "d".repeat(64),
+        sourceReportedSnapshotAt: "2026-09-20T19:00:00Z",
+        sourceReportedEditAt: "2026-09-20T18:00:00Z",
+        sourceReceivedAt: "2026-09-20T19:01:00.000Z",
+        verifiedTitle: draft.fields.title,
+        verifierSubject: "fixture-owner",
+        verifiedAt: clock,
+        validUntil: "2026-09-20T20:10:00.000Z",
+      },
+    } as const;
+    const command = {
+      status: "published",
+      expectedRevision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+      reviewMode: mode,
+    };
+    clock = "2026-09-20T20:05:00.000Z";
+    await expect(
+      service.transition(
+        draft.id,
+        { ...command, reviewMode: undefined },
+        review,
+      ),
+    ).rejects.toThrow("CONTENT_TRANSITION_INVALID");
+    expect(await repository.get(draft.id)).toEqual(draft);
+    await expect(
+      service.transition(draft.id, command, {
+        ...review,
+        evidence: {
+          ...review.evidence,
+          fileSha256: "e".repeat(64),
+        },
+      }),
+    ).rejects.toThrow("CONTENT_TRANSITION_INVALID");
+    expect(await repository.get(draft.id)).toEqual(draft);
+    await expect(
+      repository.replace(draft, {
+        ...draft,
+        updatedAt: clock,
+        fields: {
+          ...draft.fields,
+          osmGeoSourceFileSha256: "e".repeat(64),
+        },
+      }),
+    ).rejects.toThrow("CONTENT_INVALID_INPUT");
+    expect(await repository.get(draft.id)).toEqual(draft);
+    const forged = {
+      ...draft,
+      fields: {
+        ...draft.fields,
+        osmGeoSourceFileSha256: "e".repeat(64),
+      },
+    };
+    expect(
+      await repository.replace(forged, { ...forged, updatedAt: clock }),
+    ).toBe(false);
+    expect(await repository.get(draft.id)).toEqual(draft);
+
+    const outcomes = await Promise.allSettled([
+      service.transition(draft.id, command, review),
+      service.transition(draft.id, command, review),
+    ]);
+    expect(
+      outcomes.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      outcomes.filter((result) => result.status === "rejected"),
+    ).toHaveLength(1);
+    const rejected = outcomes.find((result) => result.status === "rejected");
+    expect(rejected?.status).toBe("rejected");
+    const reason: unknown = rejected?.reason;
+    expect(reason).toBeInstanceOf(Error);
+    expect(reason).toHaveProperty("message", "CONTENT_CONCURRENT_UPDATE");
+    const persisted = await repository.get(draft.id);
+    expect(persisted?.status).toBe("published");
+    expect(persisted?.publishedAt).toBe(clock);
+    expect(persisted?.fields.osmGeoSourceProvenance).toBe(
+      draft.fields.osmGeoSourceProvenance,
+    );
+    expect(persisted?.fields.osmGeoSourceFileSha256).toBe(
+      draft.fields.osmGeoSourceFileSha256,
+    );
+    expect(persisted?.fields.osmGeoSourceRawSha256).toBe(
+      draft.fields.osmGeoSourceRawSha256,
+    );
+    expect(
+      JSON.parse(String(persisted?.fields.osmGeoReceipt)).verificationSha256,
+    ).toBe(review.evidence.verificationSha256);
+    expect(
+      await repository.list({ destinationId: draft.destinationId }),
+    ).toHaveLength(1);
+  });
+
   it("preserves Commerce/Financial authority by rejecting offer monetary fields", async () => {
     await expect(
       service.create({

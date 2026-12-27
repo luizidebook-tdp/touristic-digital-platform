@@ -497,6 +497,23 @@ export class MySqlContentRepository implements ContentRepository {
     if (expected.id !== next.id) throw new Error("CONTENT_ID_IMMUTABLE");
     const wasOsm = checkedOsmWrite(expected);
     const isOsm = checkedOsmWrite(next);
+    // The original capture fields cannot be introduced, removed or replaced
+    // by any later repository replacement, including a legacy snapshot.
+    const originKeys = [
+      "osmGeoSourceProvenance",
+      "osmGeoSourceFileSha256",
+      "osmGeoSourceRawSha256",
+    ] as const;
+    if (
+      (wasOsm || isOsm) &&
+      originKeys.some(
+        (key) =>
+          Object.hasOwn(expected.fields, key) !==
+            Object.hasOwn(next.fields, key) ||
+          expected.fields[key] !== next.fields[key],
+      )
+    )
+      throw new Error("CONTENT_INVALID_INPUT");
     if (
       (wasOsm || isOsm) &&
       (expected.destinationId !== next.destinationId ||
@@ -509,6 +526,17 @@ export class MySqlContentRepository implements ContentRepository {
             next.fields.osmVersion < expected.fields.osmVersion)))
     )
       throw new Error("CONTENT_INVALID_INPUT");
+    // Also bind the persisted values, so a caller cannot fabricate the
+    // expected document while retaining the same optimistic tuple.
+    const originCas =
+      wasOsm || isOsm
+        ? originKeys
+            .map(
+              (key) =>
+                ` AND (CAST(JSON_EXTRACT(fields_json, '$.${key}') AS BINARY) <=> CAST(JSON_EXTRACT(?, '$.${key}') AS BINARY))`,
+            )
+            .join("")
+        : "";
     const [result] = await this.pool.execute<ResultSetHeader>(
       `UPDATE content_documents
           SET destination_id = ?,
@@ -527,7 +555,7 @@ export class MySqlContentRepository implements ContentRepository {
           AND CAST(destination_id AS BINARY) = CAST(? AS BINARY)
           AND CAST(kind AS BINARY) = CAST(? AS BINARY)
           AND CAST(locale AS BINARY) = CAST(? AS BINARY)
-          AND CAST(source_reference AS BINARY) <=> CAST(? AS BINARY)`,
+          AND CAST(source_reference AS BINARY) <=> CAST(? AS BINARY)${originCas}`,
       [
         next.destinationId,
         next.kind,
@@ -549,6 +577,9 @@ export class MySqlContentRepository implements ContentRepository {
         expected.kind,
         expected.locale,
         expected.sourceReference ?? null,
+        ...(wasOsm || isOsm
+          ? originKeys.map(() => JSON.stringify(expected.fields))
+          : []),
       ],
     );
     return result.affectedRows === 1;

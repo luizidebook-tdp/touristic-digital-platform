@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/cc-osm-human-review-20261227-r2",
-      "baseSha": "0da22ec8a2d203f0cf180a41fddb3f7fa8a7e919",
+      "baseSha": "d0b001f20def4fd517ffc238a1a00fd998136de9",
       "paths": [
         ".github/workflows/control-center-content-contract.yml",
         "apps/control-center/public/control-center-business-cms.js",

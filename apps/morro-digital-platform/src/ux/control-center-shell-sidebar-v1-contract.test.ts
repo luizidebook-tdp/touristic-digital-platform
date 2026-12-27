@@ -814,3 +814,276 @@ describe("Control Center async generation isolation", () => {
     expect(h.content.busy).toBe("false");
   });
 });
+
+describe("Editorial creation keeps the governed destination and current authority", () => {
+  const source = readFileSync(
+    new URL(
+      "../../../control-center/public/control-center.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+
+  it("blocks stale or unavailable registry and conflicting presets before any POST", async () => {
+    const start = source.indexOf("let pendingContentCreatePreset = null;");
+    const end = source.indexOf("  const [data, libraryPayload]", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    // Execute the actual list/create branch and helpers without mounting the
+    // entire Control Center; all requests are in-memory fixture transport.
+    const createBranch = source.slice(start, end) + "\n}";
+    const result = (await runInNewContext(
+      createBranch +
+        "\n" +
+        String.raw`(async () => {
+  const checks = [];
+  function check(name, pass) { checks.push({ name, pass: Boolean(pass) }); }
+  const morro = "morro-de-sao-paulo", ita = "itacare", suspenso = "em-revisao";
+  const registry = [
+    {id:morro,status:"active",branding:{name:"Morro"}},
+    {id:ita,status:"active",branding:{name:"Itacaré"}},
+    {id:suspenso,status:"suspended",branding:{name:"Em revisão"}},
+  ];
+  const active = {actor:{id:"owner-fixture",status:"active",capabilities:["content.read","content.manage","platform.read"]},support:null};
+  const support = {supportSessionId:"support-fixture",effectiveUser:{id:"business-fixture"}};
+  const unavailable = Object.assign(Error("DESTINATIONS_UNAVAILABLE"),{status:503});
+  const unauthorized = Object.assign(Error("AUTH_REQUIRED"),{status:401});
+  const preset = id => ({destinationId:id,kind:"media",sourceReference:"editorial-fixture"});
+  const docs = [{id:"morro-fixture",destinationId:morro,kind:"place",status:"draft",locale:"pt-BR",fields:{title:"Morro editorial"}},
+                {id:"ita-fixture",destinationId:ita,kind:"place",status:"draft",locale:"pt-BR",fields:{title:"Itacaré editorial"}}];
+  // This calls exactly the production create/list branch cut from the canonical
+  // source. API, browser form and session are synthetic and cannot write data.
+  async function fixture(options = {}) {
+    let calls = [], posts = [], registryReads = 0, current = true, listener, error;
+    const values = {};
+    const input = (value = "") => ({value, dataset:{}, addEventListener(){}, closest(){return null}, focus(){}});
+    const submitButton = {disabled:false};
+    const formEvents = new Map();
+    const form = {addEventListener(type, fn){
+      if(type==="submit") listener=fn;
+      else formEvents.set(type,fn);
+    }, querySelector(){return submitButton;}};
+    let delayedGetRelease;
+    const delayedGet = new Promise(resolve=>{delayedGetRelease=resolve;});
+    const storage = new Map([
+      ["md_control_center_destination_scope_v1",options.scope ?? "global"],
+      ["md_control_center_destination_context_v1",options.destination ?? ""],
+    ]);
+    sessionStorage.getItem = key => storage.get(key) ?? null;
+    const session = options.session ?? active;
+    state.adminSession = session;
+    pendingContentCreatePreset = null;
+    location.hash = "#content";
+    if (options.preset) queueContentCreatePreset(options.preset);
+    function parseDestination(markup) {
+      const section = markup.match(/<select id="content-create-destination"[^>]*>([\s\S]*?)<\/select>/u);
+      const options = [...(section?.[1] ?? "").matchAll(/<option value="([^"]*)"([^>]*)>/gu)]
+        .map(m=>({value:m[1],selected:/\bselected\b/u.test(m[2])}));
+      return {...input(options.find(o=>o.selected)?.value ?? options[0]?.value ?? ""),options};
+    }
+    let html="";
+    Object.defineProperty(content,"innerHTML",{configurable:true,get:()=>html,set(markup){
+      html=markup; listener=undefined;
+      if (!markup.includes('id="content-create-form"')) return;
+      values["#content-create-destination"]=parseDestination(markup);
+      values["#content-create-kind"]={...input("place"),options:[{value:"place"},{value:"media"},{value:"translation"}]};
+      for(const [id,value] of Object.entries({title:"Título de teste",summary:"",locale:"pt-BR","media-reference":"",id:"",source:"",reason:"Teste isolado de destino"})){
+        values["#content-create-"+id]=input(value);
+      }
+      values["#content-create-status"]={textContent:""};
+      values["#content-create-preview"]={innerHTML:""};
+    }});
+    document.querySelector = selector => html.includes('id="content-create-form"') ?
+      selector==="#content-create-form"?form:(values[selector]??null):null;
+    actorHasCapability = cap => state.adminSession?.actor?.capabilities?.includes(cap)===true;
+    captureRenderGuard = () => () => current;
+    api = async (path, init={})=>{
+      calls.push([path,init.method??"GET",init.cache??null]);
+      if(path==="/content?limit=100") return {data:docs};
+      if(path==="/system") return {destinationId:morro};
+      if(path==="/destinations"){
+        registryReads++;
+        if(registryReads===1){
+          if(options.staleRender) current=false;
+          if(options.registryError) throw options.registryError;
+          return {destinations:options.registry??registry};
+        }
+        if(options.changeScopeDuring) storage.set("md_control_center_destination_context_v1",morro);
+        if(options.changeSelectionDuring) values["#content-create-destination"].value=morro;
+        if(options.changeActorDuring) state.adminSession={...active,actor:{...active.actor,id:"other"}};
+        if(options.staleSubmit) current=false;
+        if(options.freshError) throw options.freshError;
+        if(options.delayedGet==="destinations"&&registryReads===2) await delayedGet;
+        return {destinations:options.freshRegistry??registry};
+      }
+      if(path==="/session"){
+        if(options.delayedGet==="session"&&registryReads===2) await delayedGet;
+        return options.freshSession??session;
+      }
+      if(path==="/content"&&init.method==="POST"){posts.push(JSON.parse(init.body));return {data:{id:"test-only"}};}
+      throw Error("Unexpected synthetic path");
+    };
+    try{await renderContent(null);}catch(cause){error=cause.message;}
+    const hasForm=html.includes('id="content-create-form"');
+    const selected=values["#content-create-destination"]?.value;
+    const optionsIds=values["#content-create-destination"]?.options?.map(o=>o.value)??[];
+    if(hasForm&&options.selection!==undefined) values["#content-create-destination"].value=options.selection;
+    if(options.scopeBeforeSubmit) storage.set("md_control_center_destination_context_v1",options.scopeBeforeSubmit);
+    let delayedOutcome;
+    if(listener&&!options.skipSubmit){
+      const event={preventDefault(){},currentTarget:form};
+      if(options.delayedGet){
+        const pending=listener(event);
+        if(options.changeField){
+          const [field,value]=options.changeField;
+          const control=values["#content-create-"+field];
+          const before=control.value;
+          control.value=value;
+          if(options.emitEditEvent) formEvents.get("input")?.();
+          if(options.revertEdit){
+            control.value=before;
+            formEvents.get("input")?.();
+          }
+        }
+        if(options.changeHash) location.hash=options.changeHash;
+        delayedGetRelease();
+        await pending;
+        const fieldValue=options.changeField?values["#content-create-"+options.changeField[0]]?.value:null;
+        delayedOutcome={posts:posts.length,fieldValue,hash:location.hash,buttonEnabled:!submitButton.disabled,
+          status:values["#content-create-status"]?.textContent,id:values["#content-create-id"]?.value,source:values["#content-create-source"]?.value};
+        if(options.retrySubmit) await listener(event);
+      }
+      else if(options.doubleSubmit) await Promise.all([listener(event),listener(event)]);
+      else{
+        if(options.hashBeforeSubmit) location.hash=options.hashBeforeSubmit;
+        await listener(event);
+      }
+    }
+    return {html,hasForm,selected,optionsIds,posts,calls,error,status:values["#content-create-status"]?.textContent,source:values["#content-create-source"]?.value,delayedOutcome};
+  }
+  const scoped={scope:"destination",destination:ita};
+  const badFallback=await fixture({...scoped,registryError:unavailable,preset:preset(ita)});
+  check("registry outage cannot fall back to Morro or apply Itacare preset", !badFallback.hasForm && badFallback.posts.length===0 &&
+    !badFallback.calls.some(c=>c[0]==="/system") && badFallback.html.includes("destino do conteúdo de origem") &&
+    badFallback.html.includes("Visão global"));
+  const goodItacare=await fixture(scoped);
+  check("scoped Itacare selects only exact registered Itacare",goodItacare.selected===ita &&
+    goodItacare.optionsIds.length===1 && goodItacare.posts.length===1 && goodItacare.posts[0].destinationId===ita);
+  check("before POST the exact session and registry are freshly read",goodItacare.calls.filter(c=>c[0]==="/destinations"&&c[2]==="no-store").length===2 &&
+    goodItacare.calls.findIndex(c=>c[0]==="/session"&&c[2]==="no-store") < goodItacare.calls.findIndex(c=>c[1]==="POST") &&
+    goodItacare.calls.some(c=>c[0]==="/session"));
+  const noSelection=await fixture();
+  check("global no default destination and no accidental POST", noSelection.selected==="" && noSelection.posts.length===0);
+  const goodMorro=await fixture({selection:morro});
+  check("global explicit Morro remains legitimate",goodMorro.posts.length===1&&goodMorro.posts[0].destinationId===morro);
+  const positivePreset=await fixture({preset:preset(ita)});
+  check("global exact preset stays bound to source destination",positivePreset.selected===ita&&positivePreset.optionsIds.length===1&&
+    positivePreset.posts.length===1&&positivePreset.posts[0].destinationId===ita&&positivePreset.posts[0].sourceReference==="editorial-fixture");
+  const conflict=await fixture({...scoped,preset:preset(morro)});
+  check("preset outside selected scope cannot silently use another destination",!conflict.hasForm&&conflict.posts.length===0);
+  const missingPreset=await fixture({preset:preset(ita),registry:[registry[0]]});
+  check("missing preset target blocks form regardless of other registry entries",!missingPreset.hasForm&&missingPreset.posts.length===0);
+  const draftSuspended=await fixture({scope:"destination",destination:suspenso});
+  check("legitimate suspended destination may prepare draft with explicit status",draftSuspended.html.includes("Em revisão (suspenso)")&&
+    draftSuspended.posts.length===1&&draftSuspended.posts[0].destinationId===suspenso);
+  const duplicate=await fixture({...scoped,registry:[...registry,registry[1]]});
+  check("ambiguous registry no creation",!duplicate.hasForm&&duplicate.posts.length===0);
+  for (const [name,change] of [
+    ["fresh registry unavailable",{freshError:unavailable}],
+    ["selected destination removed",{freshRegistry:[registry[0]]}],
+    ["selected status changed",{freshRegistry:[registry[0],{...registry[1],status:"suspended"}]}],
+    ["session capability revoked",{freshSession:{...active,actor:{...active.actor,capabilities:["content.read","platform.read"]}}}],
+    ["session inactive",{freshSession:{...active,actor:{...active.actor,status:"blocked"}}}],
+    ["actor switched",{freshSession:{...active,actor:{...active.actor,id:"other"}}}],
+    ["scope changed before submit",{scopeBeforeSubmit:morro}],
+    ["scope changed during lookup",{changeScopeDuring:true}],
+    ["selection changed during lookup",{changeSelectionDuring:true}],
+    ["forced foreign select",{selection:morro}],
+    ["auth in memory switched",{changeActorDuring:true}],
+    ["stale render during submit",{staleSubmit:true}],
+  ]){
+    const denied=await fixture({...scoped,...change});
+    check(name+" prevents any POST",denied.posts.length===0);
+  }
+  const freshMessage=await fixture({...scoped,freshError:unavailable});
+  check("fresh registry failure explains recovery without POST",freshMessage.posts.length===0&&freshMessage.status.includes("Reabra a biblioteca"));
+  const legitimateSupport=await fixture({...scoped,session:{...active,support}});
+  check("existing legitimate capability remains same support envelope",legitimateSupport.posts.length===1&&legitimateSupport.posts[0].destinationId===ita);
+  const switchedSupport=await fixture({...scoped,session:{...active,support},freshSession:{...active,support:{...support,supportSessionId:"new-support"}}});
+  check("support session changed cannot submit",switchedSupport.posts.length===0);
+  const double=await fixture({...scoped,doubleSubmit:true});
+  check("parallel repeated submit sends only once",double.posts.length===1);
+  const noManage=await fixture({...scoped,session:{...active,actor:{...active.actor,capabilities:["content.read","platform.read"]}}});
+  check("read-only editor retains global library but no creation",!noManage.hasForm&&noManage.posts.length===0&&noManage.html.includes("Itacaré editorial"));
+  const authFailure=await fixture({...scoped,registryError:unauthorized});
+  check("registry unauthorized does not use /system or create",authFailure.error==="AUTH_REQUIRED"&&!authFailure.calls.some(c=>c[0]==="/system")&&authFailure.posts.length===0);
+  for(const [field,value] of [
+    ["title","Título atualizado"],["summary","Resumo atualizado"],["kind","event"],
+    ["locale","en"],["media-reference","midia-atualizada"],["id","id-atualizado"],
+    ["source","nova-ref"],["reason","Motivo atualizado pelo editor"],
+  ]){
+    const changed=await fixture({...scoped,delayedGet:field==="reason"?"session":"destinations",changeField:[field,value]});
+    check("delayed edit of "+field+" suppresses POST and preserves edit",changed.delayedOutcome.posts===0&&
+      changed.delayedOutcome.fieldValue===value&&changed.delayedOutcome.buttonEnabled&&changed.delayedOutcome.status.includes("formulário mudou")&&
+      (field==="id"||changed.delayedOutcome.id==="")&&(field==="source"||changed.delayedOutcome.source===""));
+  }
+  const changedDestination=await fixture({selection:morro,delayedGet:"session",changeField:["destination",ita]});
+  check("global change Morro to Itacare during session check suppresses POST",changedDestination.delayedOutcome.posts===0&&
+    changedDestination.delayedOutcome.fieldValue===ita&&changedDestination.delayedOutcome.buttonEnabled);
+  const changedRaw=await fixture({...scoped,delayedGet:"destinations",changeField:["title","Título de teste "]});
+  check("raw edit with equal trimmed value still suppresses POST",changedRaw.delayedOutcome.posts===0&&changedRaw.delayedOutcome.fieldValue==="Título de teste ");
+  const abaEdit=await fixture({...scoped,delayedGet:"session",changeField:["reason","Mudança temporária"],emitEditEvent:true,revertEdit:true});
+  check("edit and revert while GET pending still requires resubmission",abaEdit.delayedOutcome.posts===0&&abaEdit.delayedOutcome.buttonEnabled&&
+    abaEdit.delayedOutcome.fieldValue==="Teste isolado de destino");
+  const retry=await fixture({scope:"destination",destination:suspenso,delayedGet:"session",
+    changeField:["reason","Motivo revisado definitivo"],retrySubmit:true});
+  check("suspended legitimate draft retries explicitly with the revised reason",retry.delayedOutcome.posts===0&&retry.delayedOutcome.buttonEnabled&&
+    retry.posts.length===1&&retry.posts[0].destinationId===suspenso&&retry.posts[0].reason==="Motivo revisado definitivo");
+  const titleRetry=await fixture({...scoped,delayedGet:"destinations",changeField:["title","Título definitivo"],retrySubmit:true});
+  check("Itacare retry sends new title only after explicit second submission",titleRetry.delayedOutcome.posts===0&&titleRetry.posts.length===1&&
+    titleRetry.posts[0].fields.title==="Título definitivo"&&titleRetry.posts[0].destinationId===ita);
+  const staleHash=await fixture({scope:"destination",destination:morro,delayedGet:"session",changeHash:"#businesses"});
+  check("stale hash while GET pending cannot POST or overwrite navigation",staleHash.delayedOutcome.posts===0&&
+    staleHash.delayedOutcome.hash==="#businesses"&&staleHash.delayedOutcome.buttonEnabled);
+  const oldHash=await fixture({...scoped,hashBeforeSubmit:"#content:outro"});
+  check("hash already changed before submit cannot start a new verification",oldHash.posts.length===0&&
+    oldHash.calls.filter(c=>c[0]==="/destinations").length===1);
+  return checks;
+})()`,
+      {
+        state: {},
+        content: {},
+        document: {},
+        sessionStorage: {},
+        location: { hash: "#content" },
+        actorHasCapability: () => false,
+        captureRenderGuard: () => () => true,
+        api: async () => {
+          throw new Error("Fixture API not installed");
+        },
+        escapeHtml: (value: unknown) => {
+          if (value === null || value === undefined) return "";
+          if (
+            typeof value !== "string" &&
+            typeof value !== "number" &&
+            typeof value !== "boolean"
+          )
+            throw new Error("FIXTURE_ESCAPE_HTML_INVALID");
+          return String(value);
+        },
+        contentField: (
+          document: { fields?: Record<string, unknown> },
+          key: string,
+        ) => document.fields?.[key],
+        statusBadge: (status: unknown) => String(status),
+        createContentDraftToken: () => "fixture-token",
+        generatedContentDraftId: (input: { destinationId: string }) =>
+          input.destinationId + "-fixture-id",
+        generatedContentSourceReference: (input: { destinationId: string }) =>
+          input.destinationId + "-fixture-ref",
+      },
+    )) as Array<{ name: string; pass: boolean }>;
+    expect(result).toHaveLength(43);
+    expect(result.filter((entry) => !entry.pass)).toEqual([]);
+  });
+});

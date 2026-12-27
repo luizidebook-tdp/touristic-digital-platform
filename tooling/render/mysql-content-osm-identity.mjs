@@ -111,7 +111,9 @@ function selectSnapshot(raw, id, receivedAt) {
     ids.add(n.id);
     if (String(n.id) === id) selected = n;
   }
-  return selected;
+  return selected
+    ? { node: selected, snapshotAt: body.osm3s.timestamp_osm_base }
+    : null;
 }
 
 export async function readOsmNode(dir, binding) {
@@ -146,7 +148,7 @@ async function readEvidence(dir, b, id, local) {
     r.rawSha256 !== b.rawSha256
   )
     return null;
-  let n, raw;
+  let n, raw, snapshot;
   if (Object.hasOwn(r, "schema")) {
     if (
       r.schema !== "osm-overpass-snapshot-v2" ||
@@ -186,9 +188,16 @@ async function readEvidence(dir, b, id, local) {
     if (local) privateMode(file.stat, 0o600);
     if (file.bytes.length !== r.rawBytes || sha(file.bytes) !== r.rawSha256)
       return null;
-    n = selectSnapshot(file.bytes, id, r.receivedAt);
+    const selected = selectSnapshot(file.bytes, id, r.receivedAt);
+    n = selected?.node;
     if (!n || !verifiedCategory(n.tags)) return null;
     raw = { name, bytes: file.bytes };
+    snapshot = {
+      snapshotAt: selected.snapshotAt,
+      editAt: n.timestamp,
+      receivedAt: r.receivedAt,
+      title: n.tags.name,
+    };
   } else {
     if (
       ["query", "querySha256", "method", "provenance"].some((key) =>
@@ -209,6 +218,7 @@ async function readEvidence(dir, b, id, local) {
   return {
     bytes,
     raw,
+    snapshot,
     node: {
       lat: n.lat,
       lon: n.lon,
@@ -218,6 +228,144 @@ async function readEvidence(dir, b, id, local) {
       ...(raw ? { provenance: snapshotProvenance } : {}),
     },
   };
+}
+
+export const snapshotReviewMode = "human-verified-osm-snapshot-v1";
+const verificationTuple = [
+  "destinationId",
+  "documentId",
+  "locale",
+  "sourceReference",
+  "revision",
+  "osmVersion",
+  "expectedStatus",
+  "expectedUpdatedAt",
+  "fileSha256",
+  "rawSha256",
+];
+const verificationFields = [
+  ...verificationTuple,
+  "schema",
+  "title",
+  "category",
+  "latitude",
+  "longitude",
+  "sourceReportedSnapshotAt",
+  "sourceReportedEditAt",
+  "sourceReceivedAt",
+  "verifierSubject",
+  "verifiedAt",
+  "validUntil",
+  "independentReference",
+  "independentEvidenceSha256",
+  "facts",
+];
+const exactIso = (v) =>
+  typeof v === "string" &&
+  Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString() === v;
+const boundedText = (v, max) =>
+  typeof v === "string" &&
+  !!v &&
+  v === v.trim() &&
+  v.length <= max &&
+  !/[\u0000-\u001f\u007f]/u.test(v);
+
+// A human verifies POI facts, not canonical OSM edit time. This file and
+// its separate evidence bytes are created privately, outside request input.
+function validateSnapshotVerification(record, binding, evidence) {
+  const { node: n, snapshot } = evidence;
+  if (
+    !snapshot ||
+    n.provenance !== snapshotProvenance ||
+    !fieldsOnly(record, verificationFields) ||
+    Object.keys(record).length !== verificationFields.length ||
+    record.schema !== snapshotReviewMode ||
+    !verificationTuple.every((key) => record[key] === binding[key]) ||
+    !boundedText(record.title, 20000) ||
+    record.title !== snapshot.title ||
+    record.category !== n.category ||
+    record.latitude !== n.lat ||
+    record.longitude !== n.lon ||
+    record.sourceReportedSnapshotAt !== snapshot.snapshotAt ||
+    record.sourceReportedEditAt !== snapshot.editAt ||
+    record.sourceReceivedAt !== snapshot.receivedAt ||
+    !boundedText(record.verifierSubject, 160) ||
+    !boundedText(record.independentReference, 1000) ||
+    !digest(record.independentEvidenceSha256) ||
+    record.independentEvidenceSha256 === binding.rawSha256 ||
+    record.independentEvidenceSha256 === binding.fileSha256 ||
+    !exactIso(record.verifiedAt) ||
+    !exactIso(record.validUntil) ||
+    !exactIso(record.expectedUpdatedAt) ||
+    record.verifiedAt < record.sourceReceivedAt ||
+    record.verifiedAt < record.expectedUpdatedAt ||
+    record.validUntil <= record.verifiedAt ||
+    Date.parse(record.validUntil) - Date.parse(record.verifiedAt) >
+      24 * 60 * 60 * 1000 ||
+    !fieldsOnly(record.facts, [
+      "identity",
+      "location",
+      "category",
+      "current",
+    ]) ||
+    !["identity", "location", "category", "current"].every(
+      (key) => record.facts[key] === true,
+    )
+  )
+    return null;
+  return record;
+}
+
+export async function readOsmSnapshotVerification(directory, binding) {
+  const b = { ...binding };
+  if (
+    !digest(b.verificationSha256) ||
+    typeof b.sourceReference !== "string" ||
+    !/^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference)
+  )
+    return null;
+  const id = b.sourceReference.slice(9);
+  const dir = await openDir(directory, directory);
+  try {
+    privateMode(await dir.stat(), 0o700);
+    const evidence = await readEvidence(dir, b, id, true);
+    if (!evidence?.snapshot) return null;
+    const file = await readBounded(
+      join(pinned(dir), "verification-" + b.verificationSha256 + ".json"),
+    );
+    if (!file || sha(file.bytes) !== b.verificationSha256) return null;
+    privateMode(file.stat, 0o600);
+    const v = validateSnapshotVerification(
+      parseEvidence(file.bytes),
+      b,
+      evidence,
+    );
+    if (!v) return null;
+    const proof = await readBounded(
+      join(pinned(dir), "verification-evidence-" + v.independentEvidenceSha256),
+      rawLimit,
+    );
+    if (!proof || sha(proof.bytes) !== v.independentEvidenceSha256) return null;
+    privateMode(proof.stat, 0o600);
+    return Object.freeze({
+      node: Object.freeze(evidence.node),
+      verification: Object.freeze({
+        sourceProvenance: snapshotProvenance,
+        verificationSha256: b.verificationSha256,
+        verificationEvidenceSha256: v.independentEvidenceSha256,
+        sourceReportedSnapshotAt: v.sourceReportedSnapshotAt,
+        sourceReportedEditAt: v.sourceReportedEditAt,
+        sourceReceivedAt: v.sourceReceivedAt,
+        verifiedTitle: v.title,
+        verifierSubject: v.verifierSubject,
+        verifiedAt: v.verifiedAt,
+        validUntil: v.validUntil,
+      }),
+    });
+  } finally {
+    await dir.close();
+  }
 }
 
 // The only producer is the post-audit admin callback. No request paths.

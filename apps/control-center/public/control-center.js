@@ -3704,6 +3704,91 @@ function contentRevisionInput(doc) {
 
 let pendingContentCreatePreset = null;
 
+function contentCreateScope() {
+  try {
+    const storage = globalThis.sessionStorage;
+    const scope =
+      storage?.getItem("md_control_center_destination_scope_v1") || "global";
+    if (scope === "global") return { scope, destinationId: null };
+    const destinationId = storage?.getItem(
+      "md_control_center_destination_context_v1",
+    );
+    if (
+      scope === "destination" &&
+      typeof destinationId === "string" &&
+      destinationId.length <= 120 &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId)
+    )
+      return { scope, destinationId };
+  } catch {
+    // Unreadable context cannot authorize creating a document.
+  }
+  return null;
+}
+
+function sameContentCreateScope(before, after) {
+  return Boolean(
+    before &&
+    after &&
+    before.scope === after.scope &&
+    before.destinationId === after.destinationId,
+  );
+}
+
+function contentCreateRegistry(payload) {
+  if (!Array.isArray(payload?.destinations)) return null;
+  const seen = new Set();
+  for (const destination of payload.destinations) {
+    const id = destination?.id;
+    if (
+      typeof id !== "string" ||
+      id.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) ||
+      !["active", "suspended"].includes(destination.status) ||
+      seen.has(id)
+    )
+      return null;
+    seen.add(id);
+  }
+  return payload.destinations;
+}
+
+function contentCreateActor(session) {
+  const actor = session?.actor;
+  if (
+    typeof actor?.id !== "string" ||
+    !actor.id ||
+    actor.status !== "active" ||
+    !Array.isArray(actor.capabilities) ||
+    !actor.capabilities.includes("content.manage")
+  )
+    return null;
+  const support = session.support;
+  if (
+    support &&
+    (typeof support.supportSessionId !== "string" ||
+      !support.supportSessionId ||
+      typeof support.effectiveUser?.id !== "string" ||
+      !support.effectiveUser.id)
+  )
+    return null;
+  return {
+    actorId: actor.id,
+    supportSessionId: support?.supportSessionId ?? null,
+    effectiveUserId: support?.effectiveUser?.id ?? null,
+  };
+}
+
+function sameContentCreateActor(before, after) {
+  return Boolean(
+    before &&
+    after &&
+    before.actorId === after.actorId &&
+    before.supportSessionId === after.supportSessionId &&
+    before.effectiveUserId === after.effectiveUserId,
+  );
+}
+
 function queueContentCreatePreset(preset) {
   pendingContentCreatePreset = Object.freeze({ ...preset });
   globalThis.location.hash = "#content";
@@ -3714,34 +3799,62 @@ async function renderContent(contentId) {
   const canManage = actorHasCapability("content.manage");
 
   if (!contentId) {
+    const creationHash = globalThis.location.hash;
+    const isCurrentCreation = () =>
+      isCurrent() && globalThis.location.hash === creationHash;
+    const creationScope = contentCreateScope();
+    const creator = contentCreateActor(state.adminSession);
+    const requestedPreset = pendingContentCreatePreset;
+    pendingContentCreatePreset = null;
     const [data, destinationPayload] = await Promise.all([
       api("/content?limit=100"),
-      api("/destinations").catch(async () => {
-        if (!isCurrent()) return;
-        const system = await api("/system").catch(() => null);
-        if (!isCurrent()) return;
-        return system?.destinationId
-          ? { destinations: [{ id: system.destinationId }] }
-          : null;
+      api("/destinations", { cache: "no-store" }).catch((error) => {
+        if (
+          error?.name === "AbortError" ||
+          error?.status === 401 ||
+          error?.message === "AUTH_REQUIRED"
+        )
+          throw error;
+        return null;
       }),
     ]);
-    if (!isCurrent()) return;
+    if (!isCurrentCreation()) return;
     const documents = data.data ?? [];
-    const destinations = destinationPayload?.destinations ?? [];
+    const destinations = contentCreateRegistry(destinationPayload) ?? [];
+    const scopeMatches = sameContentCreateScope(
+      creationScope,
+      contentCreateScope(),
+    );
+    const creationDestinations = scopeMatches
+      ? destinations.filter(
+          (destination) =>
+            (creationScope.scope === "global" ||
+              destination.id === creationScope.destinationId) &&
+            (!requestedPreset ||
+              destination.id === requestedPreset.destinationId),
+        )
+      : [];
+    const fixedDestinationId =
+      requestedPreset?.destinationId ?? creationScope?.destinationId ?? "";
     const destinationLabelById = new Map(
       destinations.map((destination) => [
         destination.id,
         destination.branding?.name ?? destination.id,
       ]),
     );
-    const destinationOptions = destinations
-      .map(
-        (destination) =>
-          `<option value="${escapeHtml(destination.id)}">${escapeHtml(
-            destination.branding?.name ?? destination.id,
-          )}</option>`,
-      )
-      .join("");
+    const destinationOptions =
+      (fixedDestinationId
+        ? ""
+        : '<option value="" selected disabled>Selecione um destino</option>') +
+      creationDestinations
+        .map(
+          (destination) =>
+            `<option value="${escapeHtml(destination.id)}"${destination.id === fixedDestinationId ? " selected" : ""}>${escapeHtml(
+              (destination.branding?.name || destination.id) +
+                (destination.status === "suspended" ? " (suspenso)" : ""),
+            )}</option>`,
+        )
+        .join("");
     const logicalReferences = Array.from(
       new Set(
         documents
@@ -3761,16 +3874,18 @@ async function renderContent(contentId) {
           )}</option>`,
       )
       .join("");
-    const canCreate = canManage && destinations.length > 0;
-    const preset = canCreate ? pendingContentCreatePreset : null;
-    pendingContentCreatePreset = null;
+    const canCreate =
+      canManage &&
+      sameContentCreateActor(creator, contentCreateActor(state.adminSession)) &&
+      creationDestinations.length > 0;
+    const preset = canCreate ? requestedPreset : null;
     content.innerHTML = `
       <div class="grid two-col">
         <section class="card section-card">
           <div class="section-title">
             <div>
               <h2>Biblioteca editorial</h2>
-              <small style="color:var(--muted)">Conteúdos em preparação, revisão e publicação.</small>
+              <small style="color:var(--muted)">Visão global · Conteúdos em preparação, revisão e publicação.</small>
             </div>
             <span class="badge">${documents.length} item(ns)</span>
           </div>
@@ -3791,7 +3906,7 @@ async function renderContent(contentId) {
                         </td>
                         <td>${escapeHtml({ destination: "Destino", category: "Categoria", place: "Local", media: "Mídia", tour: "Passeio", event: "Evento", translation: "Tradução", seo: "SEO", offer_reference: "Referência de oferta" }[document.kind] ?? "Conteúdo")}</td>
                         <td>${statusBadge(document.status)}</td>
-                        <td>${escapeHtml(destinationLabelById.get(document.destinationId) ?? "Destino configurado")}</td>
+                        <td>${escapeHtml(destinationLabelById.get(document.destinationId) ?? document.destinationId ?? "Destino indisponível")}</td>
                         <td>${escapeHtml({ "pt-BR": "Português", en: "Inglês", es: "Espanhol", he: "Hebraico" }[document.locale] ?? "Outro idioma")}</td>
                       </tr>`,
                     )
@@ -3809,7 +3924,7 @@ async function renderContent(contentId) {
               <h2>Criar conteúdo</h2>
               <small style="color:var(--muted)">Destino → tipo → idioma → conteúdo → mídia/preview → publicação.</small>
             </div>
-            <span class="badge">${canManage ? "Edição disponível" : "Consulta"}</span>
+            <span class="badge">${canCreate ? "Edição disponível" : canManage ? "Criação indisponível" : "Consulta"}</span>
           </div>
           ${
             canCreate
@@ -3879,7 +3994,7 @@ async function renderContent(contentId) {
               : canManage
                 ? `<div class="empty-surface" data-empty-state="unavailable">
                     <h2>Destinos indisponíveis para criação</h2>
-                    <p>O catálogo editorial continua disponível, mas um destino governado precisa estar carregado antes de criar conteúdo.</p>
+                    <p>${requestedPreset ? "O destino do conteúdo de origem não pôde ser confirmado neste contexto. Reabra a ficha de origem antes de criar outro conteúdo." : "A biblioteca global continua disponível. Confirme um destino governado e o acesso editorial antes de criar conteúdo."}</p>
                     <div><a class="secondary-button" href="#destinations">Revisar destinos</a></div>
                   </div>`
                 : `<div class="callout">Seu acesso atual permite consultar conteúdo, mas não editar.</div>`
@@ -3954,34 +4069,78 @@ async function renderContent(contentId) {
     });
     updateContentCreatePreview();
 
+    let creatingContent = false;
+    let editRevision = 0;
+    const creationForm = document.querySelector("#content-create-form");
+    const creationFields = [
+      "destination",
+      "kind",
+      "locale",
+      "title",
+      "summary",
+      "media-reference",
+      "id",
+      "source",
+      "reason",
+    ];
+    const readCreationFields = () =>
+      Object.fromEntries(
+        creationFields.map((field) => [
+          field,
+          document.querySelector(`#content-create-${field}`)?.value,
+        ]),
+      );
+    const noteEdit = () => {
+      editRevision += 1;
+    };
+    creationForm?.addEventListener("input", noteEdit);
+    creationForm?.addEventListener("change", noteEdit);
     document
       .querySelector("#content-create-form")
       ?.addEventListener("submit", async (event) => {
-        if (!isCurrent()) return;
         event.preventDefault();
+        if (!canCreate || !isCurrentCreation() || creatingContent) return;
+        creatingContent = true;
+        const submit = event.currentTarget?.querySelector(
+          'button[type="submit"]',
+        );
+        if (submit) submit.disabled = true;
         const status = document.querySelector("#content-create-status");
-        if (status) status.textContent = "Criando…";
+        if (status) status.textContent = "Verificando destino e acesso…";
         try {
-          const title = document
-            .querySelector("#content-create-title")
-            ?.value?.trim();
-          const summary = document
-            .querySelector("#content-create-summary")
-            ?.value?.trim();
-          const destinationId = document
-            .querySelector("#content-create-destination")
-            ?.value?.trim();
-          const kind = document.querySelector("#content-create-kind")?.value;
-          const locale = document
-            .querySelector("#content-create-locale")
-            ?.value?.trim();
-          const mediaReference = document
-            .querySelector("#content-create-media-reference")
-            ?.value?.trim();
+          const fields = readCreationFields();
+          const initialEditRevision = editRevision;
+          if (
+            !creationFields.every((field) => typeof fields[field] === "string")
+          )
+            throw new Error(
+              "Formulário indisponível. Reabra a biblioteca antes de criar.",
+            );
+          const title = fields.title.trim();
+          const summary = fields.summary.trim();
+          const destinationId = fields.destination.trim();
+          const initialDestination = creationDestinations.find(
+            (destination) => destination.id === destinationId,
+          );
+          if (
+            !initialDestination ||
+            !sameContentCreateScope(creationScope, contentCreateScope()) ||
+            !sameContentCreateActor(
+              creator,
+              contentCreateActor(state.adminSession),
+            )
+          )
+            throw new Error(
+              "Destino ou acesso mudou. Reabra a biblioteca antes de criar.",
+            );
+          const kind = fields.kind;
+          const locale = fields.locale.trim();
+          const mediaReference = fields["media-reference"].trim();
+          const reason = fields.reason.trim();
           const idInput = document.querySelector("#content-create-id");
           const sourceInput = document.querySelector("#content-create-source");
-          const idOverride = idInput?.value?.trim();
-          const sourceOverride = sourceInput?.value?.trim();
+          const idOverride = fields.id.trim();
+          const sourceOverride = fields.source.trim();
           if (
             kind === "translation" &&
             (!sourceOverride || !logicalReferences.includes(sourceOverride))
@@ -3993,6 +4152,48 @@ async function renderContent(contentId) {
               "Selecione uma referência lógica existente para criar uma tradução.",
             );
           }
+          const [freshRegistry, freshSession] = await Promise.all([
+            api("/destinations", { cache: "no-store" }),
+            api("/session", { cache: "no-store" }),
+          ]).catch((error) => {
+            if (error?.name === "AbortError" || error?.status === 401)
+              throw error;
+            throw new Error(
+              "Não foi possível reconfirmar o destino e o acesso. Reabra a biblioteca antes de criar.",
+            );
+          });
+          if (!isCurrentCreation()) return;
+          const currentFields = readCreationFields();
+          if (
+            document.querySelector("#content-create-form") !== creationForm ||
+            editRevision !== initialEditRevision ||
+            creationFields.some(
+              (field) => currentFields[field] !== fields[field],
+            )
+          )
+            throw new Error(
+              "O formulário mudou durante a verificação. Revise os dados e envie novamente.",
+            );
+          const liveDestination = contentCreateRegistry(freshRegistry)?.find(
+            (destination) => destination.id === destinationId,
+          );
+          if (
+            !liveDestination ||
+            liveDestination.status !== initialDestination.status ||
+            document
+              .querySelector("#content-create-destination")
+              ?.value?.trim() !== destinationId ||
+            !sameContentCreateScope(creationScope, contentCreateScope()) ||
+            !sameContentCreateActor(
+              creator,
+              contentCreateActor(state.adminSession),
+            ) ||
+            !sameContentCreateActor(creator, contentCreateActor(freshSession))
+          )
+            throw new Error(
+              "Destino ou acesso mudou. Reabra a biblioteca antes de criar.",
+            );
+          if (status) status.textContent = "Criando…";
           let token =
             idInput?.dataset?.generatedToken ||
             sourceInput?.dataset?.generatedToken ||
@@ -4034,20 +4235,21 @@ async function renderContent(contentId) {
               ...(summary ? { summary } : {}),
               ...(mediaReference ? { mediaReference } : {}),
             },
-            reason: document
-              .querySelector("#content-create-reason")
-              ?.value?.trim(),
+            reason,
           };
           const result = await api("/content", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           });
-          if (!isCurrent()) return;
+          if (!isCurrentCreation()) return;
           globalThis.location.hash = `#content:${encodeURIComponent(result.data.id)}`;
         } catch (error) {
-          if (!isCurrent()) return;
+          if (!isCurrentCreation()) return;
           if (status) status.textContent = error.body?.error || error.message;
+        } finally {
+          creatingContent = false;
+          if (isCurrent() && submit) submit.disabled = false;
         }
       });
     return;
