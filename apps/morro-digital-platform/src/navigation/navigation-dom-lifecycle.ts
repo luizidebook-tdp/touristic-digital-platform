@@ -22,6 +22,7 @@ export interface NavigationDomLifecycle {
   start(
     destination: NavigationDestinationInput,
     startOptions?: NavigationStartOptions,
+    assertRequestCurrent?: () => void,
   ): Promise<RouteFeatureCollection>;
   stop(reason?: string): void;
   destroy(): void;
@@ -106,6 +107,7 @@ export function createNavigationDomLifecycle(
     async start(
       destination: NavigationDestinationInput,
       startOptions: NavigationStartOptions = {},
+      assertRequestCurrent?: () => void,
     ): Promise<RouteFeatureCollection> {
       if (destroyed) {
         throw new Error("NAVIGATION_DOM_LIFECYCLE_DESTROYED");
@@ -139,8 +141,12 @@ export function createNavigationDomLifecycle(
         throw new Error("NAVIGATION_UNAVAILABLE");
       }
 
+      // A stale request must not stop a route that it never superseded.
+      assertRequestCurrent?.();
       const startGeneration = generation + 1;
       stop("superseded");
+      let startupComplete = false;
+      let bootstrapResolved = false;
       const assertCurrent = () => {
         if (destroyed || startGeneration !== generation) {
           throw new DOMException("Navigation start superseded", "AbortError");
@@ -149,6 +155,9 @@ export function createNavigationDomLifecycle(
           stop("revoked");
           throw new DOMException("Navigation context changed", "AbortError");
         }
+        // The request owns startup only; later recalculation belongs to the
+        // committed navigation session and its existing destination guard.
+        if (!startupComplete) assertRequestCurrent?.();
       };
       try {
         assertCurrent();
@@ -157,7 +166,9 @@ export function createNavigationDomLifecycle(
           startOptions,
           assertCurrent,
         );
+        bootstrapResolved = true;
         assertCurrent();
+        startupComplete = true;
         active = true;
         activeDestination = destination;
         document.body.classList.add(NAVIGATION_ACTIVE_CLASS);
@@ -183,6 +194,9 @@ export function createNavigationDomLifecycle(
         return routeData;
       } catch (error) {
         if (startGeneration === generation) {
+          // Bootstrap owns cleanup when it rejects. If it already resolved,
+          // this generation alone must remove its uncommitted route wiring.
+          if (bootstrapResolved && !startupComplete) bootstrap.stop();
           applyEndedState("start_failed", false);
           eventBridge?.status({
             phase: "failed",

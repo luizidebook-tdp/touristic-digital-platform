@@ -114,7 +114,11 @@ function failureFixture(
   const resolveDestination = vi.fn(() => null);
   const start = vi.fn();
   const dependencies = {
-    options: { document, currentDestination: () => active },
+    options: {
+      document,
+      currentDestination: () => active,
+      navigation: { start, stop: vi.fn() },
+    },
     unavailableLocalInformation,
     activeMorroDestination,
     ensureFeatureStyles: styleLoader,
@@ -135,10 +139,8 @@ function failureFixture(
     profile: undefined,
     domainHandlers,
     intelligenceHandlers: {},
-    navigationHandlers: createAssistantNavigationAppHandlers({
-      resolver: { resolveDestination },
-      navigation: { start, stop: vi.fn() },
-    }),
+    createAssistantNavigationAppHandlers,
+    createMorroAssistantV1DestinationResolver: () => ({ resolveDestination }),
     dispatchAssistantUiState: (_: unknown, value: string) => events.push(value),
     appendStandardMessage: (_: unknown, text: string) => messages.push(text),
     input,
@@ -151,6 +153,7 @@ function failureFixture(
     "runtimeErrorResponse",
     "isRuntimeErrorResponse",
     "withPresentationLanguage",
+    "navigationHandlers",
     "controller",
     "processInputTurn",
     "processInput",
@@ -209,6 +212,10 @@ function failureFixture(
       destroy() { destroyed = true; },
       setTurn(turn) { executeInputTurn = turn; },
       setLocalOnly() { executeInputTurn = (value) => controller.processUserInput(value, undefined, undefined, true); },
+      seedNavigation(guard) {
+        context.updateContext({ awaiting: { type: "confirmar_navegacao", intent: "navigate" }, pendingRoute: { name: "Farol", longitude: -38.913, latitude: -13.376 } });
+        executeInputTurn = (value) => controller.processUserInput(value, guard);
+      },
       failTurn() { executeInputTurn = async () => { throw new Error("turn failed"); }; } };
   `,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
@@ -223,6 +230,7 @@ function failureFixture(
     destroy(): void;
     setTurn(turn: () => Promise<AssistantDialogResponse>): void;
     setLocalOnly(): void;
+    seedNavigation(guard: () => boolean): void;
     onComposerInput(): void;
     onCompositionStart(): void;
     onCompositionEnd(): void;
@@ -320,6 +328,30 @@ describe("explicit arrival question", () => {
       /^destination_not_found$|^awaiting_destination$/,
     );
     expect(f.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("assistant navigation startup request ownership", () => {
+  it("forwards the current turn guard to the Morro confirmation handler", async () => {
+    const f = failureFixture();
+    let current = true;
+    f.seedNavigation(() => current);
+    f.start.mockImplementationOnce(
+      async (_coords, _options, check?: () => void) => {
+        check?.();
+        current = false;
+        check?.();
+        return { features: [] };
+      },
+    );
+    const response = await f.processInput("sim");
+    expect(f.start).toHaveBeenCalledWith(
+      { longitude: -38.913, latitude: -13.376 },
+      {},
+      expect.any(Function),
+    );
+    expect(response.metadata?.navigation).not.toBe("started");
+    expect(f.llm).not.toHaveBeenCalled();
   });
 });
 
