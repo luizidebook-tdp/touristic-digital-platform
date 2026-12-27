@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-CC-OSM-20261227",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-CC-OSM-20261227@cc-auth-fallback.EdsuUbyt",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "fix/cc-osm-20261227",
+    "headSha": "5bf8c5aae26a1e6d940b3e257a73ea9bd5bdee65",
+    "treeSha": "7223ae68ae577c2a22761959f708450ae7b52981"
+  },
+  "receipt": {
+    "writerId": "task-MD-CC-OSM-20261227",
+    "requestedAt": "2026-12-27T05:39:41.395Z",
+    "acknowledgedAt": "2026-12-27T05:40:00.254Z",
+    "drainedAt": "2026-12-27T05:42:25.361Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
