@@ -9,6 +9,7 @@ import {
   inspectOsmIdentity,
   positive,
   readOsmNode,
+  snapshotProvenance,
 } from "./mysql-content-osm-identity.mjs";
 
 // For the offline draft preparer only. Scope and binding come from the
@@ -39,6 +40,7 @@ async function readOsmDraftFields(directory, binding, scope) {
   const n = await readOsmNode(directory, b);
   if (
     !n ||
+    (Object.hasOwn(n, "provenance") && n.provenance !== snapshotProvenance) ||
     (Object.hasOwn(n, "visible") && n.visible !== true) ||
     !n.category ||
     !isWithinV1SearchRegion(
@@ -55,6 +57,10 @@ async function readOsmDraftFields(directory, binding, scope) {
     osmVersion: n.version,
     osmLatitude: n.lat,
     osmLongitude: n.lon,
+    // Reserved geographic fields survive revisions and prevent publication.
+    ...(n.provenance === snapshotProvenance
+      ? { osmGeoSourceProvenance: snapshotProvenance }
+      : {}),
   });
 }
 

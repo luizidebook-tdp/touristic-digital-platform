@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/itacare-osm-v2-20261227",
-      "baseSha": "b9298f4aad6b60be2aebafce1779890b82710a9a",
+      "baseSha": "168f41e66958cd4cb77f978ee0351f7601433d99",
       "paths": [
         "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
         "tooling/render/mysql-content-osm-identity.mjs",
