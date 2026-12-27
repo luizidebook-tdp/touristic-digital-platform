@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MAP-DETAIL-SHELL-V8-20261227-R2",
   "objective": "refine-place-details-and-tourist-shell-using-v8-approved-design",
-  "baseSha": "0f6a9a8cf390581b4be9978f5837e5b792ceb8d1",
-  "branch": "feat/map-detail-shell-v8-20261227-r2",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "afae9f08eeaa77e27461a3881ddaf716302cbe26",
+  "branch": "chore/retire-map-detail-shell-v8-r2-620",
+  "state": "MERGED",
   "risk": "high",
   "scope": "PLATFORM",
   "owns": {
