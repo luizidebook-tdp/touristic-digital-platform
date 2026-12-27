@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-ITACARE-OSM-V2-20261227",
+  "objective": "validate-itacare-osm-v2-snapshot-provenance-for-review-only-drafts-without-import-publication-or-map-eligibility",
+  "baseSha": "b9298f4aad6b60be2aebafce1779890b82710a9a",
+  "branch": "feat/itacare-osm-v2-20261227",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+      "tooling/render/mysql-content-osm-identity.mjs",
+      "tooling/render/mysql-content-osm-identity.test.mjs",
+      "tooling/render/mysql-content-osm-prepare.mjs",
+      "tooling/render/mysql-content-osm-prepare.test.mjs",
+      ".morro/changesets/MD-ITACARE-OSM-V2-20261227.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": ["content_documents"]
+  },
+  "auth": {
+    "capabilities": ["content.manage"]
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 600
+    },
+    "commands": [
+      {
+        "id": "osm-v2-identity",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-identity.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      },
+      {
+        "id": "osm-v2-prepare",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-prepare.test.mjs"
+        ],
+        "timeoutSeconds": 300
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
