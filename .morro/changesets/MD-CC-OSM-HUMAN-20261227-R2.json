@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CC-OSM-HUMAN-20261227-R2",
+  "objective": "preserve-control-center-destination-directory-and-editorial-context-and-bind-verified-osm-v2-source-to-human-review",
+  "baseSha": "0da22ec8a2d203f0cf180a41fddb3f7fa8a7e919",
+  "branch": "fix/cc-osm-human-review-20261227-r2",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/control-center-content-contract.yml",
+      "apps/control-center/public/control-center-business-cms.js",
+      "apps/control-center/public/control-center.js",
+      "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
+      "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.test.mjs",
+      "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+      "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
+      "apps/morro-digital-platform/tooling/control-center-accessibility-browser-contract.mjs",
+      "apps/morro-digital-platform/tooling/control-center-business-cms-browser-contract.mjs",
+      "services/content/src/content-admin-service.ts",
+      "services/content/src/mysql-content-repository.ts",
+      "services/content/src/mysql-integration.test.ts",
+      "tooling/render/mysql-content-osm-identity.mjs",
+      "tooling/render/mysql-content-osm-prepare.mjs",
+      "tooling/render/mysql-content-osm-prepare.test.mjs",
+      ".morro/changesets/MD-CC-OSM-HUMAN-20261227-R2.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": ["content_documents"]
+  },
+  "auth": {
+    "capabilities": ["content.manage"]
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 900
+    },
+    "commands": [
+      {
+        "id": "osm-v2-identity",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-identity.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      },
+      {
+        "id": "osm-v2-prepare",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-prepare.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
