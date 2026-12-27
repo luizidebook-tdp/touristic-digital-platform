@@ -1650,6 +1650,7 @@ export function createContentAdminAdapter(contentRuntime) {
           "expectedRevision",
           "expectedStatus",
           "expectedUpdatedAt",
+          "reviewMode",
         ];
         if (Object.keys(parsed.body).some((key) => !allowed.includes(key))) {
           sendJson(response, 400, { error: "CONTENT_INVALID_INPUT" });
@@ -1661,7 +1662,16 @@ export function createContentAdminAdapter(contentRuntime) {
           expectedRevision,
           expectedStatus,
           expectedUpdatedAt,
+          reviewMode,
         } = parsed.body;
+        if (
+          reviewMode !== undefined &&
+          (reviewMode !== "human-verified-osm-snapshot-v1" ||
+            status !== "published")
+        ) {
+          sendJson(response, 400, { error: "CONTENT_INVALID_INPUT" });
+          return;
+        }
         if (
           [expectedRevision, expectedStatus, expectedUpdatedAt].some(
             (v) => v !== undefined,
@@ -1696,6 +1706,15 @@ export function createContentAdminAdapter(contentRuntime) {
               key,
             ),
           );
+        if (
+          reviewMode !== undefined &&
+          (!geographic ||
+            doc.fields.osmGeoSourceProvenance !==
+              "source-reported-snapshot-review-only")
+        ) {
+          sendJson(response, 409, { error: "CONTENT_TRANSITION_INVALID" });
+          return;
+        }
         let reviewer;
         if (geographic) {
           if (effectiveUser || typeof contentReviewer !== "function") {
@@ -1724,6 +1743,7 @@ export function createContentAdminAdapter(contentRuntime) {
             expectedRevision,
             expectedStatus,
             expectedUpdatedAt,
+            ...(reviewMode !== undefined ? { reviewMode } : {}),
           },
           reviewer,
         );

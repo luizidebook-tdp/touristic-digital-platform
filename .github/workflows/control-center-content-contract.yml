@@ -215,10 +215,40 @@ jobs:
               await page
                 .locator('#content[data-rendered-view="content"]')
                 .waitFor({ state: "attached", timeout: 15000 });
+              // The isolated server has no destination authority. Keep the real
+              // negative before supplying the registry for the positive journey.
+              const registryUrl = origin + "/api/admin/v1/destinations";
+              const unavailable = page.getByText("Destinos indisponíveis para criação", { exact: true });
+              if (!(await unavailable.isVisible()) || (await page.locator("#content-create-form").count())) {
+                throw new Error("Creation must remain unavailable without a destination registry");
+              }
+              evidence.journeys.push("content-no-destination-denied");
+              let registryReads = 0;
+              await page.route(registryUrl, async (route) => {
+                if (route.request().method() !== "GET") throw new Error("Unexpected registry write");
+                registryReads++;
+                await route.fulfill({ json: { destinations: [
+                  { id: "morro-de-sao-paulo", status: "active", branding: { name: "Morro de São Paulo" } },
+                ] } });
+              });
+              await page.reload();
+              await page.locator('#content[data-rendered-view="content"]').waitFor({ state: "attached" });
               const createForm = page.locator("#content-create-id");
               if ((await createForm.count()) === 0) {
                 const view = await page.locator("#content").innerText();
                 throw new Error(`Content create form missing after render: ${view}`);
+              }
+              const destination = page.locator("#content-create-destination");
+              if ((await destination.inputValue()) !== "") throw new Error("Unexpected default destination");
+              await destination.selectOption("morro-de-sao-paulo");
+              const advanced = page.locator('[aria-controls="content-create-advanced-body"]');
+              await page.locator("#content-create-media-reference").press("Tab");
+              if (!(await advanced.evaluate((button) => button === document.activeElement))) {
+                throw new Error("Advanced details must be reachable by keyboard");
+              }
+              await advanced.click();
+              if ((await advanced.getAttribute("aria-expanded")) !== "true") {
+                throw new Error("Advanced details must open before entering a custom ID");
               }
               await createForm.fill("content-browser-0001");
               await page.locator("#content-create-title").fill("Segunda Praia");
@@ -228,6 +258,7 @@ jobs:
               await page
                 .locator("#content-create-reason")
                 .fill("Criar conteúdo para prova browser governada");
+              const readsBeforeSubmit = registryReads;
               await page.getByRole("button", { name: "Criar rascunho" }).click();
 
               await page.waitForURL(
@@ -235,6 +266,8 @@ jobs:
                 { timeout: 15000 },
               );
               await page.getByText("Segunda Praia", { exact: true }).waitFor();
+              if (registryReads <= readsBeforeSubmit) throw new Error("Destination was not revalidated");
+              await page.unroute(registryUrl);
               evidence.journeys.push("content-create-owner");
 
               await page

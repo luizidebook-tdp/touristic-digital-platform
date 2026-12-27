@@ -32,7 +32,40 @@ try {
     0,
   );
 
-  await page.getByRole("button", { name: /Nova empresa/u }).click();
+  // This isolated CMS server has no destination authority. Exercise the
+  // actual denial before supplying just the read-only registry for creation.
+  const createButton = page.getByRole("button", { name: /Nova empresa/u });
+  assert.equal(
+    await page.locator('#business-cms-filter-form [name="query"]').isEnabled(),
+    true,
+  );
+  assert.equal(
+    await page
+      .locator('#business-cms-filter-form [name="destinationId"]')
+      .isDisabled(),
+    true,
+  );
+  assert.equal(await createButton.isDisabled(), true);
+  const registryUrl = origin + "/api/admin/v1/destinations";
+  assert.equal((await context.request.get(registryUrl)).status(), 503);
+  await page.route(registryUrl, async (route) => {
+    assert.equal(route.request().method(), "GET");
+    await route.fulfill({
+      json: {
+        destinations: [
+          {
+            id: "morro-de-sao-paulo",
+            status: "active",
+            branding: { name: "Morro de São Paulo" },
+          },
+        ],
+      },
+    });
+  });
+  await page.reload();
+  await page.locator("#business-cms-filter-form").waitFor();
+  assert.equal(await createButton.isEnabled(), true);
+  await createButton.click();
   const wizard = page.locator("#business-cms-create-form");
   await wizard.locator('[name="name"]').fill("Empresa browser");
   await wizard.locator('[name="businessId"]').fill(businessId);
@@ -42,6 +75,7 @@ try {
     .selectOption("morro-de-sao-paulo");
   await wizard.locator('[name="shortDescription"]').fill("Experiência real");
   await wizard.getByRole("button", { name: "Criar draft" }).click();
+  await page.unroute(registryUrl);
   await page.getByRole("tab", { name: "Perfil" }).waitFor();
   assert.ok(page.url().includes(`#businesses:${businessId}`));
 

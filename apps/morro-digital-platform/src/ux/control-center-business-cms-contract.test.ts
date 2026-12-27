@@ -1,6 +1,25 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ContentDocument } from "@touristic/content";
+import {
+  ContentAdminApplicationService,
+  type MySqlContentRepository,
+} from "@touristic/content-server";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 const source = readFileSync(
   new URL(
@@ -613,16 +632,16 @@ describe("contextual portal launch and return", () => {
   // Exercise the real list renderer rather than assuming the helper receives permission.
   async function renderDirectory(read, support) {
     location.hash = "#businesses?" + filters;
-    let fallback = 0;
+    let fallback = 0, calls = 0, error;
     const listRoot = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
-    await renderBusinessCms({
+    try { await renderBusinessCms({
       content: listRoot, escapeHtml: escape, isCurrent: () => true,
       actorHasCapability: (cap) => read && cap === "business.read",
       contextualLink: contextualBusinessLink,
       supportEntityContext: () => support ? "<p>Support</p>" : "",
-      api: async () => ({ businesses: rows, filters: {} }),
-    }, null, { legacyRender: () => { fallback++; } });
-    return { listing: extract(listRoot.innerHTML), fallback };
+      api: async () => { calls++; return { businesses: rows, filters: {} }; },
+    }, null, { legacyRender: () => { fallback++; } }); } catch (cause) { error = cause.message; }
+    return { listing: extract(listRoot.innerHTML), fallback, calls, error };
   }
   const ownerList = await renderDirectory(true, false);
   const supportList = await renderDirectory(true, true);
@@ -631,7 +650,8 @@ describe("contextual portal launch and return", () => {
   check("global shortcut respects existing business.read UI gate, including legitimate support",
     ownerList.fallback === 0 && supportList.fallback === 0 && deniedList.fallback === 0 &&
     hasGlobal(ownerList.listing) && hasGlobal(supportList.listing) && !hasGlobal(deniedList.listing) &&
-    deniedList.listing.find((row) => row.text.includes("Empresa sem unidade"))?.links.length === 0);
+    deniedList.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+    deniedList.calls === 0 && deniedList.listing.length === 0);
   // New primary hashes are per-unit, so returning focus must identify the second unit.
   let onClick, focused = [], scrolled = [];
   const linkObjects = visible.slice(0, 3).map((row, index) => ({
@@ -719,6 +739,154 @@ describe("contextual portal launch and return", () => {
     expect(results).toHaveLength(16);
     expect(results.filter((result) => !result.pass)).toEqual([]);
   });
+  it("uses the governed destination registry and rejects cross-scope directory fallback", async () => {
+    const results = (await runInNewContext(
+      source.replace(/^export /gm, "") +
+        "\n" +
+        String.raw`(async () => {
+  const checks = [];
+  function check(name, pass) { checks.push({ name, pass: Boolean(pass) }); }
+  const registry = [
+    { id: "morro-de-sao-paulo", status: "active", branding: { name: "Morro de São Paulo" } },
+    { id: "itacare", status: "active", branding: { name: "Itacaré" } },
+    { id: "ilheus", status: "active", branding: { name: "Ilhéus" } },
+    { id: "em-revisao", status: "suspended", branding: { name: "Em revisão" } },
+  ];
+  const morro = { businessId: "hotel-a", placeId: "unidade-a", destinationId: "morro-de-sao-paulo", name: "Hotel Morro" };
+  const filters = (id) => ({ destinationId: id });
+  const escape = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+  const logicalError = (code, status=503) => Object.assign(Error(code), { body: { error: code }, status });
+  async function render(options = {}) {
+    location.hash = options.hash ?? "#businesses";
+    let calls = [], legacy = 0, current = true, read = options.read !== false, mutate = true;
+    const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [],
+      prepend: () => {} };
+    const ctx = {
+      content: root, escapeHtml: escape,
+      actorHasCapability: (cap) => cap === "business.read" ? read :
+        cap === "platform.read" ? options.platform !== false : cap === "business.update" && mutate,
+      supportEntityContext: () => options.support ? "<p>Support</p>" : "",
+      isCurrent: () => current,
+      contextualLink: () => null,
+      api: async (path, init) => {
+        calls.push([path, init?.method ?? "GET", init?.cache ?? null]);
+        if (path === "/destinations") {
+          if (options.staleRegistry) current = false;
+          if (options.loseRead) read = false;
+          if (options.registryError) throw options.registryError;
+          return { destinations: options.registry ?? registry };
+        }
+        if (path.startsWith("/businesses/cms")) {
+          if (options.staleList) current = false;
+          if (options.loseMutate) mutate = false;
+          if (options.cmsError) throw options.cmsError;
+          const id = new URLSearchParams(path.split("?", 2)[1]).get("destinationId") ?? "";
+          const businesses = options.foreign ? [morro] :
+            !id || id === morro.destinationId ? [morro] : [];
+          return { filters: filters(options.mismatch ? "wrong" : id), businesses,
+            destinations: businesses.map(row => ({ id: row.destinationId, name: row.destinationId })),
+            categories: [] };
+        }
+        if (path === "/businesses/hotel-a/cms") return { ...morro, profile: { name: morro.name } };
+        throw Error("unexpected API");
+      },
+    };
+    let status, error;
+    try { status = await renderBusinessCms(ctx, options.businessId ?? null, {
+      legacyRender: async () => { legacy++; root.innerHTML = "LEGACY_DIRECTORY"; },
+    }); } catch (cause) { error = cause.message; }
+    return { status, error, calls, legacy, html: root.innerHTML };
+  }
+  const scoped = (id) => "#businesses?destinationId=" + id;
+  const paths = (r) => r.calls.map(c => c[0]).join("|");
+  const morroResult = await render({ hash: scoped("morro-de-sao-paulo") });
+  check("Morro selected but Itacare and empty Ilheus remain available", morroResult.status === true &&
+    paths(morroResult) === "/destinations|/businesses/cms?destinationId=morro-de-sao-paulo" &&
+    morroResult.calls[0][2] === "no-store" && morroResult.html.includes('option value="itacare"') &&
+    morroResult.html.includes('option value="ilheus"') && morroResult.html.includes('option value="morro-de-sao-paulo" selected'));
+  const emptyItacare = await render({ hash: scoped("itacare") });
+  check("Itacare empty list is scoped, not Morro or missing selector", emptyItacare.status === true &&
+    emptyItacare.html.includes('option value="itacare" selected') &&
+    emptyItacare.html.includes('Nenhuma empresa encontrada.') && !emptyItacare.html.includes("Hotel Morro") &&
+    paths(emptyItacare) === "/destinations|/businesses/cms?destinationId=itacare" && emptyItacare.legacy === 0);
+  const suspended = await render({ hash: scoped("em-revisao") });
+  check("legitimate administrative read of suspended registry item is explicit", suspended.status === true &&
+    suspended.html.includes('option value="em-revisao" selected>Em revisão (suspenso)') &&
+    suspended.html.includes("Nenhuma empresa encontrada.") && suspended.calls.every(c => c[1] === "GET"));
+  const gone = logicalError("DESTINATION_ADMIN_OWNER_UNAVAILABLE");
+  const globalUnavailable = await render({ registryError: gone });
+  check("registry failure preserves legitimate global directory but disables destination actions",
+    globalUnavailable.status === true && globalUnavailable.html.includes("Hotel Morro") &&
+    globalUnavailable.html.includes('select name="destinationId" disabled') &&
+    globalUnavailable.html.includes("Destinos indisponíveis") &&
+    globalUnavailable.html.includes("data-business-cms-new disabled") &&
+    !globalUnavailable.html.includes('id="business-cms-wizard"') && globalUnavailable.legacy === 0);
+  const emptyRegistry = await render({ registry: [] });
+  check("empty registry preserves global consultation without enabling destination actions",
+    emptyRegistry.status === true && emptyRegistry.html.includes("Hotel Morro") &&
+    emptyRegistry.html.includes('select name="destinationId" disabled') &&
+    !emptyRegistry.html.includes('id="business-cms-wizard"'));
+  const lostMutation = await render({ loseMutate: true });
+  check("mutation capability lost during list cannot expose create wizard", lostMutation.status === true &&
+    lostMutation.html.includes("data-business-cms-new disabled") && !lostMutation.html.includes('id="business-cms-wizard"'));
+  const scopedUnavailable = await render({ hash: scoped("itacare"), registryError: gone });
+  check("scoped registry failure no list no legacy", scopedUnavailable.error === gone.message &&
+    paths(scopedUnavailable) === "/destinations" && scopedUnavailable.legacy === 0 && scopedUnavailable.html === "");
+  const unknown = await render({ hash: scoped("desconhecido") });
+  check("unknown destination rejected before list", unknown.error === "DESTINATION_FILTER_UNAVAILABLE" &&
+    paths(unknown) === "/destinations" && unknown.legacy === 0);
+  const malformed = await render({ hash: scoped("itacare"), registry: [...registry, registry[1]] });
+  check("ambiguous registry does not expose scoped directory", malformed.error === "DESTINATION_FILTER_UNAVAILABLE" &&
+    paths(malformed) === "/destinations" && malformed.legacy === 0);
+  const malformedGlobal = await render({ registry: [...registry, { id: "itacare", status: "bad" }] });
+  check("malformed registry degrades global read without leaking invalid options", malformedGlobal.status === true &&
+    malformedGlobal.html.includes('select name="destinationId" disabled') && !malformedGlobal.html.includes('option value="itacare"'));
+  const unauth = await render({ read: false });
+  check("no business.read denies before any API or fallback", unauth.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+    unauth.calls.length === 0 && unauth.legacy === 0);
+  const support = await render({ platform: false, support: true });
+  check("legitimate support global read does not request new registry permission", support.status === true &&
+    paths(support) === "/businesses/cms" && support.html.includes("Hotel Morro") &&
+    support.html.includes('select name="destinationId" disabled') && support.legacy === 0);
+  const duplicate = await render({ hash: scoped("morro-de-sao-paulo") + "&destinationId=itacare" });
+  check("duplicate explicit destination is rejected", duplicate.error === "INVALID_DESTINATION_FILTER" &&
+    duplicate.calls.length === 0 && duplicate.legacy === 0);
+  for (const mode of ["foreign","mismatch"]) {
+    const wrong = await render({ hash: scoped("itacare"), [mode]: true });
+    check("scope mismatch "+mode+" denies render and fallback", wrong.error === "BUSINESS_DIRECTORY_SCOPE_MISMATCH" &&
+      wrong.html === "" && wrong.legacy === 0);
+  }
+  const stale = await render({ hash: scoped("itacare"), staleRegistry: true });
+  check("stale registry result no list or render", stale.html === "" && paths(stale) === "/destinations" && stale.legacy === 0);
+  const staleList = await render({ hash: scoped("itacare"), staleList: true });
+  check("stale list result cannot render", staleList.html === "" && staleList.calls.length === 2 && staleList.legacy === 0);
+  const lost = await render({ hash: scoped("itacare"), loseRead: true });
+  check("capability lost during registry fails closed", lost.error === "DESTINATION_REGISTRY_UNAVAILABLE" &&
+    paths(lost) === "/destinations" && lost.legacy === 0);
+  const globalCmsError = await render({ cmsError: logicalError("PLACE_PLATFORM_UNAVAILABLE") });
+  check("global CMS unavailable keeps established legacy read", globalCmsError.legacy === 1 &&
+    globalCmsError.html === "LEGACY_DIRECTORY");
+  const cachedUnavailable = await render({ hash: scoped("itacare"), cmsError: logicalError("PLACE_PLATFORM_UNAVAILABLE") });
+  check("cached CMS unavailability cannot downgrade explicit Itacare to global", cachedUnavailable.legacy === 0 &&
+    cachedUnavailable.html === "" && paths(cachedUnavailable) === "/destinations|/businesses/cms?destinationId=itacare");
+  const recovery = await render({ hash: scoped("itacare") });
+  check("explicit scope recovers on fresh successful CMS read", recovery.status === true && recovery.legacy === 0 &&
+    recovery.html.includes("Nenhuma empresa encontrada."));
+  const globalDetail = await render({ hash: "#businesses:hotel-a?destinationId=itacare", businessId: "hotel-a" });
+  check("separate global company action preserves global identity, destination filter only for return",
+    globalDetail.status === true && paths(globalDetail) === "/businesses/hotel-a/cms" &&
+    globalDetail.html.includes("Empresa global —"));
+  return checks;
+})()`,
+      {
+        URLSearchParams,
+        location: { hash: "" },
+        document: { createElement: () => ({}) },
+      },
+    )) as Array<{ name: string; pass: boolean }>;
+    expect(results).toHaveLength(22);
+    expect(results.filter((result) => !result.pass)).toEqual([]);
+  });
   it("denies explicit contextual CMS without a grant without invoking a global fallback", async () => {
     let calls = 0;
     const ctx = {
@@ -782,5 +950,595 @@ describe("contextual portal launch and return", () => {
       ),
     ).rejects.toThrow("PORTAL_IDENTITY_MISMATCH");
     expect(calls).toBe(1);
+  });
+});
+
+describe("Control Center OSM snapshot review integration", async () => {
+  // Run the complete reader + draft + service contract here, after the app's
+  // dependency build. The shared domain adapter suite also runs in partial builds.
+  type Review = NonNullable<
+    Parameters<ContentAdminApplicationService["transition"]>[2]
+  >;
+  type Reader = {
+    forReview(
+      doc: ContentDocument,
+      actor: object,
+      mode?: string,
+    ): Review | null;
+    forMap(
+      bounds: object,
+    ): (
+      key: object,
+      doc: ContentDocument,
+    ) => { latitude: number; longitude: number } | null;
+  };
+  const directories: string[] = [];
+  const { snapshotReviewMode } = (await import(
+    new URL(
+      "../../../../tooling/render/mysql-content-osm-identity.mjs",
+      import.meta.url,
+    ).href
+  )) as { snapshotReviewMode: string };
+  const { prepareOsmDraft } = (await import(
+    new URL(
+      "../../../../tooling/render/mysql-content-osm-prepare.mjs",
+      import.meta.url,
+    ).href
+  )) as {
+    prepareOsmDraft(
+      input: object,
+      deps: object,
+    ): Promise<{ draft: ContentDocument }>;
+  };
+  const { openEditorialEvidence } = (await import(
+    new URL("../../tooling/content-osm-evidence.mjs", import.meta.url).href
+  )) as {
+    openEditorialEvidence(
+      path: string,
+      bindings: object[],
+      scope: object,
+    ): Promise<Reader | null>;
+  };
+  afterEach(async () => {
+    await Promise.all(
+      directories
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  // Exact SHOW CREATE readback from ITA30, never executed.
+  const table =
+    "CREATE TABLE `content_documents` (\n  `id` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `destination_id` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `kind` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `locale` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n  `source_reference` varchar(240) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,\n  `status` enum('draft','preview','published','scheduled','archived') COLLATE utf8mb4_unicode_ci NOT NULL,\n  `version` int unsigned NOT NULL,\n  `fields_json` json NOT NULL,\n  `created_at` datetime(3) NOT NULL,\n  `updated_at` datetime(3) NOT NULL,\n  `scheduled_for` datetime(3) DEFAULT NULL,\n  `published_at` datetime(3) DEFAULT NULL,\n  `archived_at` datetime(3) DEFAULT NULL,\n  `osm_place_ref` varbinary(960) GENERATED ALWAYS AS ((case when ((cast(`kind` as char charset binary) = _binary'place') and (left(cast(`source_reference` as char charset binary),4) = _binary'osm:')) then cast(`source_reference` as char charset binary) else NULL end)) VIRTUAL,\n  `osm_place_dest` varbinary(640) GENERATED ALWAYS AS (if((`osm_place_ref` is null),NULL,cast(`destination_id` as char charset binary))) VIRTUAL,\n  `osm_place_lang` varbinary(160) GENERATED ALWAYS AS (if((`osm_place_ref` is null),NULL,cast(lower(replace(trim(`locale`),_utf8mb4'_',_utf8mb4'-')) as char charset binary))) VIRTUAL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `uq_osm_place_identity` (`osm_place_ref`,`osm_place_dest`,`osm_place_lang`),\n  KEY `idx_content_destination_status` (`destination_id`,`status`,`updated_at`),\n  KEY `idx_content_kind_locale` (`kind`,`locale`,`updated_at`),\n  KEY `idx_content_source_reference` (`source_reference`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+  const sample = {
+    url: "https://api.openstreetmap.org/api/0.6/node/900000000000001/7.json",
+    status: 200,
+    receivedAt: "2024-01-02T00:00:00.000Z",
+    rawSha256:
+      "8a073989173a3a56628e5ecdc341d5db2f77c30f9e0cc55e1ab6217ba134855d",
+    rawBytes: 184,
+    node: {
+      type: "node",
+      id: 900000000000001,
+      version: 7,
+      timestamp: "2024-01-01T00:00:00Z",
+      lat: 0.001,
+      lon: 0.002,
+      tags: {
+        name: "SYNTHETIC TEST ONLY",
+        amenity: "restaurant",
+      },
+    },
+    license: "ODbL-1.0",
+    credit: "© OpenStreetMap contributors",
+    attribution: "https://www.openstreetmap.org/copyright",
+  };
+  const input = Object.freeze({
+    documentId: "fixture-document",
+    destinationId: "fixture-only",
+    locale: "pt-BR",
+    sourceReference: "osm:node:900000000000001",
+    osmVersion: 7,
+  });
+
+  async function fixture(change = {}) {
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "osm-test-")),
+    );
+    directories.push(directory);
+    const bytes = JSON.stringify({ ...sample, ...change }, null, 2) + "\n";
+    await writeFile(join(directory, sample.node.id + ".json"), bytes, {
+      mode: 0o600,
+    });
+    const plan = {
+      directory,
+      binding: {
+        ...input,
+        title: sample.node.tags.name,
+        fileSha256: createHash("sha256").update(bytes).digest("hex"),
+        rawSha256: sample.rawSha256,
+      },
+      scope: {
+        source: "destination-owner",
+        destination: {
+          id: input.destinationId,
+          modules: { map: true },
+          center: { latitude: 0, longitude: 0 },
+          radiusMeters: 1000,
+        },
+      },
+      target: { database: "fixture", serverUuid: "test-server" },
+    };
+    const rows: unknown[] = [];
+    const connection = {
+      threadId: 41,
+      definition: table,
+      version: "8.4.13",
+      async query(sql: string) {
+        if (sql.startsWith("SELECT DATABASE()"))
+          return [
+            [
+              {
+                db: "fixture",
+                uuid: "test-server",
+                cid: 41,
+                version: this.version,
+                pageSize: 16384,
+                engine: "InnoDB",
+                rowFormat: "Dynamic",
+              },
+            ],
+          ];
+        if (sql === "SHOW CREATE TABLE content_documents")
+          return [
+            [{ Table: "content_documents", "Create Table": this.definition }],
+          ];
+        assert.match(sql, /^SELECT id,/u);
+        return [structuredClone(rows)];
+      },
+    };
+    const deps = { connection, resolvePlan: async () => plan };
+    return { deps, plan, rows, run: () => prepareOsmDraft(input, deps) };
+  }
+
+  const provenance = "source-reported-snapshot-review-only";
+  const hash = (bytes: string | Buffer) =>
+    createHash("sha256").update(bytes).digest("hex");
+
+  async function snapshotFixture() {
+    const f = await fixture();
+    const { directory, binding } = f.plan;
+    const query = `[out:json];node(${sample.node.id});out meta;`;
+    const raw = Buffer.from(
+      JSON.stringify({
+        version: 0.6,
+        generator: "Overpass API 0.7.62.4",
+        osm3s: {
+          timestamp_osm_base: "2026-01-02T00:00:00Z",
+          copyright:
+            "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.",
+        },
+        elements: [{ ...sample.node, timestamp: "2026-01-02T00:00:00Z" }],
+      }),
+    );
+    binding.rawSha256 = hash(raw);
+    const rawPath = join(directory, `overpass-${binding.rawSha256}.json`);
+    const envelope = JSON.stringify({
+      schema: "osm-overpass-snapshot-v2",
+      url: "https://ovp.dresel.systems/api-sa/interpreter",
+      method: "POST",
+      status: 200,
+      receivedAt: "2026-01-02T00:00:01.000Z",
+      query,
+      querySha256: hash(query),
+      rawSha256: binding.rawSha256,
+      rawBytes: raw.length,
+      license: sample.license,
+      credit: sample.credit,
+      attribution: sample.attribution,
+    });
+    binding.fileSha256 = hash(envelope);
+    await writeFile(rawPath, raw, { mode: 0o600 });
+    await writeFile(join(directory, sample.node.id + ".json"), envelope);
+    return { ...f, rawPath };
+  }
+
+  const reviewer = {
+    reviewerSubject: "fixture-owner",
+    reviewerRole: "PLATFORM_OWNER",
+    delegated: false,
+    capability: "content.manage",
+    stepUp: "confirmed",
+  };
+
+  function repositoryFor(doc: ContentDocument) {
+    const writes: ContentDocument[] = [];
+    const service = new ContentAdminApplicationService({
+      get: async (id) => (id === doc.id ? doc : null),
+      create: async (next) => writes.push(next) === 1,
+      replace: async (current, next) => {
+        assert.equal(current, doc);
+        writes.push(next);
+        return true;
+      },
+    } as MySqlContentRepository);
+    return { service, writes };
+  }
+
+  async function snapshotReviewFixture() {
+    const fixture = await snapshotFixture();
+    const { draft } = await fixture.run();
+    const { directory, scope } = fixture.plan;
+    const binding = {
+      ...input,
+      revision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+      fileSha256: fixture.plan.binding.fileSha256,
+      rawSha256: fixture.plan.binding.rawSha256,
+    };
+    const proof = Buffer.from("SYNTHETIC independent evidence fixture only");
+    const proofSha = hash(proof);
+    await writeFile(
+      join(directory, "verification-evidence-" + proofSha),
+      proof,
+      {
+        mode: 0o600,
+      },
+    );
+    const at = new Date().toISOString();
+    const verification = {
+      ...binding,
+      schema: snapshotReviewMode,
+      title: draft.fields.title,
+      category: "restaurants",
+      latitude: draft.fields.osmLatitude,
+      longitude: draft.fields.osmLongitude,
+      sourceReportedSnapshotAt: "2026-01-02T00:00:00Z",
+      sourceReportedEditAt: "2026-01-02T00:00:00Z",
+      sourceReceivedAt: "2026-01-02T00:00:01.000Z",
+      verifierSubject: reviewer.reviewerSubject,
+      verifiedAt: at,
+      validUntil: new Date(Date.parse(at) + 600_000).toISOString(),
+      independentReference: "SYNTHETIC independent review reference only",
+      independentEvidenceSha256: proofSha,
+      facts: {
+        identity: true,
+        location: true,
+        category: true,
+        current: true,
+      },
+    };
+    async function install(delta = {}, bindingOverrides = {}) {
+      const bytes = JSON.stringify({ ...verification, ...delta });
+      const verificationSha256 = hash(bytes);
+      const path = join(
+        directory,
+        "verification-" + verificationSha256 + ".json",
+      );
+      await writeFile(path, bytes, { mode: 0o600 });
+      const bound = { ...binding, ...bindingOverrides, verificationSha256 };
+      return {
+        binding: bound,
+        path,
+        read: () => openEditorialEvidence(directory, [bound], scope),
+      };
+    }
+    return {
+      draft,
+      directory,
+      scope,
+      binding,
+      verification,
+      install,
+      proofSha,
+    };
+  }
+
+  it("human-verified snapshot publishes only with explicit mode and exact bound receipt", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, directory, scope } = f;
+    const installed = await f.install();
+    const reader = await installed.read();
+    assert.ok(reader);
+    assert.equal(reader.forReview(draft, reviewer), null);
+    assert.equal(
+      reader.forReview(
+        draft,
+        { ...reviewer, reviewerSubject: "other" },
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    assert.equal(
+      reader.forReview(
+        draft,
+        { ...reviewer, delegated: true },
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    assert.equal(
+      reader.forReview(
+        { ...draft, fields: { ...draft.fields, title: "Changed" } },
+        reviewer,
+        snapshotReviewMode,
+      ),
+      null,
+    );
+    const review = reader.forReview(draft, reviewer, snapshotReviewMode);
+    assert.ok(review);
+    const command = {
+      status: "published",
+      expectedRevision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+    };
+    const { service, writes } = repositoryFor(draft);
+    await assert.rejects(
+      service.transition(draft.id, command, review),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    await assert.rejects(
+      service.transition(
+        draft.id,
+        { ...command, reviewMode: snapshotReviewMode },
+        { ...review, stepUp: "not-required" },
+      ),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    assert.deepEqual(writes, []);
+    const published = await service.transition(
+      draft.id,
+      { ...command, reviewMode: snapshotReviewMode },
+      review,
+    );
+    assert.equal(writes.length, 1);
+    assert.equal(published.fields.osmGeoSourceProvenance, provenance);
+    assert.equal(published.fields.osmGeoSourceFileSha256, f.binding.fileSha256);
+    assert.equal(published.fields.osmGeoSourceRawSha256, f.binding.rawSha256);
+    assert.equal(typeof published.fields.osmGeoReceipt, "string");
+    const receipt = JSON.parse(
+      String(published.fields.osmGeoReceipt),
+    ) as Record<string, unknown>;
+    assert.equal(receipt.sourceProvenance, provenance);
+    assert.equal(
+      receipt.verificationSha256,
+      installed.binding.verificationSha256,
+    );
+    assert.equal(receipt.verificationEvidenceSha256, f.proofSha);
+    const key = {
+      documentId: draft.id,
+      destinationId: draft.destinationId,
+      locale: "pt-br",
+      sourceReference: draft.sourceReference,
+      revision: draft.version,
+      publishedAt: published.publishedAt,
+    };
+    const box = { west: -0.01, east: 0.01, south: -0.01, north: 0.01 };
+    assert.equal(reader.forMap(box)(key, published), null);
+    const map = await openEditorialEvidence(
+      directory,
+      [{ ...installed.binding, publishedAt: published.publishedAt }],
+      scope,
+    );
+    assert.ok(map);
+    const point = map.forMap(box)(key, published);
+    assert.ok(point);
+    assert.equal(point.latitude, draft.fields.osmLatitude);
+    assert.equal(point.longitude, draft.fields.osmLongitude);
+    for (const privateField of [
+      "verifierSubject",
+      "verifiedTitle",
+      "verificationSha256",
+      "verificationEvidenceSha256",
+      "sourceReportedEditAt",
+      "sourceReportedSnapshotAt",
+    ])
+      assert.equal(Object.hasOwn(point, privateField), false);
+    assert.equal(
+      map.forMap(box)({ ...key, destinationId: "foreign" }, published),
+      null,
+    );
+    assert.equal(
+      map.forMap(box)(key, {
+        ...published,
+        fields: {
+          ...published.fields,
+          osmGeoReceipt: JSON.stringify({
+            ...receipt,
+            verificationSha256: "0".repeat(64),
+          }),
+        },
+      }),
+      null,
+    );
+  });
+
+  it("snapshot review denies invalid independent proof, tuple, visibility and quarantine bypass", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, verification } = f;
+    const invalid = [
+      { destinationId: "foreign" },
+      { documentId: "other" },
+      { locale: "en-US" },
+      { sourceReference: "osm:node:1" },
+      { revision: 2 },
+      { osmVersion: 8 },
+      { title: "Other title" },
+      { category: "hotels" },
+      { latitude: 0 },
+      { sourceReportedEditAt: "2026-01-01T00:00:00Z" },
+      { rawSha256: "0".repeat(64) },
+      { facts: { ...verification.facts, location: false } },
+      { independentEvidenceSha256: f.binding.rawSha256 },
+      { independentEvidenceSha256: "0".repeat(64) },
+      { independentReference: "" },
+      {
+        validUntil: new Date(
+          Date.parse(verification.verifiedAt) + 90_000_000,
+        ).toISOString(),
+      },
+    ];
+    for (const delta of invalid) {
+      const installed = await f.install(delta);
+      assert.equal(await installed.read(), null);
+    }
+    const quarantined = await openEditorialEvidence(
+      f.directory,
+      [f.binding],
+      f.scope,
+    );
+    assert.ok(quarantined);
+    assert.equal(
+      quarantined.forReview(draft, reviewer, snapshotReviewMode),
+      null,
+    );
+    const installed = await f.install();
+    const reader = await installed.read();
+    assert.ok(reader);
+    const fields = { ...draft.fields };
+    delete fields.osmGeoSourceProvenance;
+    assert.equal(
+      reader.forReview({ ...draft, fields }, reviewer, snapshotReviewMode),
+      null,
+    );
+    const proofPath = join(f.directory, "verification-evidence-" + f.proofSha);
+    await chmod(installed.path, 0o644);
+    assert.equal(await installed.read(), null);
+    await chmod(installed.path, 0o600);
+    await writeFile(proofPath, "Changed proof");
+    assert.equal(await installed.read(), null);
+    await writeFile(proofPath, "SYNTHETIC independent evidence fixture only");
+    await writeFile(installed.path, "{}");
+    assert.equal(await installed.read(), null);
+    await unlink(installed.path);
+    await symlink(proofPath, installed.path);
+    assert.equal(await installed.read(), null);
+  });
+
+  it("snapshot capture digests are immutable across review, publication and map", async () => {
+    const f = await snapshotReviewFixture();
+    const { draft, directory, scope } = f;
+    const installed = await f.install();
+    const reader = await installed.read();
+    assert.ok(reader);
+    const review = reader.forReview(draft, reviewer, snapshotReviewMode);
+    assert.ok(review);
+    const command = {
+      status: "published",
+      expectedRevision: draft.version,
+      expectedStatus: draft.status,
+      expectedUpdatedAt: draft.updatedAt,
+      reviewMode: snapshotReviewMode,
+    };
+    const first = repositoryFor(draft);
+    const published = await first.service.transition(draft.id, command, review);
+
+    // Different valid capture bytes, same OSM ID/version/title/category/point.
+    const originalRaw = await readFile(
+      join(directory, "overpass-" + f.binding.rawSha256 + ".json"),
+    );
+    const changed = JSON.parse(originalRaw.toString("utf8")) as Record<
+      string,
+      unknown
+    >;
+    changed.generator = "Overpass API 0.7.62.5";
+    const raw = Buffer.from(JSON.stringify(changed));
+    const rawSha256 = hash(raw);
+    assert.notEqual(rawSha256, f.binding.rawSha256);
+    const envelopePath = join(directory, sample.node.id + ".json");
+    const envelope = JSON.parse(await readFile(envelopePath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    envelope.rawBytes = raw.length;
+    envelope.rawSha256 = rawSha256;
+    const envelopeBytes = JSON.stringify(envelope);
+    const fileSha256 = hash(envelopeBytes);
+    assert.notEqual(fileSha256, f.binding.fileSha256);
+    await writeFile(join(directory, "overpass-" + rawSha256 + ".json"), raw, {
+      mode: 0o600,
+    });
+    await writeFile(envelopePath, envelopeBytes);
+    const swapped = { fileSha256, rawSha256 };
+    const replacement = await f.install(swapped, swapped);
+    const later = await replacement.read();
+    assert.ok(later);
+    assert.equal(later.forReview(draft, reviewer, snapshotReviewMode), null);
+    const legacy = { ...draft.fields };
+    delete legacy.osmGeoSourceFileSha256;
+    delete legacy.osmGeoSourceRawSha256;
+    assert.equal(
+      later.forReview(
+        { ...draft, fields: legacy },
+        reviewer,
+        snapshotReviewMode,
+      ),
+      null,
+    );
+
+    // A valid server review for different stored origin cannot replace this
+    // draft at the service layer, even with identical point and CAS tuple.
+    const rebound = {
+      ...draft,
+      fields: {
+        ...draft.fields,
+        osmGeoSourceFileSha256: fileSha256,
+        osmGeoSourceRawSha256: rawSha256,
+      },
+    };
+    const wrongReview = later.forReview(rebound, reviewer, snapshotReviewMode);
+    assert.ok(wrongReview);
+    const second = repositoryFor(draft);
+    await assert.rejects(
+      second.service.transition(draft.id, command, wrongReview),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    const legacyRepo = repositoryFor({ ...draft, fields: legacy });
+    await assert.rejects(
+      legacyRepo.service.transition(draft.id, command, wrongReview),
+      /CONTENT_TRANSITION_INVALID/,
+    );
+    await assert.rejects(
+      second.service.revise(
+        draft.id,
+        {
+          osmGeoSourceFileSha256: fileSha256,
+          osmGeoSourceRawSha256: rawSha256,
+        },
+        {
+          ...command,
+          id: draft.id,
+          destinationId: draft.destinationId,
+          locale: draft.locale,
+        },
+      ),
+      /CONTENT_INVALID_FIELDS/,
+    );
+    assert.deepEqual(second.writes, []);
+    assert.deepEqual(legacyRepo.writes, []);
+
+    const map = await openEditorialEvidence(
+      directory,
+      [{ ...replacement.binding, publishedAt: published.publishedAt }],
+      scope,
+    );
+    const key = {
+      documentId: draft.id,
+      destinationId: draft.destinationId,
+      locale: "pt-br",
+      sourceReference: draft.sourceReference,
+      revision: draft.version,
+      publishedAt: published.publishedAt,
+    };
+    assert.ok(map);
+    assert.equal(
+      map.forMap({ west: -0.01, east: 0.01, south: -0.01, north: 0.01 })(
+        key,
+        published,
+      ),
+      null,
+    );
   });
 });

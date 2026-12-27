@@ -396,6 +396,17 @@ async function proveConcurrency(page) {
 
 async function proveBusinessNavigation(page) {
   const listRoute = /\/api\/admin\/v1\/businesses\/cms(?:\?.*)?$/u;
+  const registryRoute = /\/api\/admin\/v1\/destinations(?:\?.*)?$/u;
+  const registry = [
+    { id: "morro", status: "active", branding: { name: "Morro" } },
+    { id: "itacare", status: "active", branding: { name: "Itacaré" } },
+    { id: "ilheus", status: "active", branding: { name: "Ilhéus" } },
+    {
+      id: "suspenso",
+      status: "suspended",
+      branding: { name: "Em revisão" },
+    },
+  ];
   const records = [
     {
       businessId: "wp02-one",
@@ -418,6 +429,13 @@ async function proveBusinessNavigation(page) {
   ];
   const requests = [];
   let posts = 0;
+  await page.route(registryRoute, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fulfill({ status: 405, json: {} });
+      return;
+    }
+    await route.fulfill({ json: { destinations: registry } });
+  });
   await page.route(listRoute, async (route) => {
     if (route.request().method() !== "GET") {
       posts++;
@@ -441,10 +459,12 @@ async function proveBusinessNavigation(page) {
       json: {
         filters,
         businesses,
-        destinations: [
-          { id: "morro", name: "Morro" },
-          { id: "itacare", name: "Itacaré" },
-        ],
+        // Mirror the actual CMS response: row-derived choices are not the registry.
+        destinations: registry
+          .filter((item) =>
+            businesses.some((row) => row.destinationId === item.id),
+          )
+          .map((item) => ({ id: item.id, name: item.branding.name })),
         categories: [
           { id: "restaurants", name: "Restaurantes" },
           { id: "shops", name: "Lojas" },
@@ -513,10 +533,19 @@ async function proveBusinessNavigation(page) {
   try {
     await page.goto(`${base}#businesses`);
     await ready();
+    assert.equal(
+      await page
+        .locator('#business-cms-filter-form option[value="suspenso"]')
+        .textContent(),
+      "Em revisão (suspenso)",
+    );
     const cases = [
       { query: "Sambass" },
       { categoryId: "restaurants" },
       { destinationId: "morro" },
+      { destinationId: "itacare" },
+      { destinationId: "ilheus" },
+      { destinationId: "suspenso" },
       { publicationState: "published" },
       { locationStatus: "confirmed" },
       {
@@ -656,6 +685,7 @@ async function proveBusinessNavigation(page) {
     };
   } finally {
     await page.unroute(listRoute);
+    await page.unroute(registryRoute);
   }
 }
 

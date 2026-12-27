@@ -8,6 +8,9 @@ import {
   digest,
   positive,
   readOsmNode,
+  readOsmSnapshotVerification,
+  snapshotProvenance,
+  snapshotReviewMode,
 } from "../../../tooling/render/mysql-content-osm-identity.mjs";
 
 const iso = (v) =>
@@ -62,20 +65,27 @@ export async function openEditorialEvidence(directory, bindings, scope) {
           (!iso(b.publishedAt) || b.publishedAt < b.expectedUpdatedAt)) ||
         !digest(b.fileSha256) ||
         !digest(b.rawSha256) ||
+        (Object.hasOwn(b, "verificationSha256") &&
+          !digest(b.verificationSha256)) ||
         rows.has(b.documentId)
       )
         return null;
       const unique = normalize(b.locale) + "|" + b.sourceReference;
       if (sources.has(unique)) return null;
       sources.add(unique);
-      const n = await readOsmNode(directory, b);
+      const verified = Object.hasOwn(b, "verificationSha256")
+        ? await readOsmSnapshotVerification(directory, b)
+        : null;
+      const n = Object.hasOwn(b, "verificationSha256")
+        ? verified?.node
+        : await readOsmNode(directory, b);
       if (
         !n ||
         !isWithinV1SearchRegion(n.lat, n.lon, latitude, longitude, radiusMeters)
       )
         return null;
       const category = n.category;
-      if (!category || Object.hasOwn(n, "provenance")) {
+      if (!category || (Object.hasOwn(n, "provenance") && !verified)) {
         rows.set(b.documentId, null);
         continue;
       }
@@ -92,15 +102,29 @@ export async function openEditorialEvidence(directory, bindings, scope) {
         latitude: n.lat,
         longitude: n.lon,
         role: "representative",
+        ...(verified?.verification ?? {}),
       });
       rows.set(b.documentId, { b, evidence });
     }
     function match(doc) {
       const row = rows.get(doc?.id);
-      // Rebinding a snapshot draft to a direct source cannot upgrade its provenance.
-      if (!row || Object.hasOwn(doc.fields ?? {}, "osmGeoSourceProvenance"))
-        return null;
+      if (!row) return null;
       const { evidence: e } = row;
+      // V1 can never upgrade a snapshot. V2 needs its separate immutable
+      // human verification, and the original source marker remains intact.
+      if (
+        e.sourceProvenance === snapshotProvenance
+          ? doc.fields?.osmGeoSourceProvenance !== snapshotProvenance ||
+            doc.fields.osmGeoSourceFileSha256 !== e.fileSha256 ||
+            doc.fields.osmGeoSourceRawSha256 !== e.rawSha256 ||
+            doc.fields.title !== e.verifiedTitle
+          : [
+              "osmGeoSourceProvenance",
+              "osmGeoSourceFileSha256",
+              "osmGeoSourceRawSha256",
+            ].some((key) => Object.hasOwn(doc.fields ?? {}, key))
+      )
+        return null;
       return doc.kind === "place" &&
         doc.destinationId === id &&
         doc.version === e.revision &&
@@ -112,8 +136,10 @@ export async function openEditorialEvidence(directory, bindings, scope) {
         ? row
         : null;
     }
+    const verifiedDuring = (e, at) =>
+      iso(at) && e.verifiedAt <= at && at <= e.validUntil;
     return Object.freeze({
-      forReview(doc, reviewer) {
+      forReview(doc, reviewer, mode) {
         const row = match(doc);
         if (
           !row ||
@@ -132,7 +158,16 @@ export async function openEditorialEvidence(directory, bindings, scope) {
           !reviewer.reviewerSubject.trim()
         )
           return null;
-        return Object.freeze({ ...reviewer, evidence: row.evidence });
+        const e = row.evidence;
+        if (
+          e.sourceProvenance === snapshotProvenance
+            ? mode !== snapshotReviewMode ||
+              reviewer.reviewerSubject !== e.verifierSubject ||
+              !verifiedDuring(e, new Date().toISOString())
+            : mode !== undefined
+        )
+          return null;
+        return Object.freeze({ ...reviewer, evidence: e });
       },
       forMap(box) {
         if (
@@ -183,12 +218,26 @@ export async function openEditorialEvidence(directory, bindings, scope) {
             r.publishedAt !== b.publishedAt ||
             typeof r.reviewerSubject !== "string" ||
             !r.reviewerSubject.trim() ||
-            !["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(r.reviewerRole)
+            !["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(r.reviewerRole) ||
+            (e.sourceProvenance === snapshotProvenance &&
+              (r.reviewerSubject !== e.verifierSubject ||
+                !verifiedDuring(e, b.publishedAt)))
           )
             return null;
+          // Projection never exposes verifier, evidence digests or source clocks.
           return Object.freeze({
-            ...e,
+            category: e.category,
+            fileSha256: e.fileSha256,
+            rawSha256: e.rawSha256,
+            documentId: e.documentId,
+            destinationId: e.destinationId,
             locale: key.locale,
+            sourceReference: e.sourceReference,
+            revision: e.revision,
+            osmVersion: e.osmVersion,
+            latitude: e.latitude,
+            longitude: e.longitude,
+            role: e.role,
             publishedAt: b.publishedAt,
           });
         };

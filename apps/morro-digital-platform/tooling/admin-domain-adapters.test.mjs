@@ -715,6 +715,91 @@ describe("Control Center Content owner adapter", () => {
     expect(runtime.adminCreate).not.toHaveBeenCalled();
   });
 
+  it("allows snapshot review opt-in only through personal geographic authorizer", async () => {
+    const { runtime, document } = contentRuntimeFixture();
+    const snapshot = {
+      ...document,
+      sourceReference: "osm:node:900000000000001",
+      fields: {
+        title: document.fields.title,
+        osmVersion: 1,
+        osmLatitude: 0,
+        osmLongitude: 0,
+        osmGeoSourceProvenance: "source-reported-snapshot-review-only",
+      },
+    };
+    runtime.adminRead.mockResolvedValue({ status: "found", data: snapshot });
+    runtime.adminTransition.mockResolvedValue({
+      status: "updated",
+      data: { ...snapshot, status: "published" },
+    });
+    const adapter = createContentAdminAdapter(runtime);
+    const actor = Object.freeze({
+      reviewerSubject: "synthetic-owner",
+      reviewerRole: "PLATFORM_OWNER",
+      delegated: false,
+      capability: "content.manage",
+      stepUp: "confirmed",
+    });
+    const command = {
+      status: "published",
+      expectedRevision: snapshot.version,
+      expectedStatus: snapshot.status,
+      expectedUpdatedAt: snapshot.updatedAt,
+      reviewMode: "human-verified-osm-snapshot-v1",
+    };
+    const call = async (delta = {}, context = {}) => {
+      const response = responseCapture();
+      const result = await adapter.handle({
+        request: bodyRequest("POST", {
+          ...command,
+          reason: "Sintético somente para teste privado",
+          ...delta,
+        }),
+        response,
+        requestUrl: new URL(
+          "http://localhost/api/admin/v1/content/content-admin-0001/transition",
+        ),
+        contentReviewer: () => actor,
+        ...context,
+      });
+      return { response, result };
+    };
+    for (const [delta, context, expected] of [
+      [{ reviewMode: "other" }, {}, 400],
+      [{ status: "scheduled" }, {}, 400],
+      [{ evidence: { verified: true } }, {}, 400],
+      [{ expectedRevision: 2 }, {}, 409],
+      [{}, { effectiveUser: { id: "support" } }, 403],
+      [{}, { contentReviewer: () => null }, 403],
+    ]) {
+      const { response } = await call(delta, context);
+      expect(response.statusCode).toBe(expected);
+    }
+    expect(runtime.adminTransition).not.toHaveBeenCalled();
+    runtime.adminRead.mockResolvedValue({
+      status: "found",
+      data: { ...snapshot, fields: { title: "V1", osmLatitude: 0 } },
+    });
+    expect((await call()).response.statusCode).toBe(409);
+    expect(runtime.adminTransition).not.toHaveBeenCalled();
+    runtime.adminRead.mockResolvedValue({ status: "found", data: snapshot });
+    const { response, result } = await call();
+    expect(response.statusCode).toBe(200);
+    expect(runtime.adminTransition).toHaveBeenCalledTimes(1);
+    expect(runtime.adminTransition).toHaveBeenCalledWith(
+      snapshot.id,
+      { ...command, scheduledFor: undefined },
+      actor,
+    );
+    expect(result.audit).toMatchObject({
+      entityType: "content_document",
+      entityId: snapshot.id,
+      reason: "Sintético somente para teste privado",
+      previousState: snapshot,
+    });
+  });
+
   it("returns immutable-audit context for successful Content mutations", async () => {
     const { runtime, document } = contentRuntimeFixture();
     const adapter = createContentAdminAdapter(runtime);

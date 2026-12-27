@@ -29,6 +29,7 @@ export interface ContentTransitionCommand {
   readonly expectedStatus?: unknown;
   readonly expectedUpdatedAt?: unknown;
   readonly scheduledFor?: unknown;
+  readonly reviewMode?: unknown;
 }
 
 // Server-only input from CC. Never deserialize this from the command.
@@ -51,15 +52,123 @@ export interface GeographicReviewContext {
     latitude: number;
     longitude: number;
     role: "representative";
+    sourceProvenance?: "source-reported-snapshot-review-only";
+    verificationSha256?: string;
+    verificationEvidenceSha256?: string;
+    sourceReportedSnapshotAt?: string;
+    sourceReportedEditAt?: string;
+    sourceReceivedAt?: string;
+    verifiedTitle?: string;
+    verifierSubject?: string;
+    verifiedAt?: string;
+    validUntil?: string;
   }>;
+}
+
+const snapshotReviewMode = "human-verified-osm-snapshot-v1";
+const snapshotProvenance = "source-reported-snapshot-review-only";
+const snapshotFields = [
+  "sourceProvenance",
+  "verificationSha256",
+  "verificationEvidenceSha256",
+  "sourceReportedSnapshotAt",
+  "sourceReportedEditAt",
+  "sourceReceivedAt",
+  "verifiedTitle",
+  "verifierSubject",
+  "verifiedAt",
+  "validUntil",
+] as const;
+const isExactIso = (value: unknown): value is string =>
+  typeof value === "string" &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString() === value;
+const isReportedInstant = (value: unknown): value is string =>
+  typeof value === "string" &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString().replace(".000Z", "Z") === value;
+
+// The trusted reader resolves and verifies private bytes. Service confirms
+// the reviewed tuple, explicit mode and personal reviewer again at CAS time.
+function snapshotReviewReceipt(
+  doc: ContentDocument,
+  review: GeographicReviewContext | undefined,
+  mode: unknown,
+  publishedAt: string,
+) {
+  const point = review?.evidence;
+  if (mode === undefined) {
+    if (
+      [
+        "osmGeoSourceProvenance",
+        "osmGeoSourceFileSha256",
+        "osmGeoSourceRawSha256",
+      ].some((key) => Object.hasOwn(doc.fields, key)) ||
+      snapshotFields.some((key) => Object.hasOwn(point ?? {}, key))
+    )
+      throw new Error("CONTENT_TRANSITION_INVALID");
+    return undefined;
+  }
+  if (
+    mode !== snapshotReviewMode ||
+    !review ||
+    !point ||
+    doc.fields.osmGeoSourceProvenance !== snapshotProvenance ||
+    doc.fields.osmGeoSourceFileSha256 !== point.fileSha256 ||
+    doc.fields.osmGeoSourceRawSha256 !== point.rawSha256 ||
+    point.sourceProvenance !== snapshotProvenance ||
+    review.stepUp !== "confirmed" ||
+    !["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(review.reviewerRole) ||
+    point.verifierSubject !== review.reviewerSubject ||
+    typeof point.verifiedTitle !== "string" ||
+    !point.verifiedTitle.trim() ||
+    point.verifiedTitle !== doc.fields.title ||
+    ![point.verificationSha256, point.verificationEvidenceSha256].every(
+      (v) => typeof v === "string" && /^[a-f0-9]{64}$/u.test(v),
+    ) ||
+    point.verificationEvidenceSha256 === point.rawSha256 ||
+    point.verificationEvidenceSha256 === point.fileSha256 ||
+    !isReportedInstant(point.sourceReportedSnapshotAt) ||
+    !isReportedInstant(point.sourceReportedEditAt) ||
+    !isExactIso(point.sourceReceivedAt) ||
+    Date.parse(point.sourceReportedEditAt) >
+      Date.parse(point.sourceReportedSnapshotAt) ||
+    Date.parse(point.sourceReportedSnapshotAt) >
+      Date.parse(point.sourceReceivedAt) ||
+    !isExactIso(point.verifiedAt) ||
+    !isExactIso(point.validUntil) ||
+    point.verifiedAt < point.sourceReceivedAt ||
+    point.verifiedAt < doc.updatedAt ||
+    point.validUntil <= point.verifiedAt ||
+    Date.parse(point.validUntil) - Date.parse(point.verifiedAt) >
+      24 * 60 * 60 * 1000 ||
+    !isExactIso(publishedAt) ||
+    publishedAt < point.verifiedAt ||
+    publishedAt > point.validUntil
+  )
+    throw new Error("CONTENT_TRANSITION_INVALID");
+  return {
+    sourceProvenance: point.sourceProvenance,
+    verificationSha256: point.verificationSha256,
+    verificationEvidenceSha256: point.verificationEvidenceSha256,
+    sourceReportedSnapshotAt: point.sourceReportedSnapshotAt,
+    sourceReportedEditAt: point.sourceReportedEditAt,
+    sourceReceivedAt: point.sourceReceivedAt,
+    verifiedTitle: point.verifiedTitle,
+    verifierSubject: point.verifierSubject,
+    verifiedAt: point.verifiedAt,
+    validUntil: point.validUntil,
+  };
 }
 
 function geographicReceipt(
   doc: ContentDocument,
   review: GeographicReviewContext | undefined,
   publishedAt: string,
+  mode: unknown,
 ) {
   const point = review?.evidence;
+  const snapshot = snapshotReviewReceipt(doc, review, mode, publishedAt);
   if (
     !review ||
     !point ||
@@ -91,7 +200,15 @@ function geographicReceipt(
     point.longitude !== doc.fields.osmLongitude ||
     Object.keys(doc.fields).some(
       (key) =>
-        geographicKey(key) && key !== "osmLatitude" && key !== "osmLongitude",
+        geographicKey(key) &&
+        key !== "osmLatitude" &&
+        key !== "osmLongitude" &&
+        (!snapshot ||
+          ![
+            "osmGeoSourceProvenance",
+            "osmGeoSourceFileSha256",
+            "osmGeoSourceRawSha256",
+          ].includes(key)),
     )
   )
     throw new Error("CONTENT_TRANSITION_INVALID");
@@ -113,6 +230,7 @@ function geographicReceipt(
     reviewedStatus: doc.status,
     reviewedUpdatedAt: doc.updatedAt,
     publishedAt,
+    ...(snapshot ?? {}),
   });
   if (receipt.length > 20000) throw new Error("CONTENT_INVALID_FIELDS");
   return receipt;
@@ -284,7 +402,14 @@ export class ContentAdminApplicationService {
     }
     const geographic =
       osmPlace(current) && Object.keys(current.fields).some(geographicKey);
-    if (review !== undefined && (!geographic || status !== "published"))
+    if (
+      (review !== undefined && (!geographic || status !== "published")) ||
+      (command.reviewMode !== undefined &&
+        (command.reviewMode !== snapshotReviewMode ||
+          !geographic ||
+          status !== "published" ||
+          review === undefined))
+    )
       throw new Error("CONTENT_TRANSITION_INVALID");
     if (geographic && (status === "published" || status === "scheduled")) {
       if (
@@ -316,6 +441,7 @@ export class ContentAdminApplicationService {
         current,
         review,
         next.publishedAt,
+        command.reviewMode,
       );
       next = Object.freeze({
         ...next,
