@@ -103,7 +103,7 @@ async function authCall(api, route, options = {}) {
   return { ...response, data: JSON.parse(response.body || "{}") };
 }
 
-async function login(api, role) {
+async function login(api, role, effectiveRole = role) {
   const response = await authCall(api, "login", {
     body: { email: `d02-${role.toLowerCase()}@example.invalid`, password },
   });
@@ -111,17 +111,17 @@ async function login(api, role) {
   expect(response.data.authenticated).toBe(true);
   expect(response.data.user).toMatchObject({
     id: `d02-${role.toLowerCase()}`,
-    role,
+    role: effectiveRole,
     canonicalRole:
       {
         admin: "PLATFORM_ADMIN",
         owner: "BUSINESS_OWNER",
         manager: "BUSINESS_MANAGER",
         viewer: "BUSINESS_VIEWER",
-      }[role] ?? role,
+      }[effectiveRole] ?? effectiveRole,
   });
   expect(response.data.user.capabilities.includes("ticketing.manage")).toBe(
-    allowedRoles.includes(role),
+    allowedRoles.includes(effectiveRole),
   );
   return {
     cookie: String(response.headers.get("set-cookie")).split(";", 1)[0],
@@ -586,17 +586,22 @@ it("D02 current principal loses capability after cookie issuance and successful 
       }),
     );
     expect(result.statusCode).toBe(200);
-    await f.auth.state.setPrincipalAdminState({
-      subject: "d02-business_manager",
-      status: "active",
-      roleOverride: "AFFILIATE",
-      updatedBy: "d02-platform_owner",
-    });
+    await expect(
+      f.auth.state.setPrincipalAdminState({
+        subject: "d02-business_manager",
+        status: "active",
+        roleOverride: "AFFILIATE",
+        updatedBy: "d02-platform_owner",
+      }),
+    ).resolves.toMatchObject({ authorityVersion: "1", revokedSessions: 1 });
     expect(
       await f.auth.api.resolveSession(request(checkInPath, { headers })),
-    ).toMatchObject({ role: "AFFILIATE" });
-    await expectHostDenied(f, headers);
-    await expectTransportDenied(f, headers);
+    ).toBeNull();
+    await expectHostDenied(f, headers, 401, "AUTH_REQUIRED");
+    await expectTransportDenied(f, headers, 401, "AUTH_REQUIRED");
+    const fresh = await login(f.auth.api, "BUSINESS_MANAGER", "AFFILIATE");
+    await expectHostDenied(f, fresh);
+    await expectTransportDenied(f, fresh);
     expect(f.storage.snapshot().checkIns).toHaveLength(1);
   } finally {
     await f.close();
@@ -666,7 +671,7 @@ it.each([
   },
 );
 
-it("D02 replaces stale business IDs in a valid cookie with current scope", async () => {
+it("D02 denies stale business IDs and a fresh session cannot operate foreign scope", async () => {
   const f = await fixture({ businessId: "tenant-b" });
   try {
     const token = authServer.createSessionToken(
@@ -684,10 +689,14 @@ it("D02 replaces stale business IDs in a valid cookie with current scope", async
       "x-csrf-token": authServer.csrfTokenForSession(session, authSecret),
     };
     const before = f.storage.snapshot();
-    const result = await checkIn(f, headers);
+    await expectHostDenied(f, headers, 401, "AUTH_REQUIRED");
+    await expectTransportDenied(f, headers, 401, "AUTH_REQUIRED");
+    const fresh = await login(f.auth.api, "BUSINESS_MANAGER");
+    const result = await checkIn(f, fresh);
     expect(result.statusCode).toBe(403);
     expect(result.data.error).toBe("TICKETING_OPERATOR_FORBIDDEN");
     expect(f.storage.snapshot()).toEqual(before);
+    expect(f.storage.operations).not.toContain("transactions.commitCheckIn");
   } finally {
     await f.close();
   }
@@ -713,18 +722,26 @@ it.each([
       if (mode === "unavailable") f.ownership.ownerAvailable = false;
       if (mode === "other actor")
         headers = await login(f.auth.api, "PLATFORM_OWNER");
-      if (mode === "scope")
-        await f.auth.state.setPrincipalAdminState({
-          subject: "d02-platform_admin",
-          status: "active",
-          roleOverride: "BUSINESS_MANAGER",
-          updatedBy: "d02-platform_owner",
-        });
+      if (mode === "scope") {
+        await expect(
+          f.auth.state.setPrincipalAdminState({
+            subject: "d02-platform_admin",
+            status: "active",
+            roleOverride: "BUSINESS_MANAGER",
+            updatedBy: "d02-platform_owner",
+          }),
+        ).resolves.toMatchObject({ authorityVersion: "1", revokedSessions: 1 });
+        await expectHostDenied(f, headers, 401, "AUTH_REQUIRED");
+        await expectTransportDenied(f, headers, 401, "AUTH_REQUIRED");
+        headers = await login(f.auth.api, "PLATFORM_ADMIN", "BUSINESS_MANAGER");
+      }
       const result = await checkIn(f, headers);
       expect(result.statusCode).toBe(status);
       if (status === 200) expect(result.data.data.replayed).toBe(true);
       if (mode === "other actor")
         expect(result.data.error).toBe("TICKETING_CHECKIN_REPLAY_CONFLICT");
+      if (mode === "scope")
+        expect(result.data.error).toBe("TICKETING_OPERATOR_FORBIDDEN");
       expect(f.storage.snapshot()).toEqual(before);
       expect(f.storage.operations).not.toContain("transactions.commitCheckIn");
     } finally {
@@ -923,7 +940,7 @@ it.skipIf(!databaseUrl).each(["allowed", "AFFILIATE", "demoted"])(
         ),
       };
       ({ api } = compose(auth.api, storage, { ticket: original }));
-      const headers = await login(
+      let headers = await login(
         auth.api,
         mode === "AFFILIATE" ? "AFFILIATE" : "PLATFORM_ADMIN",
       );
@@ -957,15 +974,24 @@ it.skipIf(!databaseUrl).each(["allowed", "AFFILIATE", "demoted"])(
         expect(first.statusCode).toBe(200);
         expect(instrumented.probe.operations).toContain("connection.commit");
         expect((await readback()).checkIns).toHaveLength(1);
-        await auth.state.setPrincipalAdminState({
-          subject: "d02-platform_admin",
-          status: "active",
-          roleOverride: "AFFILIATE",
-          updatedBy: "d02-platform_owner",
-        });
+        await expect(
+          auth.state.setPrincipalAdminState({
+            subject: "d02-platform_admin",
+            status: "active",
+            roleOverride: "AFFILIATE",
+            updatedBy: "d02-platform_owner",
+          }),
+        ).resolves.toMatchObject({ authorityVersion: "1", revokedSessions: 1 });
         expect(
           await auth.api.resolveSession(request(checkInPath, { headers })),
-        ).toMatchObject({ role: "AFFILIATE" });
+        ).toBeNull();
+        const beforeStale = await readback();
+        const stale = await call();
+        expect(stale.statusCode).toBe(401);
+        expect(stale.data.error).toBe("AUTH_REQUIRED");
+        expect(instrumented.probe.operations).toEqual([]);
+        expect(await readback()).toEqual(beforeStale);
+        headers = await login(auth.api, "PLATFORM_ADMIN", "AFFILIATE");
       }
       const before = await readback();
       const response = await call();

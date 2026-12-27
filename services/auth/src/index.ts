@@ -7,9 +7,10 @@ import {
   type AuthSessionIdentity,
 } from "@touristic/auth";
 
-import type {
-  AuthSecurityState,
-  RegisterableAuthSession,
+import {
+  isAuthorityVersion,
+  type AuthSecurityState,
+  type RegisterableAuthSession,
 } from "./security-state.js";
 
 export * from "./credentials.js";
@@ -30,6 +31,7 @@ export interface CreateSessionTokenOptions {
   readonly nowEpochSeconds?: number;
   readonly ttlSeconds?: number;
   readonly sessionId?: string;
+  readonly authorityVersion?: string;
 }
 
 export interface SessionCookieOptions {
@@ -113,7 +115,10 @@ export function createSessionToken(
   });
   if (!session) return null;
 
+  const av = options.authorityVersion;
+  if (av !== undefined && !isAuthorityVersion(av)) return null;
   const part = encodePayload({
+    av,
     sub: session.subject,
     email: session.email,
     role: session.role,
@@ -130,7 +135,7 @@ export function verifySessionToken(
   token: string | null | undefined,
   secretInput: unknown,
   nowEpochSeconds = Math.floor(Date.now() / 1000),
-): AuthSessionIdentity | null {
+): (AuthSessionIdentity & { readonly authorityVersion?: string }) | null {
   const secret = normalizedSecret(secretInput);
   if (!secret || !Number.isFinite(nowEpochSeconds)) return null;
 
@@ -142,6 +147,17 @@ export function verifySessionToken(
     const payload = JSON.parse(
       Buffer.from(part, "base64url").toString("utf8"),
     ) as Record<string, unknown>;
+    // This foundation only supports configured V1 tokens; do not accept a
+    // contextual envelope until its separately reviewed authority is wired.
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      Array.isArray(payload) ||
+      "unit" in payload ||
+      "v" in payload ||
+      "context" in payload
+    )
+      return null;
 
     const session = normalizeAuthSessionIdentity({
       subject: payload.sub,
@@ -154,7 +170,9 @@ export function verifySessionToken(
     });
 
     if (!session || session.expiresAt <= nowEpochSeconds) return null;
-    return session;
+    if (payload.av === undefined) return session;
+    if (!isAuthorityVersion(payload.av)) return null;
+    return Object.freeze({ ...session, authorityVersion: payload.av });
   } catch {
     return null;
   }

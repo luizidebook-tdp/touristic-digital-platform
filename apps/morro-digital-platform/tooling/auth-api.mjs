@@ -232,6 +232,10 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
   async function effectiveConfiguredUser(user) {
     const state = await securityState.getPrincipalAdminState(user.id);
     markSecurityHealthy();
+    return projectConfiguredUser(user, state);
+  }
+
+  function projectConfiguredUser(user, state) {
     const role = effectiveRole(user, state);
     return Object.freeze({
       id: user.id,
@@ -243,6 +247,7 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
       configuredRole: user.role,
       configuredCanonicalRole: canonicalAuthRole(user.role),
       status: state?.status ?? "active",
+      authorityVersion: state === null ? "0" : state.authorityVersion,
       policyUpdatedAt: state?.updatedAt ?? null,
       policyUpdatedBy: state?.updatedBy ?? null,
     });
@@ -270,19 +275,27 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     }
   }
 
-  async function revokeAllUserSessions(userId) {
-    const sessions = await securityState.listSessions(userId);
-    let revokedSessions = 0;
-    for (const session of sessions) {
-      if (!session.active) continue;
-      const result = await securityState.revokeSessionHandle(
-        userId,
-        session.handle,
-      );
-      if (result.found) revokedSessions += 1;
+  async function commitPolicy(target, status, role, actorSubject) {
+    let state;
+    try {
+      state = await securityState.setPrincipalAdminState({
+        subject: target.id,
+        expectedAuthorityVersion: target.authorityVersion,
+        status,
+        roleOverride: role === target.configuredRole ? null : role,
+        updatedBy: actorSubject,
+      });
+    } catch (error) {
+      if (error?.message === "AUTH_AUTHORITY_CHANGED") throw error;
+      markSecurityFailure(error);
+      throw new Error("AUTH_ADMIN_POLICY_UNAVAILABLE");
     }
     markSecurityHealthy();
-    return revokedSessions;
+    return Object.freeze({
+      previousState: target,
+      newState: projectConfiguredUser(configuredUserById(target.id), state),
+      revokedSessions: state.revokedSessions,
+    });
   }
 
   function assertMutableAdminTarget(
@@ -315,20 +328,7 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     const target = await findAdminUser(userId);
     if (!target) return null;
     assertMutableAdminTarget(actorSubject, target, null, status);
-    const previousState = target;
-    await securityState.setPrincipalAdminState({
-      subject: target.id,
-      status,
-      roleOverride: target.role === target.configuredRole ? null : target.role,
-      updatedBy: actorSubject,
-    });
-    const revokedSessions = await revokeAllUserSessions(target.id);
-    const newState = await findAdminUser(target.id);
-    return Object.freeze({
-      previousState,
-      newState,
-      revokedSessions,
-    });
+    return commitPolicy(target, status, target.role, actorSubject);
   }
 
   async function updateUserRole(userId, roleInput, actorSubject) {
@@ -340,20 +340,7 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     const target = await findAdminUser(userId);
     if (!target) return null;
     assertMutableAdminTarget(actorSubject, target, role, target.status);
-    const previousState = target;
-    await securityState.setPrincipalAdminState({
-      subject: target.id,
-      status: target.status,
-      roleOverride: role === target.configuredRole ? null : role,
-      updatedBy: actorSubject,
-    });
-    const revokedSessions = await revokeAllUserSessions(target.id);
-    const newState = await findAdminUser(target.id);
-    return Object.freeze({
-      previousState,
-      newState,
-      revokedSessions,
-    });
+    return commitPolicy(target, target.status, role, actorSubject);
   }
 
   async function consumeAdminMutationAttempt(
@@ -443,6 +430,10 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     if (delegated) return delegated;
     const cookies = parseCookies(firstHeader(request.headers.cookie));
     const verified = verifySessionToken(cookies[sessionCookieName], secret);
+    return resolveVerifiedSession(request, verified);
+  }
+
+  async function resolveVerifiedSession(request, verified) {
     if (!verified) return null;
     try {
       const revoked = await securityState.isRevoked(verified.sessionId);
@@ -461,13 +452,20 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
     if (!currentUser) return null;
     try {
       const effective = await effectiveConfiguredUser(currentUser);
-      if (effective.status === "blocked") return null;
-      return Object.freeze({
-        ...verified,
-        email: effective.email,
-        role: effective.role,
-        businessIds: effective.businessIds,
-      });
+      // A legacy cookie can represent only a principal with no policy row.
+      if (
+        effective.status !== "active" ||
+        (verified.authorityVersion ?? "0") !== effective.authorityVersion ||
+        verified.role !== effective.role ||
+        verified.email !== effective.email ||
+        verified.businessIds.length !== effective.businessIds.length ||
+        !verified.businessIds.every((id) =>
+          effective.businessIds.includes(id),
+        ) ||
+        verified.expiresAt <= Math.floor(Date.now() / 1000)
+      )
+        return null;
+      return verified;
     } catch (error) {
       markSecurityFailure(error);
       audit(request, {
@@ -759,7 +757,7 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
         businessIds: effectiveUser.businessIds,
       },
       secret,
-      { ttlSeconds },
+      { ttlSeconds, authorityVersion: effectiveUser.authorityVersion },
     );
     const session = verifySessionToken(token, secret);
     if (!token || !session) {
@@ -773,9 +771,23 @@ export function createAuthApi({ getEnvironmentValue, audit = () => {} }) {
         subject: session.subject,
         issuedAt: session.issuedAt,
         expiresAt: session.expiresAt,
+        authorityVersion: session.authorityVersion,
       });
       markSecurityHealthy();
+      if (!(await resolveVerifiedSession(request, session))) {
+        if (!securityStateHealthy) return unavailable(response);
+        throw new Error("AUTH_AUTHORITY_CHANGED");
+      }
     } catch (error) {
+      if (error?.message === "AUTH_AUTHORITY_CHANGED") {
+        audit(request, {
+          action: "dashboard.login",
+          result: "denied",
+          reason: "authority_changed",
+        });
+        json(response, 401, { error: "AUTH_REQUIRED" });
+        return;
+      }
       markSecurityFailure(error);
       audit(request, {
         action: "dashboard.session_registry",
