@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-OSM-RENDER-ENVELOPE-20261228-R1",
   "objective": "accept-only-render-compatible-osm-node-envelope-names-at-transport-and-preserve-numeric-private-storage-and-evidence-integrity",
-  "baseSha": "1af9448066f839433f267d8894bc856b693b02ba",
+  "baseSha": "71fce0c76b5b73d5e8b1bd6fd446c4aebfbdcb82",
   "branch": "fix/osm-render-envelope-20261228-r1",
   "state": "IMPLEMENTING",
   "risk": "critical",
