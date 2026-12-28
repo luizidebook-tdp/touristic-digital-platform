@@ -8,6 +8,10 @@ import {
 import { activeMorroDestination } from "../assistant/assistant-domain-adapter.js";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
+  projectInquiryCatalog,
+  renderShopCard,
+  renderDiningMenu,
+  inquiryCopy,
   publicPlaceCatalogText,
   publicPlaceCatalogCards,
 } from "./public-place-catalog-presentation.js";
@@ -776,7 +780,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,renderDiningMenu,inquiryCopy,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
@@ -973,6 +977,10 @@ function actualPlaceDetailConsumer(
     createPlaceDetailMedia,
     resolvePlaceDetailGallery,
     photosCopy,
+    projectInquiryCatalog,
+    renderShopCard,
+    renderDiningMenu,
+    inquiryCopy,
     publicPlaceCatalogText,
     publicPlaceCatalogCards,
     previewAdmissionCart,
@@ -1177,21 +1185,75 @@ describe("hotel inquiry from the published sheet", () => {
   });
 });
 
-describe("shop window on the published sheet", () => {
+function inquiryFixture(
+  id: string,
+  category: "shops" | "restaurants" | "tours",
+) {
+  const shop = category === "shops";
+  const marketplace = category !== "restaurants";
   const owner = {
     id: "itacare",
-    center: { latitude: -14.278, longitude: -39 },
+    center: shop
+      ? { latitude: -14.278, longitude: -39 }
+      : { latitude: -14.28, longitude: -38.99 },
     radiusMeters: 3000,
-    modules: { map: true, marketplace: true, booking: false, payments: false },
+    ...(!shop ? { timezone: "America/Bahia", currency: "BRL" } : {}),
+    modules: { map: true, marketplace, booking: false, payments: false },
   };
   const place = {
-    ...canonicalLocation("pottery"),
+    ...canonicalLocation(id),
     ...owner.center,
-    category: "shops" as const,
+    category,
     destinationId: owner.id,
     businessId: "fixture-business",
   };
+  const consumer = (read: () => unknown, destination = owner) =>
+    actualPlaceDetailConsumer("pt", read, undefined, false, true, destination);
+  return { owner, place, consumer };
+}
+
+function inquiryControls(
+  c: PlaceDetailConsumer,
+  scope: "tourInquiry" | "shop" | "table",
+) {
   type Control = HTMLInputElement & { listeners: Map<string, () => void> };
+  const controls = () => {
+    const message = c.document.getElementById(
+      "assistant-category-results-message",
+    );
+    if (!message && scope !== "table") return [];
+    return Array.from(message!.querySelectorAll<Control>("*"));
+  };
+  const all = (key: string) =>
+    controls().filter((el) => el.dataset?.[scope] === key);
+  const get = (key: string, i = 0) => {
+    const el = all(key)[i];
+    expect(el, key).toBeDefined();
+    return el!;
+  };
+  const click = (key: string, i = 0) => {
+    const el = get(key, i);
+    el.focus();
+    el.listeners.get("click")!();
+  };
+  const fill = (key: string, value: string) => {
+    const el = get(key);
+    el.value = value;
+    el.listeners.get("input")!();
+  };
+  return { c, controls, all, get, click, fill };
+}
+const contactOption = (mode: string) => ({
+  id: "whatsapp",
+  value:
+    mode === "mismatch" ? "whatsapp:+12025550123" : "whatsapp:+12025550124",
+  label: "WhatsApp",
+  availability: "available",
+  disabled: false,
+});
+
+describe("shop window on the published sheet", () => {
+  const { owner, place, consumer } = inquiryFixture("pottery", "shops");
   async function setup(mode = "live") {
     const raw = canonicalDetail("pottery");
     const product = {
@@ -1205,10 +1267,9 @@ describe("shop window on the published sheet", () => {
       description: "Linhas finas",
     };
     const offer = {
+      ...product,
       id: "offer",
       productId: product.id,
-      name: product.name,
-      description: product.description,
       price: { minorUnits: 1290, currency: "BRL" },
       salesEndsAt: null,
     };
@@ -1288,41 +1349,20 @@ describe("shop window on the published sheet", () => {
                 ],
       },
     };
-    const c = actualPlaceDetailConsumer(
-      "pt",
+    const c = consumer(
       () => (mode === "empty" ? { ...detail, commerce: null } : detail),
-      undefined,
-      false,
-      true,
       mode === "off"
         ? { ...owner, modules: { ...owner.modules, marketplace: false } }
         : owner,
     );
-    const controls = () =>
-      Array.from(
-        c.document
-          .getElementById("assistant-category-results-message")
-          ?.querySelectorAll<Control>("*") ?? [],
-      );
-    const all = (key: string) =>
-      controls().filter((el) => el.dataset?.shop === key);
-    const get = (key: string, i = 0) => {
-      const el = all(key)[i];
-      expect(el, key).toBeDefined();
-      return el!;
-    };
-    const click = (key: string, i = 0) => {
-      const el = get(key, i);
-      el.focus();
-      el.listeners.get("click")!();
-    };
+    const ui = inquiryControls(c, "shop");
     const enter = (value: string) => {
-      const input = controls().find((el) => el.type === "number")!;
+      const input = ui.controls().find((el) => el.type === "number")!;
       input.value = value;
       input.listeners.get("input")!();
     };
     await c.select(place);
-    return { c, all, get, click, enter, detail, controls };
+    return { ...ui, enter, detail };
   }
   it("opens a priced item, requests measurements locally, and restores the same card and scroll", async () => {
     const { c, click, get, enter, all, controls } = await setup();
@@ -1513,21 +1553,7 @@ describe("shop window on the published sheet", () => {
 });
 
 describe("tour inquiry on a published place", () => {
-  const owner = {
-    id: "itacare",
-    center: { latitude: -14.28, longitude: -38.99 },
-    radiusMeters: 3000,
-    timezone: "America/Bahia",
-    currency: "BRL",
-    modules: { map: true, marketplace: true, booking: false, payments: false },
-  };
-  const place = {
-    ...canonicalLocation("coast"),
-    ...owner.center,
-    category: "tours" as const,
-    destinationId: owner.id,
-    businessId: "fixture-business",
-  };
+  const { owner, place, consumer } = inquiryFixture("coast", "tours");
   const scheduled = {
     id: "itinerary",
     productId: "coastal",
@@ -1538,7 +1564,6 @@ describe("tour inquiry on a published place", () => {
     experienceStartsAt: "2099-03-06T02:30:00Z",
     experienceEndsAt: "2099-03-06T06:40:00+02:00",
   };
-  type Control = HTMLInputElement & { listeners: Map<string, () => void> };
   async function setup(mode = "ready", offer = scheduled) {
     const raw = canonicalDetail("coast");
     const published = {
@@ -1564,16 +1589,7 @@ describe("tour inquiry on a published place", () => {
             availability: "available",
             disabled: mode === "disabled",
           },
-          {
-            id: "whatsapp",
-            value:
-              mode === "mismatch"
-                ? "whatsapp:+12025550123"
-                : "whatsapp:+12025550124",
-            label: "WhatsApp",
-            availability: "available",
-            disabled: false,
-          },
+          contactOption(mode),
         ],
       },
       partial: {
@@ -1605,37 +1621,14 @@ describe("tour inquiry on a published place", () => {
               : [offer],
       },
     };
-    const c = actualPlaceDetailConsumer(
-      "pt",
-      () => published,
-      undefined,
-      false,
-      true,
-      owner,
-    );
-    const all = (key: string) =>
-      Array.from(
-        c.document
-          .getElementById("assistant-category-results-message")
-          ?.querySelectorAll<Control>("*") ?? [],
-      ).filter((el) => el.dataset?.tourInquiry === key);
-    const get = (key: string) => {
-      const el = all(key)[0];
-      expect(el, key).toBeDefined();
-      return el!;
-    };
-    const click = (key: string) => {
-      const el = get(key);
-      el.focus();
-      el.listeners.get("click")!();
-    };
-    const day = (value: string) => {
-      const date = get("arrival");
-      date.value = value;
-      date.listeners.get("input")!();
-    };
+    const c = consumer(() => published);
+    const ui = inquiryControls(c, "tourInquiry");
     await c.select(place);
-    return { c, all, get, click, day, published };
+    return {
+      ...ui,
+      day: (value: string) => ui.fill("arrival", value),
+      published,
+    };
   }
   it("previews only the preferred day and group, keeping the offer optional, and restores focus", async () => {
     const { c, click, get, all, day } = await setup();
@@ -1768,22 +1761,7 @@ describe("tour inquiry on a published place", () => {
 });
 
 describe("restaurant inquiry from the published sheet", () => {
-  const owner = {
-    id: "itacare",
-    center: { latitude: -14.28, longitude: -38.99 },
-    radiusMeters: 3000,
-    timezone: "America/Bahia",
-    currency: "BRL",
-    modules: { map: true, marketplace: false, booking: false, payments: false },
-  };
-  const place = {
-    ...canonicalLocation("cais"),
-    ...owner.center,
-    category: "restaurants" as const,
-    destinationId: owner.id,
-    businessId: "fixture-business",
-  };
-  type Control = HTMLInputElement & { listeners: Map<string, () => void> };
+  const { owner, place, consumer } = inquiryFixture("cais", "restaurants");
   async function setup(mode = "ready") {
     const raw = canonicalDetail("cais");
     const item = {
@@ -1828,16 +1806,7 @@ describe("restaurant inquiry from the published sheet", () => {
             availability: "available",
             disabled: mode === "disabled",
           },
-          {
-            id: "whatsapp",
-            value:
-              mode === "mismatch"
-                ? "whatsapp:+12025550123"
-                : "whatsapp:+12025550124",
-            label: "WhatsApp",
-            availability: "available",
-            disabled: false,
-          },
+          contactOption(mode),
         ],
       },
       commerce: {
@@ -1884,41 +1853,13 @@ describe("restaurant inquiry from the published sheet", () => {
     }
     const c = legacy
       ? actualPlaceDetailConsumer("pt", () => published)
-      : actualPlaceDetailConsumer(
-          "pt",
-          () => published,
-          undefined,
-          false,
-          true,
-          owner,
-        );
-    const all = (key: string) =>
-      Array.from(
-        c.document
-          .getElementById("assistant-category-results-message")!
-          .querySelectorAll<Control>("*"),
-      ).filter((el) => el.dataset?.table === key);
-    const get = (key: string) => {
-      const el = all(key)[0];
-      expect(el, key).toBeDefined();
-      return el!;
-    };
-    const click = (key: string) => {
-      const el = get(key);
-      el.focus();
-      el.listeners.get("click")!();
-    };
-    const fill = (key: string, value: string) => {
-      const el = get(key);
-      el.value = value;
-      el.listeners.get("input")!();
-    };
+      : consumer(() => published);
     await c.select(
       legacy
         ? { ...canonicalLocation("cais"), category: "restaurants" }
         : place,
     );
-    return { all, get, click, fill, c };
+    return inquiryControls(c, "table");
   }
   it("retains the legacy Morro menu without enabling a table request", async () => {
     const { c, all } = await setup("legacy");
