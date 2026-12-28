@@ -376,38 +376,77 @@ function assertReplayIdentity(
   }
 }
 
+function isWorkDeadlock(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ER_LOCK_DEADLOCK" &&
+    "errno" in error &&
+    error.errno === 1213 &&
+    "sqlState" in error &&
+    error.sqlState === "40001"
+  );
+}
+
 async function inTransaction<T>(
   pool: Pool,
   work: (connection: PoolConnection) => Promise<T>,
+  options: { readonly retryWorkDeadlockOnce?: boolean } = {},
 ): Promise<T> {
-  const connection = await pool.getConnection();
-  let reusable = false;
-  try {
-    await connection.beginTransaction();
-    let result: T;
+  for (let attempt = 0; ; attempt++) {
+    const connection = await pool.getConnection();
+    let reusable = false;
+    let releaseFailed = false;
+    let retryError: Error | undefined;
     try {
-      result = await work(connection);
-    } catch (error) {
+      await connection.beginTransaction();
+      let outcome: { ok: true; value: T } | { ok: false; error: Error };
       try {
-        await connection.rollback();
-        reusable = true;
-      } catch {
-        // An unconfirmed rollback must not return this connection to the pool.
+        outcome = { ok: true, value: await work(connection) };
+      } catch (error) {
+        try {
+          await connection.rollback();
+          reusable = true;
+        } catch {
+          // An unconfirmed rollback must not return this connection to the pool.
+        }
+        // Retry only a work-phase deadlock after confirmed rollback, never commit.
+        if (
+          !options.retryWorkDeadlockOnce ||
+          attempt !== 0 ||
+          !reusable ||
+          !isWorkDeadlock(error)
+        )
+          throw error;
+        outcome = { ok: false, error };
       }
-      throw error;
+      if (outcome.ok) {
+        // Lost acknowledgement: never retry or infer rollback from a later command.
+        await connection.commit();
+        reusable = true;
+        return outcome.value;
+      }
+      retryError = outcome.error;
+    } finally {
+      try {
+        if (reusable) connection.release();
+        else connection.destroy();
+      } catch {
+        // Preserve the outcome. Never release after destroy or retry a release.
+        releaseFailed = true;
+      }
     }
-    // Lost acknowledgement: never retry or infer rollback from a later command.
-    await connection.commit();
-    reusable = true;
-    return result;
-  } finally {
-    try {
-      if (reusable) connection.release();
-      else connection.destroy();
-    } catch {
-      // Preserve the outcome. Never release after destroy or retry a release.
-    }
+    // Only a successfully released, rolled-back hold can be attempted again.
+    // The new connection revalidates capacity, quote, holder and idempotency.
+    if (releaseFailed && retryError) throw retryError;
   }
+}
+
+function inHoldTransaction<T>(
+  pool: Pool,
+  work: (connection: PoolConnection) => Promise<T>,
+): Promise<T> {
+  return inTransaction(pool, work, { retryWorkDeadlockOnce: true });
 }
 
 export class MySqlTicketReservationRepository {
@@ -703,7 +742,7 @@ export class MySqlTicketReservationRepository {
       throw new Error("TICKETING_RESERVATION_HOLD_WINDOW_INVALID");
     }
 
-    return inTransaction(this.pool, async (connection) => {
+    return inHoldTransaction(this.pool, async (connection) => {
       const inventory = await selectInventory(connection, inventoryId, true);
       if (!inventory) throw new Error("TICKETING_INVENTORY_NOT_FOUND");
       if (input.holderProfile && !input.assertQuote)
