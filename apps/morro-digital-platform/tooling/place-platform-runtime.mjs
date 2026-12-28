@@ -915,7 +915,7 @@ export function createPlacePlatformRuntime({
         await applyMediaPublicationSnapshotSchema(pool);
       }
       governanceRepository = createGovernanceRepository(pool);
-      catalogRuntime = createCatalogRuntime(pool);
+      catalogRuntime = createCatalogRuntime(pool, actionFactsProvider);
       await catalogRuntime.backfillPublishedSnapshots();
 
       const contentUrl = String(
@@ -964,12 +964,12 @@ export function createPlacePlatformRuntime({
         createAuditPort(platformOperations),
       );
 
-      readModel = (destination, scoped) =>
+      readModel = (destination, scoped, reader) =>
         createPublicPlaceReadModel({
           repository: createPublicRepository(pool),
           media: createMediaPort(mediaPublicationSnapshots),
           ...createPublicCommercePorts(
-            catalogRuntime,
+            reader ? createCatalogRuntime(pool, reader) : catalogRuntime,
             actionFactsProvider,
             destination,
             scoped,
@@ -1068,6 +1068,36 @@ export function createPlacePlatformRuntime({
     if (!result) return false;
     sendJson(response, result.status, result.body, result.headers);
     return true;
+  }
+
+  // Internal only. The router owns the scope and place, and the request
+  // supplies a read-only traveler resolver. No legacy destination fallback.
+  async function quotePublishedAdmissionCart(selection, context) {
+    if (
+      !ready ||
+      !readModel ||
+      !actionFactsProvider?.quotePublishedAdmissionCart
+    )
+      return null;
+    try {
+      const { placeId, resolveTraveler } = context;
+      const scope = validatePublicPlaceDestinationScope(context.scope);
+      if (typeof placeId !== "string" || !PLACE_ID.test(placeId)) return null;
+      const owner = await resolveScopedDestination?.(scope.destinationId);
+      if (owner?.id !== scope.destinationId) return null;
+      return await actionFactsProvider.quotePublishedAdmissionCart(selection, {
+        owner,
+        placeId,
+        resolveTraveler,
+        async readPublishedDetail(reader) {
+          const model = readModel(owner, true, reader);
+          const result = await model.getDetail(placeId, undefined, scope);
+          return result.detail;
+        },
+      });
+    } catch {
+      return null;
+    }
   }
 
   async function listCms(requestUrl) {
@@ -2351,6 +2381,7 @@ export function createPlacePlatformRuntime({
     stop,
     readinessCheck,
     handlePublic,
+    quotePublishedAdmissionCart,
     handleMedia,
     listCms,
     getLegacyBusinessProfile,

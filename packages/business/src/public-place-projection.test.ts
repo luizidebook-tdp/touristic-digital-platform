@@ -5,6 +5,10 @@ import {
   createPublicPlaceReadModel,
   handlePublicPlaceApiRequest,
   parsePublicPlaceMapQuery,
+  previewAdmissionCart,
+  publishedAdmissionSessions,
+  type PublicOfferSummary,
+  type PublicPlaceDetail,
   publishedRecordFromGovernedRecord,
   type PublicPlaceActionPort,
   type PublicPlaceGovernedRecord,
@@ -738,5 +742,266 @@ describe("trusted server destination scope", () => {
       ).rejects.toThrow("PUBLIC_PLACE_TRUSTED_SCOPE_INVALID");
     }
     expect(f.getPublished).not.toHaveBeenCalled();
+  });
+});
+
+describe("published admission demo", () => {
+  function sample() {
+    const p = place();
+    const owner = {
+      id: p.destinationId,
+      timezone: "America/Bahia",
+      currency: "BRL",
+      modules: { map: true, marketplace: true, payments: false },
+    };
+    const now = Date.now();
+    const date = (ms: number) => new Date(now + ms).toISOString();
+    function lot(
+      id: string,
+      subtype: "sunset" | "party",
+      offset: number,
+      unit: number,
+    ): PublicOfferSummary {
+      return {
+        id,
+        name: subtype,
+        productId: subtype,
+        description: "",
+        salesEndsAt: date(600_000),
+        experienceStartsAt: date(offset),
+        experienceEndsAt: date(offset + 3_600_000),
+        price: null,
+        admission: {
+          price: { currency: owner.currency, minorUnits: unit },
+          businessId: p.businessId,
+          destinationId: p.destinationId,
+          placeId: p.id,
+          publishedRevision: 3,
+          productKind: "business_experience",
+          subtype,
+          ticketType: "General",
+          tierLabel: id,
+          displayOrder: 0,
+          availability: "available",
+          observedAt: date(-1000),
+          expiresAt: date(50000),
+          maxQuantity: 3,
+        },
+      };
+    }
+    const sunset = lot("sun-1", "sunset", 86_400_000, 123);
+    const party = lot("night-1", "party", 172_800_000, 456);
+    const nextTier = lot("night-2", "party", 172_800_000, 789);
+    const detail = {
+      profile: {
+        ...p,
+        capabilities: ["tickets"],
+        location: { latitude: 1, longitude: 1, address: "", area: "" },
+      },
+      media: null,
+      commerce: {
+        products: [sunset, party].map(({ productId, name, description }) => ({
+          id: productId,
+          name,
+          description,
+        })),
+        offers: [sunset, party, nextTier],
+        menu: null,
+      },
+      partial: { commerce: "ready", media: "unavailable", actions: "ready" },
+      revision: { id: "rev-3", number: 3 },
+      actions: {
+        placeId: p.id,
+        businessId: p.businessId,
+        destinationId: p.destinationId,
+        primaryAction: null,
+        secondaryActions: [],
+      },
+    } satisfies PublicPlaceDetail;
+    return { owner, detail, sunset, party, nextTier };
+  }
+
+  it("drops an observation that expires while public actions are being resolved", async () => {
+    vi.useFakeTimers();
+    try {
+      const { owner, detail } = sample();
+      const published = {
+        place: place({ capabilities: { enabled: ["tickets"] } }),
+        publishedRevisionId: detail.revision.id,
+        publishedRevision: 3,
+      };
+      const model = createPublicPlaceReadModel({
+        repository: {
+          listPublished: async () => ({ items: [published], nextCursor: null }),
+          getPublished: async () => published,
+        },
+        commerce: { getPublicCommerce: async () => detail.commerce },
+        media: { getPublishedMedia: async () => null },
+        actions: {
+          resolvePublicActions: async () => {
+            vi.advanceTimersByTime(50_000);
+            return detail.actions;
+          },
+        },
+      });
+      const result = await model.getDetail(detail.profile.id, "pt-BR", {
+        destinationId: owner.id,
+      });
+      expect(result.detail?.commerce?.offers).toEqual([]);
+      expect(result.detail?.commerce?.products).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("groups by destination date across midnight and hides an expired price without inventing a sellout", () => {
+    const { owner, detail, party } = sample();
+    const admission = party.admission;
+    if (admission?.availability !== "available") throw new Error("bad fixture");
+    const row = {
+      ...party,
+      experienceStartsAt: "2099-07-05T01:30:00Z",
+      experienceEndsAt: "2099-07-05T02:00:00Z",
+      admission: { ...admission, expiresAt: new Date(0).toISOString() },
+    };
+    const current = {
+      ...detail,
+      commerce: { ...detail.commerce, offers: [row] },
+    };
+    expect(publishedAdmissionSessions(current, owner)).toMatchObject([
+      {
+        day: "2099-07-04",
+        availability: "unavailable",
+        price: null,
+        maxQuantity: 0,
+      },
+    ]);
+    expect(
+      publishedAdmissionSessions(current, { ...owner, timezone: "invalid" }),
+    ).toEqual([]);
+    expect(
+      publishedAdmissionSessions(detail, owner).map((s) => s.offer.id),
+    ).toEqual(["sun-1", "night-1", "night-2"]);
+  });
+
+  it("keeps separate dates and lots in a single demo subtotal, supporting edits and removal", () => {
+    const { detail, owner, sunset, party, nextTier } = sample();
+    const cart = new Map([
+      [sunset, 2],
+      [party, 1],
+      [nextTier, 1],
+    ]);
+    const quote = previewAdmissionCart(detail, owner, cart);
+    expect(quote).toMatchObject({
+      mode: "demo",
+      currency: "BRL",
+      subtotalMinorUnits: 1491,
+      lines: [
+        {
+          offerId: "sun-1",
+          quantity: 2,
+          experienceStartsAt: sunset.experienceStartsAt,
+        },
+        {
+          offerId: "night-1",
+          quantity: 1,
+          experienceStartsAt: party.experienceStartsAt,
+        },
+        { offerId: "night-2", quantity: 1, tierLabel: "night-2" },
+      ],
+    });
+    expect(quote).not.toHaveProperty("totalMinorUnits");
+    cart.delete(nextTier);
+    cart.set(sunset, 1);
+    expect(previewAdmissionCart(detail, owner, cart)?.subtotalMinorUnits).toBe(
+      579,
+    );
+    cart.clear();
+    expect(previewAdmissionCart(detail, owner, cart)).toBeNull();
+  });
+
+  it("never reuses a selection after a refresh or a change of operator, place, revision or destination", () => {
+    const { detail, owner, sunset } = sample();
+    const cart = new Map([[sunset, 1]]);
+    for (const current of [
+      sample().detail,
+      {
+        ...detail,
+        partial: { ...detail.partial, actions: "unavailable" as const },
+      },
+      { ...detail, revision: { ...detail.revision, number: 4 } },
+      { ...detail, actions: { ...detail.actions, businessId: "another" } },
+      {
+        ...detail,
+        profile: { ...detail.profile, id: asPlaceId("another") },
+        actions: { ...detail.actions, placeId: asPlaceId("another") },
+      },
+      { ...detail, commerce: { ...detail.commerce, offers: [sunset, sunset] } },
+      { ...detail, commerce: { ...detail.commerce, products: [] } },
+    ])
+      expect(previewAdmissionCart(current, owner, cart)).toBeNull();
+    for (const other of [
+      { ...owner, id: "itacare" },
+      { ...owner, currency: "USD" },
+      ...[{ map: false }, { marketplace: false }, { payments: true }].map(
+        (flags) => ({ ...owner, modules: { ...owner.modules, ...flags } }),
+      ),
+    ])
+      expect(previewAdmissionCart(detail, other, cart)).toBeNull();
+  });
+
+  it("rejects invalid quantities, stale stock and unsafe amounts, including mixed carts", () => {
+    const { detail, owner, sunset, party } = sample();
+    for (const q of [0, -1, 1.5, 4, NaN])
+      expect(
+        previewAdmissionCart(
+          detail,
+          owner,
+          new Map([
+            [sunset, 1],
+            [party, q],
+          ]),
+        ),
+      ).toBeNull();
+    const admission = party.admission;
+    if (admission?.availability !== "available") throw new Error("bad fixture");
+    for (const row of [
+      { ...party, price: { currency: "BRL", minorUnits: 1 } },
+      {
+        ...party,
+        admission: {
+          ...admission,
+          price: { currency: "BRL", minorUnits: Number.MAX_SAFE_INTEGER },
+        },
+      },
+      {
+        ...party,
+        admission: { ...admission, availability: "sold_out" as const },
+      },
+      {
+        ...party,
+        admission: { ...admission, expiresAt: new Date(0).toISOString() },
+      },
+      {
+        ...party,
+        admission: {
+          ...admission,
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        },
+      },
+    ])
+      expect(
+        previewAdmissionCart(
+          {
+            ...detail,
+            commerce: { ...detail.commerce, offers: [sunset, row] },
+          },
+          owner,
+          new Map([
+            [sunset, 1],
+            [row, 2],
+          ]),
+        ),
+      ).toBeNull();
   });
 });
