@@ -1087,3 +1087,260 @@ describe("Editorial creation keeps the governed destination and current authorit
     expect(result.filter((entry) => !entry.pass)).toEqual([]);
   });
 });
+
+describe("OSM drafts require a direct operator and a current destination", () => {
+  const helpers = dispatcher.slice(
+    dispatcher.indexOf("function contentCreateScope("),
+    dispatcher.indexOf("async function renderContent("),
+  );
+  const selection = {
+    destinationId: "itacare",
+    documentId: "fixture-01",
+    locale: "pt-BR",
+    sourceReference: "osm:node:71",
+    osmVersion: 2,
+    reason: "Revisão sintética",
+  };
+  async function submit(scenario: string) {
+    const actor = {
+      id: "direct",
+      status: "active",
+      canonicalRole: "PLATFORM_OWNER",
+      capabilities: ["content.manage"],
+    };
+    const posts: unknown[] = [];
+    const status = {
+      textContent: "",
+      append(link: { href: string }) {
+        status.textContent += link.href;
+      },
+    };
+    const inputs = Object.fromEntries(
+      Object.entries({ ...selection, confirmation: "fixture" }).map(
+        ([key, value]) => [key, { value: String(value) }],
+      ),
+    );
+    if (scenario === "version") inputs.osmVersion!.value = "1e3";
+    if (scenario === "reference") inputs.sourceReference!.value = "osm:way:71";
+    if (scenario === "locale") inputs.locale!.value = "pt-br";
+    if (scenario === "reason") inputs.reason!.value = "  curto  ";
+    const handlers: Record<string, (event?: unknown) => Promise<void>> = {};
+    const form = {
+      elements: { namedItem: (name: string) => inputs[name] },
+      querySelector: (selector: string) =>
+        selector === "button" ? {} : status,
+      addEventListener: (key: string, fn: (typeof handlers)[string]) => {
+        handlers[key] = fn;
+      },
+    };
+    let context = "itacare";
+    runInNewContext(
+      helpers +
+        "\nbindOsmDraft(form,contentCreateScope(),contentCreateActor(state.adminSession),()=>true)",
+      {
+        form,
+        state: { adminSession: { actor } },
+        document: { querySelector: () => form, createElement: () => ({}) },
+        sessionStorage: {
+          getItem: (key: string) =>
+            key.includes("scope") ? "destination" : context,
+        },
+        destinationStepUp: async () => {
+          if (scenario === "reject") throw Error();
+          if (scenario === "edit") await handlers.input!();
+          if (scenario === "scope") context = "other";
+        },
+        api: async (path: string, init: { body: string }) => {
+          if (path === "/session")
+            return {
+              actor: {
+                ...actor,
+                ...(scenario === "revoked" ? { capabilities: [] } : {}),
+                ...(scenario === "role"
+                  ? { canonicalRole: "BUSINESS_OWNER" }
+                  : {}),
+              },
+              support: scenario === "support" ? {} : null,
+            };
+          if (path === "/destinations")
+            return {
+              destinations: [
+                {
+                  id: "itacare",
+                  status: "active",
+                  modules: ["map"],
+                  featureFlags: { map: scenario !== "disabled" },
+                },
+              ],
+            };
+          posts.push({ path, body: JSON.parse(init.body) as unknown });
+          if (scenario === "conflict")
+            throw Object.assign(Error(), { status: 409 });
+          if (scenario === "unknown") throw Error();
+          return {
+            data: {
+              id: scenario === "wrong" ? "other" : "fixture-01",
+              destinationId: "itacare",
+              locale: "pt-BR",
+              decision: "review_only",
+              version: 1,
+              status: "draft",
+              auditPending: scenario === "pending",
+            },
+          };
+        },
+      },
+    );
+    const send = () => handlers.submit!({ preventDefault() {} });
+    await Promise.all([send(), send()]);
+    expect(inputs.confirmation!.value).toBe("");
+    return { posts, message: status.textContent };
+  }
+  it.each([
+    "scope",
+    "support",
+    "role",
+    "revoked",
+    "edit",
+    "reject",
+    "version",
+    "reference",
+    "reason",
+    "locale",
+    "disabled",
+  ])("blocks %s before creating", async (scenario) => {
+    expect((await submit(scenario)).posts).toEqual([]);
+  });
+  it.each(["success", "pending", "conflict", "unknown", "wrong"])(
+    "submits once and reconciles %s",
+    async (scenario) => {
+      const { posts, message } = await submit(scenario);
+      expect(posts).toEqual([
+        { path: "/content", body: { mode: "osm-draft", ...selection } },
+      ]);
+      if (["success", "pending"].includes(scenario))
+        expect(message).toContain("#content:fixture-01");
+      else expect(message).not.toContain("#content:");
+      if (scenario === "pending")
+        expect(message).toContain("auditoria pendente");
+      if (scenario !== "success") expect(message).toContain("Não reenvie");
+    },
+  );
+});
+
+describe("OSM snapshot publication requires independent human intent", () => {
+  const helpers =
+    dispatcher.slice(
+      dispatcher.indexOf("function contentCreateScope("),
+      dispatcher.indexOf("async function renderContent("),
+    ) +
+    dispatcher.slice(
+      dispatcher.indexOf("function osmSnapshot("),
+      dispatcher.indexOf("function renderContractGap("),
+    );
+  async function review(scenario: string) {
+    const result = (await runInNewContext(
+      String.raw`
+ (async()=>{
+ ${helpers}
+ const actor={id:"operator",canonicalRole:"PLATFORM_ADMIN",status:"active",capabilities:["content.manage"]};
+ const state={adminSession:{actor}};
+ const doc={kind:"place",id:"sample",locale:"pt-BR",status:"preview",destinationId:"itacare",version:4,updatedAt:"2026-12-28T12:00:00Z",sourceReference:"osm:node:71",fields:{title:"Teste",osmLatitude:-14,osmLongitude:-39,osmVersion:2,osmGeoSourceProvenance:"source-reported-snapshot-review-only"}};
+ let active=true,destination="itacare",reads=0;
+ const registry={destinations:[{id:destination,status:"active",modules:["map"]}]};
+ globalThis.sessionStorage={getItem:key=>key.includes("scope")?"destination":destination};
+ const contentField=(item,name)=>item.fields[name];
+ const scope=contentCreateScope();
+ const posts=[],handlers={},status={append(link){this.link=link.href}};
+ const inputs={confirmation:{value:"synthetic"},reason:{value:"Revisão   humana"},intent:{checked:scenario!=="negative"}};
+ const form={elements:{namedItem:key=>inputs[key]},addEventListener:(type,fn)=>handlers[type]=fn,querySelector:key=>key.includes("role")?status:{}};
+ const document={querySelector:()=>form,createElement:()=>({})};
+ const auth={captureAuthGuard:()=>()=>{}};
+ const renderContent=async()=>{};
+ async function destinationStepUp(){
+   if(scenario==="step") throw Error();
+   if(scenario==="cancel") handlers.reset();
+   if(scenario==="edit") handlers.input();
+   if(scenario==="scope") destination="other";
+   if(scenario==="route") active=false;
+ }
+ async function api(path,init){
+   if(path==="/session")return {actor:{...actor,...(scenario==="role"?{canonicalRole:"PLATFORM_OWNER"}:{}),...(scenario==="actor"?{id:"other"}:{}),...(scenario==="capability"?{capabilities:[]}: {})},support:scenario==="support"?{}:null};
+   if(path==="/destinations")return scenario==="map"?{destinations:[{id:"itacare",status:"active",modules:[]}]}:registry;
+   if(path==="/content/sample"){
+     reads++;
+     return {data:{...doc,...(scenario==="version"?{version:5}:{}),...(scenario==="fields"?{fields:{...doc.fields,title:"Outro"}}:{}),...(scenario==="pending"&&reads>1?{status:"published"}:{})}};
+   }
+   posts.push({path,body:JSON.parse(init.body)});
+   if(scenario==="pending")throw {body:{error:"CONTENT_PUBLICATION_AUDIT_PENDING"}};
+   if(scenario==="conflict")throw {status:409};
+   if(scenario==="evidence")throw {status:503,body:{error:"CONTENT_REVIEW_EVIDENCE_UNAVAILABLE"}};
+   if(scenario==="timeout")throw Error();
+   return {data:{...doc,status:"published",publishedAt:"2026-12-28T12:01:00Z"}};
+ }
+ bindOsmReview(form,doc,scope,()=>active);
+ const submit=()=>handlers.submit({preventDefault(){}});
+ await Promise.all([submit(),submit()]);
+ if(posts.length)await submit();
+ return {posts,reads,status,cleared:inputs.confirmation.value===""};
+ })()`,
+      { scenario },
+    )) as {
+      posts: unknown[];
+      reads: number;
+      status: { textContent: string; link?: string };
+      cleared: boolean;
+    };
+    expect(result.cleared).toBe(true);
+    return result;
+  }
+  it.each([
+    "negative",
+    "cancel",
+    "edit",
+    "scope",
+    "step",
+    "route",
+    "actor",
+    "role",
+    "capability",
+    "support",
+    "map",
+    "version",
+    "fields",
+  ])("prevents a transition on %s", async (scenario) => {
+    expect((await review(scenario)).posts).toEqual([]);
+  });
+  it.each(["success", "conflict", "evidence", "pending", "timeout"])(
+    "sends only the guarded revision once on %s",
+    async (scenario) => {
+      const result = await review(scenario);
+      expect(result.posts).toEqual([
+        {
+          path: "/content/sample/transition",
+          body: {
+            status: "published",
+            expectedRevision: 4,
+            expectedStatus: "preview",
+            expectedUpdatedAt: "2026-12-28T12:00:00Z",
+            reviewMode: "human-verified-osm-snapshot-v1",
+            reason: "Revisão humana",
+          },
+        },
+      ]);
+      if (scenario === "success")
+        expect(result.status.textContent).toBe(
+          "Status editorial publicado. A visibilidade no mapa ainda precisa de confirmação.",
+        );
+      else {
+        expect(result.reads).toBe(2);
+        expect(result.status.link).toBe("#audit");
+        expect(result.status.textContent).toContain("Não reenvie");
+        if (scenario === "pending")
+          expect(result.status.textContent).toMatch(
+            /Auditoria pendente.*published/,
+          );
+      }
+    },
+  );
+});

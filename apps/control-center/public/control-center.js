@@ -3796,6 +3796,155 @@ function queueContentCreatePreset(preset) {
   globalThis.location.hash = "#content";
 }
 
+function osmDraftActor(session) {
+  if (
+    session?.support ||
+    !["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(
+      session?.actor?.canonicalRole,
+    )
+  )
+    return null;
+  return contentCreateActor(session);
+}
+
+function osmDraftDestination(item, scope) {
+  return (
+    scope?.scope === "destination" &&
+    item?.id === scope.destinationId &&
+    item.status === "active" &&
+    Array.isArray(item.modules) &&
+    item.modules.includes("map") &&
+    item.featureFlags?.map !== false
+  );
+}
+
+function osmDraftSelection(form, destinationId) {
+  const read = (name) => form.elements.namedItem(name).value;
+  const documentId = read("documentId");
+  const locale = read("locale");
+  const sourceReference = read("sourceReference");
+  const version = read("osmVersion");
+  const reason = read("reason")
+    .replace(/[\u0000-\u001f\u007f]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(documentId) ||
+    !/^osm:node:[1-9][0-9]{0,15}$/u.test(sourceReference) ||
+    !/^[1-9][0-9]{0,15}$/u.test(version) ||
+    !Number.isSafeInteger(Number(version)) ||
+    reason.length < 8 ||
+    reason.length > 240 ||
+    locale.length > 40 ||
+    !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/u.test(locale)
+  )
+    return null;
+  try {
+    if (Intl.getCanonicalLocales(locale)[0] !== locale) return null;
+  } catch {
+    return null;
+  }
+  return {
+    mode: "osm-draft",
+    destinationId,
+    documentId,
+    locale,
+    sourceReference,
+    osmVersion: Number(version),
+    reason,
+  };
+}
+
+function bindOsmDraft(form, scope, creator, current) {
+  const password = form.elements.namedItem("confirmation");
+  const submit = form.querySelector("button");
+  const status = form.querySelector('[role="status"]');
+  const role = state.adminSession.actor.canonicalRole;
+  const allowed = (session) =>
+    sameContentCreateActor(creator, osmDraftActor(session)) &&
+    session.actor.canonicalRole === role;
+  let revision = 0;
+  let busy = false;
+  form.addEventListener("input", () => revision++);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const initial = revision;
+    const selection = osmDraftSelection(form, scope.destinationId);
+    const valid = () =>
+      current() &&
+      document.querySelector("#osm-draft-form") === form &&
+      sameContentCreateScope(scope, contentCreateScope()) &&
+      allowed(state.adminSession) &&
+      revision === initial &&
+      JSON.stringify(osmDraftSelection(form, scope.destinationId)) ===
+        JSON.stringify(selection);
+    if (!selection || !valid() || !password.value) {
+      password.value = "";
+      status.textContent =
+        "Confira destino, identificação, idioma, versão, motivo e senha.";
+      return;
+    }
+    busy = submit.disabled = true;
+    let sent = false;
+    try {
+      status.textContent = "Confirmando acesso…";
+      const confirmation = destinationStepUp(password.value);
+      password.value = "";
+      await confirmation;
+      if (!valid()) throw new Error();
+      const [registry, session] = await Promise.all([
+        api("/destinations", { cache: "no-store" }),
+        api("/session", { cache: "no-store" }),
+      ]);
+      if (
+        !valid() ||
+        !allowed(session) ||
+        !contentCreateRegistry(registry)?.some((item) =>
+          osmDraftDestination(item, scope),
+        )
+      )
+        throw new Error();
+      sent = true;
+      status.textContent = "Criando rascunho…";
+      const { data } = await api("/content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(selection),
+      });
+      if (!current()) return;
+      if (
+        !valid() ||
+        data?.decision !== "review_only" ||
+        data.status !== "draft" ||
+        data.version !== 1 ||
+        data.id !== selection.documentId ||
+        data.destinationId !== scope.destinationId ||
+        data.locale !== selection.locale
+      )
+        throw new Error();
+      status.textContent =
+        data.auditPending === true
+          ? "Rascunho criado com auditoria pendente. Não reenvie. "
+          : "Rascunho criado para revisão. ";
+      const link = document.createElement("a");
+      link.href = "#content:" + encodeURIComponent(data.id);
+      link.textContent = "Abrir rascunho";
+      status.append(link);
+    } catch (error) {
+      if (!current()) return;
+      status.textContent = !sent
+        ? "Confirmação inválida ou contexto alterado. Confira seu acesso e os dados."
+        : error?.status === 409
+          ? "Conflito. Consulte a biblioteca antes de prosseguir. Não reenvie."
+          : "Resultado não confirmado. Confira a biblioteca e a auditoria. Não reenvie.";
+    } finally {
+      password.value = "";
+      if (!sent) busy = submit.disabled = false;
+    }
+  });
+}
+
 async function renderContent(contentId) {
   const isCurrent = captureRenderGuard();
   const canManage = actorHasCapability("content.manage");
@@ -3881,6 +4030,13 @@ async function renderContent(contentId) {
       sameContentCreateActor(creator, contentCreateActor(state.adminSession)) &&
       creationDestinations.length > 0;
     const preset = canCreate ? requestedPreset : null;
+    const canDraftOsm =
+      canCreate &&
+      !preset &&
+      osmDraftActor(state.adminSession) &&
+      creationDestinations.some((item) =>
+        osmDraftDestination(item, creationScope),
+      );
     content.innerHTML = `
       <div class="grid two-col">
         <section class="card section-card">
@@ -4001,9 +4157,33 @@ async function renderContent(contentId) {
                   </div>`
                 : `<div class="callout">Seu acesso atual permite consultar conteúdo, mas não editar.</div>`
           }
+          ${
+            canDraftOsm
+              ? `<details>
+            <summary>Criar rascunho OpenStreetMap</summary>
+            <p>Destino: ${escapeHtml(creationScope.destinationId)}. Use os dados exatos da seleção conferida. O local ficará em revisão, sem publicação.</p>
+            <form id="osm-draft-form" class="form-grid" autocomplete="off">
+              <label>ID do documento<input name="documentId" required maxlength="160"></label>
+              <label>Idioma (ex.: pt-BR)<input name="locale" required maxlength="40"></label>
+              <label>Referência (osm:node:ID)<input name="sourceReference" required maxlength="25"></label>
+              <label>Versão OSM<input name="osmVersion" inputmode="numeric" required maxlength="16"></label>
+              <label>Motivo da criação<textarea name="reason" minlength="8" maxlength="240" required></textarea></label>
+              <label>Confirme sua senha<input name="confirmation" type="password" autocomplete="off" required></label>
+              <p role="status"></p>
+              <button class="primary-button" type="submit">Criar rascunho OSM</button>
+            </form></details>`
+              : ""
+          }
         </section>
       </div>`;
 
+    if (canDraftOsm)
+      bindOsmDraft(
+        document.querySelector("#osm-draft-form"),
+        creationScope,
+        creator,
+        isCurrentCreation,
+      );
     if (preset) {
       const destinationSelect = document.querySelector(
         "#content-create-destination",
@@ -4257,12 +4437,33 @@ async function renderContent(contentId) {
     return;
   }
 
+  const reviewScope = contentCreateScope();
+  const reviewHash = globalThis.location.hash;
+  const currentReview = () =>
+    isCurrent() && globalThis.location.hash === reviewHash;
   const [data, libraryPayload] = await Promise.all([
     api(`/content/${encodeURIComponent(contentId)}`),
     api("/content?limit=100").catch(() => null),
   ]);
   if (!isCurrent()) return;
   const documentData = data.data;
+  const snapshot = osmSnapshot(documentData);
+  let allowReview = false;
+  if (
+    snapshot &&
+    canManage &&
+    documentData.id === contentId &&
+    osmDraftActor(state.adminSession) &&
+    reviewScope?.destinationId === documentData.destinationId
+  ) {
+    const registry = await api("/destinations", { cache: "no-store" }).catch(
+      () => null,
+    );
+    if (!currentReview()) return;
+    allowReview =
+      sameContentCreateScope(reviewScope, contentCreateScope()) &&
+      osmReviewable(documentData, reviewScope, state.adminSession, registry);
+  }
   const currentMediaReference = String(
     contentField(documentData, "mediaReference") ?? "",
   );
@@ -4413,14 +4614,22 @@ async function renderContent(contentId) {
                   <select id="content-transition-status" required>
                     <option value="preview">Preview</option>
                     <option value="draft">Rascunho</option>
-                    <option value="scheduled">Agendado</option>
-                    <option value="published">Publicado</option>
+                    ${
+                      snapshot
+                        ? ""
+                        : `<option value="scheduled">Agendado</option>
+                    <option value="published">Publicado</option>`
+                    }
                     <option value="archived">Arquivado</option>
                   </select>
                 </label>
-                <label>Publicar em (somente para agendamento)
+                ${
+                  snapshot
+                    ? ""
+                    : `<label>Publicar em (somente para agendamento)
                   <input id="content-scheduled-for" type="datetime-local" />
-                </label>
+                </label>`
+                }
                 <label>Motivo da alteração
                   <textarea id="content-transition-reason" minlength="8" maxlength="240" required></textarea>
                 </label>
@@ -4435,8 +4644,16 @@ async function renderContent(contentId) {
         : `<div class="callout" style="margin-top:16px">Seu acesso atual permite consultar este conteúdo, mas não editar.</div>`
     }
 
+    ${allowReview ? osmReviewMarkup(documentData) : ""}
     <div style="margin-top:16px"><a href="#content">← Voltar para Conteúdo</a></div>`;
 
+  if (allowReview)
+    bindOsmReview(
+      document.querySelector("#osm-review-form"),
+      documentData,
+      reviewScope,
+      currentReview,
+    );
   document
     .querySelector('[data-content-related="media"]')
     ?.addEventListener("click", () => {
@@ -4530,6 +4747,10 @@ async function renderContent(contentId) {
         const target = document.querySelector(
           "#content-transition-status",
         )?.value;
+        if (snapshot && !["draft", "preview", "archived"].includes(target)) {
+          status.textContent = "Use a revisão humana para publicar este local.";
+          return;
+        }
         const localSchedule = document.querySelector(
           "#content-scheduled-for",
         )?.value;
@@ -4570,6 +4791,198 @@ async function renderContent(contentId) {
         if (status) status.textContent = error.body?.error || error.message;
       }
     });
+}
+
+function osmSnapshot(doc) {
+  return (
+    doc?.kind === "place" &&
+    doc.fields?.osmGeoSourceProvenance ===
+      "source-reported-snapshot-review-only"
+  );
+}
+
+function osmReviewable(doc, scope, session, registry) {
+  return (
+    osmSnapshot(doc) &&
+    ["draft", "preview"].includes(doc.status) &&
+    /^osm:node:[1-9][0-9]{0,15}$/u.test(doc.sourceReference) &&
+    !!contentField(doc, "title").trim() &&
+    Number.isSafeInteger(doc.fields.osmVersion) &&
+    doc.fields.osmVersion > 0 &&
+    Number.isFinite(doc.fields.osmLatitude) &&
+    Math.abs(doc.fields.osmLatitude) <= 90 &&
+    Number.isFinite(doc.fields.osmLongitude) &&
+    Math.abs(doc.fields.osmLongitude) <= 180 &&
+    Number.isSafeInteger(doc.version) &&
+    doc.version > 0 &&
+    typeof doc.updatedAt === "string" &&
+    Number.isFinite(Date.parse(doc.updatedAt)) &&
+    !!osmDraftActor(session) &&
+    scope?.destinationId === doc.destinationId &&
+    contentCreateRegistry(registry)?.some((item) =>
+      osmDraftDestination(item, scope),
+    )
+  );
+}
+
+function osmReviewMarkup(doc) {
+  const f = doc.fields;
+  return `<section class="card section-card">
+    <h2>Revisão humana do local OSM</h2>
+    <p>Dados da captura, ainda sujeitos a verificação. A publicação exige evidência privada válida das últimas 24 horas, conferida pelo servidor.</p>
+    <p><strong>${escapeHtml(f.title)}</strong> · Categoria: ${escapeHtml(contentField(doc, "category") || "não informada no documento")}</p>
+    <p>Destino: ${escapeHtml(doc.destinationId)} · ${escapeHtml(doc.locale)} · ${escapeHtml(doc.id)}</p>
+    <p>Latitude: ${escapeHtml(f.osmLatitude)} · Longitude: ${escapeHtml(f.osmLongitude)}</p>
+    <p>${escapeHtml(doc.sourceReference)} · Versão OSM ${escapeHtml(f.osmVersion)}</p>
+    <p>Revisão ${escapeHtml(doc.version)} · ${escapeHtml(doc.status)} · ${escapeHtml(doc.updatedAt)}</p>
+    <form id="osm-review-form" class="form-grid" autocomplete="off">
+      <label>Motivo da publicação<textarea name="reason" minlength="8" maxlength="240" required></textarea></label>
+      <label><input name="intent" type="checkbox" required> Revisei esta versão e quero publicar este local neste destino.</label>
+      <label>Confirme sua senha<input name="confirmation" type="password" autocomplete="off" required></label>
+      <div><button type="submit" class="primary-button">Publicar local revisado</button>
+      <button type="reset" class="secondary-button">Cancelar</button></div>
+      <p role="status"></p>
+    </form></section>`;
+}
+
+function bindOsmReview(form, doc, scope, current) {
+  const actor = osmDraftActor(state.adminSession);
+  const role = state.adminSession.actor.canonicalRole;
+  const sameOperator = (session) =>
+    sameContentCreateActor(actor, osmDraftActor(session)) &&
+    session.actor.canonicalRole === role;
+  const path = "/content/" + encodeURIComponent(doc.id);
+  const password = form.elements.namedItem("confirmation");
+  const intent = form.elements.namedItem("intent");
+  const reasonText = () =>
+    form.elements
+      .namedItem("reason")
+      .value.replace(/[\u0000-\u001f\u007f]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim();
+  const status = form.querySelector('[role="status"]');
+  const submit = form.querySelector('[type="submit"]');
+  const cancel = form.querySelector('[type="reset"]');
+  let revision = 0;
+  let busy = false;
+  let sent = false;
+  form.addEventListener("input", () => revision++);
+  form.addEventListener("reset", () => {
+    revision++;
+    if (!sent) status.textContent = "Publicação cancelada.";
+  });
+  const present = () =>
+    current() &&
+    document.querySelector("#osm-review-form") === form &&
+    sameContentCreateScope(scope, contentCreateScope()) &&
+    sameOperator(state.adminSession);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const initial = revision;
+    const reason = reasonText();
+    const valid = () =>
+      present() &&
+      initial === revision &&
+      intent.checked &&
+      reasonText() === reason;
+    if (
+      !valid() ||
+      !password.value ||
+      reason.length < 8 ||
+      reason.length > 240
+    ) {
+      password.value = "";
+      status.textContent =
+        "Confira o destino, o motivo e a confirmação pessoal.";
+      return;
+    }
+    busy = submit.disabled = true;
+    try {
+      const check = auth.captureAuthGuard();
+      status.textContent = "Reconfirmando versão e acesso…";
+      const proof = destinationStepUp(password.value);
+      password.value = "";
+      await proof;
+      check();
+      if (!valid()) throw new Error();
+      const [fresh, session, registry] = await Promise.all(
+        [path, "/session", "/destinations"].map((url) =>
+          api(url, { cache: "no-store" }),
+        ),
+      );
+      check();
+      if (
+        !valid() ||
+        !sameOperator(session) ||
+        !osmReviewable(fresh.data, scope, session, registry) ||
+        JSON.stringify(fresh.data) !== JSON.stringify(doc)
+      )
+        throw new Error();
+      sent = cancel.disabled = true;
+      status.textContent = "Aguardando a confirmação do servidor…";
+      const { data } = await api(path + "/transition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "published",
+          expectedRevision: doc.version,
+          expectedStatus: doc.status,
+          expectedUpdatedAt: doc.updatedAt,
+          reviewMode: "human-verified-osm-snapshot-v1",
+          reason,
+        }),
+      });
+      check();
+      if (!present()) return;
+      if (
+        data?.id !== doc.id ||
+        data.destinationId !== doc.destinationId ||
+        data.status !== "published" ||
+        data.version !== doc.version ||
+        data.sourceReference !== doc.sourceReference ||
+        data.locale !== doc.locale ||
+        !osmSnapshot(data) ||
+        !data.publishedAt
+      )
+        throw new Error();
+      status.textContent =
+        "Status editorial publicado. A visibilidade no mapa ainda precisa de confirmação.";
+      await renderContent(doc.id);
+    } catch (error) {
+      if (!present()) return;
+      if (!sent) {
+        if (initial === revision)
+          status.textContent =
+            "Acesso ou versão não confirmados. Reabra a ficha e confira os dados.";
+        else status.textContent = "Operação interrompida antes da publicação.";
+        return;
+      }
+      const message =
+        error?.body?.error === "CONTENT_PUBLICATION_AUDIT_PENDING"
+          ? "Auditoria pendente. O local pode já estar publicado."
+          : error?.status === 409
+            ? "Conflito de revisão."
+            : "Publicação não confirmada. Confira a evidência privada e sua validade.";
+      status.textContent =
+        message + " Não reenvie. Consulte a ficha e a auditoria.";
+      const latest = await api(path, { cache: "no-store" }).catch(() => null);
+      if (!present()) return;
+      if (
+        latest?.data?.id === doc.id &&
+        latest.data.destinationId === doc.destinationId
+      )
+        status.textContent += " Estado atual: " + latest.data.status + ". ";
+      const link = document.createElement("a");
+      link.href = "#audit";
+      link.textContent = "Consultar auditoria";
+      status.append(link);
+    } finally {
+      password.value = "";
+      intent.checked = false;
+      if (!sent) busy = submit.disabled = false;
+    }
+  });
 }
 
 function renderContractGap(view) {
