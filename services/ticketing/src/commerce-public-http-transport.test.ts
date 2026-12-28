@@ -934,12 +934,33 @@ function validatedQuoteTestUrls(databaseUrl: string, adminUrl: string) {
   return Object.freeze({ target: target.href, admin: adminTarget.href });
 }
 
+const quoteTestDatabase = "ticketing_a01_test";
+
+function quoteFixtureUrls(databaseUrl: string, adminUrl: string) {
+  const urls = validatedQuoteTestUrls(databaseUrl, adminUrl);
+  const target = new URL(urls.target);
+  target.pathname = `/${quoteTestDatabase}`;
+  return Object.freeze({ target: target.href, admin: urls.admin });
+}
+
 describe("A01 disposable MySQL URL admission without I/O", () => {
   const target = "mysql://test@127.0.0.1:3306/ticketing_m147_test";
   const admin = "mysql://test@127.0.0.1:3306/mysql";
 
   it("accepts only the canonical option-free loopback test targets", () => {
     expect(validatedQuoteTestUrls(target, admin)).toEqual({ target, admin });
+  });
+
+  it("derives the A01 schema only from the admitted M147 source", () => {
+    expect(quoteFixtureUrls(target, admin)).toEqual({
+      target: "mysql://test@127.0.0.1:3306/ticketing_a01_test",
+      admin,
+    });
+    for (const name of ["arbitrary", "ticketing_a01_test"]) {
+      expect(() =>
+        quoteFixtureUrls(target.replace("ticketing_m147_test", name), admin),
+      ).toThrow("A01_DISPOSABLE_TEST_DATABASE_REQUIRED");
+    }
   });
 
   it.each(
@@ -1060,11 +1081,11 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
   beforeAll(async () => {
     if (!quoteDatabaseUrl || !quoteAdminUrl)
       throw new Error("A01_TEST_MYSQL_URLS_REQUIRED");
-    const urls = validatedQuoteTestUrls(quoteDatabaseUrl, quoteAdminUrl);
+    const urls = quoteFixtureUrls(quoteDatabaseUrl, quoteAdminUrl);
     const admin = await mysql.createConnection(urls.admin);
     try {
       await admin.query(
-        "CREATE DATABASE IF NOT EXISTS ticketing_m147_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+        `CREATE DATABASE IF NOT EXISTS ${quoteTestDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
       );
     } finally {
       await admin.end();
@@ -1075,7 +1096,7 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
     const [identity] = await pool.query<RowDataPacket[]>(
       "SELECT DATABASE() AS database_name",
     );
-    expect(identity[0]?.database_name).toBe("ticketing_m147_test");
+    expect(identity[0]?.database_name).toBe(quoteTestDatabase);
     await applyTicketingM150ReservationSchema(pool);
     disposableTargetVerified = true;
   });
@@ -1102,7 +1123,7 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
   it("LOJA-03.2 published price and scope are read-only", async () => {
     if (!disposableTargetVerified || !quoteDatabaseUrl || !quoteAdminUrl)
       throw new Error("A01_TEST_TARGET_NOT_VERIFIED");
-    const urls = validatedQuoteTestUrls(quoteDatabaseUrl, quoteAdminUrl);
+    const urls = quoteFixtureUrls(quoteDatabaseUrl, quoteAdminUrl);
     await applyTicketingPublicApiSchema(pool);
     const observer = await mysql.createConnection(urls.target);
     const tables = [
@@ -1139,7 +1160,7 @@ describeQuoteMySql.sequential("A01 guest quote real MySQL composition", () => {
         (RowDataPacket & { uuid: string; cid: number })[]
       >("SELECT @@server_uuid uuid, CONNECTION_ID() cid");
       expect(identity[0]).toMatchObject({
-        db: "ticketing_m147_test",
+        db: quoteTestDatabase,
         uuid: writer[0]?.uuid,
         ac: 1,
       });
