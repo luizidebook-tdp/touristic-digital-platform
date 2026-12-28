@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/commerce-blockers-mysql-itacare-20261228",
-      "baseSha": "6392b26b0f8d93d07877b1b6d2a26efd41cd78bb",
+      "baseSha": "b8fcad56df5efb1d2753f76e48e260dcb0d4752e",
       "paths": [
         ".github/workflows/itacare-product-candidate-proof.yml",
         "services/ticketing/src/mysql-ticket-reservation-repository.ts",

@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-BLOCKERS-MYSQL-ITACARE-20261228",
   "objective": "correct-bounded-reservation-deadlock-and-pin-accessible-itacare-browser-proof",
-  "baseSha": "6392b26b0f8d93d07877b1b6d2a26efd41cd78bb",
+  "baseSha": "b8fcad56df5efb1d2753f76e48e260dcb0d4752e",
   "branch": "fix/commerce-blockers-mysql-itacare-20261228",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
