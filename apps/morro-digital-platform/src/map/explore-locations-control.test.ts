@@ -1,6 +1,10 @@
 import * as canonicalIdentity from "./explore-canonical-identity.js";
 import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
-import type { PublicPlaceMediaProjection } from "@touristic/business";
+import {
+  previewAdmissionCart,
+  publishedAdmissionSessions,
+  type PublicPlaceMediaProjection,
+} from "@touristic/business";
 import { activeMorroDestination } from "../assistant/assistant-domain-adapter.js";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -610,11 +614,19 @@ function actualPlaceDetailConsumer(
     "stateSnapshot",
     "renderPlaceDetailMessage",
     "appendCatalogEstimate",
+    "bindOfferDetail",
+    "TICKETING_OFFER_ID",
     "createCatalogCard",
     "returnPremiumDetailActions",
     "layoutPremiumDetailActions",
     "readActivePlaceDetail",
     "currentOfferSelection",
+    "stayInquiry",
+    "refreshAdmissions",
+    "clearAdmissions",
+    "admissionCards",
+    "watchAdmissions",
+    "catalogDeadline",
     "currentOfferCatalog",
     "openCurrentOffers",
     "handlePlaceAction",
@@ -709,6 +721,8 @@ function actualPlaceDetailConsumer(
       const ${binding("context")};
       const ${binding("activeDestinationContext")};
       let ${binding("ticketModules")};
+      let ${binding("admissionOwner")};
+      let ${binding("stayOwner")};
       const ${binding("catalog")};
       const ${binding("onPlaceDestination")};
       if(dependencies.destination)onPlaceDestination(dependencies.destination);
@@ -760,7 +774,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
@@ -959,6 +973,8 @@ function actualPlaceDetailConsumer(
     photosCopy,
     publicPlaceCatalogText,
     publicPlaceCatalogCards,
+    previewAdmissionCart,
+    publishedAdmissionSessions,
     locale,
     getDetail,
     normalizeSearchText,
@@ -1025,6 +1041,139 @@ function canonicalDetail(placeId: string, description = "Full place details") {
     },
   };
 }
+
+describe("hotel inquiry from the published sheet", () => {
+  const owner = {
+    id: "itacare",
+    center: { latitude: -14.28, longitude: -38.99 },
+    radiusMeters: 3000,
+    timezone: "America/Bahia",
+    modules: { map: true, marketplace: false, booking: false, payments: false },
+  };
+  const hotel = {
+    ...canonicalLocation("inn"),
+    ...owner.center,
+    category: "hotels" as const,
+    destinationId: owner.id,
+    businessId: "fixture-business",
+  };
+  type StayElement = HTMLInputElement & { listeners: Map<string, () => void> };
+  function setup(mode = "ok") {
+    const raw = canonicalDetail("inn");
+    const publication = {
+      ...raw,
+      profile: {
+        ...raw.profile,
+        name: "Pousada <A>",
+        categoryId: mode === "other" ? "beaches" : "hotels",
+        destinationId: owner.id,
+        location: { ...raw.profile.location, ...owner.center },
+        capabilities: ["whatsapp"],
+        contact: { whatsapp: "+12025550124" },
+      },
+      partial: {
+        actions: mode === "partial" ? "unavailable" : "ready",
+        commerce: "unavailable",
+      },
+      actions: {
+        ...raw.actions,
+        destinationId: owner.id,
+        secondaryActions: [
+          {
+            id: "whatsapp",
+            value:
+              mode === "mismatch"
+                ? "whatsapp:+12025550120"
+                : "whatsapp:+12025550124",
+            availability: mode === "unavailable" ? "unavailable" : "available",
+            label: "WhatsApp",
+            disabled: false,
+          },
+        ],
+      },
+    };
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      () => publication,
+      undefined,
+      false,
+      true,
+      owner,
+    );
+    const find = (key: string) =>
+      Array.from(
+        c.document
+          .getElementById("assistant-category-results-message")!
+          .querySelectorAll<StayElement>("*"),
+      ).filter((el) => el.dataset?.stay === key);
+    const item = (key: string) => find(key)[0]!;
+    const click = (key: string) => {
+      const el = item(key);
+      expect(el, "missing " + key).toBeDefined();
+      el.focus();
+      el.listeners.get("click")!();
+    };
+    return { c, find, item, click };
+  }
+  it("uses destination dates and guest preferences without assuming capacity or booking", async () => {
+    const { c, find, item, click } = setup();
+    await c.select(hotel);
+    const trigger = item("open");
+    click("open");
+    const arrival = item("arrival"),
+      departure = item("departure");
+    expect(arrival.value || "").toBe("");
+    arrival.value = "2096-02-28";
+    departure.value = "2096-02-28";
+    arrival.listeners.get("input")!();
+    expect(item("review").disabled).toBe(true);
+    expect(departure.min).toBe("2096-02-29");
+    expect(departure.getAttribute("aria-invalid")).toBe("true");
+    departure.value = "2096-03-01";
+    departure.listeners.get("input")!();
+    expect(item("nights").textContent).toBe("2 noites");
+    click("more");
+    click("room-1");
+    click("review");
+    expect(item("draft").textContent).toContain("Duas camas");
+    expect(item("draft").textContent).toContain("3 hóspedes");
+    expect(item("draft").textContent).not.toMatch(/R\$|pagamento|confirmada/iu);
+    expect(c.opened).toEqual([]);
+    click("edit");
+    expect(item("arrival")).toBe(arrival);
+    expect(item("room-1").getAttribute("aria-pressed")).toBe("true");
+    click("return");
+    await Promise.resolve();
+    expect(find("draft")).toEqual([]);
+    expect(c.document.activeElement).toBe(trigger);
+    expect(c.opened).toEqual([]);
+  });
+  it.each(["mismatch", "partial", "unavailable", "other"])(
+    "does not collect stay preferences on %s",
+    async (mode) => {
+      const { c, find } = setup(mode);
+      await c.select(hotel);
+      expect(find("open")).toEqual([]);
+      expect(c.opened).toEqual([]);
+    },
+  );
+  it("discards the draft and refuses detached contact after a destination round trip", async () => {
+    const { c, find, item, click } = setup();
+    await c.select(hotel);
+    click("open");
+    item("arrival").value = "2099-08-02";
+    item("departure").value = "2099-08-03";
+    item("arrival").listeners.get("input")!();
+    click("review");
+    const target = item("contact");
+    expect(target).toBeDefined();
+    c.changeDestination("other");
+    c.changeDestination(owner.id);
+    target.listeners.get("click")!();
+    expect(c.opened).toEqual([]);
+    expect(find("draft")).toEqual([]);
+  });
+});
 
 describe("canonical detail keyboard navigation", () => {
   it("moves focus off the marker while loading and respects subsequent navigation", async () => {
@@ -3872,6 +4021,342 @@ describe("published catalog actions on the selected place", () => {
       };
     }
 
+    const sessionOwner = {
+      ...destination,
+      timezone: "America/Bahia",
+      currency: "BRL",
+    };
+
+    function ticketFixture(soldOut = false) {
+      const d = fixture();
+      const now = Date.now();
+      const lot = (id: string, day: number, minorUnits: number) => ({
+        id,
+        productId: "live",
+        name: "Apresentação",
+        description: "",
+        experienceStartsAt: new Date(
+          Date.UTC(2099, 6, day, 1, 30),
+        ).toISOString(),
+        experienceEndsAt: new Date(Date.UTC(2099, 6, day, 2, 30)).toISOString(),
+        salesEndsAt: new Date(now + 600_000).toISOString(),
+        price: null,
+        admission: {
+          productKind: "business_experience",
+          subtype: "event",
+          businessId: d.actions.businessId,
+          placeId: d.profile.id,
+          destinationId: d.profile.destinationId,
+          publishedRevision: d.revision.number,
+          ticketType: "Geral",
+          tierLabel: id,
+          displayOrder: 0,
+          ...(soldOut
+            ? { availability: "sold_out" }
+            : {
+                availability: "available",
+                price: { currency: sessionOwner.currency, minorUnits },
+                maxQuantity: 2,
+                observedAt: new Date(now - 1000).toISOString(),
+                expiresAt: new Date(now + 50_000).toISOString(),
+              }),
+        },
+      });
+      // The storefront has a menu and a programme, but no checkout grant.
+      const first = lot("first", 5, 123);
+      const second = lot("second", 6, 456);
+      const menu = {
+        ...d.commerce.offers[0]!,
+        name: "Sunset experience",
+        salesEndsAt: "2099-07-08T17:00:00Z",
+      };
+      return {
+        ...d,
+        profile: { ...d.profile, capabilities: ["tickets"] },
+        commerce: {
+          ...d.commerce,
+          products: [
+            { id: "live", name: first.name, description: "" },
+            { id: menu.productId, name: menu.name, description: "" },
+          ],
+          offers: [first, second, ...(soldOut ? [] : [menu])],
+        },
+      };
+    }
+
+    type SessionButton = HTMLButtonElement & {
+      listeners: Map<string, () => void>;
+    };
+    const sessionControls = (node: Element, kind: string) =>
+      Array.from(node.querySelectorAll<SessionButton>("*")).filter((button) =>
+        button.matches?.(".md-place-catalog-" + kind),
+      );
+    const press = async (button: SessionButton) => {
+      expect(button.disabled).not.toBe(true);
+      button.focus();
+      button.listeners.get("click")!();
+      await Promise.resolve();
+    };
+    const visit = async (d = ticketFixture(), owner = sessionOwner) => {
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+        owner,
+      );
+      await c.select(location);
+      return c;
+    };
+
+    it("uses published local days and restores the exact card without a checkout grant", async () => {
+      const c = await visit();
+      const { message, track } = catalogOverview(c);
+      const initial = c.snapshot();
+      const controls = sessionControls(track!, "open");
+      expect(controls.length).toBeGreaterThan(0);
+      const menu = Array.from(track!.children).find(
+        (card) => (card as HTMLElement).dataset.catalogItemId === "o",
+      );
+      expect(sessionControls(menu!, "open")).toHaveLength(0);
+      track!.scrollLeft = -37;
+      c.setReadingScroll(51);
+      await press(controls[0]!);
+      const days = sessionControls(message, "day");
+      expect(days.map((day) => day.dataset.day)).toEqual([
+        "2099-07-04",
+        "2099-07-05",
+      ]);
+      expect(sessionControls(message, "slot").length).toBeGreaterThan(0);
+      c.returnFromSection();
+      await Promise.resolve();
+      expect(catalogOverview(c).track).toBe(track);
+      expect(track!.scrollLeft).toBe(-37);
+      expect(c.readingScroll()).toBe(51);
+      expect(c.document.activeElement).toBe(controls[0]);
+      expect(c.snapshot()).toEqual(initial);
+      expect(c.opened).toEqual([]);
+      expect(
+        c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+      ).toBe(false);
+    });
+
+    it("lists an admission with neither offers nor tickets actions and never opens checkout", async () => {
+      const d = ticketFixture();
+      d.actions.secondaryActions = [];
+      const c = await visit(d);
+      const { message } = catalogOverview(c);
+      const open = sessionControls(message, "open")[0];
+      expect(open).toBeDefined();
+      await press(open!);
+      await press(sessionControls(message, "plus")[0]!);
+      expect(c.readLocalEstimate()?.text).toContain("1,23");
+      expect(c.opened).toEqual([]);
+      expect(
+        c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+      ).toBe(false);
+    });
+
+    it("keeps sold-out lots informational without price or transaction grants", async () => {
+      const d = ticketFixture(true);
+      d.actions.secondaryActions = [];
+      const c = await visit(d);
+      const { message } = catalogOverview(c);
+      expect(c.overviewCards().length).toBeGreaterThan(0);
+      expect(c.overviewCards().some((card) => card.text.includes("R$"))).toBe(
+        false,
+      );
+      for (const kind of ["open", "plus"])
+        expect(
+          sessionControls(message, kind).some((button) => !button.disabled),
+        ).toBe(false);
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    });
+
+    it("opens the offers list and updates a bounded demo cart across dates without a purchase", async () => {
+      const c = await visit();
+      expect(c.openCurrentOffers()).toBe(true);
+      const { message } = catalogOverview(c);
+      const controls = (kind: string) => sessionControls(message, kind);
+      const plus = (id: string) =>
+        controls("plus").find((button) => button.dataset.offerId === id)!;
+      await press(controls("open")[0]!);
+      expect(c.readLocalEstimate()).toBeUndefined();
+      await press(plus("first"));
+      await press(plus("first"));
+      expect(plus("first").disabled).toBe(true);
+      expect(c.readLocalEstimate()?.text).toContain("2,46");
+      await press(controls("minus")[0]!);
+      expect(c.readLocalEstimate()?.text).toContain("1,23");
+      await press(controls("day").find((d) => d.dataset.day === "2099-07-05")!);
+      await press(plus("second"));
+      expect(controls("subtotal")[0]!.textContent).toContain("5,79");
+      const estimate = c.readLocalEstimate()!;
+      expect(estimate.text).toContain("5,79");
+      expect(estimate.text).toContain("Simulação");
+      await press(controls("remove")[0]!);
+      expect(estimate.signal.aborted).toBe(true);
+      expect(c.readLocalEstimate()?.text).not.toContain("5,79");
+      expect(c.readLocalEstimate()).toBeDefined();
+      c.back();
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+      expect(
+        c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+      ).toBe(false);
+    });
+
+    it.each([
+      "revision",
+      "place",
+      "destination",
+      "payments",
+      "capability",
+    ] as const)(
+      "refuses to simulate an admission outside its published scope: %s",
+      async (reason) => {
+        const d = ticketFixture();
+        if (reason === "revision") d.revision.number++;
+        if (reason === "capability") d.profile.capabilities = [];
+        for (const offer of d.commerce.offers) {
+          if (!("admission" in offer)) continue;
+          if (reason === "place") offer.admission.placeId = "place-b";
+          if (reason === "destination")
+            offer.admission.destinationId = "morro-de-sao-paulo";
+        }
+        const c = await visit(d, {
+          ...sessionOwner,
+          modules: { ...sessionOwner.modules, payments: reason === "payments" },
+        });
+        const { message } = catalogOverview(c);
+        expect(c.overviewCards().length).toBeGreaterThan(0);
+        expect(sessionControls(message, "open")).toHaveLength(0);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(c.opened).toEqual([]);
+      },
+    );
+
+    it("opens the scoped schedule without authorizing the ordinary offers action", async () => {
+      const d = ticketFixture();
+      d.actions.secondaryActions = [];
+      const c = await visit(d);
+      const { message } = catalogOverview(c);
+      expect(c.openCurrentOffers()).toBe(false);
+      await press(sessionControls(message, "schedule-tab")[0]!);
+      expect(sessionControls(message, "open")).toHaveLength(1);
+      expect(message.querySelector(".md-place-catalog-links")).toBeNull();
+      expect(c.opened).toEqual([]);
+    });
+
+    it("retains a later published slot after its representative sale closes", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const d = ticketFixture();
+        const first = d.commerce.offers[0]!;
+        if (!("admission" in first)) throw Error("missing fixture");
+        first.salesEndsAt = new Date(Date.now() + 1000).toISOString();
+        if (!("expiresAt" in first.admission)) throw Error("missing expiry");
+        first.admission.expiresAt = first.salesEndsAt;
+        const c = await visit(d);
+        const { message } = catalogOverview(c);
+        vi.advanceTimersByTime(1100);
+        await press(sessionControls(message, "open")[0]!);
+        expect(
+          sessionControls(message, "day").map((b) => b.dataset.day),
+        ).toEqual(["2099-07-05"]);
+        await press(sessionControls(message, "plus")[0]!);
+        expect(c.readLocalEstimate()?.text).toContain("4,56");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("clears the mixed subtotal when one of two different admissions expires", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const d = ticketFixture();
+        const [first, second] = d.commerce.offers;
+        if (
+          !first ||
+          !second ||
+          !("admission" in first) ||
+          !("admission" in second)
+        )
+          throw Error("missing fixture");
+        first.admission.subtype = "sunset";
+        second.admission.subtype = "party";
+        if (!("expiresAt" in first.admission)) throw Error("missing expiry");
+        first.admission.expiresAt = new Date(Date.now() + 1000).toISOString();
+        const c = await visit(d);
+        const { message } = catalogOverview(c);
+        const controls = (kind: string) => sessionControls(message, kind);
+        await press(controls("open")[0]!);
+        await press(controls("plus")[0]!);
+        c.returnFromSection();
+        await Promise.resolve();
+        await press(controls("open")[1]!);
+        await press(controls("plus")[0]!);
+        expect(c.readLocalEstimate()?.text).toContain("5,79");
+        vi.advanceTimersByTime(1100);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(controls("subtotal")).toHaveLength(0);
+        expect(controls("plus")[0]!.disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a rejected admission price out of the ordinary catalog and conversation", async () => {
+      const d = ticketFixture();
+      const conflict = d.commerce.offers[0]!;
+      d.commerce.offers = [conflict];
+      Object.assign(conflict, {
+        name: "Conflicting price",
+        price: { currency: "BRL", minorUnits: 77777 },
+      });
+      const c = await visit(d);
+      c.openCurrentOffers();
+      expect(c.catalogCards()).toEqual([]);
+      expect(c.messages.map((row) => row.description).join(" ")).not.toMatch(
+        /Conflicting price|777,77/u,
+      );
+      expect(c.readLocalEstimate()).toBeUndefined();
+    });
+    it("revokes an open demo on a payments policy change", async () => {
+      const owner = { ...sessionOwner, modules: { ...sessionOwner.modules } };
+      const c = await visit(ticketFixture(), owner);
+      const { message } = catalogOverview(c);
+      await press(sessionControls(message, "open")[0]!);
+      await press(sessionControls(message, "plus")[0]!);
+      const first = c.readLocalEstimate()!;
+      owner.modules.payments = true;
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(first.signal.aborted).toBe(true);
+    });
+    it("drops a stale stock observation before the sale closes", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const c = await visit();
+        const { message } = catalogOverview(c);
+        await press(sessionControls(message, "open")[0]!);
+        await press(sessionControls(message, "plus")[0]!);
+        const preview = c.readLocalEstimate()!;
+        expect(preview.signal.aborted).toBe(false);
+        vi.advanceTimersByTime(50_000);
+        await Promise.resolve();
+        expect(preview.signal.aborted).toBe(true);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(sessionControls(message, "plus").some((b) => !b.disabled)).toBe(
+          false,
+        );
+        expect(c.opened).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("withdraws the storefront shortcuts on expiry without removing other products", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       try {
@@ -3904,7 +4389,7 @@ describe("published catalog actions on the selected place", () => {
         expect(Array.from(links()!.children, (n) => n.textContent)).toEqual([
           "Information",
           "Offers",
-          "Experiences",
+          "Products",
         ]);
         vi.advanceTimersByTime(1000);
         expect(links()).toBeNull();
