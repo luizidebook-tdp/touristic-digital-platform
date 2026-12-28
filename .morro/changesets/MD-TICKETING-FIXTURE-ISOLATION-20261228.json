@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-TICKETING-FIXTURE-ISOLATION-20261228",
+  "objective": "isolate-test-only-ticketing-fixtures-after-reproduced-mysql-deadlock",
+  "baseSha": "78fe373c700687b2481d6cc500fa0f90c17240b6",
+  "branch": "fix/ticketing-fixture-isolation-20261228",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "services/ticketing/src/commerce-public-http-transport.test.ts",
+      "services/ticketing/src/admission-profile-mysql-integration.test.ts",
+      ".morro/changesets/MD-TICKETING-FIXTURE-ISOLATION-20261228.json"
+    ],
+    "contracts": ["ticket-fulfillment"]
+  },
+  "reads": {
+    "contracts": ["platform-authz", "TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 2,
+      "maxSeconds": 1200
+    },
+    "commands": [
+      {
+        "id": "fixture-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 600
+      },
+      {
+        "id": "fixture-suite-scheduler",
+        "argv": ["node", "--test", "tooling/ci/suite-scheduler.test.mjs"],
+        "timeoutSeconds": 600
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
