@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-RENDER-ENVELOPE-20261228-R1",
   "objective": "accept-only-render-compatible-osm-node-envelope-names-at-transport-and-preserve-numeric-private-storage-and-evidence-integrity",
-  "baseSha": "71fce0c76b5b73d5e8b1bd6fd446c4aebfbdcb82",
-  "branch": "fix/osm-render-envelope-20261228-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "11925bcb9ee44faa8fe3f9fac381572b10b993ec",
+  "branch": "chore/retire-osm-render-envelope-653",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
