@@ -134,7 +134,8 @@ export async function readOsmNode(dir, binding) {
 }
 
 async function readEvidence(dir, b, id, local) {
-  const envelope = await readBounded(join(pinned(dir), id + ".json"));
+  const name = local ? id + ".json" : "osm-node-" + id + ".json";
+  const envelope = await readBounded(join(pinned(dir), name));
   if (!envelope) return null;
   const { bytes, stat } = envelope;
   if (sha(bytes) !== b.fileSha256) return null;
