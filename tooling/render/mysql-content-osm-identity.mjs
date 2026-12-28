@@ -317,6 +317,25 @@ function validateSnapshotVerification(record, binding, evidence) {
   return record;
 }
 
+async function readVerificationPair(dir, binding, evidence, local) {
+  const name = "verification-" + binding.verificationSha256 + ".json";
+  const file = await readBounded(join(pinned(dir), name));
+  if (!file || sha(file.bytes) !== binding.verificationSha256) return null;
+  if (local) privateMode(file.stat, 0o600);
+  const record = validateSnapshotVerification(
+    parseEvidence(file.bytes),
+    binding,
+    evidence,
+  );
+  if (!record) return null;
+  const proofName = "verification-evidence-" + record.independentEvidenceSha256;
+  const proof = await readBounded(join(pinned(dir), proofName), rawLimit);
+  if (!proof || sha(proof.bytes) !== record.independentEvidenceSha256)
+    return null;
+  if (local) privateMode(proof.stat, 0o600);
+  return { name, file, record, proofName, proof };
+}
+
 export async function readOsmSnapshotVerification(directory, binding) {
   const b = { ...binding };
   if (
@@ -331,23 +350,9 @@ export async function readOsmSnapshotVerification(directory, binding) {
     privateMode(await dir.stat(), 0o700);
     const evidence = await readEvidence(dir, b, id, true);
     if (!evidence?.snapshot) return null;
-    const file = await readBounded(
-      join(pinned(dir), "verification-" + b.verificationSha256 + ".json"),
-    );
-    if (!file || sha(file.bytes) !== b.verificationSha256) return null;
-    privateMode(file.stat, 0o600);
-    const v = validateSnapshotVerification(
-      parseEvidence(file.bytes),
-      b,
-      evidence,
-    );
-    if (!v) return null;
-    const proof = await readBounded(
-      join(pinned(dir), "verification-evidence-" + v.independentEvidenceSha256),
-      rawLimit,
-    );
-    if (!proof || sha(proof.bytes) !== v.independentEvidenceSha256) return null;
-    privateMode(proof.stat, 0o600);
+    const pair = await readVerificationPair(dir, b, evidence, true);
+    if (!pair) return null;
+    const v = pair.record;
     return Object.freeze({
       node: Object.freeze(evidence.node),
       verification: Object.freeze({
@@ -444,6 +449,14 @@ export async function checkOsmProvision(plan, repositoryRoot, media) {
       digest(b.fileSha256) &&
       digest(b.rawSha256),
   );
+  return checkPrivateProvisionDirectory(repositoryRoot, media, true);
+}
+
+async function checkPrivateProvisionDirectory(
+  repositoryRoot,
+  media,
+  allowMissing,
+) {
   for (const path of [repositoryRoot, ...(media ? [media] : [])]) {
     const root = resolve(path);
     disjoint(root);
@@ -460,7 +473,7 @@ export async function checkOsmProvision(plan, repositoryRoot, media) {
   try {
     stat = await fs.lstat(directory);
   } catch (error) {
-    if (error.code === "ENOENT") return true;
+    if (error.code === "ENOENT" && allowMissing) return true;
     throw error;
   }
   requireProof(
@@ -602,6 +615,117 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
     }
   } finally {
     await data.close();
+  }
+  return true;
+}
+
+// Trusted review assets are installed only from the post-audit personal
+// mutation callback. Map/public readers never invoke this producer.
+export async function provisionOsmVerification(
+  plan,
+  doc,
+  reviewer,
+  repositoryRoot,
+  media,
+  within,
+) {
+  if (!osmProvisionEnabled()) return false;
+  const b = plan.bindings?.[0];
+  const d = plan.scope?.destination;
+  requireProof(
+    plan.directory === directory &&
+      plan.scope?.source === "destination-owner" &&
+      d?.modules?.map === true &&
+      axis(d.center?.latitude, 89) &&
+      axis(d.center?.longitude, 180) &&
+      positive(d.radiusMeters) &&
+      d.radiusMeters >= 100 &&
+      d.radiusMeters <= 100000 &&
+      plan.bindings?.length === 1 &&
+      b &&
+      Object.keys(b).sort().join(",") ===
+        [...verificationTuple, "verificationSha256"].sort().join(",") &&
+      typeof b.sourceReference === "string" &&
+      /^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference) &&
+      [b.verificationSha256, b.fileSha256, b.rawSha256].every(digest) &&
+      b.destinationId === d.id &&
+      doc?.kind === "place" &&
+      doc.destinationId === b.destinationId &&
+      doc.id === b.documentId &&
+      doc.locale === b.locale &&
+      doc.sourceReference === b.sourceReference &&
+      doc.version === b.revision &&
+      ["preview", "draft"].includes(doc.status) &&
+      doc.status === b.expectedStatus &&
+      doc.updatedAt === b.expectedUpdatedAt &&
+      doc.fields?.osmVersion === b.osmVersion &&
+      doc.fields.osmGeoSourceProvenance === snapshotProvenance &&
+      doc.fields.osmGeoSourceFileSha256 === b.fileSha256 &&
+      doc.fields.osmGeoSourceRawSha256 === b.rawSha256 &&
+      reviewer?.verificationProvisionAuthorized === true &&
+      reviewer.delegated === false &&
+      reviewer.capability === "content.manage" &&
+      reviewer.stepUp === "confirmed" &&
+      ["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(reviewer.reviewerRole) &&
+      boundedText(reviewer.reviewerSubject, 160),
+  );
+  await checkPrivateProvisionDirectory(repositoryRoot, media, false);
+  const dir = await openDir(directory, directory);
+  try {
+    const id = b.sourceReference.slice(9);
+    const evidence = await readEvidence(dir, b, id, true);
+    requireProof(
+      evidence?.snapshot &&
+        evidence.snapshot.title === doc.fields.title &&
+        evidence.node.lat === doc.fields.osmLatitude &&
+        evidence.node.lon === doc.fields.osmLongitude &&
+        within(
+          evidence.node.lat,
+          evidence.node.lon,
+          d.center.latitude,
+          d.center.longitude,
+          d.radiusMeters,
+        ) === true,
+    );
+    const valid = (pair) => {
+      const now = new Date().toISOString();
+      return (
+        pair &&
+        pair.record.verifierSubject === reviewer.reviewerSubject &&
+        pair.record.verifiedAt <= now &&
+        now <= pair.record.validUntil
+      );
+    };
+    let local;
+    try {
+      local = await readVerificationPair(dir, b, evidence, true);
+      requireProof(
+        valid(local) && (await fs.realpath(pinned(dir))) === directory,
+      );
+      return true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const secrets = await openDir(source, source);
+    let pair;
+    try {
+      pair = await readVerificationPair(secrets, b, evidence, false);
+    } finally {
+      await secrets.close();
+    }
+    requireProof(valid(pair));
+    // A partial installation can leave only inert, content-addressed proof.
+    await installImmutable(dir, pair.proofName, pair.proof.bytes, rawLimit);
+    await installImmutable(dir, pair.name, pair.file.bytes);
+    // Verify original source and both immutable files again after linking.
+    const current = await readEvidence(dir, b, id, true);
+    requireProof(
+      current?.snapshot &&
+        valid(await readVerificationPair(dir, b, current, true)) &&
+        (await fs.realpath(pinned(dir))) === directory,
+    );
+  } finally {
+    await dir.close();
   }
   return true;
 }

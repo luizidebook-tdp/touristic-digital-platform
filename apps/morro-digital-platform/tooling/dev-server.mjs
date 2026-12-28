@@ -545,6 +545,22 @@ contentAdminRuntime = createContentAdminRuntime({
   getEnvironmentValue,
   resolveEditorialSource,
   resolveOsmDraftPlan: resolveEditorialSource,
+  provisionOsmVerification: provisionEnabled
+    ? async (plan, doc, reviewer) => {
+        const { provisionOsmVerification } =
+          await import("../../../tooling/render/mysql-content-osm-identity.mjs");
+        const { isWithinV1SearchRegion } =
+          await import("../../../packages/search/dist/index.js");
+        return provisionOsmVerification(
+          plan,
+          doc,
+          reviewer,
+          repositoryRoot,
+          mediaBase(),
+          isWithinV1SearchRegion,
+        );
+      }
+    : undefined,
 });
 await contentAdminRuntime.start();
 
