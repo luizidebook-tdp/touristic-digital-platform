@@ -1,3 +1,4 @@
+import { createServerPaymentsPolicy } from "./payments-api.mjs";
 import { createReadStream } from "node:fs";
 import { readFile, stat, lstat, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -223,6 +224,7 @@ for (const ids of Object.values(destinationPublicHosts)) {
 }
 
 let platformOperations = null;
+const paymentPolicy = createServerPaymentsPolicy(process.env);
 let paymentsRuntimeReady = false;
 let ticketingRuntimeReady = false;
 let contentAdminRuntime = null;
@@ -305,14 +307,7 @@ platformOperations = createPlatformOperations({
         ? "destination-owner-ready"
         : "DESTINATION_OWNER_UNAVAILABLE",
     },
-    {
-      name: "payments-runtime",
-      status: paymentsRuntimeReady ? "pass" : "fail",
-      critical: true,
-      detail: paymentsRuntimeReady
-        ? "payments-runtime-ready"
-        : "PAYMENTS_RUNTIME_UNAVAILABLE",
-    },
+    paymentPolicy.readiness(paymentsRuntimeReady),
     { name: "assistant-provider", ...assistantApi.readinessCheck() },
     {
       name: "ticketing-runtime",
@@ -385,14 +380,16 @@ const businessApi = createBusinessApi({
 
 // The V1 consumer routes are only admitted on the legacy default host.
 const paymentDestination = getEnvironmentValue("PAYMENTS_DESTINATION_ID");
-const allowCommerce = createDestinationCommerceGate(
-  destinationRuntime,
-  destinationPublicTemplates,
-  paymentDestination === publicDestinationFallback.id
-    ? paymentDestination
-    : null,
+const allowCommerce = paymentPolicy.commerceGate(
+  createDestinationCommerceGate(
+    destinationRuntime,
+    destinationPublicTemplates,
+    paymentDestination === publicDestinationFallback.id
+      ? paymentDestination
+      : null,
+  ),
 );
-const paymentsApi = createPaymentsApi({
+const paymentsApi = paymentPolicy.createApi(createPaymentsApi, {
   authApi,
   getEnvironmentValue,
   allowCommerce,
@@ -636,7 +633,9 @@ const adminApi = createAdminApi({
 function createRuntimeEnvironment() {
   return Object.freeze({
     ...Object.fromEntries(
-      runtimeEnvironmentKeys.map((key) => [key, getEnvironmentValue(key)]),
+      paymentPolicy
+        .browserKeys(runtimeEnvironmentKeys)
+        .map((key) => [key, getEnvironmentValue(key)]),
     ),
     VITE_PLACE_PLATFORM_AVAILABLE:
       placePlatformRuntime?.readinessCheck().status === "pass"
@@ -730,20 +729,22 @@ function applySecurityHeaders(response) {
   );
   response.setHeader(
     "Content-Security-Policy",
-    [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://unpkg.com https://api.mapbox.com https://sdk.mercadopago.com https://http2.mlstatic.com",
-      "style-src 'self' 'unsafe-inline' https://unpkg.com https://api.mapbox.com https://cdnjs.cloudflare.com https://fonts.googleapis.com",
-      "img-src 'self' data: blob: https://tile.openstreetmap.org https://unpkg.com https://api.mapbox.com https://*.tiles.mapbox.com",
-      "connect-src 'self' https://api.mapbox.com https://*.tiles.mapbox.com https://api.mercadopago.com https://*.mercadopago.com https://*.mercadopago.com.br https://http2.mlstatic.com https://api.mercadolibre.com",
-      "frame-src 'self' https://*.mercadopago.com https://*.mercadopago.com.br",
-      "worker-src 'self' blob:",
-      "font-src 'self' data: https://api.mapbox.com https://cdnjs.cloudflare.com https://fonts.gstatic.com",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join("; "),
+    paymentPolicy
+      .browserPolicy([
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' https://unpkg.com https://api.mapbox.com https://sdk.mercadopago.com https://http2.mlstatic.com",
+        "style-src 'self' 'unsafe-inline' https://unpkg.com https://api.mapbox.com https://cdnjs.cloudflare.com https://fonts.googleapis.com",
+        "img-src 'self' data: blob: https://tile.openstreetmap.org https://unpkg.com https://api.mapbox.com https://*.tiles.mapbox.com",
+        "connect-src 'self' https://api.mapbox.com https://*.tiles.mapbox.com https://api.mercadopago.com https://*.mercadopago.com https://*.mercadopago.com.br https://http2.mlstatic.com https://api.mercadolibre.com",
+        "frame-src 'self' https://*.mercadopago.com https://*.mercadopago.com.br",
+        "worker-src 'self' blob:",
+        "font-src 'self' data: https://api.mapbox.com https://cdnjs.cloudflare.com https://fonts.gstatic.com",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ])
+      .join("; "),
   );
 }
 
@@ -1202,6 +1203,13 @@ const server = createServer(async (request, response) => {
     }
     if (businessApi.matches(requestUrl.pathname)) {
       await businessApi.handle(request, response, requestUrl.pathname);
+      return;
+    }
+    if (paymentPolicy.blocksReservation(request.method, requestUrl.pathname)) {
+      response.statusCode = 503;
+      response.setHeader("Content-Type", "application/json; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(JSON.stringify({ error: "PAYMENTS_FEATURE_DISABLED" }));
       return;
     }
     if (paymentsApi.matches(requestUrl.pathname)) {

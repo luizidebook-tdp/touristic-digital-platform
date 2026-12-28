@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { verifyCheckoutHandoffCapability } from "@touristic/ordering-server";
 
-import { createPaymentsCheckoutAuthorityBootstrap } from "./payments-api.mjs";
+import {
+  createPaymentsCheckoutAuthorityBootstrap,
+  createServerPaymentsPolicy,
+} from "./payments-api.mjs";
 
 const secret = "payments-handoff-secret-at-least-thirty-two-characters";
 
@@ -157,5 +160,106 @@ describe("Payments server-issued checkout authority bootstrap", () => {
     expect(result.status).toBe(429);
     expect(result.body).toEqual({ error: "RATE_LIMITED" });
     expect(result.headers["Retry-After"]).toBe("17");
+  });
+});
+const off = {
+  RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+  PAYMENTS_PROVIDER_MODE: "mercado_pago",
+  MERCADO_PAGO_CHECKOUT_MODE: "test",
+  MERCADO_PAGO_TEST_CREDENTIALS_CONFIRMED: "false",
+  STAGING_PAYMENTS_ACCEPTANCE_ENABLED: "false",
+  STAGING_PAYMENTS_PROVIDER_ACCEPTANCE_AUTORUN: "false",
+};
+
+describe("server payments composition", () => {
+  it("rejects payment requests before reading bodies or constructing core, card or subscription runtimes", async () => {
+    const policy = createServerPaymentsPolicy({
+      ...off,
+      PAYMENTS_SUBSCRIPTIONS_ENABLED: "true",
+    });
+    const factory = vi.fn(() => {
+      throw new Error("factory must not run");
+    });
+    const api = policy.createApi(factory, {});
+    expect(await api.start()).toBe(false);
+    for (const suffix of [
+      "checkout-authority",
+      "checkouts",
+      "checkouts/checkout_123/card",
+      "subscriptions",
+      "subscriptions/sub_12345678/provider/cancel",
+      "webhooks/sandbox",
+      "payments/pay_12345678/refunds",
+      "reconciliation/runs",
+    ]) {
+      const url = new URL(
+        "/api/payments/v1/" + suffix,
+        "https://local.invalid",
+      );
+      expect(api.matches(url.pathname)).toBe(true);
+      const response = { setHeader: vi.fn(), end: vi.fn() };
+      await api.handle(
+        {
+          method: "POST",
+          get body() {
+            throw new Error("body read");
+          },
+        },
+        response,
+        url,
+      );
+      expect(response.statusCode).toBe(503);
+      expect(response.end).toHaveBeenCalledWith(
+        JSON.stringify({ error: "PAYMENTS_FEATURE_DISABLED" }),
+      );
+    }
+    expect(api.matches("/api/places/v1/map")).toBe(false);
+    for (const read of [
+      api.adminFindPayment,
+      api.adminFindLedger,
+      api.adminFindOrder,
+      api.adminFinancialSummary,
+    ])
+      expect(await read()).toEqual({ status: "unavailable", data: null });
+    expect(await api.adminResolvePaymentTenant()).toEqual({
+      status: "unavailable",
+      tenantId: null,
+    });
+    expect(await api.adminResolveFindingTenant()).toEqual({
+      status: "unavailable",
+      tenantId: null,
+      paymentId: null,
+    });
+    await api.stop();
+    expect(factory).not.toHaveBeenCalled();
+  });
+  it("blocks reservations before holds, including no-deposit, without blocking catalogue reads", async () => {
+    const policy = createServerPaymentsPolicy(off),
+      gate = vi.fn(async () => true);
+    for (const action of ["ticketing", "restaurant", "business", "noDeposit"])
+      expect(await policy.commerceGate(gate)("morro", action)).toBe(false);
+    expect(gate).not.toHaveBeenCalled();
+    for (const path of [
+      "/api/ticketing/v1/reservations",
+      "/api/commerce/v1/restaurants/one/reservations",
+    ]) {
+      expect(policy.blocksReservation("POST", path)).toBe(true);
+      expect(policy.blocksReservation("GET", path)).toBe(false);
+    }
+    expect(policy.blocksReservation("GET", "/api/places/v1/map")).toBe(false);
+  });
+  it("leaves enabled and production factories, options and destination gates intact", () => {
+    for (const env of [
+      { ...off, MERCADO_PAGO_TEST_CREDENTIALS_CONFIRMED: "true" },
+      { ...off, RENDER_SERVICE_NAME: "morro-digital-v2" },
+    ]) {
+      const policy = createServerPaymentsPolicy(env);
+      const options = { allowCommerce: vi.fn() };
+      const factory = vi.fn((input) => input);
+      expect(policy.createApi(factory, options)).toBe(options);
+      expect(policy.commerceGate(options.allowCommerce)).toBe(
+        options.allowCommerce,
+      );
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { stagingPaymentsDisabled } from "./staging-predeploy.mjs";
 import { shouldApplyRuntimeSchema } from "./database-schema-mode.mjs";
 import { randomUUID } from "node:crypto";
 
@@ -1095,6 +1096,86 @@ function createFinancialAdminSummaryReader(pool) {
           ),
         ),
       });
+    },
+  });
+}
+
+// Select the disabled surface before the composite factory can instantiate
+// core, card or subscription providers. Never infer this from startup failure.
+export function createServerPaymentsPolicy(environment) {
+  const disabled = stagingPaymentsDisabled(environment);
+  const unavailable = async () => ({ status: "unavailable", data: null });
+  const unavailableTenant = async () => ({
+    status: "unavailable",
+    tenantId: null,
+  });
+  return Object.freeze({
+    createApi(factory, options) {
+      if (!disabled) return factory(options);
+      return Object.freeze({
+        matches: (path) =>
+          path === "/api/payments" || path.startsWith("/api/payments/"),
+        start: async () => false,
+        stop: async () => {},
+        adminFindOrder: unavailable,
+        adminFindPayment: unavailable,
+        adminFindLedger: unavailable,
+        adminFinancialSummary: unavailable,
+        adminResolvePaymentTenant: unavailableTenant,
+        adminResolveFindingTenant: async () => ({
+          status: "unavailable",
+          tenantId: null,
+          paymentId: null,
+        }),
+        async handle(_request, response) {
+          sendJson(
+            response,
+            503,
+            { error: "PAYMENTS_FEATURE_DISABLED" },
+            "corr_" + randomUUID(),
+          );
+        },
+      });
+    },
+    commerceGate: (gate) => (disabled ? async () => false : gate),
+    blocksReservation(method, path) {
+      return (
+        disabled &&
+        method === "POST" &&
+        (path === "/api/ticketing/v1/reservations" ||
+          /^\/api\/commerce\/v1\/restaurants\/[^/]+\/reservations$/u.test(path))
+      );
+    },
+    readiness(ready) {
+      return {
+        name: "payments-runtime",
+        critical: true,
+        status: disabled || ready ? "pass" : "fail",
+        detail: disabled
+          ? "payments-feature-disabled"
+          : ready
+            ? "payments-runtime-ready"
+            : "PAYMENTS_RUNTIME_UNAVAILABLE",
+      };
+    },
+    browserKeys(keys) {
+      return disabled
+        ? keys.filter((key) => key !== "VITE_MERCADO_PAGO_PUBLIC_KEY")
+        : keys;
+    },
+    browserPolicy(directives) {
+      if (!disabled) return directives;
+      return directives.map((rule) =>
+        rule
+          .split(" ")
+          .filter(
+            (source) =>
+              !/^https:\/\/(?:sdk\.mercadopago\.com|http2\.mlstatic\.com|api\.mercadolibre\.com|(?:api|\*)\.mercadopago\.com(?:\.br)?)$/u.test(
+                source,
+              ),
+          )
+          .join(" "),
+      );
     },
   });
 }

@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-STAGING-PAYMENTS-OFF-20261228",
   "objective": "isolate-explicit-staging-payments-off-and-verify-existing-schema-without-provider-startup",
-  "baseSha": "a620933aa1fc6e69ecfbc415d716d1d3087d1402",
+  "baseSha": "db62a950d0f648bb4d0c187c90faa5402b6f59a5",
   "branch": "fix/staging-payments-off-20261228",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
