@@ -10,6 +10,7 @@ import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
   projectInquiryCatalog,
   renderShopCard,
+  watchAdmissionAvailability,
   renderDiningMenu,
   inquiryCopy,
   renderTravelRoute,
@@ -19,7 +20,7 @@ import {
 import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   readSavedPlaces,
   createAssistantContextManager,
@@ -781,7 +782,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,watchAdmissionAvailability,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
@@ -981,6 +982,7 @@ function actualPlaceDetailConsumer(
     photosCopy,
     projectInquiryCatalog,
     renderShopCard,
+    watchAdmissionAvailability,
     renderDiningMenu,
     inquiryCopy,
     renderTravelRoute,
@@ -5895,6 +5897,176 @@ describe("published catalog actions on the selected place", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    describe("admission refresh", () => {
+      const setup = async () => {
+        const detail = ticketFixture();
+        const next = structuredClone(detail);
+        const read = vi
+          .fn<() => unknown>()
+          .mockReturnValueOnce(detail)
+          .mockReturnValue(next);
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          read,
+          undefined,
+          false,
+          true,
+          sessionOwner,
+        );
+        await c.select(location);
+        const { message, track } = catalogOverview(c);
+        const buttons = (kind: string) => sessionControls(message, kind);
+        const expire = () => {
+          vi.advanceTimersByTime(50_001);
+          for (const offer of next.commerce.offers) {
+            if ("admission" in offer && "expiresAt" in offer.admission) {
+              offer.admission.observedAt = new Date().toISOString();
+              offer.admission.expiresAt = new Date(
+                Date.now() + 30_000,
+              ).toISOString();
+              offer.admission.price.minorUnits = 789;
+            }
+          }
+          expect(read).toHaveBeenCalledTimes(1);
+          expect(buttons("refresh")).toHaveLength(1);
+        };
+        return { c, next, read, message, track, buttons, expire };
+      };
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      it("reads only on demand, drops the old subtotal and keeps the same sheet", async () => {
+        const { c, buttons, expire, read, track } = await setup();
+        const before = c.snapshot();
+        await press(buttons("open")[0]!);
+        await press(buttons("plus")[0]!);
+        const old = c.readLocalEstimate()!;
+        expire();
+        expect(old.signal.aborted).toBe(true);
+        const refresh = buttons("refresh")[0]!;
+        await press(refresh);
+        refresh.listeners.get("click")!();
+        await settleDetailRefresh();
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(buttons("refresh")).toHaveLength(0);
+        expect(buttons("subtotal")).toHaveLength(0);
+        await press(buttons("plus")[0]!);
+        expect(c.readLocalEstimate()?.text).toContain("7,89");
+        c.returnFromSection();
+        await Promise.resolve();
+        expect(catalogOverview(c).track).toBe(track);
+        expect(c.snapshot()).toEqual({
+          ...before,
+          detailRequests: before.detailRequests + 1,
+        });
+        expect(c.opened).toEqual([]);
+        expect(
+          c.events.some((e) => e.type === "morro:commerce-cta-activated"),
+        ).toBe(false);
+        vi.advanceTimersByTime(30_001);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(buttons("refresh")).toHaveLength(1);
+        expect(read).toHaveBeenCalledTimes(2);
+      });
+      it.each([
+        "empty",
+        "unit",
+        "revision",
+        "offer",
+        "product",
+        "slot",
+        "destination",
+        "stale",
+        "outage",
+      ])(
+        "rejects %s on the expired card and lets the reader retry",
+        async (reason) => {
+          const { c, next, buttons, read, expire, track } = await setup();
+          const stale = structuredClone(next);
+          expire();
+          const bad = structuredClone(next);
+          if (reason === "empty") bad.commerce.offers = [];
+          if (reason === "unit") bad.actions.businessId = "other";
+          if (reason === "revision") bad.revision.id = "other";
+          if (reason === "destination")
+            bad.profile.destinationId = bad.actions.destinationId =
+              "morro-de-sao-paulo";
+          for (const offer of bad.commerce.offers) {
+            if (reason === "offer") offer.id += "-other";
+            if ("admission" in offer) {
+              if (reason === "product")
+                offer.productId = bad.commerce.products[1]!.id;
+              if (reason === "slot")
+                offer.experienceStartsAt = offer.experienceStartsAt.replace(
+                  "01:30",
+                  "01:45",
+                );
+              offer.admission.businessId = bad.actions.businessId;
+              offer.admission.destinationId = bad.profile.destinationId;
+            }
+          }
+          if (reason === "outage")
+            read.mockImplementationOnce(() => {
+              throw Error("offline");
+            });
+          else read.mockReturnValueOnce(reason === "stale" ? stale : bad);
+          await press(buttons("refresh")[0]!);
+          await settleDetailRefresh();
+          expect(buttons("open").filter((b) => !b.disabled)).toHaveLength(0);
+          expect(c.readLocalEstimate()).toBeUndefined();
+          expect(catalogOverview(c).track).toBe(track);
+          await press(buttons("refresh")[0]!);
+          await settleDetailRefresh();
+          await press(buttons("open")[0]!);
+          await press(buttons("plus")[0]!);
+          expect(c.readLocalEstimate()?.text).toContain("7,89");
+          expect(c.opened).toEqual([]);
+        },
+      );
+      it("expires in the schedule and restores only a verified published slot", async () => {
+        const { c, buttons, next, expire } = await setup();
+        expire();
+        await press(buttons("schedule-tab")[0]!);
+        const refresh = buttons("refresh")[0]!;
+        expect(refresh.textContent).toBe("Atualizar disponibilidade");
+        next.commerce.offers = next.commerce.offers.slice(0, 1);
+        await press(refresh);
+        await settleDetailRefresh();
+        const trigger = buttons("open")[0]!;
+        expect(c.document.activeElement).toBe(trigger);
+        expect(trigger.getAttribute("aria-label")).not.toContain(
+          "Indisponível",
+        );
+        await press(trigger);
+        await press(buttons("plus")[0]!);
+        expect(c.readLocalEstimate()?.text).toContain("7,89");
+        await press(buttons("day")[1]!);
+        expect(buttons("plus").some((b) => !b.disabled)).toBe(false);
+      });
+      it("ignores a late read after leaving the detail", async () => {
+        const { c, next, buttons, expire, read } = await setup();
+        expire();
+        let complete!: () => void;
+        read.mockReturnValueOnce(
+          new Promise((resolve) => {
+            complete = () => resolve(next);
+          }),
+        );
+        await press(buttons("refresh")[0]!);
+        c.back();
+        await settleDetailRefresh();
+        const left = c.snapshot();
+        complete();
+        await settleDetailRefresh();
+        expect(c.snapshot()).toEqual(left);
+        expect(c.readLocalEstimate()).toBeUndefined();
+        expect(c.opened).toEqual([]);
+      });
     });
 
     it("withdraws the storefront shortcuts on expiry without removing other products", async () => {
