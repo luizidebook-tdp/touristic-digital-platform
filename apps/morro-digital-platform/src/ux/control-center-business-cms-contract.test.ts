@@ -766,6 +766,12 @@ describe("contextual portal launch and return", () => {
       actorHasCapability: (cap) => cap === "business.read" ? read :
         cap === "platform.read" ? options.platform !== false : cap === "business.update" && mutate,
       supportEntityContext: () => options.support ? "<p>Support</p>" : "",
+      currentAdminSession: () => ({
+        actor: { id: "operator-fixture", canonicalRole: "PLATFORM_ADMIN", status: "active",
+          capabilities: [read && "business.read", options.platform !== false && "platform.read", mutate && "business.update"].filter(Boolean) },
+        support: options.support ? { effectiveUser: { id: "fixture" } } : null,
+      }),
+      currentDestinationScope: () => ({ scope: "global", destinationId: null }),
       isCurrent: () => current,
       contextualLink: () => null,
       api: async (path, init) => {
@@ -950,6 +956,299 @@ describe("contextual portal launch and return", () => {
       ),
     ).rejects.toThrow("PORTAL_IDENTITY_MISMATCH");
     expect(calls).toBe(1);
+  });
+});
+
+describe("Control Center catalogue service configuration", () => {
+  function renderCatalogue(
+    detail: unknown,
+    canMutate: boolean,
+    tabs?: readonly string[],
+  ) {
+    return String(
+      runInNewContext(
+        source.replace(/^export /gm, "") +
+          "\n detailTabs(detail, escapeHtml, canMutate, tabs)",
+        {
+          detail,
+          canMutate,
+          tabs,
+          escapeHtml: (value: unknown) =>
+            String(value)
+              .replaceAll("&", "&amp;")
+              .replaceAll("<", "&lt;")
+              .replaceAll(">", "&gt;"),
+        },
+      ),
+    );
+  }
+
+  it("keeps menu and offers independent for one establishment without inventing a ticket service", () => {
+    const markup = renderCatalogue(
+      {
+        businessId: "empresa-toca",
+        placeId: "local-toca",
+        destinationId: "morro-de-sao-paulo",
+        profile: { catalogCapabilities: ["menu", "offers"] },
+        catalog: {
+          menus: [{ id: "cardapio", name: "Almoço", status: "active" }],
+          products: [{ id: "produto", name: "Sunset", status: "draft" }],
+          offers: [{ id: "oferta", productId: "produto", status: "active" }],
+        },
+      },
+      true,
+    );
+    expect(markup).toContain(
+      "O mesmo local pode apresentar cardápio, produtos e ofertas simultaneamente.",
+    );
+    expect(markup).toContain("Cardápio<small>Botão selecionado no perfil");
+    expect(markup).toContain("Ofertas<small>Botão selecionado no perfil");
+    expect(markup).toContain("Produtos<small>Botão não selecionado no perfil");
+    expect(markup).not.toMatch(/name="catalogCapabilities" value="tickets"/);
+    expect(markup).toContain("não confirma uma venda nem publicação");
+  });
+
+  it("reports declared offer periods and capacity without claiming live inventory", () => {
+    const markup = renderCatalogue(
+      {
+        businessId: "empresa",
+        catalog: {
+          offers: [
+            {
+              id: "evento",
+              productId: "p",
+              salesStartsAt: "2026-12-30T15:00:00Z",
+              salesEndsAt: "2026-12-31T15:00:00Z",
+              experienceStartsAt: "2026-12-31T19:00:00Z",
+              experienceEndsAt: "2027-01-01T03:00:00Z",
+              capacity: 0,
+            },
+            {
+              id: "outro",
+              productId: "p",
+              capacity: null,
+              salesStartsAt: "<script>alert(1)</script>",
+              salesEndsAt: null,
+            },
+          ],
+        },
+      },
+      false,
+    );
+    expect(markup).toContain("Vendas (UTC): 2026-12-30T15:00:00.000Z");
+    expect(markup).toContain("Experiência (UTC): 2026-12-31T19:00:00.000Z");
+    expect(markup).toContain("Capacidade declarada: 0");
+    expect(markup).toContain("Capacidade declarada: não informada");
+    expect(markup).toContain("Vendas (UTC): não informado");
+    expect(markup).not.toContain("<script>alert(1)</script>");
+  });
+
+  it("does not infer a profile selection or unpublished schedule from the reduced catalog projection", () => {
+    const markup = renderCatalogue(
+      {
+        businessId: "empresa",
+        profile: { catalogCapabilities: ["menu"] },
+        catalog: { offers: [{ id: "o", productId: "p", status: "active" }] },
+      },
+      false,
+      ["catalog"],
+    );
+    expect(markup).toContain("Configuração não disponibilizada nesta visão");
+    expect(markup).not.toContain("Botão selecionado no perfil");
+    expect(markup).not.toContain("Vendas (UTC)");
+    expect(markup).not.toContain("Capacidade declarada:");
+    expect(markup).not.toContain("data-business-catalog-kind");
+    expect(markup).not.toContain('name="catalogCapabilities"');
+  });
+
+  it("does not expose catalog summary through a noncatalog contextual tab", () => {
+    const markup = renderCatalogue(
+      {
+        businessId: "empresa",
+        profile: { catalogCapabilities: ["menu", "offers"] },
+        catalog: {
+          offers: [
+            {
+              id: "o",
+              salesStartsAt: "2026-12-31T19:00:00Z",
+              salesEndsAt: null,
+            },
+          ],
+        },
+      },
+      false,
+      ["profile"],
+    );
+    expect(markup).not.toContain("data-business-catalog-services");
+    expect(markup).not.toContain("Vendas (UTC)");
+  });
+});
+
+describe("Business CMS creation under governed destination", () => {
+  it("creates the first company in an empty active destination and revalidates authority before any POST", async () => {
+    const results = (await runInNewContext(
+      source.replace(/^export /gm, "") +
+        "\n" +
+        String.raw`(async()=>{
+  const checks=[];
+  const check=(name,pass)=>checks.push({name,pass:Boolean(pass)});
+  const morro="morro-de-sao-paulo",ita="itacare",sun="em-revisao";
+  const registry=[
+    {id:morro,status:"active",branding:{name:"Morro"}},
+    {id:ita,status:"active",branding:{name:"Itacaré"}},
+    {id:sun,status:"suspended",branding:{name:"Em revisão"}},
+  ];
+  const active={actor:{id:"owner-fixture",canonicalRole:"PLATFORM_OWNER",status:"active",
+    capabilities:["business.read","platform.read","business.update"]},support:null};
+  const other={...active,actor:{...active.actor,id:"other-owner"}};
+  const row={businessId:"hotel-morro",placeId:"unit-morro",destinationId:morro,name:"Hotel Morro"};
+  const escape=value=>String(value??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;");
+  async function fixture(o={}){
+    const hash=o.hash??"#businesses";
+    location.hash=hash;let current=true,session=o.initialActor??active;
+    let scope=o.scope??{scope:"global",destinationId:null};
+    let reads=0,opened=0,html="",post=[],calls=[],failure;
+    let initialFormOptions=[],formSelected="";
+    const handlers={},form={fields:{name:"Hotel novo",businessId:"hotel-new",categoryId:"hotels",destinationId:"",
+      shortDescription:"Descrição",contact:""},addEventListener(type,fn){handlers[type]=fn;}};
+    const button={disabled:false},result={textContent:""};
+    const dialog={open:false,showModal(){opened++;this.open=true},addEventListener(type,fn){handlers["dialog-"+type]=fn}};
+    let formPresent=false;
+    const root={querySelectorAll:()=>[],querySelector(selector){
+      if(selector==="#business-cms-create-form")return formPresent?form:null;
+      if(selector==="#business-cms-wizard")return formPresent?dialog:null;
+      if(selector==="#business-cms-create-result")return formPresent?result:null;
+      if(selector==="[data-business-cms-new]")return {addEventListener(t,fn){handlers.open=fn}};
+      return null;
+    }};
+    Object.defineProperty(root,"innerHTML",{get:()=>html,set(value){
+      html=value;formPresent=value.includes('id="business-cms-create-form"');
+      if(formPresent){
+        const markup=value.match(/<form method="dialog"[\s\S]*?<select required name="destinationId">([\s\S]*?)<\/select>/u);
+        const opts=[...((markup?.[1]??"").matchAll(/<option value="([^"]*)"([^>]*)>/gu))];
+        initialFormOptions=opts.map(m=>m[1]);formSelected=opts.find(m=>/\bselected\b/u.test(m[2]))?.[1]??opts[0]?.[1]??"";
+        form.fields.destinationId=formSelected;
+      }
+    }});
+    const ctx={content:root,escapeHtml:escape,currentAdminSession:()=>session,currentDestinationScope:()=>scope,
+      actorHasCapability:cap=>session.actor?.capabilities?.includes(cap)===true,
+      supportEntityContext:()=>session.support?"support":"",
+      isCurrent:()=>current&&location.hash===hash,contextualLink:()=>null,
+      api:async(path,init={})=>{
+        calls.push([path,init.method??"GET",init.cache??null]);
+        if(path==="/destinations"){
+          ++reads;
+          if(reads===1)return {destinations:o.registry??registry};
+          if(o.freshError)throw Error("registry-unavailable");
+          if(o.changeHash)location.hash="#content";
+          if(o.changeScope)scope={scope:"destination",destinationId:morro};
+          if(o.changeActor)session=other;
+          if(o.editField){form.fields[o.editField]=o.editValue;}
+          if(o.aba){const old=form.fields.name;form.fields.name="Edit";handlers.input?.();form.fields.name=old;handlers.input?.();}
+          if(o.cancelInFlight){dialog.open=false;handlers["dialog-cancel"]?.();handlers["dialog-close"]?.();if(o.reopen)dialog.showModal();}
+          return {destinations:o.freshRegistry??registry};
+        }
+        if(path==="/session")return o.freshSession??session;
+        if(path.startsWith("/businesses/cms")&&init.method==="POST"){post.push(JSON.parse(init.body));return {businessId:"hotel-new"};}
+        if(path.startsWith("/businesses/cms")){
+          const selected=new URLSearchParams(path.split("?",2)[1]).get("destinationId")??"";
+          const businesses=(!selected||selected===morro)?[row]:[];
+          return {filters:{destinationId:selected},businesses,
+            destinations:businesses.map(r=>({id:r.destinationId,name:r.destinationId})),
+            categories:[{id:"hotels",name:"Hotéis"}]};
+        }
+        throw Error("Unexpected fixture API");
+      },
+    };
+    let value;
+    try{value=await renderBusinessCms(ctx,null);}catch(e){failure=e.message;}
+    const wizard=formPresent;
+    if(o.selection!==undefined)form.fields.destinationId=o.selection;
+    if(o.beforeActor)session=other;
+    if(o.beforeScope)scope={scope:"destination",destinationId:morro};
+    handlers.open?.();
+    let firstPosts,firstButtonEnabled;
+    if(handlers.submit&&!o.noSubmit&&opened){
+      const event={currentTarget:form,submitter:button,preventDefault(){}};
+      if(o.cancel)event.submitter={value:"cancel"};
+      if(o.double)await Promise.all([handlers.submit(event),handlers.submit(event)]);
+      else await handlers.submit(event);
+      firstPosts=post.length;firstButtonEnabled=!button.disabled;
+      if(o.retry)await handlers.submit(event);
+    }
+    return {value,html,wizard,initialFormOptions,formSelected,post,calls,failure,opened,buttonEnabled:!button.disabled,
+      result:result.textContent,firstPosts,firstButtonEnabled,fields:form.fields,hash:location.hash};
+  }
+  const empty=await fixture({hash:"#businesses?destinationId="+ita});
+  check("first company on active empty Itacare uses registry and exact selected destination",empty.wizard&&
+    empty.initialFormOptions.join("|")==="|"+ita&&empty.formSelected===ita&&empty.post.length===1&&empty.post[0].destinationId===ita);
+  check("fresh registry and actual session before POST",empty.calls.filter(c=>c[0]==="/destinations"&&c[2]==="no-store").length===2&&
+    empty.calls.some(c=>c[0]==="/session"&&c[2]==="no-store")&&empty.calls.findIndex(c=>c[0]==="/session")<empty.calls.findIndex(c=>c[1]==="POST"));
+  const global=await fixture({noSubmit:true});
+  check("global creation uses all active registry choices incl empty, no suspended or implied default",global.wizard&&
+    global.initialFormOptions.join("|")==="|"+morro+"|"+ita&&global.formSelected==="");
+  const goodMorro=await fixture({selection:morro});
+  check("explicit globally selected Morro remains legitimate",goodMorro.post.length===1&&goodMorro.post[0].destinationId===morro);
+  const noSelection=await fixture();
+  check("global missing selection sends no POST",noSelection.post.length===0);
+  const suspended=await fixture({hash:"#businesses?destinationId="+sun});
+  check("suspended destination remains readable but creation disabled",suspended.value===true&&!suspended.wizard&&
+    suspended.html.includes("Em revisão (suspenso)")&&suspended.post.length===0);
+  const scoped={hash:"#businesses?destinationId="+ita};
+  const shellScoped=await fixture({scope:{scope:"destination",destinationId:ita}});
+  check("shell destination restricts creation even if hash global",shellScoped.initialFormOptions.join("|")==="|"+ita&&shellScoped.post.length===1&&shellScoped.post[0].destinationId===ita);
+  const conflict=await fixture({...scoped,scope:{scope:"destination",destinationId:morro}});
+  check("shell and explicit hash disagreement prevents creation",!conflict.wizard&&conflict.post.length===0);
+  for(const [name,opts] of [
+    ["forced foreign destination",{selection:morro}],
+    ["fresh registry unavailable",{freshError:true}],
+    ["fresh selected removed",{freshRegistry:[registry[0]]}],
+    ["fresh selected suspended",{freshRegistry:[registry[0],{...registry[1],status:"suspended"}]}],
+    ["fresh malformed registry",{freshRegistry:[...registry,registry[1]]}],
+    ["fresh session role changed",{freshSession:{...active,actor:{...active.actor,canonicalRole:"PLATFORM_ADMIN"}}}],
+    ["fresh session capability revoked",{freshSession:{...active,actor:{...active.actor,capabilities:["business.read","platform.read"]}}}],
+    ["fresh session actor drift",{freshSession:other}],
+    ["fresh session support started",{freshSession:{...active,support:{effectiveUser:{id:"support"}}}}],
+    ["scope changed during GET",{changeScope:true,scope:{scope:"destination",destinationId:ita}}],
+    ["hash navigation during GET",{changeHash:true}],
+    ["actor changed in memory during GET",{changeActor:true}],
+    ["actor changed before wizard open",{beforeActor:true}],
+    ["edited name during GET",{editField:"name",editValue:"Nome atualizado"}],
+    ["edited destination during GET",{editField:"destinationId",editValue:morro}],
+    ["edited company ID during GET",{editField:"businessId",editValue:"hotel-other"}],
+    ["edited and reverted during GET",{aba:true}],
+    ["dialog cancelled during GET",{cancelInFlight:true}],
+    ["dialog cancelled and reopened during GET",{cancelInFlight:true,reopen:true}],
+  ]){
+    const denied=await fixture({...scoped,...opts});
+    check(name+" sends zero POST",denied.post.length===0);
+  }
+  const retry=await fixture({...scoped,editField:"name",editValue:"Nome ajustado",retry:true});
+  check("revised value retained and explicit retry succeeds",retry.firstPosts===0&&retry.fields.name==="Nome ajustado"&&
+    retry.firstButtonEnabled&&retry.post.length===1&&retry.post[0].name==="Nome ajustado");
+  const twice=await fixture({...scoped,double:true});
+  check("parallel double-submit never creates twice",twice.post.length===1);
+  const cancel=await fixture({...scoped,cancel:true});
+  check("cancel remains non-mutating and skips verification",cancel.post.length===0&&cancel.calls.filter(c=>c[0]==="/destinations").length===1&&
+    !cancel.calls.some(c=>c[0]==="/session"));
+  return checks;
+})()`,
+      {
+        URLSearchParams,
+        location: { hash: "" },
+        document: { createElement: () => ({}) },
+        FormData: class {
+          constructor(
+            private readonly form: { fields: Record<string, string> },
+          ) {}
+          [Symbol.iterator]() {
+            return Object.entries(this.form.fields)[Symbol.iterator]();
+          }
+        },
+      },
+    )) as Array<{ name: string; pass: boolean }>;
+    expect(results).toHaveLength(30);
+    expect(results.filter((result) => !result.pass)).toEqual([]);
   });
 });
 

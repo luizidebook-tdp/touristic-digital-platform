@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CMS-20261228-R1",
   "objective": "preserve-scoped-first-business-registration-and-multimodal-profile-with-live-destination-revalidation",
-  "baseSha": "8876fe17b79348f3d61de3e5bc57a890f7799a99",
+  "baseSha": "05d9be01575794c8f1ebf8dcfe7be2f807cd45c7",
   "branch": "fix/cc-cms-review-20261228-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

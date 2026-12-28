@@ -109,13 +109,102 @@ function option(value, label, current) {
   return `<option value="${value}" ${selected}>${label}</option>`;
 }
 
+function businessRegistryChoices(payload) {
+  if (!Array.isArray(payload?.destinations) || !payload.destinations.length)
+    return null;
+  const seen = new Set();
+  const choices = [];
+  for (const item of payload.destinations) {
+    const id = item?.id;
+    if (
+      typeof id !== "string" ||
+      id.length > 120 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) ||
+      !["active", "suspended"].includes(item.status) ||
+      (item.branding?.name != null && typeof item.branding.name !== "string") ||
+      seen.has(id)
+    )
+      return null;
+    seen.add(id);
+    choices.push({
+      id,
+      status: item.status,
+      name:
+        (item.branding?.name || id) +
+        (item.status === "suspended" ? " (suspenso)" : ""),
+    });
+  }
+  return choices;
+}
+
+function businessCreateActor(session) {
+  const actor = session?.actor;
+  if (
+    session?.support !== null ||
+    typeof actor?.id !== "string" ||
+    !actor.id ||
+    actor.status !== "active" ||
+    typeof actor.canonicalRole !== "string" ||
+    !Array.isArray(actor.capabilities) ||
+    !["business.read", "platform.read", "business.update"].every((cap) =>
+      actor.capabilities.includes(cap),
+    )
+  )
+    return null;
+  return { id: actor.id, role: actor.canonicalRole };
+}
+
+function sameBusinessCreateActor(before, after) {
+  return Boolean(
+    before && after && before.id === after.id && before.role === after.role,
+  );
+}
+
+function businessCreateScope(ctx, filterDestination) {
+  const scope = ctx.currentDestinationScope?.();
+  if (
+    !scope ||
+    (scope.scope !== "global" && scope.scope !== "destination") ||
+    (scope.scope === "destination" &&
+      (typeof scope.destinationId !== "string" ||
+        !scope.destinationId ||
+        (filterDestination && scope.destinationId !== filterDestination)))
+  )
+    return null;
+  return {
+    scope: scope.scope,
+    destinationId: scope.scope === "destination" ? scope.destinationId : null,
+    filterDestination,
+  };
+}
+
+function sameBusinessCreateScope(before, after) {
+  return Boolean(
+    before &&
+    after &&
+    before.scope === after.scope &&
+    before.destinationId === after.destinationId &&
+    before.filterDestination === after.filterDestination,
+  );
+}
+
+function businessCreationChoices(registry, scope) {
+  if (!registry || !scope) return [];
+  return registry.filter(
+    (item) =>
+      item.status === "active" &&
+      (!scope.destinationId || item.id === scope.destinationId) &&
+      (!scope.filterDestination || item.id === scope.filterDestination),
+  );
+}
+
 function filterMarkup(model, escapeHtml, canMutate) {
   const destinations = safeArray(model.filterDestinations);
   const categories = safeArray(model.categories);
 
   return `
     <section class="card section-card business-cms-toolbar">
-      ${model.registryUnavailable ? '<p role="status">Destinos indisponíveis. O filtro por destino e a criação de empresas estão temporariamente desativados.</p>' : ""}
+      ${model.registryUnavailable ? '<p role="status">Destinos indisponíveis. O filtro por destino e a criação de empresas estão temporariamente desativados.</p>' : model.noActiveCreationDestination ? '<p role="status">Nenhum destino ativo confirmado para criação neste contexto.</p>' : ""}
       <form id="business-cms-filter-form" class="business-cms-filter-grid">
         <label>
           Busca
@@ -252,7 +341,7 @@ function businessRows(
 }
 
 function wizardMarkup(model, escapeHtml) {
-  const destinations = safeArray(model.destinations);
+  const destinations = safeArray(model.creationDestinations);
   const categories = safeArray(model.categories);
 
   return `
@@ -305,7 +394,9 @@ function wizardMarkup(model, escapeHtml) {
                   option(
                     String(entry.id),
                     escapeHtml(entry.name ?? entry.id),
-                    "",
+                    model.creationContext?.scope.destinationId ||
+                      model.creationContext?.scope.filterDestination ||
+                      "",
                   ),
                 )
                 .join("")}
@@ -407,6 +498,54 @@ function publicationSummary(detail, escapeHtml, canMutate) {
   </section>`;
 }
 
+function catalogServicesSummary(catalog, capabilities, escapeHtml) {
+  const configured = Array.isArray(capabilities) ? capabilities : null;
+  const rows = [
+    ["menu", "Cardápio", catalog.menus],
+    ["products", "Produtos", catalog.products],
+    ["offers", "Ofertas", catalog.offers],
+  ];
+  return `<section aria-label="Serviços e ofertas do catálogo" data-business-catalog-services>
+    <h3>Serviços e ofertas</h3>
+    <p>O mesmo local pode apresentar cardápio, produtos e ofertas simultaneamente. Esses recursos não definem uma modalidade de reserva ou ingresso.</p>
+    <div class="module-list">${rows
+      .map(([id, label, entries]) => {
+        const records = Array.isArray(entries) ? entries : null;
+        const status = configured
+          ? configured.includes(id)
+            ? "Botão selecionado no perfil"
+            : "Botão não selecionado no perfil"
+          : "Configuração não disponibilizada nesta visão";
+        return `<div class="module-row"><span>${label}<small>${status}</small></span><strong>${records ? escapeHtml(records.filter((entry) => entry?.status === "active").length) + " ativo(s) no catálogo editável" : "Catálogo não disponibilizado"}</strong></div>`;
+      })
+      .join("")}</div>
+    <p>Ingressos, reservas e disponibilidade comercial dependem do vínculo autoritativo com a operação correspondente; uma oferta ativa não confirma uma venda nem publicação.</p>
+  </section>`;
+}
+
+function offerCatalogDetails(offer, escapeHtml) {
+  const timestamp = (value) =>
+    typeof value === "string" && Number.isFinite(Date.parse(value))
+      ? new Date(value).toISOString()
+      : "não informado";
+  const period = (start, end, label) =>
+    Object.hasOwn(offer, start) && Object.hasOwn(offer, end)
+      ? `<small>${label} (UTC): ${escapeHtml(timestamp(offer[start]))} → ${escapeHtml(timestamp(offer[end]))}</small>`
+      : "";
+  const capacity = Object.hasOwn(offer, "capacity")
+    ? `<small>Capacidade declarada: ${
+        Number.isSafeInteger(offer.capacity) && offer.capacity >= 0
+          ? escapeHtml(offer.capacity)
+          : "não informada"
+      }</small>`
+    : "";
+  return (
+    period("salesStartsAt", "salesEndsAt", "Vendas") +
+    period("experienceStartsAt", "experienceEndsAt", "Experiência") +
+    capacity
+  );
+}
+
 function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
   const profile = detail.profile ?? {};
   const location = detail.location ?? {};
@@ -462,8 +601,8 @@ function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
           <label>Tags<input name="tags" value="${escapeHtml(safeArray(profile.tags).join(", "))}" ${canMutate ? "" : "disabled"} /></label>
           <label>Amenities<input name="amenities" value="${escapeHtml(safeArray(profile.amenities).join(", "))}" ${canMutate ? "" : "disabled"} /></label>
           <fieldset>
-            <legend>Botões de catálogo no mapa</legend>
-            <p>Escolha quais botões habilitar. Eles só aparecem com conteúdo ativo após revisão e publicação da empresa.</p>
+            <legend>Recursos de catálogo no mapa</legend>
+            <p>Selecione todos os recursos pertinentes ao mesmo local, sem duplicar o cadastro. Um restaurante pode ter cardápio e ofertas. Os botões só aparecem com conteúdo ativo após revisão e publicação da empresa; esta seleção não habilita reservas, ingressos ou pagamentos.</p>
             ${[
               ["products", "Ver produtos"],
               ["offers", "Ver ofertas"],
@@ -570,6 +709,13 @@ function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
       "Produtos",
       `<section class="card section-card">
         <h2>Produtos, ofertas e cardápio</h2>
+        ${catalogServicesSummary(
+          catalog,
+          !allowedTabs || allowedTabs.includes("profile")
+            ? profile.catalogCapabilities
+            : null,
+          escapeHtml,
+        )}
         <div class="callout">
           <strong>Catálogo governado:</strong> criações e edições avançam a revisão editável do Place.
           A projeção pública só muda depois de revisão + publicação.
@@ -589,7 +735,7 @@ function detailTabs(detail, escapeHtml, canMutate, allowedTabs) {
         </div>
         <h3>Ofertas</h3>
         <div class="module-list">
-          ${offers.map((entry) => `<div class="module-row"><span>${escapeHtml(entry.id)}<small>Product ${escapeHtml(entry.productId)}</small></span><strong>${escapeHtml(entry.status)} · ${escapeHtml(entry.price?.currency ?? "")} ${escapeHtml(((entry.price?.minorUnits ?? 0) / 100).toFixed(2))}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="offer" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("") || '<div class="empty">Nenhuma oferta cadastrada.</div>'}
+          ${offers.map((entry) => `<div class="module-row"><span>${escapeHtml(entry.id)}<small>Produto ${escapeHtml(entry.productId)}</small>${offerCatalogDetails(entry, escapeHtml)}</span><strong>${escapeHtml(entry.status)} · ${escapeHtml(entry.price?.currency ?? "")} ${escapeHtml(((entry.price?.minorUnits ?? 0) / 100).toFixed(2))}</strong>${canMutate ? `<button type="button" class="secondary-button" data-business-catalog-edit="offer" data-catalog-entry-id="${escapeHtml(entry.id)}">Editar</button>` : ""}</div>`).join("") || '<div class="empty">Nenhuma oferta cadastrada.</div>'}
         </div>
         <h3>Cardápios</h3>
         <div class="module-list">
@@ -849,41 +995,123 @@ function bindList(root, ctx, model) {
     });
 
   const dialog = root.querySelector("#business-cms-wizard");
+  const creation = model.creationContext;
+  const currentCreation = () =>
+    Boolean(
+      creation &&
+      ctx.isCurrent?.() === true &&
+      ctx.actorHasCapability("business.read") &&
+      ctx.actorHasCapability("platform.read") &&
+      ctx.actorHasCapability("business.update") &&
+      !ctx.supportEntityContext?.() &&
+      sameBusinessCreateActor(
+        creation.actor,
+        businessCreateActor(ctx.currentAdminSession?.()),
+      ) &&
+      sameBusinessCreateScope(
+        creation.scope,
+        businessCreateScope(ctx, creation.scope.filterDestination),
+      ),
+    );
   root
     .querySelector("[data-business-cms-new]")
-    ?.addEventListener("click", () => dialog?.showModal());
-
-  root
-    .querySelector("#business-cms-create-form")
-    ?.addEventListener("submit", async (event) => {
-      if (ctx.isCurrent?.() === false) return;
-      if (event.submitter?.value === "cancel") return;
-      event.preventDefault();
-      const result = root.querySelector("#business-cms-create-result");
-
-      try {
-        const body = Object.fromEntries(new FormData(event.currentTarget));
-        result.textContent = "Criando draft…";
-        const response = await ctx.api(businessCmsContract.create, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (ctx.isCurrent?.() === false) return;
-        const businessId =
-          response.businessId ?? response.data?.businessId ?? response.data?.id;
-        result.textContent = "Draft criado.";
-        if (businessId) {
-          globalThis.location.hash = `businesses:${encodeURIComponent(businessId)}`;
-        }
-      } catch (error) {
-        if (ctx.isCurrent?.() === false) return;
-        result.textContent =
-          error.body?.error ?? error.message ?? "Falha ao criar empresa.";
-      }
+    ?.addEventListener("click", () => {
+      if (currentCreation()) dialog?.showModal();
     });
 
-  void model;
+  const form = root.querySelector("#business-cms-create-form");
+  let creating = false;
+  let editRevision = 0;
+  const noteEdit = () => {
+    editRevision += 1;
+  };
+  form?.addEventListener("input", noteEdit);
+  form?.addEventListener("change", noteEdit);
+  dialog?.addEventListener("cancel", noteEdit);
+  dialog?.addEventListener("close", noteEdit);
+  form?.addEventListener("submit", async (event) => {
+    if (event.submitter?.value === "cancel") {
+      noteEdit();
+      return;
+    }
+    event.preventDefault();
+    if (ctx.isCurrent?.() === false || creating || dialog?.open !== true)
+      return;
+    const result = root.querySelector("#business-cms-create-result");
+    if (!currentCreation()) {
+      if (result)
+        result.textContent = "Destino ou acesso mudou. Reabra o cadastro.";
+      return;
+    }
+    creating = true;
+    const submit = event.submitter;
+    if (submit) submit.disabled = true;
+
+    try {
+      const body = Object.fromEntries(new FormData(form));
+      const initialRevision = editRevision;
+      if (
+        !model.creationDestinations.some(
+          (item) => item.id === body.destinationId,
+        )
+      )
+        throw Error("Selecione um destino ativo e autorizado neste contexto.");
+      if (result) result.textContent = "Verificando destino e acesso…";
+      const [registry, session] = await Promise.all([
+        ctx.api("/destinations", { cache: "no-store" }),
+        ctx.api("/session", { cache: "no-store" }),
+      ]).catch(() => {
+        throw Error(
+          "Não foi possível reconfirmar o destino e o acesso. Reabra o cadastro.",
+        );
+      });
+      if (ctx.isCurrent?.() === false) return;
+      const currentBody = Object.fromEntries(new FormData(form));
+      if (
+        root.querySelector("#business-cms-create-form") !== form ||
+        dialog?.open !== true ||
+        initialRevision !== editRevision ||
+        Object.keys(body).length !== Object.keys(currentBody).length ||
+        Object.keys(body).some((key) => body[key] !== currentBody[key])
+      )
+        throw Error(
+          "O cadastro mudou durante a verificação. Revise e envie novamente.",
+        );
+      if (
+        !currentCreation() ||
+        !sameBusinessCreateActor(
+          creation.actor,
+          businessCreateActor(session),
+        ) ||
+        !businessCreationChoices(
+          businessRegistryChoices(registry),
+          creation.scope,
+        ).some((item) => item.id === body.destinationId)
+      )
+        throw Error("Destino ou acesso mudou. Reabra o cadastro.");
+      if (result) result.textContent = "Criando draft…";
+      const response = await ctx.api(businessCmsContract.create, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (ctx.isCurrent?.() === false) return;
+      const businessId =
+        response.businessId ?? response.data?.businessId ?? response.data?.id;
+      if (result) result.textContent = "Draft criado.";
+      if (businessId) {
+        globalThis.location.hash = `businesses:${encodeURIComponent(businessId)}`;
+      }
+    } catch (error) {
+      if (ctx.isCurrent?.() === false) return;
+      if (result)
+        result.textContent =
+          error.body?.error ?? error.message ?? "Falha ao criar empresa.";
+    } finally {
+      creating = false;
+      if (ctx.isCurrent?.() !== false && submit) submit.disabled = false;
+    }
+  });
 }
 
 function setCatalogEditingMode(form, editing) {
@@ -1338,7 +1566,9 @@ export async function renderBusinessCms(
       ? hash.slice(hash.indexOf("?") + 1)
       : "";
     const query = hashQuery ? `?${hashQuery}` : "";
-    const filterDestinations = [];
+    let filterDestinations = [];
+    const creator = businessCreateActor(ctx.currentAdminSession?.());
+    const creationScope = businessCreateScope(ctx, destinationId);
     const canListDestinations = () =>
       ctx.actorHasCapability("business.read") &&
       ctx.actorHasCapability("platform.read") &&
@@ -1364,34 +1594,10 @@ export async function renderBusinessCms(
       }
       if (ctx.isCurrent?.() === false) return;
       if (!canReadList()) throw Error("DESTINATION_REGISTRY_UNAVAILABLE");
-      const entries = registry?.destinations;
-      registryUnavailable = !Array.isArray(entries) || entries.length === 0;
-      const seen = new Set();
-      for (const item of safeArray(entries)) {
-        const id = item?.id;
-        if (
-          typeof id !== "string" ||
-          id.length > 120 ||
-          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id) ||
-          !["active", "suspended"].includes(item.status) ||
-          (item.branding?.name != null &&
-            typeof item.branding.name !== "string") ||
-          seen.has(id)
-        ) {
-          registryUnavailable = true;
-          filterDestinations.length = 0;
-          break;
-        }
-        seen.add(id);
-        // The administrative registry includes suspended destinations for review.
-        // Listing does not activate the destination or grant any portal mutation.
-        filterDestinations.push({
-          id,
-          name:
-            (item.branding?.name || id) +
-            (item.status === "suspended" ? " (suspenso)" : ""),
-        });
-      }
+      // Administrative read includes suspended destinations, creation does not.
+      const entries = businessRegistryChoices(registry);
+      registryUnavailable = entries === null;
+      filterDestinations = entries ?? [];
     }
     if (
       destinationId &&
@@ -1414,13 +1620,40 @@ export async function renderBusinessCms(
       )
         throw Error("BUSINESS_DIRECTORY_SCOPE_MISMATCH");
       businessCmsRuntimeUnavailable = false;
-      const viewModel = { ...model, filterDestinations, registryUnavailable };
+      const creationDestinations = businessCreationChoices(
+        filterDestinations,
+        creationScope,
+      );
+      const canCreate =
+        canMutate &&
+        ctx.actorHasCapability("business.update") &&
+        !registryUnavailable &&
+        creationDestinations.length > 0 &&
+        sameBusinessCreateActor(
+          creator,
+          businessCreateActor(ctx.currentAdminSession?.()),
+        ) &&
+        sameBusinessCreateScope(
+          creationScope,
+          businessCreateScope(ctx, destinationId),
+        );
+      const viewModel = {
+        ...model,
+        filterDestinations,
+        registryUnavailable,
+        creationDestinations,
+        noActiveCreationDestination:
+          canMutate &&
+          !registryUnavailable &&
+          creationDestinations.length === 0,
+        creationContext: canCreate
+          ? { actor: creator, scope: creationScope }
+          : null,
+      };
       ctx.content.innerHTML = listMarkup(
         viewModel,
         ctx.escapeHtml,
-        canMutate &&
-          ctx.actorHasCapability("business.update") &&
-          !registryUnavailable,
+        canCreate,
         (entry) => ctx.contextualLink?.(entry, hashQuery),
         suffix,
         ctx.actorHasCapability("business.read"),
