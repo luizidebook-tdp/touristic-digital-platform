@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-VERIFICATION-20261228-R1",
   "objective": "bind-osm-source-verification-to-authorized-content-review-transitions",
-  "baseSha": "af3562f147d32b21e40376b88c856cf3e2b34078",
-  "branch": "fix/osm-verification-20261228-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "1453c10e3e49a494911130479d5fa9e75db1987b",
+  "branch": "close/osm-verification-20261228-r1-merged",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
