@@ -247,7 +247,7 @@ async function sandbox(t) {
   t.after(() => fs.rm(root, { force: true, recursive: true }));
   for (const path of ["/var/data", "/etc/secrets", "/code", "/files"])
     await fs.mkdir(root + path, { recursive: true });
-  const src = root + "/etc/secrets/71.json";
+  const src = root + "/etc/secrets/osm-node-71.json";
   const out = root + output;
   const file = out + "/71.json";
   await fs.writeFile(src, envelope);
@@ -349,6 +349,28 @@ test("provision: prospective leaf alone, no secret read or mkdir", async (t) => 
   plan.directory = output;
   await fs.rmdir(root + "/var/data");
   await assert.rejects(check());
+});
+
+test("provision: only the exact Render envelope name can install a node", async (t) => {
+  const { run, src, root, out, plan } = await sandbox(t);
+  for (const name of [
+    "71.json",
+    ".71.json",
+    "node-71.json",
+    "osm-node-72.json",
+  ]) {
+    const wrong = join(root, "etc/secrets", name);
+    await fs.rename(src, wrong);
+    await assert.rejects(run(), { code: "ENOENT" });
+    assert.deepEqual(await fs.readdir(join(root, "var/data")), []);
+    await fs.rename(wrong, src);
+  }
+  await fs.chmod(src, 0o600);
+  await assert.rejects(readOsmNode(join(root, "etc/secrets"), plan.binding), {
+    code: "ENOENT",
+  });
+  assert.equal(await run(), true);
+  assert.deepEqual(await fs.readdir(out), ["71.json"]);
 });
 
 test("provision: invalid evidence and nonregular sources leave no output", async (t) => {
@@ -466,7 +488,7 @@ test("snapshot: private shared bytes, immutable installation and no contributor 
   const { bytes, json, name, binding } = capture();
   await fs.writeFile(join(dir, name), bytes);
   await fs.writeFile(src, json);
-  await fs.writeFile(join(dir, "72.json"), json);
+  await fs.writeFile(join(dir, "osm-node-72.json"), json);
   const other = {
     ...binding,
     sourceReference: "osm:node:72",
@@ -478,6 +500,11 @@ test("snapshot: private shared bytes, immutable installation and no contributor 
   assert.equal(rawStat.mode & 0o777, 0o600);
   assert.equal(await run(other), true);
   assert.equal((await fs.stat(data)).ino, rawStat.ino);
+  for (const id of [71, 72])
+    assert.equal(
+      sha(await fs.readFile(join(out, id + ".json"))),
+      binding.fileSha256,
+    );
   assert.deepEqual((await fs.readdir(out)).sort(), [
     "71.json",
     "72.json",
@@ -510,13 +537,17 @@ test("snapshot: private shared bytes, immutable installation and no contributor 
 test("snapshot: exact source, integrity, node identity and reported times", async (t) => {
   const { root, out, src, run } = await sandbox(t);
   const dir = root + "/etc/secrets";
+  const local = join(root, "local");
+  await fs.mkdir(local, { mode: 0o700 });
   await fs.chmod(dir, 0o700);
   await fs.chmod(src, 0o600);
   async function deny({ bytes, json, name, binding }) {
     await fs.writeFile(join(dir, name), bytes, { mode: 0o600 });
     await fs.writeFile(src, json);
     await assert.rejects(run(binding));
-    assert.equal(await readOsmNode(dir, binding), null);
+    await fs.writeFile(join(local, name), bytes, { mode: 0o600 });
+    await fs.writeFile(join(local, "71.json"), json, { mode: 0o600 });
+    assert.equal(await readOsmNode(local, binding), null);
   }
   for (const invalid of [
     { schema: undefined },
