@@ -23,6 +23,8 @@ import {
   type TicketReservationRequestKey,
 } from "@touristic/ticketing/reservations";
 
+import type { MorroProInventoryOffer } from "./business-inventory-repository.js";
+
 import {
   bindReservationHolder,
   type TicketHolderProfile,
@@ -77,6 +79,13 @@ interface ReservationRow extends RowDataPacket {
 
 interface SumRow extends RowDataPacket {
   committed_quantity: string | number | null;
+}
+
+interface StorefrontRow extends InventoryRow, SumRow {
+  admission_subtype: string;
+  ticket_type: string;
+  tier_label: string | null;
+  display_order: number;
 }
 
 interface EventRow extends RowDataPacket {
@@ -578,6 +587,8 @@ export class MySqlTicketReservationRepository {
       publishedRevision: number;
       // Server-only snapshot price. Omission retains stock-only semantics.
       publishedPrice?: Readonly<{ currency: string; minorUnits: number }>;
+      // The earlier seller listing is never authoritative for the stock observation.
+      expectedInventory?: MorroProInventoryOffer;
     }>,
   ) {
     const id = normalizeTicketInventoryId(scope?.inventoryId);
@@ -595,6 +606,8 @@ export class MySqlTicketReservationRepository {
     )
       return null;
     const price = scope.publishedPrice;
+    const expected = scope.expectedInventory;
+    if (expected !== undefined && (!expected?.admission || !price)) return null;
     if (
       price !== undefined &&
       (!price ||
@@ -605,8 +618,8 @@ export class MySqlTicketReservationRepository {
     )
       return null;
     const observedAt = new Date().toISOString();
-    const [rows] = await this.pool.execute<(InventoryRow & SumRow)[]>(
-      `SELECT i.*, (
+    const [rows] = await this.pool.execute<StorefrontRow[]>(
+      `SELECT i.*, a.admission_subtype, a.ticket_type, a.tier_label, a.display_order, (
           SELECT COALESCE(SUM(r.quantity), 0) FROM ticketing_reservations r
           WHERE r.inventory_id = i.inventory_id AND
             (r.status = 'confirmed' OR (r.status = 'held' AND r.expires_at > ?))
@@ -645,6 +658,32 @@ export class MySqlTicketReservationRepository {
     )
       return null;
     const inventory = inventoryFromRow(row);
+    // All of these values and the committed quantity come from the same SELECT.
+    if (
+      expected &&
+      (expected.id !== inventory.id ||
+        expected.businessId !== scope.businessId ||
+        expected.destinationId !== inventory.destinationId ||
+        expected.productKind !== inventory.product.kind ||
+        expected.productReference !== inventory.product.reference ||
+        expected.label !== inventory.label ||
+        expected.currency !== inventory.unitAmount.currency ||
+        expected.unitAmountMinor !== inventory.unitAmount.minorUnits ||
+        expected.pricingVersion !== inventory.pricingVersion ||
+        expected.capacity !== inventory.capacity ||
+        expected.maxPerReservation !== inventory.maxPerReservation ||
+        expected.salesStartAt !== inventory.salesStartAt ||
+        expected.salesEndAt !== inventory.salesEndAt ||
+        expected.startsAt !== inventory.startsAt ||
+        expected.endsAt !== inventory.endsAt ||
+        expected.enabled !== inventory.enabled ||
+        expected.admission?.placeId !== scope.placeId ||
+        expected.admission.subtype !== row.admission_subtype ||
+        expected.admission.ticketType !== row.ticket_type ||
+        expected.admission.tierLabel !== row.tier_label ||
+        expected.admission.displayOrder !== row.display_order)
+    )
+      return null;
     const result = createTicketInventoryAvailability({
       inventory,
       observedAt,
@@ -662,6 +701,7 @@ export class MySqlTicketReservationRepository {
       observedAt,
       expiresAt: new Date(expiry).toISOString(),
       availableQuantity: result.remainingQuantity,
+      ...(expected ? { inventoryMatched: true as const } : {}),
     });
   }
 

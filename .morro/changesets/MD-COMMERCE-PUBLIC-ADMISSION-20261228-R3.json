@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-PUBLIC-ADMISSION-20261228-R3",
   "objective": "publish-scoped-admission-catalog-read-model-and-private-demonstrative-quote-without-reserving-or-paying",
-  "baseSha": "aced62fd1e70bd65613137f01c11ec3f106e95ac",
+  "baseSha": "732c390e0fb599b95f15829b629d2496500efbe1",
   "branch": "fix/commerce-public-admission-20261228-r3",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

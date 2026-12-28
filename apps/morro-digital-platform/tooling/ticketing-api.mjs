@@ -13,7 +13,11 @@ import {
   createCrmMySqlPoolFromEnvironment,
 } from "@touristic/crm-server";
 import { normalizeTicketingCheckoutHandoff } from "@touristic/ordering/ticketing-checkout";
-import { createTicketingReservationOrderApplicationService } from "@touristic/ordering/ticketing-reservation";
+import { previewAdmissionCart } from "@touristic/business";
+import {
+  createTicketingReservationOrderApplicationService,
+  quoteTicketingCart,
+} from "@touristic/ordering/ticketing-reservation";
 import {
   MySqlOrderRepository,
   MySqlTicketingOrderBindingRepository,
@@ -631,6 +635,7 @@ export function createTicketingApi({
   publicTransport: injectedPublicTransport,
   adminService: injectedAdminService,
   businessInventory: injectedBusinessInventory,
+  reservations: injectedReservations,
   notificationBridge: injectedNotificationBridge,
   runtimeModulesForTest,
 } = {}) {
@@ -640,6 +645,7 @@ export function createTicketingApi({
         publicTransport: injectedPublicTransport,
         adminService: injectedAdminService ?? null,
         businessInventory: injectedBusinessInventory ?? null,
+        reservations: injectedReservations ?? null,
         pools: [],
         processorTimer: null,
         processing: null,
@@ -1168,6 +1174,285 @@ export function createTicketingApi({
     await Promise.allSettled(pools.map((pool) => pool.end()));
   }
 
+  // Server-side projection only. Do not use the public /inventory route: a
+  // catalog binding, the admission profile and the published price must agree.
+  async function readPublishedAdmissions(
+    { businessId, destinationId, placeId, publishedRevision, currency, offers },
+    evidence,
+  ) {
+    const sessions = new Map();
+    const { businessInventory, reservations } = runtime ?? {};
+    if (
+      !businessInventory ||
+      !reservations ||
+      offers.length === 0 ||
+      offers.length > 100 ||
+      !Number.isSafeInteger(publishedRevision) ||
+      publishedRevision <= 0 ||
+      !/^[A-Z]{3}$/u.test(currency)
+    )
+      return sessions;
+
+    const bindings = await businessInventory.listCatalogBindings(
+      businessId,
+      offers.map((o) => o.id),
+    );
+    if (!bindings.length) return sessions;
+    const stock = await businessInventory.listByBusiness(businessId);
+    for (const offer of offers) {
+      const matches = bindings.filter((b) => b.offerId === offer.id);
+      const binding = matches[0];
+      if (
+        matches.length !== 1 ||
+        binding.businessId !== businessId ||
+        bindings.filter((b) => b.inventoryId === binding.inventoryId).length !==
+          1
+      )
+        continue;
+      const rows = stock.filter((r) => r.id === binding.inventoryId);
+      const row = rows[0];
+      const profile = row?.admission;
+      if (
+        rows.length !== 1 ||
+        row.businessId !== businessId ||
+        row.destinationId !== destinationId ||
+        offer.businessId !== businessId ||
+        offer.destinationId !== destinationId ||
+        offer.placeId !== placeId ||
+        row.enabled !== true ||
+        row.productKind !== "business_experience" ||
+        profile?.placeId !== placeId ||
+        !["sunset", "event", "party"].includes(profile.subtype) ||
+        row.currency !== currency ||
+        offer.price?.currency !== currency ||
+        !Number.isSafeInteger(row.unitAmountMinor) ||
+        row.unitAmountMinor <= 0 ||
+        row.unitAmountMinor !== offer.price.minorUnits ||
+        Date.parse(row.startsAt) !== Date.parse(offer.experienceStartsAt) ||
+        Date.parse(row.endsAt) !== Date.parse(offer.experienceEndsAt) ||
+        !(
+          Date.parse(row.startsAt) > Date.now() &&
+          Date.parse(row.endsAt) > Date.parse(row.startsAt)
+        ) ||
+        !Number.isSafeInteger(row.capacity) ||
+        row.capacity < 1 ||
+        !Number.isSafeInteger(row.maxPerReservation) ||
+        row.maxPerReservation <= 0
+      )
+        continue;
+
+      const { subtype, ticketType, tierLabel, displayOrder } = profile;
+      const variant = {
+        businessId,
+        destinationId,
+        placeId,
+        publishedRevision,
+        productKind: row.productKind,
+        subtype,
+        ticketType,
+        tierLabel,
+        displayOrder,
+      };
+      if (offer.status === "sold_out") {
+        sessions.set(
+          offer.id,
+          Object.freeze({ ...variant, availability: "sold_out" }),
+        );
+        continue;
+      }
+      // A missing observation is not evidence of sold-out inventory.
+      sessions.set(
+        offer.id,
+        Object.freeze({ ...variant, availability: "unavailable" }),
+      );
+      if (offer.status !== "active") continue;
+      const fact = await reservations.readStorefrontAvailability({
+        businessId,
+        destinationId,
+        placeId,
+        publishedRevision,
+        offerId: offer.id,
+        inventoryId: row.id,
+        publishedPrice: offer.price,
+        expectedInventory: row,
+      });
+      if (
+        fact?.inventoryMatched !== true ||
+        fact.inventoryId !== row.id ||
+        !Number.isSafeInteger(fact.availableQuantity) ||
+        fact.availableQuantity < 1 ||
+        fact.availableQuantity > row.capacity
+      )
+        continue;
+      const observed = Date.parse(fact.observedAt);
+      const expiry = Math.min(
+        Date.parse(fact.expiresAt),
+        Date.parse(row.salesEndAt),
+        Date.parse(row.startsAt),
+        offer.salesEndsAt === null ? Infinity : Date.parse(offer.salesEndsAt),
+      );
+      const now = Date.now();
+      if (!(
+        Date.parse(row.salesStartAt) <= observed &&
+        observed <= now &&
+        now < expiry &&
+        Date.parse(fact.expiresAt) <= observed + 60_000
+      ))
+        continue;
+      sessions.set(
+        offer.id,
+        Object.freeze({
+          ...variant,
+          availability: "available",
+          price: Object.freeze({
+            minorUnits: offer.price.minorUnits,
+            currency,
+          }),
+          observedAt: fact.observedAt,
+          expiresAt: new Date(expiry).toISOString(),
+          maxQuantity: Math.min(
+            row.maxPerReservation,
+            fact.availableQuantity,
+            offer.capacity ?? Infinity,
+          ),
+        }),
+      );
+      evidence?.set(sessions.get(offer.id), {
+        productId: offer.productId,
+        offerId: offer.id,
+        inventoryId: fact.inventoryId,
+        pricingVersion: row.pricingVersion,
+        availableQuantity: fact.availableQuantity,
+        startsAt: row.startsAt,
+        salesEndAt: row.salesEndAt,
+      });
+    }
+    return sessions;
+  }
+
+  // Only the selection crosses the client boundary. All ports are server-owned
+  // and request-scoped. Never call the guest/session issuer or checkout here.
+  async function quotePublishedAdmissionCart(selection, ports) {
+    try {
+      const { owner, placeId, resolveTraveler, readPublishedDetail } = ports;
+      if (
+        owner?.modules?.payments !== false ||
+        Object.keys(selection).sort().join("|") !==
+          "businessId|destinationId|lines|placeId|revisionId" ||
+        owner.id !== selection.destinationId ||
+        placeId !== selection.placeId ||
+        !Array.isArray(selection.lines) ||
+        !selection.lines.length ||
+        selection.lines.length > 100
+      )
+        return null;
+      const quantities = new Map();
+      for (const line of selection.lines) {
+        if (
+          Object.keys(line).sort().join("|") !== "offerId|quantity" ||
+          typeof line.offerId !== "string" ||
+          !line.offerId.trim() ||
+          quantities.has(line.offerId) ||
+          !Number.isSafeInteger(line.quantity) ||
+          line.quantity < 1 ||
+          line.quantity > 20
+        )
+          return null;
+        quantities.set(line.offerId, line.quantity);
+      }
+      const { revisionId, businessId } = selection;
+      const traveler = await resolveTraveler();
+      if (typeof traveler?.subject !== "string" || !traveler.subject.trim())
+        return null;
+
+      // A cached detail, deserialized projection or observation from another
+      // request cannot supply the private stock evidence for this quote.
+      const evidence = new WeakMap();
+      const detail = await readPublishedDetail({
+        readPublishedAdmissions: (input) =>
+          readPublishedAdmissions(input, evidence),
+      });
+      if (
+        detail?.profile?.id !== placeId ||
+        detail.revision.id !== revisionId ||
+        detail.actions.businessId !== businessId
+      )
+        return null;
+      const selected = new Map();
+      for (const id of quantities.keys()) {
+        const matches = detail.commerce.offers.filter((o) => o.id === id);
+        if (matches.length !== 1) return null;
+        selected.set(matches[0], quantities.get(id));
+      }
+      const preview = previewAdmissionCart(detail, owner, selected);
+      if (!preview) return null;
+      const scope = {
+        destinationId: owner.id,
+        businessId: detail.actions.businessId,
+        placeId: detail.profile.id,
+        publishedRevision: detail.revision.number,
+      };
+      const lines = [];
+      const quotes = [];
+      for (const [offer, quantity] of selected) {
+        const admission = offer.admission;
+        const fact = evidence.get(admission);
+        if (
+          !fact ||
+          offer.id !== fact.offerId ||
+          offer.productId !== fact.productId
+        )
+          return null;
+        const line = {
+          offerId: fact.offerId,
+          productId: fact.productId,
+          inventoryId: fact.inventoryId,
+          pricingVersion: fact.pricingVersion,
+          quantity,
+        };
+        lines.push(line);
+        quotes.push({
+          ...scope,
+          ...line,
+          unitAmount: admission.price,
+          totalAmount: {
+            currency: admission.price.currency,
+            minorUnits: admission.price.minorUnits * quantity,
+          },
+          availableQuantity: fact.availableQuantity,
+          maxPerReservation: admission.maxQuantity,
+          observedAt: admission.observedAt,
+          expiresAt: admission.expiresAt,
+          startsAt: fact.startsAt,
+          salesEndAt: fact.salesEndAt,
+        });
+      }
+      const quote = quoteTicketingCart(
+        {
+          requestKey: randomUUID(),
+          publishedRevision: scope.publishedRevision,
+          lines,
+        },
+        {
+          ...scope,
+          holderReference: traveler.subject,
+          now: new Date().toISOString(),
+          quotes,
+        },
+      );
+      if (
+        quote.amount.minorUnits !== preview.subtotalMinorUnits ||
+        quote.amount.currency !== preview.currency ||
+        Date.parse(quote.expiresAt) <= Date.now()
+      )
+        return null;
+      // Never serialize the internal identity or a hypothetical hold ceiling.
+      return Object.freeze({ ...preview, expiresAt: quote.expiresAt });
+    } catch {
+      return null;
+    }
+  }
+
   async function actionFactsForOffers({ businessId, offerIds } = {}) {
     if (!runtime?.publicTransport || !runtime?.businessInventory) {
       return Object.freeze([]);
@@ -1325,6 +1610,8 @@ export function createTicketingApi({
     },
     start,
     stop,
+    readPublishedAdmissions: (input) => readPublishedAdmissions(input),
+    quotePublishedAdmissionCart,
     async reservationPayable(id, context) {
       if (
         !runtime?.reservations ||

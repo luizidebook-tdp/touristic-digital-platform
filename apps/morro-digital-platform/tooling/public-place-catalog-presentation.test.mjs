@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { publicPlaceCatalogText } from "../src/map/public-place-catalog-presentation.js";
 // Executes the production catalog reader against the persisted-snapshot boundary.
 import { createCatalogRuntime } from "./catalog-platform-runtime.mjs";
+import { createTicketingApi } from "./ticketing-api.mjs";
 
 const place = {
   id: "place-a",
@@ -529,5 +530,495 @@ describe("published catalog identity within one revision", () => {
       expect(result.products).toHaveLength(2);
       expect(result.offers).toEqual([]);
     }
+  });
+});
+
+describe("scoped read-only admission projection", () => {
+  function fixture(id = place.destinationId) {
+    const now = Date.now();
+    const at = (seconds) => new Date(now + seconds * 1000).toISOString();
+    const venue = {
+      ...place,
+      destinationId: id,
+      capabilities: { enabled: ["tickets"] },
+    };
+    const owner = {
+      id,
+      currency: "BRL",
+      modules: {
+        map: true,
+        marketplace: true,
+        payments: false,
+        booking: false,
+      },
+    };
+    const item = { ...product, destinationId: id };
+    const offer = {
+      ...item,
+      id: "lot-a",
+      productId: item.id,
+      price: { currency: "BRL", minorUnits: 703 },
+      capacity: 8,
+      salesStartsAt: at(-300),
+      salesEndsAt: at(400),
+      experienceStartsAt: at(600),
+      experienceEndsAt: at(800),
+    };
+    const inventory = {
+      id: "inv-a",
+      businessId: item.businessId,
+      destinationId: id,
+      productKind: "business_experience",
+      capacity: 12,
+      maxPerReservation: 3,
+      enabled: true,
+      unitAmountMinor: 703,
+      currency: "BRL",
+      salesStartAt: at(-100),
+      salesEndAt: at(300),
+      startsAt: at(600),
+      endsAt: at(800),
+      admission: {
+        placeId: venue.id,
+        subtype: "sunset",
+        ticketType: "General",
+        tierLabel: "A",
+        displayOrder: 0,
+      },
+    };
+    const binding = {
+      businessId: item.businessId,
+      offerId: offer.id,
+      inventoryId: inventory.id,
+    };
+    const observation = {
+      inventoryId: inventory.id,
+      observedAt: at(-1),
+      expiresAt: at(45),
+      availableQuantity: 7,
+      inventoryMatched: true,
+    };
+    const bindings = [binding];
+    const offers = [offer];
+    const inventoryRows = [inventory];
+    const handle = vi.fn();
+    const listCatalogBindings = vi.fn(async () => bindings);
+    const readStorefrontAvailability = vi.fn(async () => observation);
+    const api = createTicketingApi({
+      publicTransport: { handle },
+      businessInventory: {
+        listCatalogBindings,
+        listByBusiness: async () => inventoryRows,
+      },
+      reservations: { readStorefrontAvailability },
+    });
+    const execute = vi.fn(async () => [
+      [{ catalog_json: { products: [item], offers, menus: [] } }],
+    ]);
+    const catalog = createCatalogRuntime({ execute }, api);
+    const read = () => catalog.getPublicCommerce(venue, 3, owner);
+    return {
+      api,
+      at,
+      venue,
+      owner,
+      offer,
+      offers,
+      inventory,
+      inventoryRows,
+      binding,
+      bindings,
+      observation,
+      handle,
+      listCatalogBindings,
+      readStorefrontAvailability,
+      read,
+      execute,
+    };
+  }
+
+  it.each(["morro-de-sao-paulo", "itacare"])(
+    "binds only the published lot under %s without opening checkout",
+    async (id) => {
+      const f = fixture(id);
+      const result = await f.read();
+      expect(f.execute.mock.calls[0][1]).toEqual([
+        place.id,
+        place.businessId,
+        id,
+        3,
+      ]);
+      expect(f.readStorefrontAvailability).toHaveBeenCalledWith({
+        businessId: place.businessId,
+        destinationId: id,
+        placeId: place.id,
+        publishedRevision: 3,
+        offerId: f.offer.id,
+        inventoryId: f.inventory.id,
+        publishedPrice: f.offer.price,
+        expectedInventory: f.inventory,
+      });
+      expect(result.offers[0]).toMatchObject({
+        price: null,
+        admission: {
+          price: f.offer.price,
+          subtype: "sunset",
+          ticketType: "General",
+          tierLabel: "A",
+          availability: "available",
+          businessId: place.businessId,
+          placeId: place.id,
+          publishedRevision: 3,
+          destinationId: id,
+          maxQuantity: 3,
+        },
+      });
+      expect(JSON.stringify(result)).not.toMatch(
+        /inventoryId|availableQuantity|capacity|productReference|pricingVersion/u,
+      );
+      expect(f.handle).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps two dated sessions on one product distinct and caps against the published and observed quantities", async () => {
+    const f = fixture();
+    f.offer.capacity = 1;
+    f.offers.push({
+      ...f.offer,
+      id: "lot-b",
+      capacity: 7,
+      experienceStartsAt: f.at(1200),
+      experienceEndsAt: f.at(1500),
+    });
+    f.bindings.push({ ...f.binding, offerId: "lot-b", inventoryId: "inv-b" });
+    f.inventoryRows.push({
+      ...f.inventory,
+      id: "inv-b",
+      startsAt: f.at(1200),
+      endsAt: f.at(1500),
+      admission: { ...f.inventory.admission, subtype: "party", tierLabel: "B" },
+    });
+    f.readStorefrontAvailability.mockImplementation(
+      async ({ inventoryId }) => ({
+        ...f.observation,
+        inventoryId,
+        availableQuantity: 2,
+      }),
+    );
+    const result = await f.read();
+    expect(result.products).toHaveLength(1);
+    expect(
+      result.offers.map((o) => [
+        o.id,
+        o.experienceStartsAt,
+        o.admission.subtype,
+        o.admission.maxQuantity,
+      ]),
+    ).toEqual([
+      ["lot-a", f.at(600), "sunset", 1],
+      ["lot-b", f.at(1200), "party", 2],
+    ]);
+  });
+
+  it("rechecks the first observation after a slow second read", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      f.offers.push({ ...f.offer, id: "lot-b" });
+      f.bindings.push({ ...f.binding, offerId: "lot-b", inventoryId: "inv-b" });
+      f.inventoryRows.push({ ...f.inventory, id: "inv-b" });
+      f.readStorefrontAvailability
+        .mockResolvedValueOnce(f.observation)
+        .mockImplementationOnce(async () => {
+          vi.advanceTimersByTime(46000);
+          return {
+            ...f.observation,
+            inventoryId: "inv-b",
+            observedAt: f.at(46),
+            expiresAt: f.at(80),
+          };
+        });
+      const result = await f.read();
+      expect(result.offers[0].admission?.availability).not.toBe("available");
+      expect(result.offers[0].price).toBeNull();
+      expect(result.offers[1].admission?.availability).toBe("available");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never falls back to the old price calculator when ticketing is disabled or payments are not explicitly off", async () => {
+    const f = fixture();
+    const api = createTicketingApi({
+      authApi: {},
+      getEnvironmentValue: () => "",
+      audit: () => {},
+    });
+    await api.start();
+    const result = await createCatalogRuntime(
+      { execute: f.execute },
+      api,
+    ).getPublicCommerce(f.venue, 3, f.owner);
+    expect(result.offers[0].price).toBeNull();
+    expect(result.offers[0].admission).toBeUndefined();
+    for (const flag of [true, undefined]) {
+      f.owner.modules.payments = flag;
+      expect((await f.read()).offers[0].price).toBeNull();
+    }
+    expect(f.listCatalogBindings).not.toHaveBeenCalled();
+  });
+
+  it("keeps sparse older snapshot rows informational without inferring a sales window", async () => {
+    const f = fixture();
+    delete f.offer.salesStartsAt;
+    const result = await f.read();
+    expect(result.offers[0]).toMatchObject({ id: f.offer.id, price: null });
+    expect(f.readStorefrontAvailability).not.toHaveBeenCalled();
+  });
+
+  it("omits sold-out prices, closed sales and inactive offers", async () => {
+    const f = fixture();
+    f.offer.status = "sold_out";
+    f.offers.push(
+      { ...f.offer, id: "future", status: "active", salesStartsAt: f.at(50) },
+      { ...f.offer, id: "ended", status: "active", salesEndsAt: f.at(-10) },
+      { ...f.offer, id: "wrong", status: "active", salesEndsAt: "bad" },
+      { ...f.offer, id: "paused", status: "paused" },
+    );
+    const result = await f.read();
+    expect(result.offers).toHaveLength(1);
+    expect(result.offers[0]).toMatchObject({
+      price: null,
+      admission: { availability: "sold_out" },
+    });
+    expect(f.readStorefrontAvailability).not.toHaveBeenCalled();
+  });
+
+  it("never reads ticket stock without the exact owner, modules and capability", async () => {
+    for (const mutate of [
+      (f) => (f.owner.id = "other"),
+      (f) => (f.owner.modules.map = false),
+      (f) => (f.owner.modules.marketplace = false),
+      (f) => (f.owner.modules.payments = true),
+      (f) => delete f.owner.modules.payments,
+      (f) => (f.venue.capabilities.enabled = []),
+      (f) => (f.offer.placeId = "other"),
+      (f) => (f.offer.destinationId = "other"),
+      (f) => (f.offer.businessId = "other"),
+    ]) {
+      const f = fixture();
+      mutate(f);
+      expect((await f.read()).offers[0]?.admission).toBeUndefined();
+      expect(f.listCatalogBindings).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not substitute another venue, ambiguous binding, category, amount, date or disabled inventory", async () => {
+    for (const mutate of [
+      (f) => (f.binding.businessId = "other"),
+      (f) => f.bindings.push({ ...f.binding }),
+      (f) => f.bindings.push({ ...f.binding, offerId: "other" }),
+      (f) => f.inventoryRows.push({ ...f.inventory }),
+      (f) => (f.inventory.enabled = false),
+      (f) => (f.inventory.businessId = "other"),
+      (f) => (f.inventory.destinationId = "other"),
+      (f) => (f.inventory.admission.placeId = "other"),
+      (f) => (f.inventory.productKind = "transport"),
+      (f) => (f.inventory.admission.subtype = "unknown"),
+      (f) => (f.inventory.currency = "EUR"),
+      (f) => f.inventory.unitAmountMinor++,
+      (f) => (f.inventory.startsAt = f.at(777)),
+    ]) {
+      const f = fixture();
+      mutate(f);
+      const result = await f.read();
+      expect(result.offers[0].admission).toBeUndefined();
+      expect(result.offers[0].price).toBeNull();
+      expect(f.readStorefrontAvailability).not.toHaveBeenCalled();
+    }
+  });
+
+  it("never treats missing, stale or invalid stock as available, or invents a sellout", async () => {
+    for (const change of [
+      null,
+      { inventoryId: "wrong" },
+      { inventoryMatched: undefined },
+      { inventoryMatched: false },
+      { availableQuantity: 0 },
+      { availableQuantity: 13 },
+      { observedAt: "2099-01-01T00:00:00Z" },
+      { expiresAt: "1999-01-01T00:00:00Z" },
+      { expiresAt: "2099-01-01T00:00:00Z" },
+    ]) {
+      const f = fixture();
+      f.readStorefrontAvailability.mockResolvedValue(
+        change && { ...f.observation, ...change },
+      );
+      expect((await f.read()).offers[0]).toMatchObject({
+        price: null,
+        admission: { availability: "unavailable" },
+      });
+    }
+    const f = fixture();
+    f.readStorefrontAvailability.mockRejectedValue(new Error("unavailable"));
+    const result = await f.read();
+    expect(result.products).toHaveLength(1);
+    expect(result.offers[0].price).toBeNull();
+    expect(f.handle).not.toHaveBeenCalled();
+  });
+
+  describe("request-bound admission quote", () => {
+    function prepare() {
+      const f = fixture();
+      f.inventory.pricingVersion = "session-v1";
+      f.offers.push({
+        ...f.offer,
+        id: "party",
+        experienceStartsAt: f.at(1200),
+        experienceEndsAt: f.at(1500),
+        salesEndsAt: f.at(24),
+      });
+      f.bindings.push({ ...f.binding, offerId: "party", inventoryId: "inv-b" });
+      f.inventoryRows.push({
+        ...f.inventory,
+        id: "inv-b",
+        startsAt: f.at(1200),
+        endsAt: f.at(1500),
+        admission: { ...f.inventory.admission, subtype: "party" },
+      });
+      f.readStorefrontAvailability.mockImplementation(
+        async ({ inventoryId }) => ({
+          ...f.observation,
+          inventoryId,
+        }),
+      );
+      const owner = { ...f.owner, timezone: "America/Bahia" };
+      const selection = {
+        destinationId: owner.id,
+        placeId: f.venue.id,
+        businessId: f.venue.businessId,
+        revisionId: "r3",
+        lines: [
+          { offerId: "lot-a", quantity: 2 },
+          { offerId: "party", quantity: 1 },
+        ],
+      };
+      const ports = {
+        owner,
+        placeId: f.venue.id,
+        resolveTraveler: vi.fn(async () => ({ subject: "synthetic-subject" })),
+        readPublishedDetail: vi.fn(async (reader) => ({
+          profile: { ...f.venue, capabilities: ["tickets"] },
+          actions: {
+            placeId: f.venue.id,
+            businessId: f.venue.businessId,
+            destinationId: owner.id,
+          },
+          revision: { id: "r3", number: 3 },
+          partial: { commerce: "ready", actions: "ready" },
+          commerce: await createCatalogRuntime(
+            { execute: f.execute },
+            reader,
+          ).getPublicCommerce(f.venue, 3, owner),
+        })),
+      };
+      const quote = () => f.api.quotePublishedAdmissionCart(selection, ports);
+      return { f, ports, selection, quote };
+    }
+
+    it("quotes both lots with the earliest cutoff and no private identifiers", async () => {
+      const { f, quote } = prepare();
+      const result = await quote();
+      expect(result).toMatchObject({
+        mode: "demo",
+        subtotalMinorUnits: 2109,
+        currency: "BRL",
+        expiresAt: f.at(24),
+        lines: [
+          { subtype: "sunset", quantity: 2 },
+          { subtype: "party", quantity: 1 },
+        ],
+      });
+      expect(JSON.stringify(result)).not.toMatch(
+        /synthetic-subject|inv-a|inv-b|session-v1|hold|identity|requestKey|availableQuantity/iu,
+      );
+      expect(f.readStorefrontAvailability).toHaveBeenCalledTimes(2);
+      expect(f.handle).not.toHaveBeenCalled();
+      for (const [sql] of f.execute.mock.calls)
+        expect(sql.trim()).toMatch(/^SELECT /iu);
+    });
+
+    it("requires a verified traveler and never mints a guest", async () => {
+      const { f, ports, quote } = prepare();
+      ports.resolveTraveler
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error("offline"));
+      expect(await quote()).toBeNull();
+      expect(await quote()).toBeNull();
+      expect(ports.readPublishedDetail).not.toHaveBeenCalled();
+      expect(f.handle).not.toHaveBeenCalled();
+    });
+
+    it("rejects stale, substituted and client-selected authority", async () => {
+      for (const change of [
+        ({ selection: s }) => {
+          s.businessId = "other";
+        },
+        ({ selection: s }) => {
+          s.placeId = "other";
+        },
+        ({ selection: s }) => {
+          s.destinationId = "other";
+        },
+        ({ selection: s }) => {
+          s.revisionId = "r2";
+        },
+        ({ selection: s }) => {
+          s.holderReference = "other";
+        },
+        ({ selection: s }) => {
+          s.lines[0].unitMinorUnits = 1;
+        },
+        ({ selection: s }) => {
+          s.lines[0].offerId = "party";
+        },
+        ({ selection: s }) => {
+          s.lines[0].quantity = 4;
+        },
+        ({ ports: p }) => {
+          p.owner.modules.payments = true;
+        },
+        ({ f }) => {
+          f.inventory.pricingVersion = "";
+        },
+        ({ f }) => {
+          f.observation.availableQuantity = 1;
+        },
+        ({ f }) => {
+          f.observation.expiresAt = f.at(0);
+        },
+        ({ f }) => {
+          f.bindings[1].inventoryId = "inv-a";
+        },
+      ]) {
+        const c = prepare();
+        change(c);
+        expect(await c.quote()).toBeNull();
+        expect(c.f.handle).not.toHaveBeenCalled();
+      }
+    });
+
+    it("cannot replay a prior detail even for a matching publication", async () => {
+      const { ports, quote } = prepare();
+      const read = ports.readPublishedDetail.getMockImplementation();
+      let detail;
+      ports.readPublishedDetail.mockImplementation(
+        async (reader) => (detail ??= await read(reader)),
+      );
+      expect(await quote()).not.toBeNull();
+      expect(await quote()).toBeNull();
+      ports.readPublishedDetail.mockResolvedValueOnce(structuredClone(detail));
+      expect(await quote()).toBeNull();
+    });
   });
 });
