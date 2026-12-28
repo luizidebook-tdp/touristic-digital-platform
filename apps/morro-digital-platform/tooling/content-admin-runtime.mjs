@@ -39,6 +39,7 @@ function mappedError(error) {
 export function createContentAdminRuntime({
   resolveEditorialSource,
   resolveOsmDraftPlan,
+  provisionOsmVerification,
   getEnvironmentValue = (key) => process.env[key] ?? "",
 } = {}) {
   const databaseUrl = String(
@@ -251,7 +252,13 @@ export function createContentAdminRuntime({
   }
 
   async function adminTransition(id, input, reviewer) {
-    let review;
+    let review, completeSnapshot;
+    if (input.reviewMode !== undefined && reviewer === undefined)
+      return Object.freeze({
+        status: "unavailable",
+        data: null,
+        error: "CONTENT_REVIEW_EVIDENCE_UNAVAILABLE",
+      });
     if (reviewer !== undefined) {
       const denied = Object.freeze({
         status: "unavailable",
@@ -277,14 +284,45 @@ export function createContentAdminRuntime({
         )
           return mappedError(new Error("CONTENT_CONCURRENT_UPDATE"));
         // Only the server resolves the source. Do not derive bindings from request fields.
-        const source = await resolveEditorialSource(
+        const resolved = await resolveEditorialSource(
           Object.freeze({
             destinationId: doc.destinationId,
             documentId: doc.id,
             revision: doc.version,
           }),
         );
-        if (!source) return denied;
+        if (!resolved) return denied;
+        const source =
+          input.reviewMode === "human-verified-osm-snapshot-v1"
+            ? structuredClone(resolved)
+            : resolved;
+        const { authorizeSnapshotMutation, ...originalReviewer } = reviewer;
+        const snapshotMode =
+          input.reviewMode === "human-verified-osm-snapshot-v1";
+        const selection = Object.freeze({
+          destinationId: doc.destinationId,
+          documentId: doc.id,
+          revision: doc.version,
+        });
+        const authorizeSnapshot = async (phase) => {
+          if (typeof authorizeSnapshotMutation !== "function") return null;
+          const authorized = await authorizeSnapshotMutation(
+            doc,
+            source,
+            phase,
+          );
+          if (
+            !authorized ||
+            !isDeepStrictEqual(await resolveEditorialSource(selection), source)
+          )
+            return null;
+          return authorized;
+        };
+        if (snapshotMode && typeof provisionOsmVerification === "function") {
+          const operator = await authorizeSnapshot("provision");
+          if (!operator) return denied;
+          await provisionOsmVerification(source, doc, operator);
+        }
         const { openEditorialEvidence } =
           await import("./content-osm-evidence.mjs");
         const reader = await openEditorialEvidence(
@@ -292,7 +330,18 @@ export function createContentAdminRuntime({
           source.bindings,
           source.scope,
         );
-        review = reader?.forReview(doc, reviewer, input.reviewMode);
+        if (snapshotMode) {
+          // Even when provisioning is disabled or files already exist, the
+          // explicit snapshot publication needs a fresh scoped durable audit.
+          const authorized = await authorizeSnapshot("publish");
+          if (!authorized || typeof authorized.complete !== "function")
+            return denied;
+          const { complete, ...personal } = authorized;
+          review = reader?.forReview(doc, personal, input.reviewMode);
+          completeSnapshot = complete;
+        } else {
+          review = reader?.forReview(doc, originalReviewer, input.reviewMode);
+        }
         if (!review) return denied;
       } catch {
         return denied;
@@ -301,6 +350,20 @@ export function createContentAdminRuntime({
     if (!service) return unavailable();
     try {
       const data = await service.transition(id, input, review);
+      if (completeSnapshot) {
+        let completed = false;
+        try {
+          completed = (await completeSnapshot(data)) === true;
+        } catch {
+          // The row may be published; no success without its durable receipt.
+        }
+        if (!completed)
+          return Object.freeze({
+            status: "unavailable",
+            data: null,
+            error: "CONTENT_PUBLICATION_AUDIT_PENDING",
+          });
+      }
       return Object.freeze({ status: "updated", data });
     } catch (error) {
       return mappedError(error);

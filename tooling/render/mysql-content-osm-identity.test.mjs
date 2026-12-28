@@ -8,6 +8,8 @@ import {
   checkOsmProvision,
   inspectOsmIdentity,
   provisionOsmDraft,
+  provisionOsmVerification,
+  readOsmSnapshotVerification,
   readOsmNode,
 } from "./mysql-content-osm-identity.mjs";
 
@@ -638,4 +640,194 @@ test("snapshot: a raw replacement during the envelope link cannot report success
   await assert.rejects(run(binding), /OSM_PROVISION_INVALID/);
   assert.ok(replaced);
   assert.equal(await readOsmNode(out, binding), null);
+});
+
+async function verificationSandbox(t) {
+  const s = await sandbox(t);
+  const secret = join(s.root, "etc/secrets");
+  const captured = capture({
+    ...snapshot,
+    elements: [
+      { ...sampleNode, tags: { tourism: "hotel", name: "Synthetic" } },
+    ],
+  });
+  await fs.writeFile(join(secret, captured.name), captured.bytes);
+  await fs.writeFile(s.src, captured.json);
+  assert.equal(await s.run(captured.binding), true);
+  const now = Date.now();
+  const doc = {
+    id: s.plan.binding.documentId,
+    destinationId: s.plan.binding.destinationId,
+    kind: "place",
+    locale: s.plan.binding.locale,
+    sourceReference: captured.binding.sourceReference,
+    version: 1,
+    status: "draft",
+    updatedAt: new Date(now - 3000).toISOString(),
+    fields: {
+      title: "Synthetic",
+      osmVersion: captured.binding.osmVersion,
+      osmLatitude: 1,
+      osmLongitude: 2,
+      osmGeoSourceProvenance: "source-reported-snapshot-review-only",
+      osmGeoSourceFileSha256: captured.binding.fileSha256,
+      osmGeoSourceRawSha256: captured.binding.rawSha256,
+    },
+  };
+  const tuple = {
+    destinationId: doc.destinationId,
+    documentId: doc.id,
+    locale: doc.locale,
+    sourceReference: doc.sourceReference,
+    revision: doc.version,
+    osmVersion: doc.fields.osmVersion,
+    expectedStatus: doc.status,
+    expectedUpdatedAt: doc.updatedAt,
+    fileSha256: captured.binding.fileSha256,
+    rawSha256: captured.binding.rawSha256,
+  };
+  const reviewer = {
+    reviewerSubject: "fixture-reviewer",
+    reviewerRole: "PLATFORM_OWNER",
+    capability: "content.manage",
+    delegated: false,
+    stepUp: "confirmed",
+    verificationProvisionAuthorized: true,
+  };
+  const proof = Buffer.from("synthetic independent evidence only");
+  const record = {
+    ...tuple,
+    schema: "human-verified-osm-snapshot-v1",
+    title: "Synthetic",
+    category: "hotels",
+    latitude: 1,
+    longitude: 2,
+    sourceReportedSnapshotAt: snapshot.osm3s.timestamp_osm_base,
+    sourceReportedEditAt: sampleNode.timestamp,
+    sourceReceivedAt: "2020-01-01T00:06:00.000Z",
+    verifierSubject: reviewer.reviewerSubject,
+    verifiedAt: new Date(now - 2000).toISOString(),
+    validUntil: new Date(now + 60000).toISOString(),
+    independentReference: "synthetic fixture",
+    independentEvidenceSha256: sha(proof),
+    facts: { identity: true, location: true, category: true, current: true },
+  };
+  async function stage(change = {}, bytes = proof) {
+    const r = { ...record, ...change };
+    const json = JSON.stringify(r);
+    const binding = { ...tuple, verificationSha256: sha(json) };
+    const name = "verification-" + binding.verificationSha256 + ".json";
+    const proofName = "verification-evidence-" + r.independentEvidenceSha256;
+    await fs.writeFile(join(secret, name), json);
+    await fs.writeFile(join(secret, proofName), bytes);
+    const run = (
+      change = {},
+      who = reviewer,
+      current = doc,
+      scope = s.plan.scope,
+    ) =>
+      provisionOsmVerification(
+        { directory: output, scope, bindings: [{ ...binding, ...change }] },
+        current,
+        who,
+        "/code",
+        "/files",
+        (lat, lon) => lat === 1 && lon === 2,
+      );
+    return { binding, name, proofName, run, json };
+  }
+  return { ...s, secret, doc, tuple, reviewer, proof, record, stage };
+}
+
+test("verification provision: personal durable review, immutable files and replay", async (t) => {
+  const s = await verificationSandbox(t);
+  const v = await s.stage();
+  await fs.writeFile(join(s.secret, "unselected"), "not selected");
+  assert.equal(await v.run(), true);
+  const outputFile = join(s.out, v.name);
+  const inode = (await fs.stat(outputFile)).ino;
+  assert.equal((await fs.stat(outputFile)).mode & 0o777, 0o600);
+  assert.equal((await fs.stat(join(s.out, v.proofName))).mode & 0o777, 0o600);
+  assert.equal(await fs.readFile(outputFile, "utf8"), v.json);
+  assert.deepEqual(await fs.readFile(join(s.out, v.proofName)), s.proof);
+  assert.ok(await readOsmSnapshotVerification(output, v.binding));
+  await fs.unlink(join(s.secret, v.name));
+  await fs.unlink(join(s.secret, v.proofName));
+  assert.equal(await v.run(), true);
+  assert.equal((await fs.stat(outputFile)).ino, inode);
+  assert.ok(!(await fs.readdir(s.out)).includes("unselected"));
+});
+
+test("verification provision: disabled, wrong deployment, delegation, stale tuple never copy", async (t) => {
+  const s = await verificationSandbox(t);
+  const v = await s.stage();
+  const before = (await fs.readdir(s.out)).sort();
+  const calls = s.calls.length;
+  delete process.env.CONTENT_OSM_PROVISION_ENABLED;
+  assert.equal(await v.run(), false);
+  process.env = { ...staging, RENDER_SERVICE_ID: "prod" };
+  await assert.rejects(v.run());
+  process.env = { ...staging };
+  for (const change of [
+    { verificationProvisionAuthorized: false },
+    { delegated: true },
+    { reviewerRole: "AFFILIATE" },
+    { stepUp: "not-required" },
+  ])
+    await assert.rejects(v.run({}, { ...s.reviewer, ...change }));
+  await assert.rejects(v.run({ sourceReference: "osm:node:../71" }));
+  await assert.rejects(v.run({ publishedAt: new Date().toISOString() }));
+  await assert.rejects(v.run({ destinationId: "foreign" }));
+  await assert.rejects(v.run({}, s.reviewer, { ...s.doc, version: 2 }));
+  for (const change of [
+    { center: undefined },
+    { center: { longitude: 2 } },
+    { center: { latitude: NaN, longitude: 2 } },
+    { radiusMeters: undefined },
+    { radiusMeters: 99 },
+    { radiusMeters: 100001 },
+  ])
+    await assert.rejects(
+      v.run({}, s.reviewer, s.doc, {
+        ...s.plan.scope,
+        destination: { ...s.plan.scope.destination, ...change },
+      }),
+    );
+  assert.equal(s.calls.length, calls);
+  assert.deepEqual((await fs.readdir(s.out)).sort(), before);
+});
+
+test("verification provision: unverified, expired, mismatched evidence never copies", async (t) => {
+  const s = await verificationSandbox(t);
+  const before = (await fs.readdir(s.out)).sort();
+  for (const change of [
+    { facts: { ...s.record.facts, location: false } },
+    { verifierSubject: "different-reviewer" },
+    { validUntil: new Date(Date.now() - 1000).toISOString() },
+    { title: "different title" },
+    { latitude: 3 },
+    { sourceReportedEditAt: "2026-01-01T00:00:00Z" },
+  ]) {
+    const v = await s.stage(change);
+    await assert.rejects(v.run());
+    assert.deepEqual((await fs.readdir(s.out)).sort(), before);
+  }
+  let v = await s.stage({}, Buffer.from("changed bytes"));
+  await assert.rejects(v.run());
+  assert.deepEqual((await fs.readdir(s.out)).sort(), before);
+  v = await s.stage();
+  await fs.unlink(join(s.secret, v.name));
+  await fs.symlink(s.src, join(s.secret, v.name));
+  await assert.rejects(v.run());
+  assert.deepEqual((await fs.readdir(s.out)).sort(), before);
+});
+
+test("verification provision: conflicting private proof never overwritten", async (t) => {
+  const s = await verificationSandbox(t);
+  const v = await s.stage();
+  const outputProof = join(s.out, v.proofName);
+  await fs.writeFile(outputProof, "conflict", { mode: 0o600 });
+  await assert.rejects(v.run());
+  assert.equal(await fs.readFile(outputProof, "utf8"), "conflict");
+  assert.ok(!(await fs.readdir(s.out)).includes(v.name));
 });

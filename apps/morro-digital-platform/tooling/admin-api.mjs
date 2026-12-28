@@ -3008,6 +3008,140 @@ export function createAdminApi({
                     capability: "content.manage",
                     delegated: false,
                     stepUp: "confirmed",
+                    async authorizeSnapshotMutation(doc, source, phase) {
+                      if (
+                        !["provision", "publish"].includes(phase) ||
+                        auditStore.durability?.() !== "mysql-append-only"
+                      )
+                        return undefined;
+                      const destination = source?.scope?.destination;
+                      const b = source?.bindings?.[0];
+                      if (
+                        source?.scope?.source !== "destination-owner" ||
+                        destination?.id !== doc?.destinationId ||
+                        destination?.modules?.map !== true ||
+                        source.bindings?.length !== 1 ||
+                        !b ||
+                        doc.kind !== "place" ||
+                        b.documentId !== doc.id ||
+                        b.destinationId !== doc.destinationId ||
+                        b.locale !== doc.locale ||
+                        b.sourceReference !== doc.sourceReference ||
+                        b.revision !== doc.version ||
+                        b.osmVersion !== doc.fields?.osmVersion ||
+                        b.expectedStatus !== doc.status ||
+                        b.expectedUpdatedAt !== doc.updatedAt ||
+                        b.fileSha256 !== doc.fields?.osmGeoSourceFileSha256 ||
+                        b.rawSha256 !== doc.fields?.osmGeoSourceRawSha256 ||
+                        ![
+                          b.fileSha256,
+                          b.rawSha256,
+                          b.verificationSha256,
+                        ].every(
+                          (v) =>
+                            typeof v === "string" && /^[a-f0-9]{64}$/u.test(v),
+                        ) ||
+                        Object.hasOwn(b, "publishedAt")
+                      )
+                        return undefined;
+                      const authorize = async () => {
+                        const live = await authApi.resolveSession(request);
+                        if (
+                          !live?.sessionId ||
+                          live.sessionId !== actor.sessionId ||
+                          !live.subject ||
+                          live.subject !== actor.subject ||
+                          live.role !== actor.role ||
+                          !Number.isSafeInteger(live.expiresAt) ||
+                          live.expiresAt <= Math.floor(Date.now() / 1000) ||
+                          !authorizeCapability(live, "content.manage", {
+                            mutation: true,
+                          }).allowed ||
+                          !authApi.authorizeMutation(request, live).allowed ||
+                          supportContext(request, live) ||
+                          signedSupportSession(request, live) ||
+                          !stepUpContext(request, live) ||
+                          auditStore.durability?.() !== "mysql-append-only"
+                        )
+                          return undefined;
+                        const role = canonicalAuthRole(live.role);
+                        if (
+                          role !== "PLATFORM_OWNER" &&
+                          role !== "PLATFORM_ADMIN"
+                        )
+                          return undefined;
+                        return Object.freeze({
+                          reviewerSubject: live.subject,
+                          reviewerRole: role,
+                          capability: "content.manage",
+                          delegated: false,
+                          stepUp: "confirmed",
+                          ...(phase === "provision"
+                            ? { verificationProvisionAuthorized: true }
+                            : {}),
+                        });
+                      };
+                      const current = await authorize();
+                      if (!current) return undefined;
+                      const event = {
+                        action: `control-center.content.osm-snapshot-${phase}`,
+                        entityType: "content_document",
+                        entityId: doc.id,
+                        previousState: {
+                          revision: doc.version,
+                          status: doc.status,
+                          updatedAt: doc.updatedAt,
+                          locale: doc.locale,
+                          sourceReference: doc.sourceReference,
+                          osmVersion: b.osmVersion,
+                          fileSha256: b.fileSha256,
+                          rawSha256: b.rawSha256,
+                          verificationSha256: b.verificationSha256,
+                        },
+                      };
+                      if (
+                        !(await audit(
+                          request,
+                          actor,
+                          { ...event, result: "attempt" },
+                          destination.id,
+                        ))
+                      )
+                        return undefined;
+                      const fresh = await authorize();
+                      if (!isDeepStrictEqual(fresh, current)) return undefined;
+                      if (phase !== "publish") return fresh;
+                      return Object.freeze({
+                        ...fresh,
+                        async complete(data) {
+                          if (
+                            auditStore.durability?.() !== "mysql-append-only" ||
+                            data?.id !== doc.id ||
+                            data.destinationId !== destination.id ||
+                            data.status !== "published" ||
+                            typeof data.publishedAt !== "string"
+                          )
+                            return false;
+                          return (
+                            (await audit(
+                              request,
+                              actor,
+                              {
+                                ...event,
+                                result: "success",
+                                newState: {
+                                  revision: data.version,
+                                  status: data.status,
+                                  publishedAt: data.publishedAt,
+                                },
+                              },
+                              destination.id,
+                            )) === true &&
+                            auditStore.durability?.() === "mysql-append-only"
+                          );
+                        },
+                      });
+                    },
                   });
                 },
               }

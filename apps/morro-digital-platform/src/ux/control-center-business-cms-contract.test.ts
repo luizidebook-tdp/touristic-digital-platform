@@ -19,7 +19,7 @@ import {
 } from "@touristic/content-server";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const source = readFileSync(
   new URL(
@@ -1839,5 +1839,265 @@ describe("Control Center OSM snapshot review integration", async () => {
       ),
       null,
     );
+  });
+
+  describe("V2 OSM publication durable boundary", () => {
+    it.each<[string, number, number, number]>([
+      ["installed", 200, 1, 0],
+      ["volatile", 503, 0, 0],
+      ["attempt-failed", 503, 0, 0],
+      ["revoked", 503, 0, 0],
+      ["owner-drift", 503, 0, 0],
+      ["pending", 503, 1, 0],
+      ["provision", 200, 1, 1],
+      ["provision-denied", 503, 0, 0],
+    ])("%s", async (which, code, writes, copies) => {
+      const actor = {
+        subject: "platform-owner",
+        email: "owner@morro.invalid",
+        role: "PLATFORM_OWNER",
+        businessIds: [],
+        issuedAt: 1,
+        expiresAt: 9_999_999_999,
+        sessionId: "session-owner",
+      };
+      const {
+        draft: doc,
+        directory,
+        scope,
+        install,
+      } = await snapshotReviewFixture();
+      const { binding } = await install();
+      const source = { directory, bindings: [binding], scope };
+      const transition = vi.fn<ContentAdminApplicationService["transition"]>(
+        async (): Promise<ContentDocument> => ({
+          ...doc,
+          status: "published",
+          publishedAt: "2026-01-01T00:00:01.000Z",
+        }),
+      );
+      const provision = vi.fn(async () => true);
+      const forReview = vi.fn(
+        (_doc: unknown, reviewer: Record<string, unknown>) => ({
+          ...reviewer,
+          evidence: { verificationSha256: binding.verificationSha256 },
+        }),
+      );
+      // The repository and already-validated local pair are synthetic;
+      // run the actual runtime/adapter/HTTP authorization and audit boundary.
+      vi.doMock("@touristic/content-server", () => ({
+        createContentPool: () => ({ end: async () => {} }),
+        applyContentM156Schema: async () => {},
+        MySqlContentRepository: class {},
+        ContentAdminApplicationService: class {
+          read = async () => structuredClone(doc);
+          transition = transition;
+        },
+      }));
+      vi.doMock("../../tooling/content-osm-evidence.mjs", () => ({
+        openEditorialEvidence: async () => ({ forReview }),
+      }));
+      type Runtime = { start(): Promise<boolean>; stop(): Promise<void> };
+      type ContentAdapter = {
+        readonly state: "available";
+        handle(input: object): Promise<unknown>;
+      };
+      type AdminApi = {
+        handle(
+          request: AsyncIterable<Buffer> & {
+            url: string;
+            method: string;
+            headers: Record<string, string>;
+            morroCorrelationId: string;
+          },
+          response: {
+            statusCode: number;
+            setHeader(name: string, value: unknown): void;
+            end(value?: unknown): void;
+          },
+          requestUrl: URL,
+        ): Promise<void>;
+      };
+      let runtime: Runtime | undefined;
+      try {
+        const tooling = (name: string): Promise<unknown> =>
+          import(new URL(`../../tooling/${name}`, import.meta.url).href);
+        const { createContentAdminRuntime } = (await tooling(
+          "content-admin-runtime.mjs",
+        )) as { createContentAdminRuntime(options: object): Runtime };
+        const { createAdminApi } = (await tooling("admin-api.mjs")) as {
+          createAdminApi(options: {
+            authApi: object;
+            platformOperations: object;
+            getEnvironmentValue(key: string): string;
+            domainAdapters: { content: ContentAdapter };
+            auditStore: object;
+          }): AdminApi;
+        };
+        const { createContentAdminAdapter } = (await tooling(
+          "admin-domain-adapters.mjs",
+        )) as { createContentAdminAdapter(runtime: Runtime): ContentAdapter };
+        const entries: Array<{ action: string; result: string }> = [];
+        let drift = false;
+        runtime = createContentAdminRuntime({
+          getEnvironmentValue: (key: string) =>
+            key === "CONTENT_DATABASE_URL" ? "synthetic" : "",
+          resolveEditorialSource: async () =>
+            drift
+              ? {
+                  ...source,
+                  scope: {
+                    ...source.scope,
+                    destination: { ...source.scope.destination, id: "foreign" },
+                  },
+                }
+              : structuredClone(source),
+          ...(which.startsWith("provision")
+            ? { provisionOsmVerification: provision }
+            : {}),
+        });
+        expect(await runtime.start()).toBe(true);
+        const unexpected = () =>
+          assert.fail("UNEXPECTED_FIXTURE_AUTH_OPERATION");
+        const api = createAdminApi({
+          authApi: {
+            resolveSession: async () => actor,
+            authorizeMutation: () => ({ allowed: true }),
+            reauthenticate: (id: string, password: string) =>
+              id === actor.subject && password === "fixture-secret",
+            listConfiguredUsers: unexpected,
+            findConfiguredUser: unexpected,
+            listAdminUsers: unexpected,
+            findAdminUser: unexpected,
+            updateUserStatus: unexpected,
+            updateUserRole: unexpected,
+            consumeAdminMutationAttempt: async () => true,
+            claimAdminMutationReplay: async () => "claimed",
+            listUserSessions: unexpected,
+            revokeUserSession: unexpected,
+          },
+          platformOperations: {
+            destinationId: "morro-de-sao-paulo",
+            healthSnapshot: () => ({ readiness: "ready", checks: [] }),
+            emit: () => {},
+          },
+          getEnvironmentValue: (key: string) =>
+            key === "CONTROL_CENTER_STEP_UP_SECRET" ? "x".repeat(64) : "",
+          domainAdapters: { content: createContentAdminAdapter(runtime) },
+          auditStore: {
+            durability: () =>
+              which === "volatile"
+                ? "runtime-projection-only"
+                : "mysql-append-only",
+            async append(entry: { action: string; result: string }) {
+              if (
+                entry.action === "control-center.content.osm-snapshot-publish"
+              ) {
+                if (entry.result === "attempt") {
+                  if (which === "attempt-failed") throw Error("fixture audit");
+                  if (which === "revoked") actor.expiresAt = 1;
+                  if (which === "owner-drift") drift = true;
+                }
+                if (entry.result === "success" && which === "pending")
+                  throw Error("fixture completion");
+              }
+              if (
+                entry.action ===
+                  "control-center.content.osm-snapshot-provision" &&
+                which === "provision-denied"
+              )
+                throw Error("fixture audit");
+              entries.push(entry);
+            },
+          },
+        });
+        let sequence = 0;
+        async function call(path: string, body: object, cookie = "") {
+          const response = {
+            statusCode: 0,
+            headers: new Map<string, string>(),
+            body: "",
+            setHeader(name: string, value: unknown) {
+              this.headers.set(name.toLowerCase(), String(value));
+            },
+            end(value: unknown = "") {
+              this.body = String(value);
+            },
+          };
+          await api.handle(
+            {
+              url: path,
+              method: "POST",
+              headers: {
+                cookie,
+                "idempotency-key": `test:mutation:${++sequence}`,
+              },
+              morroCorrelationId: "corr_test",
+              async *[Symbol.asyncIterator]() {
+                yield Buffer.from(JSON.stringify(body), "utf8");
+              },
+            },
+            response,
+            new URL("http://localhost" + path),
+          );
+          return response;
+        }
+        const step = await call("/api/admin/v1/step-up", {
+          password: "fixture-secret",
+        });
+        expect(step.statusCode).toBe(201);
+        const cookie = step.headers.get("set-cookie")?.split(";")[0];
+        assert.ok(cookie);
+        const response = await call(
+          "/api/admin/v1/content/" + doc.id + "/transition",
+          {
+            status: "published",
+            expectedRevision: doc.version,
+            expectedStatus: doc.status,
+            expectedUpdatedAt: doc.updatedAt,
+            reviewMode: "human-verified-osm-snapshot-v1",
+            reason: "Synthetic editorial review",
+          },
+          cookie,
+        );
+        expect(response.statusCode).toBe(code);
+        expect(transition).toHaveBeenCalledTimes(writes);
+        expect(provision).toHaveBeenCalledTimes(copies);
+        const scoped = entries.filter((entry) =>
+          entry.action.startsWith("control-center.content.osm-snapshot-"),
+        );
+        for (const event of scoped)
+          expect(event).toMatchObject({
+            destinationId: doc.destinationId,
+            entityId: doc.id,
+            previousState: {
+              revision: doc.version,
+              fileSha256: binding.fileSha256,
+              rawSha256: binding.rawSha256,
+              verificationSha256: binding.verificationSha256,
+            },
+          });
+        if (code === 200) {
+          expect(scoped.map((e) => e.result)).toEqual(
+            copies ? ["attempt", "attempt", "success"] : ["attempt", "success"],
+          );
+          expect(transition.mock.calls[0]?.[2]).toMatchObject({
+            reviewerSubject: actor.subject,
+            evidence: { verificationSha256: binding.verificationSha256 },
+          });
+        } else {
+          expect(scoped.some((e) => e.result === "success")).toBe(false);
+        }
+        if (which === "volatile") expect(scoped).toHaveLength(0);
+        if (which === "pending")
+          expect(parseFixtureRequest(response.body).error).toBe(
+            "CONTENT_PUBLICATION_AUDIT_PENDING",
+          );
+      } finally {
+        await runtime?.stop();
+        vi.doUnmock("@touristic/content-server");
+        vi.doUnmock("../../tooling/content-osm-evidence.mjs");
+      }
+    });
   });
 });
