@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-TICKETING-FIXTURE-ISOLATION-20261228": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/ticketing-fixture-isolation-20261228",
-      "baseSha": "80423513dbb9693427625573509454a9f8e755e5",
-      "paths": [
-        "services/ticketing/src/commerce-public-http-transport.test.ts",
-        "services/ticketing/src/admission-profile-mysql-integration.test.ts",
-        ".morro/changesets/MD-TICKETING-FIXTURE-ISOLATION-20261228.json"
-      ],
-      "domains": ["ticketing"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-28T05:13:04.208Z"
-    }
-  }
+  "claims": {}
 }
