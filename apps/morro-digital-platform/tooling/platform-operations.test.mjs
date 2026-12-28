@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
 import { createPlatformOperations } from "./platform-operations.mjs";
+import { createServerPaymentsPolicy } from "./payments-api.mjs";
 
 function environment(values = {}) {
   return (key) => values[key] ?? "";
@@ -273,4 +274,47 @@ describe("Platform production operations", () => {
       toReleaseSha: "new-good-sha",
     });
   });
+});
+const off = {
+  RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+  PAYMENTS_PROVIDER_MODE: "mercado_pago",
+  MERCADO_PAGO_CHECKOUT_MODE: "test",
+  MERCADO_PAGO_TEST_CREDENTIALS_CONFIRMED: "false",
+  STAGING_PAYMENTS_ACCEPTANCE_ENABLED: "false",
+  STAGING_PAYMENTS_PROVIDER_ACCEPTANCE_AUTORUN: "false",
+};
+
+it("reports an intentional payments shutdown and excludes provider browser resources only in that mode", () => {
+  const keys = ["VITE_MAPBOX_STYLE", "VITE_MERCADO_PAGO_PUBLIC_KEY"];
+  const rules = [
+    "script-src 'self' https://api.mapbox.com https://sdk.mercadopago.com https://http2.mlstatic.com",
+    "connect-src 'self' https://api.mercadopago.com https://*.mercadopago.com.br https://api.mercadolibre.com",
+    "frame-src 'self' https://*.mercadopago.com",
+  ];
+  const policy = createServerPaymentsPolicy(off);
+  const check = policy.readiness(false);
+  expect(check).toEqual({
+    name: "payments-runtime",
+    status: "pass",
+    critical: true,
+    detail: "payments-feature-disabled",
+  });
+  expect(policy.browserKeys(keys)).toEqual(["VITE_MAPBOX_STYLE"]);
+  expect(policy.browserPolicy(rules)).toEqual([
+    "script-src 'self' https://api.mapbox.com",
+    "connect-src 'self'",
+    "frame-src 'self'",
+  ]);
+  const normal = createServerPaymentsPolicy({
+    ...off,
+    STAGING_PAYMENTS_ACCEPTANCE_ENABLED: undefined,
+  });
+  expect(normal.readiness(false)).toMatchObject({
+    status: "fail",
+    critical: true,
+    detail: "PAYMENTS_RUNTIME_UNAVAILABLE",
+  });
+  expect(normal.readiness(true).detail).toBe("payments-runtime-ready");
+  expect(normal.browserKeys(keys)).toEqual(keys);
+  expect(normal.browserPolicy(rules)).toEqual(rules);
 });
