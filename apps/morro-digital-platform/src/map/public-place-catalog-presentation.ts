@@ -4,7 +4,13 @@ import type {
   publicPlaceShareUrl,
   resolvePlaceDetailGallery,
 } from "./explore-locations-control.js";
+import {
+  previewAdmissionCart,
+  publishedAdmissionSessions,
+} from "@touristic/business";
 import type {
+  AdmissionPreviewOwner,
+  PublicOfferSummary,
   PublicPlaceCommerceProjection,
   PublicPlaceDetail,
   PublicPlaceMediaImage,
@@ -2237,4 +2243,280 @@ export function renderTravelRoute(
   });
   preference.addEventListener("change", () => update());
   return { setTrip, describe, validate, snapshot };
+}
+
+export type AdmissionState = {
+  publication: PublicPlaceDetail;
+  owner: AdmissionPreviewOwner;
+  quantities: Map<PublicOfferSummary, number>;
+  controls: Map<HTMLButtonElement, PublicOfferSummary>;
+  dispose?: () => void;
+  repaint?: () => void;
+  closed?: boolean;
+  review?: AbortController;
+
+  read(signal: AbortSignal): Promise<PublicPlaceDetail | null>;
+  syncCards?: () => void;
+  addRefresh?: (parent: HTMLElement, offer: PublicOfferSummary) => void;
+};
+
+// A stock observation may change. A refresh cannot switch the published
+// identity, add new lots or carry a previous quantity onto a new price.
+function renewedPublication(
+  state: AdmissionState,
+  target: PublicOfferSummary,
+  next: PublicPlaceDetail,
+) {
+  const { publication, owner } = state;
+  const commerce = publication.commerce;
+  if (
+    !commerce ||
+    next.profile.id !== publication.profile.id ||
+    next.profile.categoryId !== publication.profile.categoryId ||
+    next.actions.businessId !== publication.actions.businessId ||
+    next.revision.id !== publication.revision.id ||
+    next.revision.number !== publication.revision.number
+  )
+    return;
+  const fresh = publishedAdmissionSessions(next, owner);
+  const expired = expiredLots(state, target);
+  let changed = false;
+  const offers = commerce.offers.map((offer) => {
+    if (!expired.includes(offer)) return offer;
+    const match = fresh.find(
+      (s) =>
+        s.price &&
+        s.offer.id === offer.id &&
+        s.offer.productId === offer.productId &&
+        s.subtype === offer.admission?.subtype &&
+        s.ticketType === offer.admission.ticketType &&
+        s.tierLabel === offer.admission.tierLabel &&
+        s.experienceStartsAt === offer.experienceStartsAt &&
+        s.experienceEndsAt === offer.experienceEndsAt &&
+        s.offer.salesEndsAt === offer.salesEndsAt,
+    );
+    if (!match?.offer.admission) return offer;
+    changed = true;
+    return { ...offer, admission: match.offer.admission };
+  });
+  if (changed) return { ...publication, commerce: { ...commerce, offers } };
+}
+
+function expiredLots(state: AdmissionState, target: PublicOfferSummary) {
+  return publishedAdmissionSessions(state.publication, state.owner)
+    .filter(
+      (s) =>
+        s.offer.productId === target.productId &&
+        s.subtype === target.admission?.subtype &&
+        s.offer.admission?.availability === "available" &&
+        Date.parse(s.offer.admission.expiresAt) <= Date.now(),
+    )
+    .map((s) => s.offer);
+}
+
+// One local deadline for the open publication. Only a visitor gesture
+// performs a GET; timers and visibility changes just withdraw stale values.
+export function watchAdmissionAvailability(
+  state: AdmissionState,
+  document: Document,
+  locale: AssistantLocale,
+  hooks: {
+    message(): HTMLElement | null;
+    current(): boolean;
+    leave: () => void;
+    discardStaleEstimate(): void;
+  },
+) {
+  const [refresh, unavailable, retry, loading] = (
+    {
+      pt: [
+        "Atualizar disponibilidade",
+        "Indisponível",
+        "Tentar atualizar novamente",
+        "Atualizando…",
+      ],
+      en: [
+        "Refresh availability",
+        "Unavailable",
+        "Try refreshing again",
+        "Refreshing…",
+      ],
+      es: [
+        "Actualizar disponibilidad",
+        "No disponible",
+        "Volver a intentar",
+        "Actualizando…",
+      ],
+      he: ["עדכון זמינות", "לא זמין", "ניסיון נוסף", "מעדכן…"],
+    } as const
+  )[locale];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: AbortController | undefined;
+  const labels = new WeakMap<HTMLButtonElement, string>();
+  const viewDates = {
+    pt: "Ver datas",
+    en: "View dates",
+    es: "Ver fechas",
+    he: "צפייה בתאריכים",
+  }[locale];
+  const addRefresh = (parent: HTMLElement, offer: PublicOfferSummary) => {
+    if (
+      !hooks.current() ||
+      !expiredLots(state, offer).length ||
+      parent.querySelector(".md-place-catalog-refresh")
+    )
+      return;
+    const compact = parent.closest(".md-place-catalog-overview");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "md-button md-place-catalog-refresh";
+    Object.assign(button.style, {
+      minHeight: "44px",
+      minWidth: "0",
+      maxWidth: "100%",
+      whiteSpace: "normal",
+      overflowWrap: "anywhere",
+    });
+    button.setAttribute("aria-live", "polite");
+    if (compact) {
+      button.style.paddingInline = "0.375rem";
+      button.setAttribute("aria-label", refresh);
+      button.textContent = {
+        pt: "Atualizar",
+        en: "Refresh",
+        es: "Actualizar",
+        he: "עדכון",
+      }[locale];
+    } else button.textContent = refresh;
+    const update = async () => {
+      const message = hooks.message();
+      const turn = message?.dataset.conversationTurnId;
+      const active = () =>
+        hooks.current() &&
+        message?.dataset.conversationTurnId === turn &&
+        message?.isConnected &&
+        message === hooks.message() &&
+        message.contains(button);
+      if (!active() || pending || !expiredLots(state, offer).length) return;
+      const request = new AbortController();
+      pending = request;
+      button.setAttribute("aria-disabled", "true");
+      button.removeAttribute("aria-label");
+      button.textContent = loading;
+      let renewed: PublicPlaceDetail | undefined;
+      try {
+        const next = await state.read(request.signal);
+        if (next && active() && !request.signal.aborted)
+          renewed = renewedPublication(state, offer, next);
+      } catch {
+        // Failed or malformed reads never restore availability.
+      } finally {
+        pending = undefined;
+      }
+      if (request.signal.aborted) return;
+      button.removeAttribute("aria-disabled");
+      if (!renewed) {
+        button.textContent = compact
+          ? {
+              pt: "Tentar de novo",
+              en: "Retry",
+              es: "Reintentar",
+              he: "ניסיון נוסף",
+            }[locale]
+          : retry;
+        return;
+      }
+      const focus = document.activeElement === button;
+      state.publication = renewed;
+      state.quantities.clear();
+      button.remove();
+      reconcile();
+      if (focus)
+        (
+          parent.querySelector<HTMLElement>(".md-place-catalog-open") ?? message
+        )?.focus({ preventScroll: true });
+    };
+    button.addEventListener("click", () => {
+      void update();
+    });
+    parent.appendChild(button);
+  };
+  state.addRefresh = addRefresh;
+  state.syncCards = () => {
+    const sessions = publishedAdmissionSessions(state.publication, state.owner);
+    for (const [button, offer] of state.controls) {
+      const parent = button.parentElement;
+      if (!parent) continue;
+      const available = sessions.some(
+        (s) =>
+          s.price &&
+          s.offer.productId === offer.productId &&
+          s.subtype === offer.admission?.subtype,
+      );
+      const label = parent.querySelector<HTMLElement>(
+        ".md-place-catalog-schedule",
+      );
+      if (label && !labels.has(button))
+        labels.set(
+          button,
+          label.textContent === unavailable
+            ? viewDates
+            : (label.textContent ?? ""),
+        );
+      button.hidden = button.disabled = !available;
+      if (available) {
+        parent.querySelector(".md-place-catalog-refresh")?.remove();
+        if (label) label.textContent = labels.get(button) ?? "";
+        const title = button.getAttribute("aria-label");
+        if (title?.endsWith(" · " + unavailable))
+          button.setAttribute(
+            "aria-label",
+            title.slice(0, -unavailable.length) + viewDates,
+          );
+      } else {
+        if (document.activeElement === button)
+          hooks.message()?.focus({ preventScroll: true });
+        if (label) label.textContent = unavailable;
+        addRefresh(parent, offer);
+      }
+    }
+  };
+  const reconcile = () => {
+    clearTimeout(timer);
+    if (!hooks.current()) {
+      state.dispose?.();
+      return hooks.leave();
+    }
+    state.syncCards?.();
+    if (
+      state.quantities.size &&
+      !previewAdmissionCart(state.publication, state.owner, state.quantities)
+    )
+      state.quantities.clear();
+    hooks.discardStaleEstimate();
+    state.repaint?.();
+    let deadline = Infinity;
+    for (const session of publishedAdmissionSessions(
+      state.publication,
+      state.owner,
+    )) {
+      if (session.expiresAt)
+        deadline = Math.min(deadline, Date.parse(session.expiresAt));
+    }
+    if (Number.isFinite(deadline))
+      timer = setTimeout(reconcile, Math.max(1, deadline - Date.now()));
+  };
+  state.dispose = () => {
+    clearTimeout(timer);
+    pending?.abort();
+    for (const button of state.controls.keys())
+      button.parentElement
+        ?.querySelector(".md-place-catalog-refresh")
+        ?.remove();
+    document.removeEventListener?.("visibilitychange", reconcile);
+    document.defaultView?.removeEventListener?.("pagehide", hooks.leave);
+  };
+  document.addEventListener("visibilitychange", reconcile);
+  document.defaultView?.addEventListener?.("pagehide", hooks.leave);
+  reconcile();
 }

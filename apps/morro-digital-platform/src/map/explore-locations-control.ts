@@ -21,7 +21,6 @@ import {
   previewAdmissionCart,
   type AdmissionPreviewOwner,
   type PublicOfferSummary,
-  type PublicPlaceDetail,
   type PublicPlaceCommerceProjection,
   type PublicPlaceMediaProjection,
   type PublicPlaceMediaImage,
@@ -30,6 +29,8 @@ import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
   projectInquiryCatalog,
   renderShopCard,
+  type AdmissionState,
+  watchAdmissionAvailability,
   renderDiningMenu,
   inquiryCopy,
   renderTravelRoute,
@@ -1498,16 +1499,7 @@ export function installExploreLocationsControl({
         placeId: string;
         location: ExploreMapLocation;
         ticketValue?: string;
-        admission?: {
-          publication: PublicPlaceDetail;
-          owner: AdmissionPreviewOwner;
-          quantities: Map<PublicOfferSummary, number>;
-          controls: Map<HTMLButtonElement, PublicOfferSummary>;
-          dispose?: () => void;
-          repaint?: () => void;
-          closed?: boolean;
-          review?: AbortController;
-        };
+        admission?: AdmissionState;
         pricedOffers?: boolean;
         visitLines?: readonly string[];
         attraction?: {
@@ -3284,7 +3276,9 @@ export function installExploreLocationsControl({
       (s) =>
         s.offer.id === card.id &&
         s.offer.productId === card.productId &&
-        s.price,
+        (s.price ||
+          (s.offer.admission?.availability === "available" &&
+            Date.parse(s.offer.admission.expiresAt) <= Date.now())),
     );
     if (!first || !current()) return false;
     const available = () =>
@@ -3318,7 +3312,7 @@ export function installExploreLocationsControl({
     });
     item.appendChild(trigger);
     state.controls.set(trigger, first.offer);
-    watchAdmissions();
+    if (!state.syncCards || !first.price) watchAdmissions();
     if (inList) {
       const unregister = () => {
         state.controls.delete(trigger);
@@ -3587,14 +3581,17 @@ export function installExploreLocationsControl({
         parent.appendChild(b);
         return b;
       };
-      const { quantities, publication, owner } = state;
+      const { quantities, owner } = state;
       const estimate = () =>
-        previewAdmissionCart(publication, owner, quantities);
+        previewAdmissionCart(state.publication, owner, quantities);
       const change = (offer: PublicOfferSummary, qty: number) => {
         const next = new Map(quantities);
         if (qty) next.set(offer, qty);
         else next.delete(offer);
-        if (!next.size || previewAdmissionCart(publication, owner, next)) {
+        if (
+          !next.size ||
+          previewAdmissionCart(state.publication, owner, next)
+        ) {
           if (qty) quantities.set(offer, qty);
           else quantities.delete(offer);
         }
@@ -3807,6 +3804,7 @@ export function installExploreLocationsControl({
             }
           }
         } else node(body, unavailable);
+        state.addRefresh?.(body, first.offer);
         const preview = estimate();
         if (state.review === lastEstimate?.controller && state.review) {
           lastEstimate = undefined;
@@ -5788,70 +5786,18 @@ export function installExploreLocationsControl({
     );
   };
 
-  // A single deadline per open publication. Navigating within the sheet
-  // preserves the exact offer references, never a hold or a quoted price.
   const watchAdmissions = () => {
     const state = currentOfferSelection(true)?.detail.admission;
-    if (!state || state.dispose) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const reconcile = () => {
-      clearTimeout(timer);
-      if (activePlaceDetail?.admission !== state) return state.dispose?.();
-      if (!currentOfferSelection(true)) return clearAdmissions();
-      const sessions = refreshAdmissions();
-      for (const [button, offer] of state.controls) {
-        if (
-          !sessions.some(
-            (s) =>
-              s.price &&
-              s.offer.productId === offer.productId &&
-              s.subtype === offer.admission?.subtype,
-          )
-        ) {
-          if (document.activeElement === button)
-            document
-              .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
-              ?.focus({ preventScroll: true });
-          const label = button.parentElement?.querySelector<HTMLElement>(
-            ".md-place-catalog-schedule",
-          );
-          if (label)
-            label.textContent = {
-              pt: "Indisponível",
-              en: "Unavailable",
-              es: "No disponible",
-              he: "לא זמין",
-            }[currentLocale()];
-          button.remove();
-          state.controls.delete(button);
-        }
-      }
-      if (
-        state.quantities.size &&
-        !previewAdmissionCart(state.publication, state.owner, state.quantities)
-      )
-        state.quantities.clear();
-      discardStaleEstimate();
-      state.repaint?.();
-      let deadline = Infinity;
-      for (const session of sessions) {
-        if (session.expiresAt)
-          deadline = Math.min(deadline, Date.parse(session.expiresAt));
-      }
-      if (Number.isFinite(deadline))
-        timer = setTimeout(reconcile, Math.max(1, deadline - Date.now()));
-    };
-    const leave = () => {
-      if (state === activePlaceDetail?.admission) clearAdmissions();
-    };
-    state.dispose = () => {
-      clearTimeout(timer);
-      document.removeEventListener?.("visibilitychange", reconcile);
-      document.defaultView?.removeEventListener?.("pagehide", leave);
-    };
-    document.addEventListener("visibilitychange", reconcile);
-    document.defaultView?.addEventListener?.("pagehide", leave);
-    reconcile();
+    if (!state) return;
+    if (state.syncCards) return state.syncCards();
+    watchAdmissionAvailability(state, document, currentLocale(), {
+      message: () => document.getElementById(ASSISTANT_FLOW_MESSAGE_ID),
+      current: () => currentOfferSelection(true)?.detail.admission === state,
+      leave: () => {
+        if (activePlaceDetail?.admission === state) clearAdmissions();
+      },
+      discardStaleEstimate,
+    });
   };
 
   // Show one entry per actual product and subtype, not one per ticket lot.
@@ -5898,7 +5844,9 @@ export function installExploreLocationsControl({
         if (!onlySessions) cards.push(card);
         continue;
       }
-      const session = sessions.find((s) => s.offer === offer);
+      const session = sessions.find(
+        (s) => s.offer.id === offer.id && s.offer.productId === offer.productId,
+      );
       if (!session || !state) continue;
       const key = JSON.stringify([offer.productId, session.subtype]);
       if (seen.has(key)) continue;
@@ -5908,7 +5856,14 @@ export function installExploreLocationsControl({
           s.offer.productId === offer.productId &&
           s.subtype === session.subtype,
       );
-      const first = group.find((s) => s.price) ?? session;
+      const first =
+        group.find((s) => s.price) ??
+        group.find(
+          (s) =>
+            s.offer.admission?.availability === "available" &&
+            Date.parse(s.offer.admission.expiresAt) <= Date.now(),
+        ) ??
+        session;
       const product = catalog?.products?.find((p) => p.id === offer.productId);
       const when = new Intl.DateTimeFormat(locale, {
         timeZone: state.owner.timezone,
@@ -7110,22 +7065,29 @@ export function installExploreLocationsControl({
             return browserFetch(input.slice(prefix.length), init);
           }
         : browserFetch;
-    const readDetail: typeof fetch | undefined =
-      category === "attractions" && detailFetch
-        ? (input, init) => detailFetch(input, { ...init, cache: "no-store" })
-        : detailFetch;
+    const detailClient =
+      canonicalPlaceId && detailFetch
+        ? createPublicPlaceMapClient(
+            (input, init) =>
+              detailFetch(
+                input,
+                init?.signal
+                  ? { ...init, cache: "no-store", redirect: "error" }
+                  : category === "attractions"
+                    ? { ...init, cache: "no-store" }
+                    : init,
+              ),
+            contactEpoch !== undefined
+              ? destinationId
+              : (inquiryOwner?.id ?? context()),
+          )
+        : undefined;
+    const detailLocale = document.documentElement.lang || "pt-BR";
     // Attach rejection handling immediately; marker work may finish after the API.
     const canonicalDetailPromise =
-      canonicalPlaceId && readDetail
+      canonicalPlaceId && detailClient
         ? Promise.resolve(
-            createPublicPlaceMapClient(
-              readDetail,
-              contactEpoch !== undefined
-                ? destinationId
-                : (inquiryOwner?.id ?? context()),
-            ).getDetail(canonicalPlaceId, {
-              locale: document.documentElement.lang || "pt-BR",
-            }),
+            detailClient.getDetail(canonicalPlaceId, { locale: detailLocale }),
           ).then(
             (detail) => ({ detail, failed: false }),
             () => ({ detail: null, failed: true }),
@@ -7291,6 +7253,7 @@ export function installExploreLocationsControl({
               ? { ticketValue: ticket.value }
               : {}),
             ...(catalog.allowAdmission &&
+            detailClient &&
             admissionOwner &&
             Array.isArray(detail.profile.capabilities) &&
             publishedAdmissionSessions(detail, admissionOwner).length
@@ -7298,6 +7261,11 @@ export function installExploreLocationsControl({
                   admission: {
                     publication: detail,
                     owner: admissionOwner,
+                    read: (signal: AbortSignal) =>
+                      detailClient.getDetail(canonicalPlaceId, {
+                        locale: detailLocale,
+                        signal,
+                      }),
                     quantities: new Map<PublicOfferSummary, number>(),
                     controls: new Map<HTMLButtonElement, PublicOfferSummary>(),
                   },
