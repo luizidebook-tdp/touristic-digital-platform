@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/staging-payments-off-20261228",
-      "baseSha": "a620933aa1fc6e69ecfbc415d716d1d3087d1402",
+      "baseSha": "db62a950d0f648bb4d0c187c90faa5402b6f59a5",
       "paths": [
         "apps/morro-digital-platform/tooling/dev-server.mjs",
         "apps/morro-digital-platform/tooling/payments-api.mjs",
