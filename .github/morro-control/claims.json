@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-COMMERCE-BLOCKERS-MYSQL-ITACARE-20261228": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/commerce-blockers-mysql-itacare-20261228",
+      "baseSha": "6392b26b0f8d93d07877b1b6d2a26efd41cd78bb",
+      "paths": [
+        ".github/workflows/itacare-product-candidate-proof.yml",
+        "services/ticketing/src/mysql-ticket-reservation-repository.ts",
+        "services/ticketing/src/reservation-mysql-integration.test.ts",
+        ".morro/changesets/MD-COMMERCE-BLOCKERS-MYSQL-ITACARE-20261228.json"
+      ],
+      "domains": ["ci-release", "ticketing"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-28T04:04:28.251Z"
+    }
+  }
 }
