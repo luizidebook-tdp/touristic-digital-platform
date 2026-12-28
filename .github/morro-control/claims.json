@@ -1,5 +1,26 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-COMMERCE-PUBLIC-ADMISSION-20261228-R3": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/commerce-public-admission-20261228-r3",
+      "baseSha": "aced62fd1e70bd65613137f01c11ec3f106e95ac",
+      "paths": [
+        "apps/morro-digital-platform/tooling/catalog-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+        "apps/morro-digital-platform/tooling/public-place-catalog-presentation.test.mjs",
+        "apps/morro-digital-platform/tooling/ticketing-api.mjs",
+        "packages/business/src/public-place-projection.test.ts",
+        "packages/business/src/public-place-projection.ts",
+        "services/ticketing/src/mysql-ticket-reservation-repository.ts",
+        ".morro/changesets/MD-COMMERCE-PUBLIC-ADMISSION-20261228-R3.json"
+      ],
+      "domains": ["business", "commerce", "ticketing"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-28T07:17:30.677Z"
+    }
+  }
 }
