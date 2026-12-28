@@ -13,6 +13,68 @@ import {
 const databaseUrl = process.env.TICKETING_DATABASE_URL;
 const adminUrl = process.env.MYSQL_ADMIN_DATABASE_URL;
 const describeMySql = databaseUrl && adminUrl ? describe : describe.skip;
+const admissionTestDatabase = "ticketing_admission_profile_test";
+
+function admissionFixtureUrls(source: string, admin: string) {
+  let target: URL;
+  let adminTarget: URL;
+  try {
+    target = new URL(source);
+    adminTarget = new URL(admin);
+  } catch {
+    throw new Error("ADMISSION_DISPOSABLE_TEST_DATABASE_REQUIRED");
+  }
+  if (
+    source !== source.trim() ||
+    admin !== admin.trim() ||
+    target.protocol !== "mysql:" ||
+    adminTarget.protocol !== "mysql:" ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname) ||
+    adminTarget.hostname !== target.hostname ||
+    target.port !== adminTarget.port ||
+    target.pathname !== "/ticketing_m147_test" ||
+    adminTarget.pathname !== "/mysql" ||
+    target.href.includes("?") ||
+    target.href.includes("#") ||
+    adminTarget.href.includes("?") ||
+    adminTarget.href.includes("#")
+  )
+    throw new Error("ADMISSION_DISPOSABLE_TEST_DATABASE_REQUIRED");
+  target.pathname = `/${admissionTestDatabase}`;
+  return Object.freeze({ target: target.href, admin: adminTarget.href });
+}
+
+describe("Admission profile disposable MySQL URLs without I/O", () => {
+  const source = "mysql://test@127.0.0.1:3306/ticketing_m147_test";
+  const admin = "mysql://test@127.0.0.1:3306/mysql";
+
+  it("derives the isolated profile schema without redirecting the admin", () => {
+    expect(admissionFixtureUrls(source, admin)).toEqual({
+      target: "mysql://test@127.0.0.1:3306/ticketing_admission_profile_test",
+      admin,
+    });
+  });
+
+  it("rejects alternate schemas, hosts, ports and URL options before I/O", () => {
+    const foreign = "mysql://test@foreign.example:3306";
+    for (const [target, control] of [
+      [source.replace("ticketing_m147_test", "arbitrary"), admin],
+      [source.replace("ticketing_m147_test", admissionTestDatabase), admin],
+      [source, admin + "_other"],
+      [foreign + "/ticketing_m147_test", foreign + "/mysql"],
+      [source, admin.replace("127.0.0.1", "localhost")],
+      [source, admin.replace("3306", "3307")],
+      [source + "?socketPath=/tmp/foreign.sock", admin],
+      [source + "#", admin],
+      [source, admin + "?"],
+      [source, admin + "#foreign"],
+    ] as const) {
+      expect(() => admissionFixtureUrls(target, control)).toThrow(
+        "ADMISSION_DISPOSABLE_TEST_DATABASE_REQUIRED",
+      );
+    }
+  });
+});
 
 function inventoryIdFor(requestKey: string): string {
   return `mpi_${createHash("sha256")
@@ -61,17 +123,22 @@ describeMySql.sequential(
       if (!adminUrl || !databaseUrl) {
         throw new Error("MYSQL_INTEGRATION_URLS_REQUIRED");
       }
-      const admin = await mysql.createConnection(adminUrl);
+      const urls = admissionFixtureUrls(databaseUrl, adminUrl);
+      const admin = await mysql.createConnection(urls.admin);
       try {
         await admin.query(
-          "CREATE DATABASE IF NOT EXISTS ticketing_m147_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+          `CREATE DATABASE IF NOT EXISTS ${admissionTestDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
         );
       } finally {
         await admin.end();
       }
       pool = createTicketingMySqlPoolFromEnvironment({
-        TICKETING_DATABASE_URL: databaseUrl,
+        TICKETING_DATABASE_URL: urls.target,
       });
+      const [identity] = await pool.query<RowDataPacket[]>(
+        "SELECT DATABASE() AS database_name",
+      );
+      expect(identity[0]?.database_name).toBe(admissionTestDatabase);
       await applyTicketingPublicApiSchema(pool);
     });
 
