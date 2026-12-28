@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-OSM-RENDER-ENVELOPE-20261228-R1": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/osm-render-envelope-20261228-r1",
+      "baseSha": "1af9448066f839433f267d8894bc856b693b02ba",
+      "paths": [
+        "tooling/render/mysql-content-osm-identity.mjs",
+        "tooling/render/mysql-content-osm-identity.test.mjs",
+        ".morro/changesets/MD-OSM-RENDER-ENVELOPE-20261228-R1.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-29T00:35:20.445Z"
+    }
+  }
 }
