@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-VERIFICATION-20261228-R1",
   "objective": "bind-osm-source-verification-to-authorized-content-review-transitions",
-  "baseSha": "f06cdf69c23686cd9476c8f35ffcf7c0efa0b951",
+  "baseSha": "af3562f147d32b21e40376b88c856cf3e2b34078",
   "branch": "fix/osm-verification-20261228-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
@@ -19,10 +19,19 @@
     ],
     "contracts": ["platform-authz"]
   },
-  "reads": { "contracts": ["TDP-CONTROL-PLANE-V3.2"] },
-  "produces": { "events": [], "routes": [] },
-  "database": { "tables": ["content_documents"] },
-  "auth": { "capabilities": ["content.manage"] },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": ["content_documents"]
+  },
+  "auth": {
+    "capabilities": ["content.manage"]
+  },
   "dependencies": [],
   "requiredEvidence": [
     "format",
@@ -56,7 +65,10 @@
     ]
   },
   "proof": {
-    "budget": { "maxCommands": 1, "maxSeconds": 450 },
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
     "commands": [
       {
         "id": "osm-v2-identity",
