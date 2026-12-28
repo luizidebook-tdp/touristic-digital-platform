@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-TICKETING-FIXTURE-ISOLATION-20261228",
   "objective": "isolate-test-only-ticketing-fixtures-after-reproduced-mysql-deadlock",
-  "baseSha": "80423513dbb9693427625573509454a9f8e755e5",
-  "branch": "fix/ticketing-fixture-isolation-20261228",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "aeaaea0042c9b77123db2cfb03403d2447be925c",
+  "branch": "close/ticketing-fixture-isolation-20261228-merged",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
