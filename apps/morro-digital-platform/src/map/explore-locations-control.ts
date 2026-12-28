@@ -28,6 +28,10 @@ import {
 } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
+  projectInquiryCatalog,
+  renderShopCard,
+  renderDiningMenu,
+  inquiryCopy,
   publicPlaceCatalogText,
   publicPlaceCatalogCards,
   type PublicCatalogCard,
@@ -1513,6 +1517,15 @@ export function installExploreLocationsControl({
         media?: PublicPlaceMediaProjection | null;
         revisionId?: string;
         stayOwner?: NonNullable<typeof stayOwner>;
+        shop?: () => boolean;
+        shopContactContext?: () => boolean;
+        tourOwner?: NonNullable<typeof stayOwner>;
+        dining?: {
+          owner: NonNullable<typeof stayOwner>;
+          hours: ReadonlyMap<number, string>;
+          clock: Intl.DateTimeFormat | undefined;
+          mediaReady: boolean;
+        };
         contactAuthorization?: Readonly<{ value: string; url: string }>;
         locale: AssistantLocale;
       }>
@@ -2953,15 +2966,16 @@ export function installExploreLocationsControl({
     return item;
   };
 
-  // Only the explicit Offers section gets a calculator. Its state lives in
+  // Only an explicit offer detail or list gets a calculator. Its state lives in
   // this card, never in the conversation, saved places or a checkout.
   const appendCatalogEstimate = (
     item: HTMLElement,
     card: PublicCatalogCard,
-  ): void => {
+  ) => {
     const selection = currentOfferSelection();
     if (
       !selection ||
+      selection.row.category === "tours" ||
       !card.priceLabel ||
       typeof card.id !== "string" ||
       !card.id.trim() ||
@@ -2991,7 +3005,7 @@ export function installExploreLocationsControl({
     const current = () =>
       currentOfferSelection()?.detail === detail && expiry > Date.now();
     if (!current()) return;
-    const [tag, caption, notice] = (
+    const [tag, caption, disclosureText] = (
       {
         pt: [
           "pt-BR",
@@ -3057,6 +3071,14 @@ export function installExploreLocationsControl({
     total.hidden = true;
     estimate.appendChild(total);
     const disclosure = document.createElement("span");
+    const notice = detail.shop
+      ? {
+          pt: "Estimativa local. A loja confirma o preço e a disponibilidade.",
+          en: "Local estimate. The shop confirms pricing and availability.",
+          es: "Estimación local. La tienda confirma el precio y la disponibilidad.",
+          he: "אומדן מקומי. המחיר והזמינות כפופים לאישור החנות.",
+        }[detail.locale]
+      : disclosureText;
     disclosure.textContent = notice;
     estimate.appendChild(disclosure);
     item.appendChild(estimate);
@@ -3119,7 +3141,7 @@ export function installExploreLocationsControl({
         amount >= 2 ** 52
       )
         return;
-      total.textContent =
+      const calculation =
         " × " +
         card.priceLabel +
         " = " +
@@ -3127,6 +3149,7 @@ export function installExploreLocationsControl({
           style: "currency",
           currency: price.currency,
         }).format(amount / 100);
+      total.textContent = (detail.shop ? String(count) : "") + calculation;
       total.hidden = false;
       lastEstimate?.controller.abort();
       review = new AbortController();
@@ -3143,10 +3166,71 @@ export function installExploreLocationsControl({
         text: [
           row.name,
           card.name,
-          caption + " " + count + total.textContent,
+          caption + " " + count + calculation,
           notice,
         ].join("\n"),
       };
+    });
+    return quantity;
+  };
+
+  // Store media belongs to the place. A product has text and, independently,
+  // an offer may have a scoped price. Never give a product a gallery image.
+  const bindShopCard = (
+    message: HTMLElement,
+    area: HTMLElement,
+    item: HTMLElement,
+    card: PublicCatalogCard,
+    offer: boolean,
+    overview: boolean,
+  ) => {
+    const detail = activePlaceDetail;
+    const row = detail?.publishedLocation;
+    if (!row || !detail?.shop?.()) return;
+    if (offer) overviewOfferEnds.set(item, catalogDeadline(card));
+    const { locale } = detail;
+    const current = () =>
+      !destroyed &&
+      activeStage === "detail" &&
+      detail === activePlaceDetail &&
+      detail.location === activePlaceLocation &&
+      detail.locale === currentLocale() &&
+      detail.shop?.() &&
+      ownsVisiblePresentation() &&
+      area.contains(message) &&
+      message.isConnected &&
+      message.dataset.placeId === detail.placeId;
+    const eligible = () =>
+      current() &&
+      item.dataset.catalogItemId === card.id &&
+      item.dataset.catalogProductId === card.productId &&
+      (offer
+        ? currentOfferSelection()?.detail === detail &&
+          currentOfferCatalog(detail.commerce)?.offers.some(
+            (o) => o.id === card.id && o.productId === card.productId,
+          )
+        : activePlaceActionValues.includes(
+            "place-action:products:" + detail.placeId,
+          ) && detail.commerce?.products?.some((p) => p.id === card.id));
+    renderShopCard(message, area, item, card, {
+      document,
+      locale,
+      name: row.name,
+      offer,
+      overview,
+      current,
+      eligible,
+      generation: () => interactionGeneration,
+      catalogCleanups,
+      overviewOfferEnds,
+      clearCatalogControls,
+      observeCatalogTrack,
+      catalogDeadline,
+      appendCatalogEstimate,
+      readLocalEstimate,
+      contact: detail.contactAuthorization?.value,
+      canContact: (value) => activePlaceActionValues.includes(value),
+      handlePlaceAction,
     });
   };
 
@@ -3807,21 +3891,28 @@ export function installExploreLocationsControl({
     return true;
   };
 
-  // A stay request is a local preference, never a room or booking offer.
+  // Stay and table requests are local preferences, never booking offers.
   const stayInquiry = (
     detail: NonNullable<typeof activePlaceDetail>,
     message: HTMLElement,
     area: HTMLElement,
   ) => {
     const row = detail.publishedLocation;
-    const contact = detail.contactAuthorization;
-    const owner = detail.stayOwner;
+    const dining = detail.dining;
+    const tour = !!detail.tourOwner;
+    const contact = detail.stayOwner ? detail.contactAuthorization : undefined;
+    const owner = detail.stayOwner ?? dining?.owner;
+    const menu =
+      dining &&
+      activePlaceActionValues.includes("place-action:menu:" + detail.placeId)
+        ? detail.commerce?.menu
+        : null;
     if (
       !row ||
-      !contact ||
+      (!contact && !menu) ||
       !owner ||
       !row.businessId?.trim() ||
-      row.category !== "hotels" ||
+      row.category !== (tour ? "tours" : dining ? "restaurants" : "hotels") ||
       row.source !== "canonical" ||
       row.placeId !== detail.placeId ||
       !detail.revisionId ||
@@ -3845,7 +3936,7 @@ export function installExploreLocationsControl({
         activePlaceDetail === detail &&
         activePlaceLocation === detail.location &&
         currentLocale() === detail.locale &&
-        activePlaceActionValues.includes(contact.value) &&
+        (!contact || activePlaceActionValues.includes(contact.value)) &&
         message.dataset.placeId === detail.placeId &&
         message.isConnected &&
         area.contains(message)
@@ -3853,7 +3944,7 @@ export function installExploreLocationsControl({
     };
     if (!current()) return;
     const locale = detail.locale;
-    const words = {
+    const hotel = {
       pt: {
         guest: "hóspede",
         past: "Escolha hoje ou uma data futura para a entrada.",
@@ -3967,11 +4058,28 @@ export function installExploreLocationsControl({
         question: "שלום! האם תוכלו לפרט את הזמינות והמחירים לשהייה הזאת?",
       },
     }[locale];
+    const restaurant = inquiryCopy.restaurant[locale];
+    const excursion = inquiryCopy.excursion[locale];
+    const words = tour
+      ? { ...hotel, ...restaurant, ...excursion }
+      : dining
+        ? { ...hotel, ...restaurant }
+        : hotel;
+    const mode = tour ? "tourInquiry" : dining ? "table" : "stay";
+    const tint = tour ? "#e8f6f6" : dining ? "#fff0ef" : "#eef3e8";
     const compact = document.defaultView?.matchMedia?.(
       "(max-height: 660px)",
     )?.matches;
-    const ink = "#122d25";
-    const line = "1px solid #dbe4d9";
+    const ink = tour
+      ? "var(--brand-platform-navy)"
+      : dining
+        ? "#3b1625"
+        : "#122d25";
+    const line = tour
+      ? "1px solid #d7e6ee"
+      : dining
+        ? "1px solid #f2dce2"
+        : "1px solid #dbe4d9";
     const node = <K extends keyof HTMLElementTagNameMap>(
       parent: HTMLElement,
       tag: K,
@@ -3980,7 +4088,7 @@ export function installExploreLocationsControl({
     ) => {
       const el = document.createElement(tag);
       if (text) el.textContent = text;
-      if (key) el.dataset.stay = key;
+      if (key) el.dataset[mode] = key;
       parent.appendChild(el);
       return el;
     };
@@ -4101,9 +4209,29 @@ export function installExploreLocationsControl({
     };
     const overview = block();
     overview.style.marginBlock = "1rem";
-    node(overview, "strong", words.ask);
-    const sync = choices(overview);
-    note(overview, words.note);
+    let dish: string | undefined;
+    if (dining && menu?.categories.length)
+      renderDiningMenu(overview, menu, {
+        locale,
+        compact,
+        contact: !!contact,
+        node,
+        button,
+        note,
+        resolvePlaceDetailGallery,
+        placeId: detail.placeId,
+        media: detail.media,
+        mediaReady: dining.mediaReady,
+        select: (name) => {
+          dish = name;
+        },
+      });
+    if (!contact) return overview;
+    if (!dining && !tour) node(overview, "strong", words.ask);
+    const sync = dining || tour ? undefined : choices(overview);
+    if (!dining && !tour) note(overview, words.note);
+    if (tour) overview.style.marginBlock = "0.375rem";
+
     const trigger = button(
       overview,
       "open",
@@ -4129,7 +4257,7 @@ export function installExploreLocationsControl({
         back.type = "button";
         back.className =
           "md-button md-button--secondary md-place-section-return";
-        back.dataset.stay = "return";
+        back.dataset[mode] = "return";
         back.textContent = words.back;
         const live = () =>
           message.contains(back) &&
@@ -4150,7 +4278,7 @@ export function installExploreLocationsControl({
           if (!live()) return;
           message.replaceChildren(...origin.nodes);
           dispose();
-          sync();
+          sync?.();
           message.dataset.placeDetailVisual = "true";
           observeCatalogTrack(message);
           queueMicrotask(() => {
@@ -4162,7 +4290,7 @@ export function installExploreLocationsControl({
         });
         const identity = node(panel, "div");
         Object.assign(identity.style, {
-          background: "#eef3e8",
+          background: tint,
           borderRadius: "18px",
           padding: compact ? "0.25rem" : "0.75rem",
           display: "flex",
@@ -4186,9 +4314,9 @@ export function installExploreLocationsControl({
         const name = node(identity, "strong", row.name);
         name.dir = "auto";
         Object.assign(name.style, {
-          fontFamily: "Georgia,serif",
+          fontFamily: dining || tour ? "inherit" : "Georgia,serif",
           fontSize: compact ? "1.125rem" : "1.375rem",
-          fontWeight: "500",
+          fontWeight: dining || tour ? "700" : "500",
           overflowWrap: "anywhere",
         });
         const dates = block();
@@ -4204,15 +4332,15 @@ export function installExploreLocationsControl({
         const date = (label: string, key: string) => {
           const field = node(range, "label", label);
           Object.assign(field.style, {
-            color: "#37624a",
+            color: tour ? "#006e77" : dining ? "#9c163b" : "#37624a",
             fontSize: "0.875rem",
             fontWeight: "650",
             minWidth: "0",
           });
           const input = node(field, "input", "", key);
-          input.type = "date";
+          input.type = key === "time" ? "time" : "date";
           input.required = true;
-          input.max = "9999-12-31";
+          if (key !== "time") input.max = "9999-12-31";
           Object.assign(input.style, {
             display: "block",
             marginTop: compact ? "0.125rem" : "0.375rem",
@@ -4230,9 +4358,125 @@ export function installExploreLocationsControl({
           return input;
         };
         const arrival = date(words.arrival, "arrival"),
-          departure = date(words.departure, "departure");
+          departure = tour
+            ? undefined
+            : date(words.departure, dining ? "time" : "departure");
+        const formatter = new Intl.DateTimeFormat(
+          locale === "pt" ? "pt-BR" : locale,
+          { timeZone: "UTC", dateStyle: "medium" },
+        );
+        const format = (value: string) =>
+          formatter.format(Date.parse(value + "T00:00:00Z"));
+        let refreshDays: (() => void) | undefined;
+        let option: { productId: string; name: string } | undefined;
+        // A preference refers to the product, never to a specific departure.
+        // Several live offers can project the same product and the same name.
+        const publishedOptions = () => {
+          if (!tour || currentOfferSelection()?.detail !== detail) return [];
+          const offers = currentOfferCatalog(detail.commerce)?.offers ?? [];
+          const names = new Map(
+            offers.map((o) => [o.productId, o.name.trim()]),
+          );
+          return Array.from(names, ([productId, name]) => ({
+            productId,
+            name,
+          })).filter(
+            ({ name }, _, list) =>
+              list.filter((item) => item.name === name).length === 1,
+          );
+        };
+        if (tour) {
+          range.style.gridTemplateColumns = "minmax(0,1fr)";
+          const days = node(dates, "div");
+          days.setAttribute("role", "group");
+          days.setAttribute("aria-label", words.arrival);
+          Object.assign(days.style, {
+            display: "grid",
+            gridTemplateColumns: "repeat(5,minmax(0,1fr))",
+            gap: "0.375rem",
+          });
+          const weekday = new Intl.DateTimeFormat(locale, {
+            weekday: "short",
+            timeZone: "UTC",
+          });
+          const first = Date.parse(
+            owner.clock.format(Date.now()) + "T00:00:00Z",
+          );
+          const quick = Array.from({ length: 5 }, (_, i) => {
+            // Use UTC only for arithmetic on the destination's civil day.
+            const civil = new Date(first + i * 86400000);
+            const iso = civil.toISOString().slice(0, 10);
+            const b = button(
+              days,
+              "day",
+              weekday.format(civil).replace(/\.$/u, ""),
+              () => {
+                arrival.value = iso;
+                update();
+              },
+            );
+            b.setAttribute("aria-label", format(iso));
+            Object.assign(b.style, {
+              display: "grid",
+              placeItems: "center",
+              gap: "2px",
+              fontSize: "0.8125rem",
+              minWidth: "0",
+              padding: "0.375rem 0",
+              borderRadius: "12px",
+            });
+            node(b, "strong", String(civil.getUTCDate())).style.fontSize =
+              "1.125rem";
+            return { b, iso };
+          });
+          refreshDays = () =>
+            quick.forEach(({ b, iso }) => {
+              const active = arrival.value === iso;
+              b.setAttribute("aria-pressed", String(active));
+              b.style.background = active ? tint : "white";
+              b.style.borderColor = active ? "#007680" : "#d7e6ee";
+              b.disabled = iso < arrival.min;
+            });
+          const list = publishedOptions();
+          if (list.length) {
+            const field = node(
+              dates,
+              "label",
+              excursion.optional + " · " + hotel.optional,
+            );
+            Object.assign(field.style, {
+              fontSize: "0.875rem",
+              fontWeight: "600",
+              minWidth: "0",
+            });
+            const select = node(field, "select", "", "option");
+            Object.assign(select.style, {
+              display: "block",
+              width: "100%",
+              minHeight: "44px",
+              border: line,
+              borderRadius: "12px",
+              color: ink,
+              background: "white",
+              paddingInline: "0.5rem",
+              fontSize: "1rem",
+            });
+            node(select, "option", "—").value = "";
+            for (const entry of list) {
+              node(select, "option", entry.name, "offer").value =
+                entry.productId;
+            }
+            select.addEventListener("change", () => {
+              if (!live() || !message.contains(select)) return;
+              option = list.find((o) => o.productId === select.value);
+              update();
+            });
+          }
+        }
         const duration = note(dates, "");
-        duration.dataset.stay = "nights";
+        if (tour) duration.dataset.tourInquiry = "status";
+        else if (dining) duration.dataset.table = "schedule";
+        else duration.dataset.stay = "nights";
         duration.setAttribute("role", "status");
         const party = node(dates, "div");
         Object.assign(party.style, {
@@ -4244,7 +4488,7 @@ export function installExploreLocationsControl({
           gap: "0.75rem",
         });
         node(party, "strong", words.guests).style.marginInlineEnd = "auto";
-        let guests = 2;
+        let guests = tour ? 1 : 2;
         const adjust = (amount: number) => {
           guests = Math.max(guests + amount, 1);
           count.textContent = String(guests);
@@ -4257,7 +4501,7 @@ export function installExploreLocationsControl({
           );
           b.setAttribute("aria-label", label);
           Object.assign(b.style, {
-            background: "#eef3e8",
+            background: tint,
             borderRadius: "50%",
             width: "44px",
             fontSize: "1.25rem",
@@ -4270,9 +4514,11 @@ export function installExploreLocationsControl({
         count.setAttribute("aria-label", words.guests);
         step("more", words.more, 1);
         adjust(0);
-        const prompt = node(dates, "strong", words.room);
-        note(prompt, words.optional).style.marginInlineStart = "0.5rem";
-        choices(dates);
+        if (!dining && !tour) {
+          const prompt = node(dates, "strong", words.room);
+          note(prompt, words.optional).style.marginInlineStart = "0.5rem";
+          choices(dates);
+        } else if (dish) node(dates, "strong", restaurant.dish + " · " + dish);
         note(dates, words.note);
         const review = button(
           dates,
@@ -4284,13 +4530,21 @@ export function installExploreLocationsControl({
               words.question,
               row.name,
               words.arrival + " · " + format(arrival.value),
-              words.departure + " · " + format(departure.value),
+              ...(departure
+                ? [
+                    words.departure +
+                      " · " +
+                      (dining ? departure.value : format(departure.value)),
+                  ]
+                : []),
               guests +
                 " " +
                 (guests === 1
                   ? words.guest
                   : words.guests.toLocaleLowerCase(locale)),
             ];
+            if (option) lines.push(excursion.optional + " · " + option.name);
+            if (dish) lines.push(restaurant.dish + " · " + dish);
             if (preference >= 0)
               lines.push(words.room + " · " + words.options[preference]);
             const text = lines.join("\n");
@@ -4311,7 +4565,7 @@ export function installExploreLocationsControl({
             const stillCurrent = () => {
               if (!live() || !message.contains(draft)) return false;
               if (update()) return true;
-              feedback.textContent = words.past;
+              feedback.textContent = tour ? duration.textContent : words.past;
               return false;
             };
             button(preview, "copy", words.copy, async () => {
@@ -4346,15 +4600,71 @@ export function installExploreLocationsControl({
           },
           true,
         );
-        const formatter = new Intl.DateTimeFormat(
-          locale === "pt" ? "pt-BR" : locale,
-          { timeZone: "UTC", dateStyle: "medium" },
-        );
-        const format = (value: string) =>
-          formatter.format(Date.parse(value + "T00:00:00Z"));
         const update = () => {
           arrival.min = owner.clock.format(Date.now());
           const start = Date.parse(arrival.value + "T00:00:00Z");
+          if (tour) {
+            const day = arrival.value || "";
+            const valid =
+              day.length === 10 &&
+              day >= arrival.min &&
+              Number.isFinite(start) &&
+              new Date(start).toISOString().slice(0, 10) === day;
+            refreshDays?.();
+            const expired =
+              !!option &&
+              !publishedOptions().some(
+                (item) =>
+                  item.productId === option?.productId &&
+                  item.name === option.name,
+              );
+            arrival.setAttribute("aria-invalid", String(!!day && !valid));
+            duration.textContent = expired
+              ? words.expired
+              : day && !valid
+                ? words.past
+                : "";
+            duration.hidden = !duration.textContent;
+            review.disabled = !valid || expired;
+            review.style.opacity = review.disabled ? "0.55" : "1";
+            return !review.disabled;
+          }
+          if (!departure) return false;
+          if (dining) {
+            const day = arrival.value || "";
+            const localTime = departure.value || "";
+            const now = Date.now();
+            const hour = new Intl.DateTimeFormat("en-GB", {
+              timeZone: (dining.clock ?? owner.clock).resolvedOptions()
+                .timeZone,
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            }).format(now);
+            arrival.min = (dining.clock ?? owner.clock).format(now);
+            const dayValid =
+              day.length === 10 &&
+              day >= arrival.min &&
+              Number.isFinite(start) &&
+              new Date(start).toISOString().slice(0, 10) === day;
+            const timeValid =
+              /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(localTime) &&
+              (day !== arrival.min || localTime > hour);
+            const invalidDay = !!day && !dayValid,
+              invalidTime = !!localTime && !timeValid;
+            arrival.setAttribute("aria-invalid", String(invalidDay));
+            departure.setAttribute("aria-invalid", String(invalidTime));
+            duration.textContent =
+              invalidDay || invalidTime
+                ? words.past
+                : dayValid
+                  ? (dining.hours.get(new Date(start).getUTCDay()) ??
+                    restaurant.unknown)
+                  : "";
+            review.disabled = !(dayValid && timeValid);
+            review.style.opacity = review.disabled ? "0.55" : "1";
+            return !review.disabled;
+          }
           const end = Date.parse(departure.value + "T00:00:00Z");
           departure.min =
             Number.isFinite(start) &&
@@ -4388,7 +4698,7 @@ export function installExploreLocationsControl({
           return valid;
         };
         arrival.addEventListener("input", update);
-        departure.addEventListener("input", update);
+        departure?.addEventListener("input", update);
         update();
         panel.appendChild(dates);
         clearCatalogControls();
@@ -4401,6 +4711,7 @@ export function installExploreLocationsControl({
       },
       true,
     );
+    if (tour) note(overview, words.note);
     return overview;
   };
 
@@ -4630,7 +4941,12 @@ export function installExploreLocationsControl({
         for (const card of catalogCards) {
           nodes.push(document.createElement("br"));
           const item = createCatalogCard(card, true);
-          if (offerList && !bindOfferDetail(message, area, item, card, true))
+          if (activePlaceDetail?.shop)
+            bindShopCard(message, area, item, card, offerList, false);
+          else if (
+            offerList &&
+            !bindOfferDetail(message, area, item, card, true)
+          )
             appendCatalogEstimate(item, card);
           nodes.push(item);
         }
@@ -4696,7 +5012,7 @@ export function installExploreLocationsControl({
     const overviewDetail = activePlaceDetail;
     if (
       visual?.placeId &&
-      overviewDetail?.stayOwner &&
+      (overviewDetail?.stayOwner || overviewDetail?.dining) &&
       overviewDetail.placeId === visual.placeId &&
       overviewDetail.location === location
     ) {
@@ -4710,7 +5026,8 @@ export function installExploreLocationsControl({
       overviewDetail.location === location &&
       overviewDetail.locale === currentLocale() &&
       activeStage === "detail" &&
-      (currentOfferSelection(true)?.detail === overviewDetail ||
+      (overviewDetail.shop?.() ||
+        currentOfferSelection(true)?.detail === overviewDetail ||
         displayLocation.category === "nightlife" ||
         displayLocation.category === "restaurants" ||
         (["hotels", "tours", "transport"].includes(displayLocation.category) &&
@@ -4856,6 +5173,18 @@ export function installExploreLocationsControl({
                 es: "Productos y ofertas",
                 he: "מוצרים והצעות",
               }[locale];
+        if (overviewDetail.shop) {
+          heading.textContent = {
+            pt: "Vitrine",
+            en: "Shop window",
+            es: "Vitrina",
+            he: "חלון ראווה",
+          }[locale];
+          Object.assign(heading.style, {
+            color: "#402619",
+            fontFamily: "Georgia,serif",
+          });
+        }
         section.appendChild(heading);
         // A single item needs neither a scroll target nor a truncated row.
         const track =
@@ -4867,8 +5196,20 @@ export function installExploreLocationsControl({
           section.appendChild(track);
         }
         for (const card of cards) {
-          const item = createCatalogCard(card, false);
-          if (offers.includes(card)) {
+          const item = createCatalogCard(
+            overviewDetail.shop ? { ...card, description: "" } : card,
+            false,
+          );
+          if (overviewDetail.shop)
+            bindShopCard(
+              message,
+              area,
+              item,
+              card,
+              offers.includes(card),
+              true,
+            );
+          else if (offers.includes(card)) {
             bindOfferDetail(message, area, item, card);
             overviewOfferEnds.set(item, catalogDeadline(card));
           }
@@ -4953,12 +5294,19 @@ export function installExploreLocationsControl({
       const visit = document.createElement("details");
       visit.className = "md-place-visit";
       const summary = document.createElement("summary");
-      summary.textContent = {
-        pt: "Informações para a visita",
-        en: "Plan your visit",
-        es: "Prepara tu visita",
-        he: "מידע לביקור",
-      }[overviewDetail.locale];
+      summary.textContent = overviewDetail.dining?.hours.size
+        ? {
+            pt: "Horários e localização",
+            en: "Hours and location",
+            es: "Horarios y ubicación",
+            he: "שעות פתיחה ומיקום",
+          }[overviewDetail.locale]
+        : {
+            pt: "Informações para a visita",
+            en: "Plan your visit",
+            es: "Prepara tu visita",
+            he: "מידע לביקור",
+          }[overviewDetail.locale];
       visit.appendChild(summary);
       for (const line of overviewDetail.visitLines) {
         const row = document.createElement("p");
@@ -5276,6 +5624,10 @@ export function installExploreLocationsControl({
     if (
       activeStage !== "detail" ||
       !activePlaceDetail ||
+      (activePlaceDetail.shop &&
+        (value.startsWith("place-action:offers:") ||
+          value.startsWith("place-action:products:")) &&
+        !activePlaceDetail.shop()) ||
       activePlaceDetail.location !== activePlaceLocation ||
       activePlaceDetail.locale !== currentLocale() ||
       (value.startsWith("place-action:info:") &&
@@ -5293,6 +5645,7 @@ export function installExploreLocationsControl({
     return activePlaceDetail;
   };
 
+  let shopEpoch = 0;
   let admissionOwner: AdmissionPreviewOwner | undefined;
   let ticketModules: Readonly<Record<string, boolean>> | undefined;
   // Morro uses the legacy URL, but only a live owner can authorize this view.
@@ -5303,6 +5656,8 @@ export function installExploreLocationsControl({
     if (
       !detail?.revisionId ||
       !row ||
+      (detail.shop && !detail.shop()) ||
+      (detail.tourOwner && detail.tourOwner !== stayOwner) ||
       (admissionOnly
         ? !detail.admission ||
           detail.admission.closed ||
@@ -5465,6 +5820,33 @@ export function installExploreLocationsControl({
     for (const card of publicPlaceCatalogCards("offers", catalog, locale)) {
       const offer = catalog?.offers.find((row) => row.id === card.id);
       if (!offer?.admission) {
+        const clock = activePlaceDetail?.tourOwner?.clock;
+        if (clock && offer) {
+          const start = Date.parse(offer.experienceStartsAt ?? "");
+          const end = Date.parse(offer.experienceEndsAt ?? "");
+          const when = new Intl.DateTimeFormat(locale, {
+            timeZone: clock.resolvedOptions().timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+          });
+          const scheduleLabel =
+            start > Date.now()
+              ? end > start
+                ? when.formatRange(start, end)
+                : when.format(start)
+              : {
+                  pt: "Horário a confirmar",
+                  en: "Time to be confirmed",
+                  es: "Horario por confirmar",
+                  he: "השעה טרם אושרה",
+                }[locale];
+          if (!onlySessions) cards.push({ ...card, scheduleLabel });
+          continue;
+        }
         if (!onlySessions) cards.push(card);
         continue;
       }
@@ -5610,6 +5992,14 @@ export function installExploreLocationsControl({
         detail &&
         detail.location === activePlaceLocation &&
         detail.locale === currentLocale() &&
+        (!detail.shop || detail.shopContactContext?.()) &&
+        (!detail.tourOwner ||
+          (detail.tourOwner === stayOwner &&
+            document.documentElement.dataset.destinationId === stayOwner.id &&
+            document.documentElement.dataset.destinationSource ===
+              "destination-owner" &&
+            document.documentElement.dataset.destinationState !==
+              "unavailable")) &&
         authorization?.value === value &&
         activePlaceActionValues.includes(value) &&
         surface?.getAttribute("aria-hidden") !== "true" &&
@@ -5804,7 +6194,7 @@ export function installExploreLocationsControl({
                   )
                 : detail.description;
           const description =
-            offers?.length && detail.admission
+            offers?.length && (detail.admission || detail.tourOwner)
               ? [
                   scheduleTitle ?? sectionText.split("\n")[0],
                   ...offers.map((c) =>
@@ -6614,16 +7004,56 @@ export function installExploreLocationsControl({
     const browserFetch = document.defaultView?.fetch?.bind(
       document.defaultView,
     );
+    // Morro's legacy root requires the root URL. Keep strict client identity
+    // checks and redirect rejection on both routes, without any retry.
+    const page = document.documentElement.dataset;
+    const shopContext =
+      category === "shops" &&
+      page.destinationId === destinationId &&
+      page.destinationState !== "unavailable" &&
+      page.destinationSource === "destination-owner" &&
+      ticketModules?.map === true
+        ? shopEpoch
+        : undefined;
+    const inquiryOwner =
+      (category === "restaurants" || category === "tours") &&
+      page.destinationId === destinationId &&
+      page.destinationState !== "unavailable" &&
+      page.destinationSource === "destination-owner" &&
+      stayOwner?.id === destinationId
+        ? stayOwner
+        : undefined;
+    const pathname = document.defaultView?.location?.pathname;
+    const restaurantOwner =
+      category === "restaurants" ? inquiryOwner : undefined;
+    const rootInquiry =
+      (inquiryOwner || shopContext !== undefined) &&
+      !context() &&
+      (pathname === "/" || pathname === "/index.html");
+    const detailFetch: typeof fetch | undefined =
+      rootInquiry && browserFetch
+        ? (input, init) => {
+            const prefix = "/d/" + destinationId;
+            if (
+              typeof input !== "string" ||
+              !input.startsWith(prefix + "/api/places/v1/")
+            )
+              throw new Error("PUBLIC_PLACE_SCOPE_MISMATCH");
+            return browserFetch(input.slice(prefix.length), init);
+          }
+        : browserFetch;
     // Attach rejection handling immediately; marker work may finish after the API.
     const canonicalDetailPromise =
-      canonicalPlaceId && browserFetch
+      canonicalPlaceId && detailFetch
         ? Promise.resolve(
-            createPublicPlaceMapClient(browserFetch, context()).getDetail(
-              canonicalPlaceId,
-              {
-                locale: document.documentElement.lang || "pt-BR",
-              },
-            ),
+            createPublicPlaceMapClient(
+              detailFetch,
+              shopContext !== undefined
+                ? destinationId
+                : (inquiryOwner?.id ?? context()),
+            ).getDetail(canonicalPlaceId, {
+              locale: document.documentElement.lang || "pt-BR",
+            }),
           ).then(
             (detail) => ({ detail, failed: false }),
             () => ({ detail: null, failed: true }),
@@ -6646,6 +7076,10 @@ export function installExploreLocationsControl({
         if (
           !isPresentationCurrent() ||
           generation !== interactionGeneration ||
+          (shopContext !== undefined && shopContext !== shopEpoch) ||
+          (category === "tours" &&
+            inquiryOwner !== stayOwner &&
+            !!inquiryOwner) ||
           activeStage !== "detail" ||
           activePlaceLocation !== presentationLocation ||
           locale !== currentLocale()
@@ -6693,6 +7127,7 @@ export function installExploreLocationsControl({
           // Render published local wall times as supplied. Do not infer
           // opening status, fill missing days or consult the device clock.
           const visitLines: string[] = [];
+          const diningHours = new Map<number, string>();
           const { location: published, openingHours: hours } = detail.profile;
           if (typeof published.address === "string" && published.address.trim())
             visitLines.push(published.address.trim());
@@ -6735,18 +7170,47 @@ export function installExploreLocationsControl({
               }
               const times = day.closed ? closed : periods.join(", ");
               // 1 January 2024 was Monday. Only the weekday is displayed.
-              if (times)
-                visitLines.push(
-                  weekday.format(Date.UTC(2024, 0, index + 1)) + " · " + times,
-                );
+              if (times) {
+                const line =
+                  weekday.format(Date.UTC(2024, 0, index + 1)) + " · " + times;
+                visitLines.push(line);
+                diningHours.set((index + 1) % 7, line);
+              }
             }
           }
           if (typeof hours?.note === "string" && hours.note.trim())
             visitLines.push(hours.note.trim());
+          const catalog = projectInquiryCatalog(detail, {
+            category,
+            inquiryOwner,
+            stayOwner,
+            diningHours,
+            hasShopContext: shopContext !== undefined,
+            currentShop: (row) =>
+              shopContext !== undefined &&
+              shopContext === shopEpoch &&
+              inScope(row, scope) &&
+              scope?.destinationId === destinationId &&
+              page.destinationId === destinationId &&
+              page.destinationState !== "unavailable" &&
+              page.destinationSource === "destination-owner" &&
+              canonicalPlaceRuntimeAvailable() &&
+              ticketModules?.map === true,
+            marketplace: () => ticketModules?.marketplace,
+            authorizedContact: contactAuthorization ? contactAction : undefined,
+            currentOfferCatalog,
+          });
+          const { isTour, isShop, menu, catalogAction, publishedLocation } =
+            catalog;
           activePlaceDetail = Object.freeze({
             visitLines,
-            ...(ticket ? { ticketValue: ticket.value } : {}),
-            ...(admissionOwner &&
+            ...catalog.inquiry,
+            ...(ticket && !isTour && !isShop
+              ? { ticketValue: ticket.value }
+              : {}),
+            ...(!isTour &&
+            !isShop &&
+            admissionOwner &&
             Array.isArray(detail.profile.capabilities) &&
             publishedAdmissionSessions(detail, admissionOwner).length
               ? {
@@ -6758,9 +7222,13 @@ export function installExploreLocationsControl({
                   },
                 }
               : {}),
-            ...(contactAuthorization ? { contactAuthorization } : {}),
+            ...(contactAuthorization && catalogAction(contactAction ?? null)
+              ? { contactAuthorization }
+              : {}),
             ...(stayOwner &&
-            detail.profile.categoryId === "hotels" &&
+            (detail.profile.categoryId === "hotels" ||
+              catalog.inquiry.dining?.clock ||
+              catalog.inquiry.tourOwner) &&
             detail.profile.destinationId === stayOwner.id &&
             Number.isSafeInteger(detail.revision.number) &&
             detail.partial?.actions === "ready" &&
@@ -6773,24 +7241,14 @@ export function installExploreLocationsControl({
               : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
-            publishedLocation: Object.freeze({
-              name: detail.profile.name,
-              category: detail.profile.categoryId,
-              latitude: detail.profile.location.latitude,
-              longitude: detail.profile.location.longitude,
-              area: detail.profile.location.area,
-              placeId: canonicalPlaceId,
-              source: "canonical",
-              destinationId: detail.profile.destinationId,
-              businessId: detail.actions.businessId,
-            }),
+            publishedLocation,
             categoryLabel,
             description: detailDescription?.trim() ?? "",
             shortDescription:
               typeof detail.profile.shortDescription === "string"
                 ? detail.profile.shortDescription.trim()
                 : "",
-            commerce: detail.commerce,
+            commerce: catalog.commerce,
             pricedOffers:
               Number.isSafeInteger(detail.revision.number) &&
               detail.partial?.commerce === "ready" &&
@@ -6806,7 +7264,10 @@ export function installExploreLocationsControl({
                   action.availability === "available",
               ),
             media:
-              detail.media?.placeId === canonicalPlaceId ? detail.media : null,
+              detail.media?.placeId === canonicalPlaceId &&
+              (!isShop || detail.partial?.media === "ready")
+                ? detail.media
+                : null,
             ...(typeof detail.revision.id === "string" &&
             detail.revision.id.trim() &&
             Number.isInteger(detail.revision.number) &&
@@ -6821,6 +7282,14 @@ export function installExploreLocationsControl({
             locale,
           });
           const canonicalActions = detail.actions.secondaryActions
+            .filter(catalogAction)
+            .filter(
+              (action) =>
+                !restaurantOwner ||
+                detail.profile.categoryId !== "restaurants" ||
+                action.id !== "menu" ||
+                !!menu,
+            )
             .filter(
               (action) =>
                 action.id !== "photos" ||
@@ -6847,13 +7316,15 @@ export function installExploreLocationsControl({
                 disabled: action.disabled,
               }),
             );
-          const projectedPrimary = detail.actions.primaryAction
-            ? projectMapContactAction(
-                detail.actions.primaryAction,
-                detail.profile.contact?.whatsapp,
-                locale,
-              )
-            : null;
+          const projectedPrimary =
+            detail.actions.primaryAction &&
+            catalogAction(detail.actions.primaryAction)
+              ? projectMapContactAction(
+                  detail.actions.primaryAction,
+                  detail.profile.contact?.whatsapp,
+                  locale,
+                )
+              : null;
           const canonicalPrimary = projectedPrimary
             ? Object.freeze({
                 actionId: projectedPrimary.id,
@@ -8320,6 +8791,15 @@ export function installExploreLocationsControl({
   const localeObserver = MutationObserverCtor
     ? new MutationObserverCtor((records) => {
         clearCatalogControls();
+        if (
+          records.some(
+            (record) =>
+              record.attributeName?.startsWith("data-destination-") &&
+              record.oldValue !==
+                document.documentElement.getAttribute(record.attributeName),
+          )
+        )
+          shopEpoch++;
         if (!records.some((record) => record.attributeName === "lang")) return;
         refreshCategoryPresentation();
         if (activeStage === "menu") restoreCategoryRail();
@@ -8340,6 +8820,7 @@ export function installExploreLocationsControl({
     : null;
   localeObserver?.observe(document.documentElement, {
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: [
       "lang",
       "data-destination-id",
@@ -8459,6 +8940,8 @@ export function installExploreLocationsControl({
       readonly currency?: string;
     },
   ): void => {
+    shopEpoch++;
+    if (activePlaceDetail?.shop) clearCatalogControls();
     if (admissionOwner) clearAdmissions();
     admissionOwner = undefined;
     stayOwner?.cancel?.();
