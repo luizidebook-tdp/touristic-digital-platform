@@ -12,6 +12,7 @@ import {
   renderShopCard,
   renderDiningMenu,
   inquiryCopy,
+  renderTravelRoute,
   publicPlaceCatalogText,
   publicPlaceCatalogCards,
 } from "./public-place-catalog-presentation.js";
@@ -728,7 +729,7 @@ function actualPlaceDetailConsumer(
       let ${binding("ticketModules")};
       let ${binding("admissionOwner")};
       let ${binding("stayOwner")};
-      let ${binding("shopEpoch")};
+      let ${binding("catalogEpoch")};
       const ${binding("catalog")};
       const ${binding("onPlaceDestination")};
       if(dependencies.destination)onPlaceDestination(dependencies.destination);
@@ -780,7 +781,7 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,renderDiningMenu,inquiryCopy,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
@@ -948,6 +949,7 @@ function actualPlaceDetailConsumer(
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const dependencies = {
+    publicPlaceShareUrl,
     readSavedPlaces,
     canonicalIdentity,
     createPublicPlaceMapClient,
@@ -981,6 +983,7 @@ function actualPlaceDetailConsumer(
     renderShopCard,
     renderDiningMenu,
     inquiryCopy,
+    renderTravelRoute,
     publicPlaceCatalogText,
     publicPlaceCatalogCards,
     previewAdmissionCart,
@@ -1187,17 +1190,17 @@ describe("hotel inquiry from the published sheet", () => {
 
 function inquiryFixture(
   id: string,
-  category: "shops" | "restaurants" | "tours",
+  category: "shops" | "restaurants" | "tours" | "attractions" | "transport",
 ) {
-  const shop = category === "shops";
-  const marketplace = category !== "restaurants";
+  const timed = category === "restaurants" || category === "tours";
+  const marketplace = category === "shops" || category === "tours";
   const owner = {
     id: "itacare",
-    center: shop
-      ? { latitude: -14.278, longitude: -39 }
-      : { latitude: -14.28, longitude: -38.99 },
+    center: timed
+      ? { latitude: -14.28, longitude: -38.99 }
+      : { latitude: -14.278, longitude: -39 },
     radiusMeters: 3000,
-    ...(!shop ? { timezone: "America/Bahia", currency: "BRL" } : {}),
+    ...(timed ? { timezone: "America/Bahia", currency: "BRL" } : {}),
     modules: { map: true, marketplace, booking: false, payments: false },
   };
   const place = {
@@ -1252,18 +1255,611 @@ const contactOption = (mode: string) => ({
   disabled: false,
 });
 
+describe("published attraction guide", () => {
+  const { owner, place: row } = inquiryFixture("lookout", "attractions");
+  const directions = "place-action:directions:lookout";
+  const share = "place-action:share:lookout";
+  const detail = (mode = "ready") => {
+    const raw = canonicalDetail("lookout", "Uma vista sobre a enseada.");
+    const actions = [
+      "directions",
+      "share",
+      "info",
+      "photos",
+      "tickets",
+      "offers",
+      "menu",
+      "products",
+    ];
+    if (mode === "duplicate") actions.push("share");
+    return {
+      ...raw,
+      profile: {
+        ...raw.profile,
+        name: "Mirante",
+        categoryId: "attractions",
+        destinationId: owner.id,
+        shortDescription: raw.profile.description,
+        location: {
+          ...owner.center,
+          latitude: mode === "outside" ? -13.9 : -14.279,
+          area: "Orla",
+          address: "Rua do Mirante",
+        },
+        capabilities:
+          mode === "no-directions"
+            ? []
+            : ["directions", "photos", "tickets", "menu", "offers", "products"],
+        openingHours: {
+          timezone: "America/Bahia",
+          note: "Consulte a administração.",
+          days: [
+            {
+              day: "monday",
+              closed: false,
+              periods: [
+                { opensAt: "08:00", closesAt: "12:00" },
+                { opensAt: "14:00", closesAt: "17:00" },
+              ],
+            },
+            { day: "sunday", closed: true, periods: [] },
+          ],
+        },
+      },
+      actions: {
+        ...raw.actions,
+        businessId: mode === "foreign" ? "another" : row.businessId,
+        destinationId: owner.id,
+        secondaryActions: actions.map((id) => ({
+          id,
+          label: id,
+          value:
+            "place-action:" +
+            id +
+            ":" +
+            (mode === "wrong-value" ? "other" : "lookout"),
+          disabled: mode === "disabled",
+          availability: mode === "unavailable" ? "unavailable" : "available",
+        })),
+      },
+      partial: {
+        media: mode === "partial-media" ? "unavailable" : "ready",
+        actions: mode === "partial-actions" ? "unavailable" : "ready",
+        commerce: "ready",
+      },
+      commerce: {
+        products: [{ id: "extra", name: "Ingresso", description: "" }],
+        offers: [],
+        menu: null,
+      },
+      media: {
+        placeId: mode === "foreign-media" ? "another" : "lookout",
+        gallery: [
+          {
+            mediaId: "coast",
+            provider: "legacy-static",
+            providerReference: "/images/fotos/coast.jpg",
+            alt: "Enseada",
+            width: 960,
+            height: 640,
+            mimeType: "image/jpeg",
+          },
+        ],
+      },
+    };
+  };
+  function setup(read: () => unknown = () => detail(), styles?: Promise<void>) {
+    const c = actualPlaceDetailConsumer("pt", read, styles, false, true, owner);
+    Object.defineProperty(c.document.documentElement, "getAttribute", {
+      value: (attr: string) =>
+        attr === "data-destination-id"
+          ? c.document.documentElement.dataset.destinationId
+          : null,
+    });
+    Object.defineProperty(c.document.defaultView, "location", {
+      value: {
+        href: "https://example.test/d/itacare/?private=1",
+        pathname: "/d/itacare/",
+      },
+    });
+    return c;
+  }
+  const values = (c: PlaceDetailConsumer) =>
+    c.rails.at(-1)?.map((a) => a.value) ?? [];
+  describe("registered attraction contact", () => {
+    const phone = "+12025550124";
+    const value = "whatsapp:" + phone;
+    const contact = (mode = "ready") => {
+      const d = detail(mode);
+      if (mode !== "no-capability") d.profile.capabilities.push("whatsapp");
+      const action = {
+        id: "whatsapp",
+        value: mode === "mismatch" ? "whatsapp:+12025550125" : value,
+        label: "WhatsApp",
+        disabled: mode === "disabled",
+        availability: mode === "unavailable" ? "unavailable" : "available",
+      };
+      if (mode !== "no-action") d.actions.secondaryActions.push(action);
+      if (mode === "duplicate-contact") d.actions.secondaryActions.push(action);
+      return {
+        ...d,
+        profile: {
+          ...d.profile,
+          contact: mode === "no-contact" ? {} : { whatsapp: phone },
+        },
+      };
+    };
+    it("opens only the authorized URL on click without enabling sales", async () => {
+      const c = setup(() => contact());
+      await c.select(row);
+      expect(values(c)).toContain(value);
+      expect(values(c).join(" ")).not.toMatch(/tickets|menu|products|offers/u);
+      expect(c.overviewCards()).toEqual([]);
+      expect(c.openCurrentOffers()).toBe(false);
+      expect(c.readLocalEstimate()).toBeUndefined();
+      c.click("whatsapp:+12025550125");
+      expect(c.opened).toEqual([]);
+      c.clickRail(value);
+      expect(c.opened).toEqual([
+        {
+          url: "https://wa.me/12025550124",
+          target: "_blank",
+          features: "noopener,noreferrer",
+        },
+      ]);
+    });
+    it.each([
+      "no-contact",
+      "no-action",
+      "no-capability",
+      "mismatch",
+      "duplicate-contact",
+      "partial-actions",
+      "disabled",
+      "unavailable",
+      "foreign",
+      "outside",
+    ])("withholds the rail and click on %s", async (mode) => {
+      const c = setup(() => contact(mode));
+      await c.select(row);
+      expect(values(c).some((v) => v.startsWith("whatsapp:"))).toBe(false);
+      c.click(value);
+      c.click("whatsapp:+12025550125");
+      expect(c.opened).toEqual([]);
+    });
+    it.each(["owner", "round-trip", "locale", "closed"])(
+      "rejects an old contact after %s",
+      async (mode) => {
+        const c = setup(() => contact());
+        await c.select(row);
+        const rail = c.rails.length - 1;
+        expect(values(c)).toContain(value);
+        if (mode === "owner")
+          expect(() =>
+            c.setOwner({ ...owner, modules: { ...owner.modules, map: false } }),
+          ).toThrow("EXPLORE_SCOPE_CHANGED");
+        if (mode === "locale") c.changeLocale("en");
+        if (mode === "closed") c.back();
+        if (mode === "round-trip") {
+          c.changeDestination("ilheus");
+          c.changeDestination(owner.id);
+        }
+        c.clickRail(value, rail);
+        c.click(value);
+        expect(c.opened).toEqual([]);
+        if (mode === "round-trip") {
+          await c.select(row);
+          c.clickRail(value, rail);
+          expect(c.opened).toEqual([]);
+          c.clickRail(value);
+          expect(c.opened).toHaveLength(1);
+        }
+      },
+    );
+  });
+  it("uses the public point and keeps the guide independent of sales", async () => {
+    const c = setup();
+    await c.select(row);
+    expect(c.presenter().placeDetailVisual).toBe("true");
+    expect(values(c)).toContain(directions);
+    expect(values(c)).toContain(share);
+    expect(values(c).join(" ")).not.toMatch(
+      /tickets|menu|products|offers|whatsapp/u,
+    );
+    expect(c.overviewCards()).toEqual([]);
+    expect(c.media()?.state).toBe("ready");
+    expect(c.descriptionDetails().text).toBe("Uma vista sobre a enseada.");
+    const guide = Array.from(
+      c.document
+        .getElementById("assistant-category-results-message")!
+        .querySelectorAll("*"),
+    )
+      .map((n) => n.textContent)
+      .join(" ");
+    expect(guide).toContain("America/Bahia");
+    expect(guide).toContain("08:00–12:00, 14:00–17:00");
+    expect(guide).toContain("domingo · Fechado");
+    expect(guide).not.toMatch(/sábado|aberto agora|ingresso|acesso livre/iu);
+    c.clickRail(share);
+    c.clickRail(directions);
+    expect(c.events).toMatchObject([
+      { type: "share-observed" },
+      {
+        type: "morro:navigation-requested",
+        detail: {
+          destination: { latitude: -14.279, longitude: -39, name: "Mirante" },
+        },
+      },
+    ]);
+    expect(c.opened).toEqual([]);
+  });
+  it.each(["partial-media", "foreign-media"])(
+    "keeps the text without %s",
+    async (mode) => {
+      const c = setup(() => detail(mode));
+      await c.select(row);
+      expect(c.descriptionDetails().text).toBe("Uma vista sobre a enseada.");
+      expect(c.media()?.state).toBe("missing");
+      expect(values(c)).not.toContain("place-action:photos:lookout");
+    },
+  );
+  it.each([
+    "partial-actions",
+    "wrong-value",
+    "disabled",
+    "unavailable",
+    "foreign",
+  ])("rejects %s at the rail and dispatcher", async (mode) => {
+    const c = setup(() => detail(mode));
+    await c.select(row);
+    expect(values(c).join(" ")).not.toMatch(/directions|share/u);
+    c.click(directions);
+    c.click(share);
+    expect(c.events).toEqual([]);
+  });
+  it.each(["outside", "no-directions", "duplicate"])(
+    "isolates an invalid grant for %s",
+    async (mode) => {
+      const c = setup(() => detail(mode));
+      await c.select(row);
+      expect(values(c)).not.toContain(
+        mode === "duplicate" ? share : directions,
+      );
+      expect(values(c)).toContain(mode === "duplicate" ? directions : share);
+    },
+  );
+  it("revokes a visible guide even when the same destination returns", async () => {
+    const c = setup();
+    await c.select(row);
+    const rail = c.rails.length - 1;
+    expect(values(c)).toContain(share);
+    c.changeDestination("ilheus");
+    c.changeDestination(owner.id);
+    c.clickRail(share, rail);
+    c.click(directions);
+    expect(c.events).toEqual([]);
+    expect(values(c)).not.toContain(share);
+    expect(c.descriptionDetails().text).toBe("");
+    await c.select(row);
+    c.clickRail(share, rail);
+    c.clickRail(share);
+    expect(c.events).toHaveLength(1);
+  });
+  it("drops a grant on owner revocation and never accepts a label in its place", async () => {
+    const c = setup();
+    await c.select(row);
+    expect(() =>
+      c.setOwner({ ...owner, modules: { ...owner.modules, map: false } }),
+    ).toThrow("EXPLORE_SCOPE_CHANGED");
+    c.click("Como chegar");
+    c.click(share);
+    c.click(directions);
+    expect(c.events).toEqual([]);
+    expect(c.descriptionDetails().text).toBe("");
+  });
+  it("requires the public route for sharing and keeps the scoped point usable", async () => {
+    const c = setup();
+    c.document.defaultView!.location.href = "https://example.test/d/ilheus/";
+    await c.select(row);
+    expect(values(c)).not.toContain(share);
+    c.click(share);
+    c.clickRail(directions);
+    expect(c.events).toMatchObject([{ type: "morro:navigation-requested" }]);
+  });
+  it("does not restore a stale guide while waiting for deferred styles", async () => {
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const c = setup(() => detail(), waiting);
+    await c.select(row);
+    expect(values(c)).toContain(share);
+    c.changeDestination("ilheus");
+    c.changeDestination(owner.id);
+    release();
+    await waiting;
+    c.click(directions);
+    expect(c.descriptionDetails().text).toBe("");
+    expect(c.events).toEqual([]);
+  });
+  it("drops the first response across a destination round trip", async () => {
+    let release!: (value: ReturnType<typeof detail>) => void;
+    const pending = new Promise<ReturnType<typeof detail>>((resolve) => {
+      release = resolve;
+    });
+    const c = setup(() => pending);
+    const selecting = c.select(row);
+    c.changeDestination("ilheus");
+    c.changeDestination(owner.id);
+    release(detail());
+    await selecting;
+    expect(c.presenter().placeDetailLoadState).toBe("missing");
+    expect(values(c)).not.toContain(directions);
+    expect(c.descriptionDetails().text).toBe("");
+    c.click(share);
+    expect(c.events).toEqual([]);
+  });
+});
+
+describe("transport inquiry from the published sheet", () => {
+  const { owner, place } = inquiryFixture("pier", "transport");
+  type Control = HTMLInputElement & { listeners: Map<string, () => void> };
+  async function setup(mode = "ready") {
+    const raw = canonicalDetail("pier");
+    const action = {
+      ...contactOption(mode),
+      availability: mode === "unavailable" ? "unavailable" : "available",
+      disabled: mode === "disabled",
+    };
+    const d = {
+      ...raw,
+      profile: {
+        ...raw.profile,
+        categoryId:
+          mode === "wrong-hotel"
+            ? "hotels"
+            : mode === "wrong-category"
+              ? "tours"
+              : "transport",
+        destinationId: owner.id,
+        name: "Agência Litoral",
+        location: {
+          ...raw.profile.location,
+          ...(mode === "outside" ? {} : owner.center),
+          address: "Rua da Loja",
+        },
+        contact: { whatsapp: "+12025550124" },
+        capabilities:
+          mode === "missing"
+            ? []
+            : ["whatsapp", "tickets", "offers", "transportBooking"],
+      },
+      actions: {
+        ...raw.actions,
+        businessId: mode === "foreign" ? "other" : place.businessId,
+        destinationId: owner.id,
+        primaryAction: {
+          id: "transportBooking",
+          value: "place-action:transportBooking:pier",
+          availability: "available",
+          disabled: false,
+        },
+        secondaryActions: [
+          action,
+          ...(mode === "duplicate" ? [action] : []),
+          ...["offers", "tickets"].map((id) => ({
+            id,
+            value: "place-action:" + id + ":pier",
+            label: id,
+            availability: "available",
+            disabled: false,
+          })),
+        ],
+      },
+      partial: {
+        actions: mode === "partial" ? "unavailable" : "ready",
+        commerce: "ready",
+      },
+      commerce: {
+        menu: null,
+        products: [{ id: "coast", name: "Direto", description: "" }],
+        offers: [
+          {
+            id: "other",
+            productId: "coast",
+            name: "Direto",
+            description: "",
+            price: { currency: "BRL", minorUnits: 2099 },
+            experienceStartsAt: "2099-03-06T02:30:00Z",
+            salesEndsAt: null,
+          },
+        ],
+      },
+    };
+    const withTimezone = { ...owner, timezone: "America/Bahia" };
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      () => (mode === "wrong-hotel" ? { ...d, commerce: null } : d),
+      undefined,
+      false,
+      true,
+      mode === "wrong-hotel" ? withTimezone : owner,
+    );
+    const all = (key: string) =>
+      Array.from(
+        c.document
+          .getElementById("assistant-category-results-message")
+          ?.querySelectorAll<Control>("*") ?? [],
+      ).filter((el) => el.dataset?.trip === key);
+    const get = (key: string) => {
+      const el = all(key)[0];
+      expect(el, key).toBeDefined();
+      return el!;
+    };
+    const click = (key: string) => {
+      const el = get(key);
+      el.focus();
+      el.listeners.get("click")!();
+    };
+    const set = (key: string, text: string) => {
+      const el = get(key);
+      el.value = text;
+      el.listeners.get(key === "preference" ? "change" : "input")!();
+    };
+    const fill = () => {
+      click("open");
+      set("from", "Salvador");
+      set("to", "Morro de São Paulo");
+      set("arrival", "2099-03-01");
+    };
+    await c.select(place);
+    return { c, all, get, set, click, fill, d };
+  }
+  it("requests a civil trip independently of the tourist destination and restores the origin", async () => {
+    const { c, get, all, click, set } = await setup();
+    const origin = get("open");
+    c.setReadingScroll(76);
+    click("open");
+    expect(get("from").value || "").toBe("");
+    expect(get("to").value || "").toBe("");
+    expect(get("count").textContent).toBe("1");
+    expect(get("review").disabled).toBe(true);
+    expect(get("less").disabled).toBe(true);
+    set("from", "Salvador");
+    set("to", "Morro de São Paulo");
+    set("arrival", "2099-03-01");
+    click("round");
+    expect(get("review").disabled).toBe(true);
+    set("departure", "2099-02-28");
+    expect(get("review").disabled).toBe(true);
+    set("departure", "2099-03-02");
+    click("more");
+    set("preference", "direct");
+    click("swap");
+    expect(get("from").value).toBe("Morro de São Paulo");
+    expect(get("to").value).toBe("Salvador");
+    expect(get("preference").value).toBe("");
+    click("review");
+    const draft = get("draft").textContent;
+    expect(draft).toContain("Origem · Morro de São Paulo");
+    expect(draft).toContain("Chegada · Salvador");
+    expect(draft).toContain("Volta ·");
+    expect(draft).toContain("2 passageiros");
+    expect(draft).not.toMatch(
+      /itacaré|rua da loja|direto|R\$|02:30|confirmada/iu,
+    );
+    expect(c.opened).toEqual([]);
+    expect(c.readLocalEstimate()).toBeUndefined();
+    click("edit");
+    click("one");
+    expect(get("departure").value).toBe("");
+    click("review");
+    expect(get("draft").textContent).not.toContain("Volta ·");
+    click("return");
+    await Promise.resolve();
+    expect(c.document.activeElement).toBe(origin);
+    expect(c.readingScroll()).toBe(76);
+    expect(all("draft")).toHaveLength(0);
+    expect(c.snapshot().detailRequests).toBe(1);
+  });
+  it("revises direct to semioverland as a new preference, with boarding still pending", async () => {
+    const { c, fill, click, get, set } = await setup();
+    fill();
+    set("preference", "direct");
+    click("review");
+    const old = get("contact");
+    expect(get("draft").textContent).toContain("Preferência · Direto");
+    click("edit");
+    set("preference", "mixed");
+    click("review");
+    const text = get("draft").textContent;
+    expect(text).toContain("Preferência · Semiterrestre");
+    expect(text).toContain("Salvador");
+    expect(text).toContain("Morro de São Paulo");
+    expect(text).toMatch(/confirmar.*embarque.*tarifa/u);
+    expect(text).not.toMatch(/Direto|R\$|bilhete|assento/u);
+    old.listeners.get("click")!();
+    expect(c.opened).toEqual([]);
+  });
+  it("does not interpret a published unit offer as a departure or transport fare", async () => {
+    const { c } = await setup();
+    expect(c.openCurrentOffers()).toBe(false);
+    expect(c.overviewCards()).toEqual([]);
+    expect(
+      c.rails
+        .at(-1)
+        ?.some((x) => /transportBooking|tickets|offers/u.test(x.value)),
+    ).toBe(false);
+  });
+  it("rejects impossible dates, equivalent endpoints and pasted contact data", async () => {
+    const { fill, set, get } = await setup();
+    fill();
+    set("arrival", "2099-02-29");
+    expect(get("review").disabled).toBe(true);
+    set("arrival", "2001-01-01");
+    expect(get("review").disabled).toBe(true);
+    set("arrival", "2099-03-01");
+    set("from", " morro   de sao paulo ");
+    expect(get("review").disabled).toBe(true);
+    for (const value of [
+      "+12025550124",
+      "me@example.invalid",
+      "www.example.invalid",
+      "<img>",
+      "Porto 12345678",
+      "  ",
+    ]) {
+      set("from", value);
+      expect(get("review").disabled).toBe(true);
+    }
+  });
+  it.each([
+    "partial",
+    "missing",
+    "disabled",
+    "unavailable",
+    "mismatch",
+    "foreign",
+    "outside",
+    "duplicate",
+    "wrong-category",
+    "wrong-hotel",
+  ])("denies an unauthorized transport inquiry for %s", async (mode) => {
+    const { c, all } = await setup(mode);
+    expect(all("open")).toEqual([]);
+    c.click("whatsapp:+12025550124");
+    expect(c.opened).toEqual([]);
+  });
+  it("drops detached drafts after a new revision and language change", async () => {
+    const { c, click, fill, get, all, d } = await setup();
+    fill();
+    click("review");
+    const old = get("contact");
+    d.revision = { id: "revision-2", number: 2 };
+    await c.select(place);
+    old.listeners.get("click")!();
+    expect(all("draft")).toEqual([]);
+    fill();
+    click("review");
+    const late = get("contact");
+    c.changeLocale("en");
+    late.listeners.get("click")!();
+    expect(c.opened).toEqual([]);
+  });
+});
+
 describe("shop window on the published sheet", () => {
   const { owner, place, consumer } = inquiryFixture("pottery", "shops");
   async function setup(mode = "live") {
     const raw = canonicalDetail("pottery");
     const product = {
       id: "piece",
-      name: "Jarra <Maré>",
+      name: mode === "service" ? "Ritual facial" : "Jarra <Maré>",
       description: "Curvas em terracota",
     };
     const other = {
       id: "vase",
-      name: "Vaso Duna",
+      name: mode === "service" ? "Escalda-pés" : "Vaso Duna",
       description: "Linhas finas",
     };
     const offer = {
@@ -1279,6 +1875,19 @@ describe("shop window on the published sheet", () => {
         ...raw.profile,
         name: "Casa Argila",
         categoryId: "shops",
+        openingHours:
+          mode === "service" || mode === "invalid-zone"
+            ? {
+                timezone: mode === "service" ? "America/Bahia" : "invalid/time",
+                days: [
+                  {
+                    day: "tuesday",
+                    closed: false,
+                    periods: [{ opensAt: "09:00", closesAt: "17:00" }],
+                  },
+                ],
+              }
+            : null,
         destinationId: owner.id,
         location: {
           ...raw.profile.location,
@@ -1349,6 +1958,10 @@ describe("shop window on the published sheet", () => {
                 ],
       },
     };
+    if (mode === "ambiguous-contact")
+      detail.actions.secondaryActions.push({
+        ...detail.actions.secondaryActions[2]!,
+      });
     const c = consumer(
       () => (mode === "empty" ? { ...detail, commerce: null } : detail),
       mode === "off"
@@ -1364,6 +1977,162 @@ describe("shop window on the published sheet", () => {
     await c.select(place);
     return { ...ui, enter, detail };
   }
+  describe("explicit service hours on a selected product", () => {
+    it("keeps local preferences distinct from pricing and unit hours, then restores the card", async () => {
+      const { c, all, click, get, enter } = await setup("service");
+      const card = get("open");
+      c.setReadingScroll(61);
+      click("open");
+      expect(all("day")).toEqual([]);
+      enter("2");
+      const estimate = c.readLocalEstimate()!;
+      click("hours");
+      expect(c.document.activeElement).toBe(get("title"));
+      expect(estimate.signal.aborted).toBe(true);
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(all("topic")).toHaveLength(0);
+      expect(get("title").textContent).toBe("Ritual facial");
+      expect(get("unit").textContent).toBe("Funcionamento da unidade");
+      expect(get("hoursLine").textContent).toContain("09:00–17:00");
+      expect(get("day").value).toBe("");
+      get("day").value = "2099-07-11";
+      click("period", 2);
+      expect(get("period", 2).getAttribute("aria-pressed")).toBe("true");
+      click("ask");
+      const text = get("draft").textContent;
+      expect(text).toContain("Ritual facial");
+      expect(text).toContain("Casa Argila");
+      expect(text).toContain("11 de jul. de 2099");
+      expect(text).toContain("Tarde");
+      expect(text).not.toMatch(
+        /R\$|12,90|09:00|17:00|quantidade|agendado|confirmada/iu,
+      );
+      expect(c.opened).toEqual([]);
+      const old = get("contact");
+      click("edit");
+      expect(get("day").value).toBe("2099-07-11");
+      click("period", 1);
+      click("ask");
+      expect(get("draft").textContent).toContain("Manhã");
+      expect(get("draft").textContent).not.toContain("Tarde");
+      old.listeners.get("click")!();
+      expect(c.opened).toEqual([]);
+      click("return");
+      await Promise.resolve();
+      expect(c.document.activeElement).toBe(card);
+      expect(c.readingScroll()).toBe(61);
+      expect(all("day")).toEqual([]);
+      expect(c.snapshot().detailRequests).toBe(1);
+    });
+
+    it("allows a published unpriced item without a date or fabricated schedule", async () => {
+      const { all, get, click, c } = await setup("service");
+      click("open", 1);
+      click("hours");
+      click("ask");
+      const text = get("draft").textContent;
+      expect(text).toContain("Escalda-pés");
+      expect(text).not.toMatch(
+        /Ritual facial|Tarde|Manhã|Noite|\d|R\$|Indiferente/u,
+      );
+      expect(all("draft")).toHaveLength(1);
+      expect(c.opened).toHaveLength(0);
+      click("contact");
+      expect(c.opened).toEqual([
+        {
+          url: "https://wa.me/12025550124",
+          target: "_blank",
+          features: "noopener,noreferrer",
+        },
+      ]);
+    });
+
+    it("uses the published local day, rejects rollover dates and expires a draft at midnight", async () => {
+      const now = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.parse("2099-07-12T02:30:00Z"));
+      try {
+        const { get, click, all, c } = await setup("service");
+        click("open");
+        click("hours");
+        expect(get("day").min).toBe("2099-07-11");
+        for (const day of [
+          "2099-07-10",
+          "2099-02-29",
+          "2099-07-11T10:00:00Z",
+        ]) {
+          get("day").value = day;
+          click("ask");
+          expect(all("draft")).toHaveLength(0);
+        }
+        get("day").value = "2099-07-11";
+        click("ask");
+        const button = get("contact");
+        now.mockReturnValue(Date.parse("2099-07-12T03:01:00Z"));
+        button.listeners.get("click")!();
+        expect(c.opened).toEqual([]);
+        expect(all("draft")).toHaveLength(0);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("keeps the period optional without inventing a timezone", async () => {
+      const { get, click, all } = await setup("invalid-zone");
+      click("open");
+      click("hours");
+      expect(all("day")).toEqual([]);
+      click("period", 3);
+      click("ask");
+      expect(get("draft").textContent).toContain("horário de atendimento");
+      expect(get("draft").textContent).not.toMatch(/profissional|duração/u);
+      expect(get("draft").textContent).toContain("Noite");
+      expect(get("draft").textContent).not.toMatch(/\d/u);
+    });
+    it.each(["mismatch", "denied", "products", "ambiguous-contact"])(
+      "does not offer the inquiry without the exact publication on %s",
+      async (mode) => {
+        const { click, all } = await setup(mode);
+        click("open");
+        expect(all("hours")).toEqual([]);
+      },
+    );
+    it.each(["revision", "locale", "owner", "expiry", "change"])(
+      "rejects a retained service draft on %s",
+      async (mode) => {
+        const now = vi.spyOn(Date, "now");
+        try {
+          const { click, get, c, detail } = await setup(
+            mode === "expiry" ? "expiring" : "service",
+          );
+          click("open");
+          click("hours");
+          click("ask");
+          const action = get("contact");
+          if (mode === "revision") {
+            detail.revision = { number: 2, id: "next" };
+            await c.select(place);
+          }
+          if (mode === "locale") c.changeLocale("en");
+          if (mode === "owner") {
+            expect(() =>
+              c.setOwner({
+                ...owner,
+                modules: { ...owner.modules, marketplace: false },
+              }),
+            ).toThrow("EXPLORE_SCOPE_CHANGED");
+            expect(() => c.setOwner(owner)).toThrow("EXPLORE_SCOPE_CHANGED");
+          }
+          if (mode === "expiry") now.mockReturnValue(Date.now() + 6000);
+          if (mode === "change") get("day").value = "2099-07-11";
+          action.listeners.get("click")!();
+          expect(c.opened).toEqual([]);
+        } finally {
+          now.mockRestore();
+        }
+      },
+    );
+  });
   it("opens a priced item, requests measurements locally, and restores the same card and scroll", async () => {
     const { c, click, get, enter, all, controls } = await setup();
     expect(c.overviewCards().map((o) => o.id)).toEqual(["offer", "vase"]);
