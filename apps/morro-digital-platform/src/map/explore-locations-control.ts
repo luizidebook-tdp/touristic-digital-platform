@@ -16,10 +16,15 @@ import {
   type PlaceSectionContext,
 } from "./place-section-return.js";
 import { createFeatureStyleGate } from "./feature-styles.js";
-import type {
-  PublicPlaceCommerceProjection,
-  PublicPlaceMediaProjection,
-  PublicPlaceMediaImage,
+import {
+  publishedAdmissionSessions,
+  previewAdmissionCart,
+  type AdmissionPreviewOwner,
+  type PublicOfferSummary,
+  type PublicPlaceDetail,
+  type PublicPlaceCommerceProjection,
+  type PublicPlaceMediaProjection,
+  type PublicPlaceMediaImage,
 } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -1481,11 +1486,23 @@ export function installExploreLocationsControl({
   let activeCategory: ExploreLocationsCategory | undefined;
   let activePlace: string | undefined;
   let activePlaceLocation: ExploreMapLocation | undefined;
+  let stayOwner:
+    { id: string; clock: Intl.DateTimeFormat; cancel?: () => void } | undefined;
   let activePlaceDetail:
     | Readonly<{
         placeId: string;
         location: ExploreMapLocation;
         ticketValue?: string;
+        admission?: {
+          publication: PublicPlaceDetail;
+          owner: AdmissionPreviewOwner;
+          quantities: Map<PublicOfferSummary, number>;
+          controls: Map<HTMLButtonElement, PublicOfferSummary>;
+          dispose?: () => void;
+          repaint?: () => void;
+          closed?: boolean;
+          review?: AbortController;
+        };
         pricedOffers?: boolean;
         visitLines?: readonly string[];
         shortDescription?: string;
@@ -1495,6 +1512,7 @@ export function installExploreLocationsControl({
         commerce?: PublicPlaceCommerceProjection | null;
         media?: PublicPlaceMediaProjection | null;
         revisionId?: string;
+        stayOwner?: NonNullable<typeof stayOwner>;
         contactAuthorization?: Readonly<{ value: string; url: string }>;
         locale: AssistantLocale;
       }>
@@ -1867,6 +1885,11 @@ export function installExploreLocationsControl({
     | undefined;
   const discardStaleEstimate = () => {
     if (!lastEstimate || lastEstimate.current()) return;
+    if (
+      activePlaceDetail?.admission?.review === lastEstimate.controller &&
+      !currentOfferSelection(true)
+    )
+      return clearAdmissions();
     const { controller } = lastEstimate;
     lastEstimate = undefined;
     controller.abort();
@@ -1932,6 +1955,13 @@ export function installExploreLocationsControl({
       const shortcuts = message.querySelector<HTMLElement>(
         ".md-place-catalog-links",
       );
+      const schedule = shortcuts?.querySelector(
+        ".md-place-catalog-schedule-tab",
+      );
+      if (schedule && !section.querySelector(".md-place-catalog-schedule")) {
+        if (document.activeElement === schedule) focusMessage();
+        schedule.remove();
+      }
       if (shortcuts && !hasOffers) {
         if (shortcuts.contains(document.activeElement)) focusMessage();
         shortcuts.remove();
@@ -1940,10 +1970,10 @@ export function installExploreLocationsControl({
         );
         if (heading)
           heading.textContent = {
-            pt: "Experiências",
-            en: "Experiences",
-            es: "Experiencias",
-            he: "חוויות",
+            pt: "Produtos",
+            en: "Products",
+            es: "Productos",
+            he: "מוצרים",
           }[currentLocale()];
         const intro = message.querySelector<HTMLElement>(
           ".md-assistant-place-detail-description",
@@ -1979,6 +2009,7 @@ export function installExploreLocationsControl({
     refresh();
   };
   const invalidateDetailPresentation = (): void => {
+    clearAdmissions();
     clearCatalogControls();
     if (activeStage !== "detail") return;
     detailPresentationEpoch += 1;
@@ -2897,6 +2928,7 @@ export function installExploreLocationsControl({
             : "var(--md-font-size-lg)";
       }
       if (field === "price") {
+        if (!section) part.style.fontSize = "var(--md-font-size-sm)";
         const line = document.createElement("span");
         Object.assign(line.style, {
           display: "flex",
@@ -3118,6 +3150,1260 @@ export function installExploreLocationsControl({
     });
   };
 
+  // A card drills down by one level in its own message. This does not issue
+  // a new conversation turn (which would invalidate the list's own Back).
+  const bindOfferDetail = (
+    message: HTMLElement,
+    area: HTMLElement,
+    item: HTMLElement,
+    card: PublicCatalogCard,
+    inList = false,
+  ): boolean => {
+    const detail = currentOfferSelection(true)?.detail;
+    const state = detail?.admission;
+    if (!detail || !state || !card.name.trim()) return false;
+    const current = () =>
+      currentOfferSelection(true)?.detail === detail &&
+      message.isConnected &&
+      area.contains(message) &&
+      message.dataset.placeId === detail.placeId;
+    const first = refreshAdmissions().find(
+      (s) =>
+        s.offer.id === card.id &&
+        s.offer.productId === card.productId &&
+        s.price,
+    );
+    if (!first || !current()) return false;
+    const available = () =>
+      current() &&
+      refreshAdmissions().some(
+        (s) =>
+          s.price &&
+          s.offer.productId === card.productId &&
+          s.subtype === first.subtype,
+      );
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "md-place-catalog-open";
+    trigger.setAttribute(
+      "aria-label",
+      [card.name, card.scheduleLabel, card.priceLabel]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    item.style.position = "relative";
+    Object.assign(trigger.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      border: "0",
+      borderRadius: "inherit",
+      background: "transparent",
+      cursor: "pointer",
+      outlineOffset: "-3px",
+    });
+    item.appendChild(trigger);
+    state.controls.set(trigger, first.offer);
+    watchAdmissions();
+    if (inList) {
+      const unregister = () => {
+        state.controls.delete(trigger);
+        catalogCleanups.delete(unregister);
+      };
+      catalogCleanups.add(unregister);
+    }
+    // The overview has its own grouped expiry observer. A detached list
+    // keeps its timers so Back cannot resurrect an expired control.
+    if (inList) {
+      const expires = catalogDeadline(card);
+      if (Number.isFinite(expires)) {
+        let timer: ReturnType<typeof setTimeout>;
+        const remove = () => {
+          clearTimeout(timer);
+          catalogCleanups.delete(remove);
+        };
+        const check = () => {
+          if (Date.now() < expires)
+            timer = setTimeout(
+              check,
+              Math.min(expires - Date.now(), 2_147_483_647),
+            );
+          else {
+            const focused = document.activeElement === trigger;
+            item.remove();
+            remove();
+            if (focused && current()) message.focus({ preventScroll: true });
+          }
+        };
+        catalogCleanups.add(remove);
+        check();
+      }
+    }
+    trigger.addEventListener("click", () => {
+      if (
+        !message.contains(trigger) ||
+        item.dataset.catalogItemId !== card.id ||
+        item.dataset.catalogProductId !== card.productId ||
+        !available()
+      )
+        return;
+      const conversation = getAssistantConversationOrchestrator(document);
+      const sequence = conversation.observability().asyncSequence;
+      const generation = interactionGeneration;
+      const turn = message.dataset.conversationTurnId;
+      const same = () =>
+        current() &&
+        generation === interactionGeneration &&
+        conversation.isCurrentSequence(sequence) &&
+        message.dataset.conversationTurnId === turn &&
+        (!turn || conversation.recentTurns().at(-1)?.id === turn);
+      if (!same()) return;
+
+      const visual = message.dataset.placeDetailVisual === "true";
+      const track = message.querySelector<HTMLElement>(
+        ".md-place-catalog-track",
+      );
+      const left = track?.scrollLeft;
+      const top = area.scrollTop;
+      const origin = Array.from(message.childNodes);
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "md-button md-button--secondary md-place-section-return";
+      back.textContent = { pt: "Voltar", en: "Back", es: "Volver", he: "חזרה" }[
+        detail.locale
+      ];
+      const title = document.createElement("h3");
+      title.className = "md-assistant-place-detail-title";
+      const body = document.createElement("div");
+      body.className = "md-assistant-place-detail-description";
+      const tag = { pt: "pt-BR", en: "en-US", es: "es-ES", he: "he-IL" }[
+        detail.locale
+      ];
+      const [
+        dates,
+        hours,
+        tickets,
+        remove,
+        subtotal,
+        notice,
+        unavailable,
+        sold,
+      ] = (
+        {
+          pt: [
+            "Data",
+            "Horário",
+            "Ingressos",
+            "Remover",
+            "Subtotal",
+            "Simulação. Sem reserva, pagamento ou emissão de ingresso.",
+            "Indisponível",
+            "Esgotado",
+          ],
+          en: [
+            "Date",
+            "Time",
+            "Tickets",
+            "Remove",
+            "Subtotal",
+            "Demo. No reservation, payment or ticket issuance.",
+            "Unavailable",
+            "Sold out",
+          ],
+          es: [
+            "Fecha",
+            "Horario",
+            "Entradas",
+            "Quitar",
+            "Subtotal",
+            "Simulación. Sin reserva, pago ni emisión de entradas.",
+            "No disponible",
+            "Agotado",
+          ],
+          he: [
+            "תאריך",
+            "שעה",
+            "כרטיסים",
+            "הסרה",
+            "סכום ביניים",
+            "הדגמה בלבד. ללא הזמנה, תשלום או הנפקת כרטיסים.",
+            "לא זמין",
+            "אזל",
+          ],
+        } as const
+      )[detail.locale];
+      const zone = { timeZone: state.owner.timezone };
+      const dayText = new Intl.DateTimeFormat(tag, {
+        ...zone,
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      });
+      const hourText = new Intl.DateTimeFormat(tag, {
+        ...zone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const price = new Intl.NumberFormat(tag, {
+        style: "currency",
+        currency: state.owner.currency,
+      });
+      const money = (units: number) => price.format(units / 100);
+      const open = () => same() && message.contains(back);
+      const discard = () => {
+        if (state.repaint === paint) delete state.repaint;
+        catalogCleanups.delete(discard);
+      };
+      const restore = () => {
+        if (!open()) return;
+        discard();
+        if (visual) message.dataset.placeDetailVisual = "true";
+        message.replaceChildren(...origin);
+        if (visual) observeCatalogTrack(message);
+        queueMicrotask(() => {
+          if (!same() || !origin[0] || !message.contains(origin[0])) return;
+          if (message.contains(trigger) && available())
+            trigger.focus({ preventScroll: true });
+          else {
+            message.tabIndex = -1;
+            message.focus({ preventScroll: true });
+          }
+          if (track && left !== undefined) {
+            if (track.scrollTo) track.scrollTo({ left, behavior: "instant" });
+            else track.scrollLeft = left;
+          }
+          area.scrollTo({ top, behavior: "instant" });
+        });
+      };
+      back.addEventListener("click", restore);
+      if (visual) clearCatalogControls();
+      catalogCleanups.add(discard);
+      delete message.dataset.placeDetailVisual;
+      title.textContent = card.name;
+      const status = document.createElement("small");
+      status.textContent = notice;
+      const caption = { pt: "Carrinho", en: "Cart", es: "Carrito", he: "סל" }[
+        detail.locale
+      ];
+      const accent = "var(--md-color-brand-strong)";
+      const navy = "var(--brand-platform-navy)";
+      const surface = "var(--md-color-surface-subtle)";
+      const divider = "1px solid var(--md-color-border)";
+      Object.assign(status.style, {
+        color: "var(--md-color-text-secondary)",
+        fontSize: "0.8125rem",
+        lineHeight: "1.45",
+      });
+      Object.assign(body.style, {
+        display: "grid",
+        gap: "var(--md-space-3)",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        whiteSpace: "normal",
+        textAlign: "start",
+      });
+      const cart = document.createElement("div");
+      cart.setAttribute("aria-live", "polite");
+      cart.setAttribute("aria-label", caption);
+      Object.assign(cart.style, {
+        background: surface,
+        color: "var(--md-color-text-primary)",
+        borderRadius: "1rem",
+        padding: "0.875rem",
+        fontSize: "0.875rem",
+        lineHeight: "1.45",
+        textAlign: "start",
+      });
+
+      message.replaceChildren(title, status, body, cart, back);
+      let start = first.start;
+      const node = (parent: HTMLElement, text: string, strong = false) => {
+        const child = document.createElement(strong ? "strong" : "span");
+        child.textContent = text;
+        child.style.display = "block";
+        parent.appendChild(child);
+        return child;
+      };
+      const row = (parent: HTMLElement) => {
+        const el = document.createElement("div");
+        Object.assign(el.style, {
+          display: "flex",
+          alignItems: "center",
+          gap: "var(--md-space-2)",
+          paddingBlock: "var(--md-space-1)",
+        });
+        parent.appendChild(el);
+        return el;
+      };
+      const control = (
+        parent: HTMLElement,
+        kind: string,
+        text: string,
+        act: () => void,
+        selected?: boolean,
+      ) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.className =
+          "md-button md-button--" +
+          (selected ? "primary" : "secondary") +
+          " md-place-catalog-" +
+          kind;
+        if (selected !== undefined)
+          b.setAttribute("aria-pressed", String(selected));
+        Object.assign(b.style, {
+          minWidth: "44px",
+          minHeight: "44px",
+          padding: "var(--md-space-2)",
+          flex: "none",
+          width: "auto",
+          borderRadius: selected === undefined ? "50%" : "14px",
+          scrollMarginBlockEnd: "3.5rem",
+          background: selected ? navy : "var(--md-color-surface-card)",
+          color: selected ? "var(--md-color-text-inverse)" : navy,
+          border: selected ? "1px solid transparent" : divider,
+          boxShadow: "none",
+          fontSize: selected === undefined ? "1.25rem" : "0.875rem",
+          fontVariantNumeric: "tabular-nums",
+        });
+        b.addEventListener("click", () => {
+          if (open() && message.contains(b) && !b.disabled) act();
+        });
+        parent.appendChild(b);
+        return b;
+      };
+      const { quantities, publication, owner } = state;
+      const estimate = () =>
+        previewAdmissionCart(publication, owner, quantities);
+      const change = (offer: PublicOfferSummary, qty: number) => {
+        const next = new Map(quantities);
+        if (qty) next.set(offer, qty);
+        else next.delete(offer);
+        if (!next.size || previewAdmissionCart(publication, owner, next)) {
+          if (qty) quantities.set(offer, qty);
+          else quantities.delete(offer);
+        }
+        paint();
+      };
+      const paint = () => {
+        if (!open()) {
+          body.replaceChildren();
+          cart.replaceChildren();
+          return;
+        }
+        const sessions = refreshAdmissions();
+        if (quantities.size && !estimate()) quantities.clear();
+        const group = sessions.filter(
+          (s) =>
+            s.offer.productId === card.productId && s.subtype === first.subtype,
+        );
+        const chosen =
+          group.find((s) => s.start === start) ??
+          group.find((s) => s.price) ??
+          group[0];
+        const previous = document.activeElement;
+        const key =
+          previous instanceof HTMLElement && message.contains(previous)
+            ? previous.dataset.pick
+            : undefined;
+        const targets = new Map<string, HTMLButtonElement>();
+        const keep = (b: HTMLButtonElement, k: string) => {
+          targets.set(k, b);
+          b.dataset.pick = k;
+        };
+        body.replaceChildren();
+        cart.replaceChildren();
+        if (chosen) {
+          start = chosen.start;
+          const strip = (label: string) => {
+            const line = row(body);
+            line.setAttribute("role", "group");
+            line.setAttribute("aria-label", label);
+            Object.assign(line.style, { overflowX: "auto", maxWidth: "100%" });
+            return line;
+          };
+          const heading = (label: string) => {
+            const h = node(body, label, true);
+            Object.assign(h.style, {
+              color: navy,
+              fontSize: "1rem",
+              lineHeight: "1.25",
+            });
+            return h;
+          };
+          const monthText = new Intl.DateTimeFormat(tag, {
+            ...zone,
+            month: "long",
+            year: "numeric",
+          });
+          const title = heading(dates);
+          const days = strip(dates);
+          heading(hours);
+          const slots = strip(hours);
+          const calendar = new Set(group.map((s) => s.day));
+          if (calendar.size > 3) {
+            const change = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = {
+              pt: "Alterar data",
+              en: "Change date",
+              es: "Cambiar fecha",
+              he: "שינוי תאריך",
+            }[detail.locale];
+            Object.assign(summary.style, {
+              color: accent,
+              paddingBlock: "0.75rem",
+              minHeight: "44px",
+              cursor: "pointer",
+              fontSize: "0.875rem",
+            });
+            change.appendChild(summary);
+            title.replaceWith(change);
+            let month = "",
+              grid: HTMLElement | undefined;
+            for (const day of calendar) {
+              const session = group.find((s) => s.day === day)!;
+              if (month !== day.slice(0, 7)) {
+                month = day.slice(0, 7);
+                node(change, monthText.format(session.start), true);
+                grid = document.createElement("div");
+                Object.assign(grid.style, {
+                  display: "grid",
+                  gridTemplateColumns: "repeat(7,minmax(44px,1fr))",
+                  marginInline: "clamp(-10px, 50% - 154px, 0px)",
+                  overflowX: "auto",
+                  paddingBlock: "0.625rem",
+                  rowGap: "0.25rem",
+                });
+                change.appendChild(grid);
+                for (let i = 0; i < 7; i++) {
+                  const weekday = new Intl.DateTimeFormat(tag, {
+                    weekday: "short",
+                    timeZone: "UTC",
+                  }).format(Date.UTC(2024, 0, 7 + i));
+                  node(grid, weekday).style.textAlign = "center";
+                }
+              }
+              const dayNumber = Number(day.slice(-2));
+              const offset = new Date(month + "-01T00:00:00Z").getUTCDay();
+              const cell = control(
+                grid!,
+                "date",
+                String(dayNumber),
+                () => {
+                  start =
+                    group.find((s) => s.day === day && s.price)?.start ??
+                    session.start;
+                  paint();
+                },
+                day === chosen.day,
+              );
+              cell.style.gridArea =
+                2 +
+                Math.floor((dayNumber - 1 + offset) / 7) +
+                " / " +
+                (1 + ((dayNumber - 1 + offset) % 7));
+              cell.setAttribute("aria-label", dayText.format(session.start));
+              cell.dataset.pick = day;
+            }
+          }
+          const seenDays = new Set<string>();
+          const times = new Set<number>();
+          for (const s of group) {
+            if (!seenDays.has(s.day)) {
+              seenDays.add(s.day);
+              const pick = control(
+                days,
+                "day",
+                dayText.format(s.start),
+                () => {
+                  start =
+                    group.find((other) => other.day === s.day && other.price)
+                      ?.start ?? s.start;
+                  paint();
+                },
+                s.day === chosen.day,
+              );
+              pick.dataset.day = s.day;
+              pick.setAttribute(
+                "aria-label",
+                dayText.format(s.start) + " · " + s.day,
+              );
+              keep(pick, s.day);
+            }
+            if (s.day !== chosen.day || times.has(s.start)) continue;
+            times.add(s.start);
+            const pick = control(
+              slots,
+              "slot",
+              hourText.format(s.start),
+              () => {
+                start = s.start;
+                paint();
+              },
+              s.start === start,
+            );
+            keep(pick, String(s.start));
+          }
+          heading(tickets);
+          for (const s of group) {
+            if (s.start !== start) continue;
+            const r = row(body);
+            Object.assign(r.style, {
+              borderTop: divider,
+              paddingBlock: "0.5rem",
+            });
+            const label = [s.ticketType, s.tierLabel]
+              .filter(Boolean)
+              .join(" · ");
+            const meta = node(r, label, true);
+            Object.assign(meta.style, {
+              flex: "1",
+              minWidth: "0",
+              overflowWrap: "anywhere",
+            });
+            const value = node(
+              meta,
+              s.price
+                ? money(s.price.minorUnits)
+                : s.availability === "sold_out"
+                  ? sold
+                  : unavailable,
+            );
+            value.style.color = accent;
+            value.style.fontWeight = "600";
+            if (!s.price) continue;
+            const count = quantities.get(s.offer) ?? 0;
+            for (const delta of [-1, 1]) {
+              const kind = delta === 1 ? "plus" : "minus";
+              const b = control(r, kind, delta === 1 ? "+" : "−", () =>
+                change(s.offer, count + delta),
+              );
+              b.dataset.offerId = s.offer.id;
+              b.setAttribute("aria-label", b.textContent + " " + label);
+              b.disabled = count + delta < 0 || count + delta > s.maxQuantity;
+              if (b.disabled) b.style.opacity = "0.54";
+              keep(b, kind + s.offer.id);
+              if (delta === -1)
+                node(r, String(count), true).setAttribute(
+                  "aria-live",
+                  "polite",
+                );
+            }
+          }
+        } else node(body, unavailable);
+        const preview = estimate();
+        if (state.review === lastEstimate?.controller && state.review) {
+          lastEstimate = undefined;
+          state.review.abort();
+        }
+        cart.hidden = !preview;
+        if (preview) {
+          const label = node(cart, caption, true);
+          Object.assign(label.style, {
+            color: navy,
+            fontSize: "1rem",
+            paddingBottom: "0.375rem",
+          });
+          const lines: string[] = [];
+          for (const line of preview.lines) {
+            const s = sessions.find((s) => s.offer.id === line.offerId);
+            if (!s) continue;
+            const schedule = [
+              dayText.format(s.start),
+              hourText.format(s.start),
+              line.ticketType,
+              line.tierLabel,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const amount =
+              line.quantity +
+              " × " +
+              money(line.unitMinorUnits) +
+              " = " +
+              money(line.amountMinorUnits);
+            const r = row(cart);
+            r.style.paddingBlock = "0.5rem";
+            const summary = node(r, line.name, true);
+            Object.assign(summary.style, {
+              flex: "1",
+              overflowWrap: "anywhere",
+              minWidth: "0",
+            });
+            Object.assign(node(summary, schedule).style, {
+              color: "var(--md-color-text-secondary)",
+              fontSize: "0.8125rem",
+              fontWeight: "400",
+            });
+            Object.assign(
+              node(summary, line.quantity + " × " + money(line.unitMinorUnits))
+                .style,
+              { color: accent, fontWeight: "600" },
+            );
+            const del = control(r, "remove", "×", () => change(s.offer, 0));
+            del.dataset.offerId = line.offerId;
+            del.setAttribute(
+              "aria-label",
+              [remove, line.name, schedule].join(" · "),
+            );
+            keep(del, "remove" + line.offerId);
+            lines.push([line.name, schedule, amount].join(" · "));
+          }
+          const total = subtotal + " · " + money(preview.subtotalMinorUnits);
+          const sum = node(cart, total, true);
+          sum.className = "md-place-catalog-subtotal";
+          sum.style.scrollMarginBlockEnd = "3.5rem";
+          Object.assign(sum.style, {
+            borderTop: divider,
+            paddingTop: "0.75rem",
+            marginTop: "0.25rem",
+            fontSize: "1.0625rem",
+            color: navy,
+          });
+          lastEstimate?.controller.abort();
+          state.review = new AbortController();
+          const snapshot = Array.from(quantities);
+          lastEstimate = {
+            controller: state.review,
+            text: [notice, ...lines, total].join("\n"),
+            current: () =>
+              currentOfferSelection(true)?.detail === detail &&
+              snapshot.length === quantities.size &&
+              snapshot.every(([o, n]) => quantities.get(o) === n) &&
+              !!estimate(),
+          };
+        }
+        if (key) {
+          let target = targets.get(key);
+          if (target?.disabled)
+            target = targets.get(
+              (key.startsWith("plus") ? "minus" : "plus") +
+                target.dataset.offerId,
+            );
+          (target ?? back).focus({ preventScroll: true });
+        }
+        for (const strip of [body.children[1], body.children[3]]) {
+          const chosen = Array.from(strip?.children ?? []).find(
+            (b) => b.getAttribute("aria-pressed") === "true",
+          );
+          if (chosen && strip && strip.scrollWidth > strip.clientWidth)
+            strip.scrollLeft +=
+              chosen.getBoundingClientRect().left -
+              strip.getBoundingClientRect().left +
+              (chosen.clientWidth - strip.clientWidth) / 2;
+        }
+      };
+      state.repaint = paint;
+      paint();
+      message.tabIndex = -1;
+      message.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (open()) area.scrollTo({ top: 0, behavior: "instant" });
+      });
+    });
+    return true;
+  };
+
+  // A stay request is a local preference, never a room or booking offer.
+  const stayInquiry = (
+    detail: NonNullable<typeof activePlaceDetail>,
+    message: HTMLElement,
+    area: HTMLElement,
+  ) => {
+    const row = detail.publishedLocation;
+    const contact = detail.contactAuthorization;
+    const owner = detail.stayOwner;
+    if (
+      !row ||
+      !contact ||
+      !owner ||
+      !row.businessId?.trim() ||
+      row.category !== "hotels" ||
+      row.source !== "canonical" ||
+      row.placeId !== detail.placeId ||
+      !detail.revisionId ||
+      row.destinationId !== owner.id ||
+      !row.name.trim()
+    )
+      return;
+    const current = () => {
+      const page = document.documentElement.dataset;
+      return (
+        !destroyed &&
+        owner === stayOwner &&
+        ticketModules?.map === true &&
+        page.destinationState !== "unavailable" &&
+        page.destinationSource === "destination-owner" &&
+        page.destinationId === owner.id &&
+        inScope(row, scope) &&
+        canonicalPlaceRuntimeAvailable() &&
+        ownsVisiblePresentation() &&
+        activeStage === "detail" &&
+        activePlaceDetail === detail &&
+        activePlaceLocation === detail.location &&
+        currentLocale() === detail.locale &&
+        activePlaceActionValues.includes(contact.value) &&
+        message.dataset.placeId === detail.placeId &&
+        message.isConnected &&
+        area.contains(message)
+      );
+    };
+    if (!current()) return;
+    const locale = detail.locale;
+    const words = {
+      pt: {
+        guest: "hóspede",
+        past: "Escolha hoje ou uma data futura para a entrada.",
+        order: "A saída deve ser depois da entrada.",
+        expired: "A consulta expirou. Volte à ficha para começar outra.",
+        ask: "Que quarto você prefere?",
+        options: ["Casal", "Duas camas", "Família"],
+        action: "Escolher datas e hóspedes",
+        when: "Quando você vem?",
+        arrival: "Entrada",
+        departure: "Saída",
+        guests: "Hóspedes",
+        fewer: "Menos hóspedes",
+        more: "Mais hóspedes",
+        room: "Preferência de quarto",
+        optional: "Opcional",
+        note: "A pousada confirma as opções de quarto, a disponibilidade e as tarifas.",
+        review: "Revisar mensagem",
+        edit: "Editar consulta",
+        copy: "Copiar mensagem",
+        copied: "Mensagem copiada",
+        manual: "Selecione e copie o texto.",
+        help: "Copie a mensagem e cole no WhatsApp. Somente a pousada pode confirmar a reserva.",
+        back: "Voltar",
+        nights: ["noite", "noites"],
+        question:
+          "Olá! Poderiam informar a disponibilidade e as tarifas para esta estadia?",
+      },
+      en: {
+        guest: "guest",
+        past: "Choose today or a later check-in date.",
+        order: "Check-out must be after check-in.",
+        expired: "This inquiry expired. Reopen the place to start again.",
+        ask: "Which room would you prefer?",
+        options: ["Double", "Twin", "Family"],
+        action: "Choose dates and guests",
+        when: "When will you visit?",
+        arrival: "Check-in",
+        departure: "Check-out",
+        guests: "Guests",
+        fewer: "Fewer guests",
+        more: "More guests",
+        room: "Room preference",
+        optional: "Optional",
+        note: "The property confirms room types, availability and rates.",
+        review: "Review message",
+        edit: "Edit inquiry",
+        copy: "Copy message",
+        copied: "Message copied",
+        manual: "Select and copy the text.",
+        help: "Copy and paste the message into WhatsApp. Only the property can confirm your booking.",
+        back: "Back",
+        nights: ["night", "nights"],
+        question:
+          "Hello! Could you share availability and rates for this stay?",
+      },
+      es: {
+        guest: "huésped",
+        past: "Elige hoy o una fecha posterior para la entrada.",
+        order: "La salida debe ser posterior a la entrada.",
+        expired:
+          "La consulta ha caducado. Vuelve a la ficha para empezar otra.",
+        ask: "¿Qué habitación prefieres?",
+        options: ["Doble", "Dos camas", "Familiar"],
+        action: "Elegir fechas y huéspedes",
+        when: "¿Cuándo vienes?",
+        arrival: "Entrada",
+        departure: "Salida",
+        guests: "Huéspedes",
+        fewer: "Menos huéspedes",
+        more: "Más huéspedes",
+        room: "Preferencia de habitación",
+        optional: "Opcional",
+        note: "El alojamiento confirma tipos de habitación, disponibilidad y tarifas.",
+        review: "Revisar mensaje",
+        edit: "Editar consulta",
+        copy: "Copiar mensaje",
+        copied: "Mensaje copiado",
+        manual: "Selecciona y copia el texto.",
+        help: "Copia el mensaje y pégalo en WhatsApp. Solo el alojamiento puede confirmar la reserva.",
+        back: "Volver",
+        nights: ["noche", "noches"],
+        question:
+          "¡Hola! ¿Podrían indicarme la disponibilidad y las tarifas para esta estancia?",
+      },
+      he: {
+        guest: "אורח",
+        past: "יש לבחור את היום או תאריך מאוחר יותר.",
+        order: "תאריך העזיבה חייב להיות אחרי תאריך ההגעה.",
+        expired: "הבקשה פגה. חזרו לעמוד מקום האירוח כדי להתחיל מחדש.",
+        ask: "איזה חדר מתאים לכם?",
+        options: ["זוגי", "שתי מיטות", "משפחתי"],
+        action: "בחירת תאריכים ואורחים",
+        when: "מתי תגיעו?",
+        arrival: "הגעה",
+        departure: "עזיבה",
+        guests: "אורחים",
+        fewer: "פחות אורחים",
+        more: "יותר אורחים",
+        room: "העדפת חדר",
+        optional: "לא חובה",
+        note: "מקום האירוח יאשר את סוגי החדרים, הזמינות והמחירים.",
+        review: "בדיקת ההודעה",
+        edit: "עריכת הבקשה",
+        copy: "העתקת ההודעה",
+        copied: "ההודעה הועתקה",
+        manual: "יש לבחור את הטקסט ולהעתיק אותו.",
+        help: "העתיקו את ההודעה והדביקו אותה בוואטסאפ. רק מקום האירוח יכול לאשר הזמנה.",
+        back: "חזרה",
+        nights: ["לילה", "לילות"],
+        question: "שלום! האם תוכלו לפרט את הזמינות והמחירים לשהייה הזאת?",
+      },
+    }[locale];
+    const compact = document.defaultView?.matchMedia?.(
+      "(max-height: 660px)",
+    )?.matches;
+    const ink = "#122d25";
+    const line = "1px solid #dbe4d9";
+    const node = <K extends keyof HTMLElementTagNameMap>(
+      parent: HTMLElement,
+      tag: K,
+      text = "",
+      key = "",
+    ) => {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      if (key) el.dataset.stay = key;
+      parent.appendChild(el);
+      return el;
+    };
+    const block = () => {
+      const section = document.createElement("section");
+      Object.assign(section.style, {
+        display: "grid",
+        gridTemplateColumns: "minmax(0,1fr)",
+        gap: compact ? "0.375rem" : "0.875rem",
+        textAlign: "start",
+        whiteSpace: "normal",
+        fontSize: "1rem",
+        lineHeight: "1.4",
+        color: ink,
+      });
+      return section;
+    };
+    const note = (section: HTMLElement, text: string) => {
+      const hint = node(section, "small", text);
+      Object.assign(hint.style, {
+        fontSize: "0.875rem",
+        color: "#465d55",
+        lineHeight: "1.45",
+      });
+      return hint;
+    };
+    const button = (
+      section: HTMLElement,
+      key: string,
+      label: string,
+      action: () => void | Promise<void>,
+      primary = false,
+    ) => {
+      const b = node(section, "button", label, key);
+      b.type = "button";
+      b.className = primary
+        ? "md-button md-button--primary"
+        : "md-button md-button--secondary";
+      Object.assign(b.style, {
+        minHeight: "44px",
+        padding: "0.625rem 0.25rem",
+        borderRadius: "15px",
+        fontSize: "0.9375rem",
+        fontWeight: "650",
+        lineHeight: "1.2",
+        whiteSpace: "normal",
+        scrollMarginBlockEnd: "4rem",
+        border: primary ? "none" : line,
+        background: primary ? "var(--brand-platform-navy)" : "#fff",
+        color: primary ? "white" : ink,
+      });
+      b.addEventListener("click", () => {
+        if (!b.disabled && message.contains(b) && current()) void action();
+      });
+      return b;
+    };
+    let preference = -1;
+    const choices = (section: HTMLElement) => {
+      const options = node(section, "div");
+      options.setAttribute("role", "group");
+      options.setAttribute("aria-label", words.room);
+      Object.assign(options.style, {
+        display: "grid",
+        gridTemplateColumns: "repeat(3,minmax(0,1fr))",
+        gap: "0.5rem",
+      });
+      const controls = words.options.map((label, i) => {
+        const b = button(options, "room-" + i, label, () => {
+          preference = i === preference ? -1 : i;
+          sync();
+        });
+        Object.assign(b.style, {
+          display: "flex",
+          flexDirection: "column",
+          gap: compact ? "0.125rem" : "0.375rem",
+          paddingBlock: compact ? "0.25rem" : "0.625rem",
+          fontSize: "0.875rem",
+          alignItems: "center",
+          justifyContent: "center",
+          minWidth: "0",
+          minHeight: compact ? "66px" : "74px",
+        });
+        if (document.createElementNS) {
+          const svg = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "svg",
+          );
+          svg.setAttribute("viewBox", "0 0 24 24");
+          svg.setAttribute("width", "23");
+          svg.setAttribute("height", "23");
+          svg.setAttribute("aria-hidden", "true");
+          const path = document.createElementNS(svg.namespaceURI, "path");
+          path.setAttribute(
+            "d",
+            [
+              "M12 21 3.7 12.7C-2 7 5.5-1.5 12 5.5 18.5-1.5 26 7 20.3 12.7Z",
+              "M2 5v14m20 0v-7a3 3 0 0 0-3-3h-7v6M2 15h20M9 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+              "M8.5 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1",
+            ][i]!,
+          );
+          path.setAttribute("stroke", "#316449");
+          path.setAttribute("stroke-width", "1.6");
+          path.setAttribute("stroke-linecap", "round");
+          path.setAttribute("fill", "none");
+          svg.appendChild(path);
+          b.prepend(svg);
+        }
+        return b;
+      });
+      const sync = () =>
+        controls.forEach((el, i) => {
+          el.setAttribute("aria-pressed", String(i === preference));
+          el.style.background = i === preference ? "#dff4a1" : "white";
+          el.style.borderColor = i === preference ? "#37624a" : "#dbe4d9";
+        });
+      sync();
+      return sync;
+    };
+    const overview = block();
+    overview.style.marginBlock = "1rem";
+    node(overview, "strong", words.ask);
+    const sync = choices(overview);
+    note(overview, words.note);
+    const trigger = button(
+      overview,
+      "open",
+      words.action,
+      () => {
+        const origin = capturePlaceSectionOrigin({
+          placeId: detail.placeId,
+          revisionId: detail.revisionId ?? "",
+          locale,
+          generation: interactionGeneration,
+          detail,
+          message,
+          area,
+        });
+        if (!origin) return;
+        const track = message.querySelector<HTMLElement>(
+          ".md-place-catalog-track",
+        );
+        const left = track?.scrollLeft;
+        const turn = message.dataset.conversationTurnId;
+        const panel = block();
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className =
+          "md-button md-button--secondary md-place-section-return";
+        back.dataset.stay = "return";
+        back.textContent = words.back;
+        const live = () =>
+          message.contains(back) &&
+          current() &&
+          message.dataset.conversationTurnId === turn &&
+          origin.context.generation === interactionGeneration;
+        const dispose = () => {
+          if (message.contains(back)) {
+            const expired = note(panel, words.expired);
+            expired.setAttribute("role", "status");
+            message.replaceChildren(expired);
+          }
+          catalogCleanups.delete(dispose);
+          if (owner.cancel === dispose) delete owner.cancel;
+          panel.replaceChildren();
+        };
+        back.addEventListener("click", () => {
+          if (!live()) return;
+          message.replaceChildren(...origin.nodes);
+          dispose();
+          sync();
+          message.dataset.placeDetailVisual = "true";
+          observeCatalogTrack(message);
+          queueMicrotask(() => {
+            if (!current() || !message.contains(trigger)) return;
+            trigger.focus({ preventScroll: true });
+            if (track && left !== undefined) track.scrollLeft = left;
+            area.scrollTo({ top: origin.scrollTop, behavior: "instant" });
+          });
+        });
+        const identity = node(panel, "div");
+        Object.assign(identity.style, {
+          background: "#eef3e8",
+          borderRadius: "18px",
+          padding: compact ? "0.25rem" : "0.75rem",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.75rem",
+        });
+        const photo = message.querySelector<HTMLImageElement>(
+          ".md-place-detail-image",
+        );
+        if (photo?.complete && photo.naturalWidth && photo.currentSrc) {
+          const img = node(identity, "img");
+          img.alt = "";
+          img.src = photo.currentSrc;
+          Object.assign(img.style, {
+            width: compact ? "2.25rem" : "4.25rem",
+            height: compact ? "2.25rem" : "4.25rem",
+            borderRadius: "14px",
+            objectFit: "cover",
+          });
+        }
+        const name = node(identity, "strong", row.name);
+        name.dir = "auto";
+        Object.assign(name.style, {
+          fontFamily: "Georgia,serif",
+          fontSize: compact ? "1.125rem" : "1.375rem",
+          fontWeight: "500",
+          overflowWrap: "anywhere",
+        });
+        const dates = block();
+        const heading = node(dates, "strong", words.when);
+        heading.tabIndex = -1;
+        heading.style.fontSize = "1.125rem";
+        const range = node(dates, "div");
+        Object.assign(range.style, {
+          display: "grid",
+          gridTemplateColumns: "repeat(2,minmax(0,1fr))",
+          gap: "0.5rem",
+        });
+        const date = (label: string, key: string) => {
+          const field = node(range, "label", label);
+          Object.assign(field.style, {
+            color: "#37624a",
+            fontSize: "0.875rem",
+            fontWeight: "650",
+            minWidth: "0",
+          });
+          const input = node(field, "input", "", key);
+          input.type = "date";
+          input.required = true;
+          input.max = "9999-12-31";
+          Object.assign(input.style, {
+            display: "block",
+            marginTop: compact ? "0.125rem" : "0.375rem",
+            paddingInline: "0.375rem",
+            fontSize: "1rem",
+            borderRadius: "12px",
+            border: line,
+            background: "white",
+            color: ink,
+            minHeight: compact ? "44px" : "48px",
+            width: "100%",
+            minWidth: "0",
+            boxSizing: "border-box",
+          });
+          return input;
+        };
+        const arrival = date(words.arrival, "arrival"),
+          departure = date(words.departure, "departure");
+        const duration = note(dates, "");
+        duration.dataset.stay = "nights";
+        duration.setAttribute("role", "status");
+        const party = node(dates, "div");
+        Object.assign(party.style, {
+          borderTop: line,
+          borderBottom: line,
+          paddingBlock: compact ? "0.25rem" : "0.625rem",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.75rem",
+        });
+        node(party, "strong", words.guests).style.marginInlineEnd = "auto";
+        let guests = 2;
+        const adjust = (amount: number) => {
+          guests = Math.max(guests + amount, 1);
+          count.textContent = String(guests);
+          fewer.disabled = guests === 1;
+          fewer.style.opacity = fewer.disabled ? "0.45" : "1";
+        };
+        const step = (key: string, label: string, delta: number) => {
+          const b = button(party, key, delta > 0 ? "+" : "−", () =>
+            adjust(delta),
+          );
+          b.setAttribute("aria-label", label);
+          Object.assign(b.style, {
+            background: "#eef3e8",
+            borderRadius: "50%",
+            width: "44px",
+            fontSize: "1.25rem",
+            flex: "none",
+          });
+          return b;
+        };
+        const fewer = step("less", words.fewer, -1);
+        const count = node(party, "output", "", "count");
+        count.setAttribute("aria-label", words.guests);
+        step("more", words.more, 1);
+        adjust(0);
+        const prompt = node(dates, "strong", words.room);
+        note(prompt, words.optional).style.marginInlineStart = "0.5rem";
+        choices(dates);
+        note(dates, words.note);
+        const review = button(
+          dates,
+          "review",
+          words.review,
+          () => {
+            if (!live() || !update()) return;
+            const lines = [
+              words.question,
+              row.name,
+              words.arrival + " · " + format(arrival.value),
+              words.departure + " · " + format(departure.value),
+              guests +
+                " " +
+                (guests === 1
+                  ? words.guest
+                  : words.guests.toLocaleLowerCase(locale)),
+            ];
+            if (preference >= 0)
+              lines.push(words.room + " · " + words.options[preference]);
+            const text = lines.join("\n");
+            const preview = block();
+            const draft = node(preview, "p", text, "draft");
+            draft.tabIndex = -1;
+            draft.dir = "auto";
+            Object.assign(draft.style, {
+              margin: "0",
+              whiteSpace: "pre-line",
+              userSelect: "text",
+              lineHeight: "1.6",
+              overflowWrap: "anywhere",
+            });
+            note(preview, words.help);
+            const feedback = note(preview, "");
+            feedback.setAttribute("role", "status");
+            const stillCurrent = () => {
+              if (!live() || !message.contains(draft)) return false;
+              if (update()) return true;
+              feedback.textContent = words.past;
+              return false;
+            };
+            button(preview, "copy", words.copy, async () => {
+              if (!stillCurrent()) return;
+              try {
+                const clipboard = document.defaultView?.navigator?.clipboard;
+                if (!clipboard) throw new Error("Clipboard unavailable");
+                await clipboard.writeText(text);
+                if (stillCurrent()) feedback.textContent = words.copied;
+              } catch {
+                if (stillCurrent()) feedback.textContent = words.manual;
+              }
+            });
+            button(
+              preview,
+              "contact",
+              "WhatsApp",
+              () => {
+                if (stillCurrent()) handlePlaceAction(contact.value);
+              },
+              true,
+            );
+            button(preview, "edit", words.edit, () => {
+              if (!live()) return;
+              preview.replaceWith(dates);
+              review.focus({ preventScroll: true });
+              review.scrollIntoView?.({ block: "nearest" });
+            });
+            dates.replaceWith(preview);
+            draft.focus({ preventScroll: true });
+            area.scrollTo({ top: 0, behavior: "instant" });
+          },
+          true,
+        );
+        const formatter = new Intl.DateTimeFormat(
+          locale === "pt" ? "pt-BR" : locale,
+          { timeZone: "UTC", dateStyle: "medium" },
+        );
+        const format = (value: string) =>
+          formatter.format(Date.parse(value + "T00:00:00Z"));
+        const update = () => {
+          arrival.min = owner.clock.format(Date.now());
+          const start = Date.parse(arrival.value + "T00:00:00Z");
+          const end = Date.parse(departure.value + "T00:00:00Z");
+          departure.min =
+            Number.isFinite(start) &&
+            arrival.value >= arrival.min &&
+            arrival.value < "9999-12-31"
+              ? new Date(start + 86400000).toISOString().slice(0, 10)
+              : arrival.min;
+          const past =
+            !!arrival.value &&
+            (arrival.value.length !== 10 ||
+              arrival.value < arrival.min ||
+              !Number.isFinite(start));
+          const reversed =
+            !!departure.value &&
+            !!arrival.value &&
+            (departure.value.length !== 10 || !(end > start));
+          arrival.setAttribute("aria-invalid", String(past));
+          departure.setAttribute("aria-invalid", String(reversed));
+          const valid = !past && !reversed && end > start;
+          duration.textContent = valid
+            ? String((end - start) / 86400000) +
+              " " +
+              words.nights[end - start === 86400000 ? 0 : 1]
+            : past
+              ? words.past
+              : reversed
+                ? words.order
+                : "";
+          review.disabled = !valid;
+          review.style.opacity = valid ? "1" : "0.55";
+          return valid;
+        };
+        arrival.addEventListener("input", update);
+        departure.addEventListener("input", update);
+        update();
+        panel.appendChild(dates);
+        clearCatalogControls();
+        catalogCleanups.add(dispose);
+        owner.cancel = dispose;
+        delete message.dataset.placeDetailVisual;
+        message.replaceChildren(panel, back);
+        heading.focus({ preventScroll: true });
+        area.scrollTo({ top: 0, behavior: "instant" });
+      },
+      true,
+    );
+    return overview;
+  };
+
   const renderPlaceDetailMessage = (
     location: ExploreMapLocation,
     categoryLabel: string,
@@ -3130,6 +4416,7 @@ export function installExploreLocationsControl({
       preserveSelectionContext?: boolean;
     }>,
     catalogCards?: readonly PublicCatalogCard[],
+    offerList = false,
   ): void => {
     clearCatalogControls();
     const area = assistantMessagesArea(document);
@@ -3169,6 +4456,7 @@ export function installExploreLocationsControl({
       area.contains(message)
         ? saved
         : null;
+    if (visual && !restored) activePlaceDetail?.admission?.controls.clear();
     // Expansion of the current local selection is visual only. Do not
     // carry a different place's or a superseded conversation's metadata.
     const selectionTurn =
@@ -3342,7 +4630,8 @@ export function installExploreLocationsControl({
         for (const card of catalogCards) {
           nodes.push(document.createElement("br"));
           const item = createCatalogCard(card, true);
-          appendCatalogEstimate(item, card);
+          if (offerList && !bindOfferDetail(message, area, item, card, true))
+            appendCatalogEstimate(item, card);
           nodes.push(item);
         }
         body.replaceChildren(...nodes);
@@ -3402,10 +4691,18 @@ export function installExploreLocationsControl({
     } else {
       delete message.dataset.placeDetailVisual;
     }
-    // The pilot overview displays only the selected place's published catalog.
-    // A card is read-only: existing authorized actions remain the only way
-    // into commercial flows, and beaches never gain related-tour cards.
+    // A public detail may show its own catalog. Never cross-sell on a beach
+    // or turn a product name into a ticket, time or inventory statement.
     const overviewDetail = activePlaceDetail;
+    if (
+      visual?.placeId &&
+      overviewDetail?.stayOwner &&
+      overviewDetail.placeId === visual.placeId &&
+      overviewDetail.location === location
+    ) {
+      const inquiry = stayInquiry(overviewDetail, message, area);
+      if (inquiry) content.push(inquiry);
+    }
     if (
       visual?.placeId &&
       overviewDetail &&
@@ -3413,22 +4710,27 @@ export function installExploreLocationsControl({
       overviewDetail.location === location &&
       overviewDetail.locale === currentLocale() &&
       activeStage === "detail" &&
-      (displayLocation.category === "nightlife" ||
+      (currentOfferSelection(true)?.detail === overviewDetail ||
+        displayLocation.category === "nightlife" ||
         displayLocation.category === "restaurants" ||
-        (displayLocation.category === "hotels" &&
+        (["hotels", "tours", "transport"].includes(displayLocation.category) &&
           currentOfferSelection()?.detail === overviewDetail)) &&
       overviewDetail.commerce
     ) {
       const locale = overviewDetail.locale;
-      const offers = activePlaceActionValues.includes(
+      const sessionsVisible =
+        currentOfferSelection(true)?.detail === overviewDetail;
+      const offersGranted = activePlaceActionValues.includes(
         "place-action:offers:" + overviewDetail.placeId,
-      )
-        ? publicPlaceCatalogCards(
-            "offers",
-            currentOfferCatalog(overviewDetail.commerce),
-            locale,
-          )
-        : [];
+      );
+      const offers =
+        offersGranted || sessionsVisible
+          ? admissionCards(
+              currentOfferCatalog(overviewDetail.commerce),
+              locale,
+              !offersGranted,
+            )
+          : [];
       const offeredProducts = new Set(offers.map((card) => card.productId));
       const products = activePlaceActionValues.includes(
         "place-action:products:" + overviewDetail.placeId,
@@ -3446,15 +4748,17 @@ export function installExploreLocationsControl({
         // The shortcuts are optional and belong to this live publication only.
         const storefront =
           offers.length > 0 &&
-          currentOfferSelection()?.detail === overviewDetail;
+          (sessionsVisible ||
+            currentOfferSelection()?.detail === overviewDetail);
         if (storefront) {
           const copy = {
-            pt: ["Informações", "Ofertas", "Experiências"],
-            en: ["Information", "Offers", "Experiences"],
-            es: ["Información", "Ofertas", "Experiencias"],
-            he: ["מידע", "הצעות", "חוויות"],
+            pt: ["Informações", "Ofertas", "Experiências", "Produtos"],
+            en: ["Information", "Offers", "Experiences", "Products"],
+            es: ["Información", "Ofertas", "Experiencias", "Productos"],
+            he: ["מידע", "הצעות", "חוויות", "מוצרים"],
           } as const;
-          const [infoLabel, offerLabel, productLabel] = copy[locale];
+          const [infoLabel, offerLabel, experienceLabel, productLabel] =
+            copy[locale];
           const links = document.createElement("div");
           links.className = "md-place-catalog-links";
           links.setAttribute("role", "group");
@@ -3482,44 +4786,37 @@ export function installExploreLocationsControl({
               );
             });
           }
-          const addSection = (kind: "offers" | "products", label: string) => {
+          const addSection = (
+            kind: "offers" | "products",
+            label: string,
+            scheduled = false,
+          ) => {
             const value = "place-action:" + kind + ":" + overviewDetail.placeId;
-            if (!activePlaceActionValues.includes(value)) return;
-            const link = shortcut(kind, label);
+            if (!scheduled && !activePlaceActionValues.includes(value)) return;
+            // The third visual slot keeps the existing star. Its schedule
+            // is a filtered view of published offers, never a product guess.
+            const link = shortcut(scheduled ? "products" : kind, label);
+            if (scheduled) link.className = "md-place-catalog-schedule-tab";
             link.addEventListener("click", () => {
               if (
                 !message.contains(link) ||
-                currentOfferSelection()?.detail !== overviewDetail ||
+                currentOfferSelection(scheduled)?.detail !== overviewDetail ||
                 !currentOfferCatalog(overviewDetail.commerce)?.offers.length
               )
                 return;
-              if (
-                kind === "offers" &&
-                contextualRail?.querySelector("[data-page-offers]")
-              ) {
-                heading.tabIndex = -1;
-                heading.focus({ preventScroll: true });
-                heading.scrollIntoView({ block: "nearest" });
-                return;
-              }
-              const parents = [contextualRail, message];
-              const button = parents
-                .flatMap((parent) =>
-                  Array.from(
-                    parent?.querySelectorAll<HTMLButtonElement>(
-                      '[data-context-rail-option="true"]',
-                    ) ?? [],
-                  ),
-                )
-                .find((option) => option.dataset.value === value);
-              if (!button || button.disabled || button.hidden) return;
               link.focus({ preventScroll: true });
-              button.click();
+              handlePlaceAction(
+                value,
+                undefined,
+                undefined,
+                scheduled ? label : undefined,
+              );
             });
           };
           addSection("offers", offerLabel);
-          if (overviewDetail.commerce.products?.length)
-            addSection("products", productLabel);
+          if (sessionsVisible && refreshAdmissions().length)
+            addSection("offers", experienceLabel, true);
+          else if (products.length) addSection("products", productLabel);
           const leading: HTMLElement[] = [];
           const summary = overviewDetail.shortDescription;
           if (intro && summary && summary !== overviewDetail.description) {
@@ -3541,10 +4838,10 @@ export function installExploreLocationsControl({
         heading.className = "md-place-catalog-heading";
         heading.textContent = !offers.length
           ? {
-              pt: "Experiências",
-              en: "Experiences",
-              es: "Experiencias",
-              he: "חוויות",
+              pt: "Produtos",
+              en: "Products",
+              es: "Productos",
+              he: "מוצרים",
             }[locale]
           : storefront && products.length === 0
             ? {
@@ -3554,10 +4851,10 @@ export function installExploreLocationsControl({
                 he: "הצעות מובילות",
               }[locale]
             : {
-                pt: "Experiências e ofertas",
-                en: "Experiences and offers",
-                es: "Experiencias y ofertas",
-                he: "חוויות והצעות",
+                pt: "Produtos e ofertas",
+                en: "Products and offers",
+                es: "Productos y ofertas",
+                he: "מוצרים והצעות",
               }[locale];
         section.appendChild(heading);
         // A single item needs neither a scroll target nor a truncated row.
@@ -3572,11 +4869,8 @@ export function installExploreLocationsControl({
         for (const card of cards) {
           const item = createCatalogCard(card, false);
           if (offers.includes(card)) {
-            const end = overviewDetail.commerce.offers.find(
-              (offer) =>
-                offer.id === card.id && offer.productId === card.productId,
-            )?.salesEndsAt;
-            overviewOfferEnds.set(item, end ? Date.parse(end) : Infinity);
+            bindOfferDetail(message, area, item, card);
+            overviewOfferEnds.set(item, catalogDeadline(card));
           }
           track.appendChild(item);
         }
@@ -3999,13 +5293,23 @@ export function installExploreLocationsControl({
     return activePlaceDetail;
   };
 
+  let admissionOwner: AdmissionPreviewOwner | undefined;
   let ticketModules: Readonly<Record<string, boolean>> | undefined;
   // Morro uses the legacy URL, but only a live owner can authorize this view.
-  const currentOfferSelection = () => {
+  const currentOfferSelection = (admissionOnly = false) => {
     const page = document.documentElement.dataset;
     const detail = activePlaceDetail;
     const row = detail?.publishedLocation;
-    if (!detail?.pricedOffers || !detail.revisionId || !row) return;
+    if (
+      !detail?.revisionId ||
+      !row ||
+      (admissionOnly
+        ? !detail.admission ||
+          detail.admission.closed ||
+          detail.admission.owner !== admissionOwner
+        : !detail.pricedOffers)
+    )
+      return;
     const action = "place-action:offers:" + detail.placeId;
     if (
       destroyed ||
@@ -4017,6 +5321,7 @@ export function installExploreLocationsControl({
       page.destinationSource !== "destination-owner" ||
       ticketModules?.map !== true ||
       ticketModules.marketplace !== true ||
+      (admissionOnly && ticketModules.payments !== false) ||
       !ownsVisiblePresentation() ||
       row.source !== "canonical" ||
       row.placeId !== detail.placeId ||
@@ -4028,11 +5333,194 @@ export function installExploreLocationsControl({
       ("businessId" in detail.location &&
         detail.location.businessId !== row.businessId) ||
       readActivePlaceDetail(action) !== detail ||
-      !activePlaceActionValues.includes(action)
+      (!admissionOnly && !activePlaceActionValues.includes(action))
     )
       return;
     return { detail, row, action };
   };
+  const clearAdmissions = () => {
+    const state = activePlaceDetail?.admission;
+    if (!state) return;
+    state.closed = true;
+    state.dispose?.();
+    state.quantities.clear();
+    if (state.review && state.review === lastEstimate?.controller) {
+      lastEstimate = undefined;
+      state.review.abort();
+    }
+    for (const control of state.controls.keys()) control.remove();
+    state.controls.clear();
+    state.repaint?.();
+  };
+
+  const refreshAdmissions = () => {
+    const state = currentOfferSelection(true)?.detail.admission;
+    return state
+      ? publishedAdmissionSessions(state.publication, state.owner)
+      : [];
+  };
+
+  // A card represents a product and subtype, not the earliest expiring lot.
+  const catalogDeadline = (card: PublicCatalogCard) => {
+    const offer = activePlaceDetail?.commerce?.offers.find(
+      (row) => row.id === card.id && row.productId === card.productId,
+    );
+    if (!offer?.admission)
+      return offer?.salesEndsAt ? Date.parse(offer.salesEndsAt) : Infinity;
+    return refreshAdmissions().reduce(
+      (last, s) =>
+        s.offer.productId === offer.productId &&
+        s.subtype === offer.admission?.subtype
+          ? Math.max(
+              last,
+              Math.min(
+                s.start,
+                s.offer.salesEndsAt
+                  ? Date.parse(s.offer.salesEndsAt)
+                  : Infinity,
+              ),
+            )
+          : last,
+      0,
+    );
+  };
+
+  // A single deadline per open publication. Navigating within the sheet
+  // preserves the exact offer references, never a hold or a quoted price.
+  const watchAdmissions = () => {
+    const state = currentOfferSelection(true)?.detail.admission;
+    if (!state || state.dispose) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reconcile = () => {
+      clearTimeout(timer);
+      if (activePlaceDetail?.admission !== state) return state.dispose?.();
+      if (!currentOfferSelection(true)) return clearAdmissions();
+      const sessions = refreshAdmissions();
+      for (const [button, offer] of state.controls) {
+        if (
+          !sessions.some(
+            (s) =>
+              s.price &&
+              s.offer.productId === offer.productId &&
+              s.subtype === offer.admission?.subtype,
+          )
+        ) {
+          if (document.activeElement === button)
+            document
+              .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
+              ?.focus({ preventScroll: true });
+          const label = button.parentElement?.querySelector<HTMLElement>(
+            ".md-place-catalog-schedule",
+          );
+          if (label)
+            label.textContent = {
+              pt: "Indisponível",
+              en: "Unavailable",
+              es: "No disponible",
+              he: "לא זמין",
+            }[currentLocale()];
+          button.remove();
+          state.controls.delete(button);
+        }
+      }
+      if (
+        state.quantities.size &&
+        !previewAdmissionCart(state.publication, state.owner, state.quantities)
+      )
+        state.quantities.clear();
+      discardStaleEstimate();
+      state.repaint?.();
+      let deadline = Infinity;
+      for (const session of sessions) {
+        if (session.expiresAt)
+          deadline = Math.min(deadline, Date.parse(session.expiresAt));
+      }
+      if (Number.isFinite(deadline))
+        timer = setTimeout(reconcile, Math.max(1, deadline - Date.now()));
+    };
+    const leave = () => {
+      if (state === activePlaceDetail?.admission) clearAdmissions();
+    };
+    state.dispose = () => {
+      clearTimeout(timer);
+      document.removeEventListener?.("visibilitychange", reconcile);
+      document.defaultView?.removeEventListener?.("pagehide", leave);
+    };
+    document.addEventListener("visibilitychange", reconcile);
+    document.defaultView?.addEventListener?.("pagehide", leave);
+    reconcile();
+  };
+
+  // Show one entry per actual product and subtype, not one per ticket lot.
+  // Non-admission cards keep the original public Offers action and display.
+  const admissionCards = (
+    catalog: PublicPlaceCommerceProjection | null | undefined,
+    locale: AssistantLocale,
+    onlySessions = false,
+  ) => {
+    const sessions = refreshAdmissions();
+    const state = activePlaceDetail?.admission;
+    const seen = new Set<string>();
+    const cards: PublicCatalogCard[] = [];
+    for (const card of publicPlaceCatalogCards("offers", catalog, locale)) {
+      const offer = catalog?.offers.find((row) => row.id === card.id);
+      if (!offer?.admission) {
+        if (!onlySessions) cards.push(card);
+        continue;
+      }
+      const session = sessions.find((s) => s.offer === offer);
+      if (!session || !state) continue;
+      const key = JSON.stringify([offer.productId, session.subtype]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const group = sessions.filter(
+        (s) =>
+          s.offer.productId === offer.productId &&
+          s.subtype === session.subtype,
+      );
+      const first = group.find((s) => s.price) ?? session;
+      const product = catalog?.products?.find((p) => p.id === offer.productId);
+      const when = new Intl.DateTimeFormat(locale, {
+        timeZone: state.owner.timezone,
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      });
+      const scheduleLabel = group.every((s) => s.availability === "sold_out")
+        ? { pt: "Esgotado", en: "Sold out", es: "Agotado", he: "אזל" }[locale]
+        : !first.price
+          ? {
+              pt: "Indisponível",
+              en: "Unavailable",
+              es: "No disponible",
+              he: "לא זמין",
+            }[locale]
+          : group.every((s) => s.start === first.start)
+            ? when.format(first.start)
+            : {
+                pt: "Ver datas",
+                en: "View dates",
+                es: "Ver fechas",
+                he: "צפייה בתאריכים",
+              }[locale];
+      cards.push({
+        id: first.offer.id,
+        productId: offer.productId,
+        name:
+          group.length > 1 && product?.name ? product.name : first.offer.name,
+        description:
+          group.length > 1
+            ? (product?.description ?? "")
+            : first.offer.description,
+        priceLabel: "",
+        scheduleLabel,
+      });
+    }
+    return cards;
+  };
+
   // Check identity against the entire publication before dropping expired rows.
   const currentOfferCatalog = (
     commerce: PublicPlaceCommerceProjection | null | undefined,
@@ -4093,6 +5581,7 @@ export function installExploreLocationsControl({
     value: string,
     inputPhotoAction?: object,
     onPhotoPresented?: (presented: boolean) => void,
+    scheduleTitle?: string,
   ): void => {
     if (destroyed || activeStage !== "detail") return onPhotoPresented?.(false);
     if (!ownsVisiblePresentation()) {
@@ -4134,9 +5623,15 @@ export function installExploreLocationsControl({
       }
       return;
     }
+    const scopedSchedule =
+      !!scheduleTitle &&
+      value === "place-action:offers:" + activePlaceDetail?.placeId &&
+      !!currentOfferSelection(true) &&
+      refreshAdmissions().length > 0;
     if (
       value.startsWith("place-action:") &&
-      !activePlaceActionValues.includes(value)
+      !activePlaceActionValues.includes(value) &&
+      !scopedSchedule
     )
       return onPhotoPresented?.(false);
     placeDetailStyles.cancel();
@@ -4163,7 +5658,14 @@ export function installExploreLocationsControl({
       )
     ) {
       const detail = readActivePlaceDetail(value);
-      if (detail && activePlaceActionValues.includes(value)) {
+      const authorized = () =>
+        scheduleTitle
+          ? !!detail &&
+            value === "place-action:offers:" + detail.placeId &&
+            currentOfferSelection(true)?.detail === detail &&
+            refreshAdmissions().length > 0
+          : activePlaceActionValues.includes(value);
+      if (detail && authorized()) {
         const kind = value.split(":")[1];
         if (kind === "info" && !detail.description.trim()) return;
         // All accepted detail views supersede a pending catalog command.
@@ -4189,7 +5691,7 @@ export function installExploreLocationsControl({
             !ownsVisiblePresentation() ||
             !conversation.isCurrentSequence(detailSequence) ||
             readActivePlaceDetail(value) !== detail ||
-            !activePlaceActionValues.includes(value) ||
+            !authorized() ||
             (!assistantWasHidden &&
               document
                 .getElementById("assistant-messages")
@@ -4206,7 +5708,9 @@ export function installExploreLocationsControl({
             focused instanceof HTMLElement &&
             ((kind === "offers" &&
               focused.matches(".md-place-catalog-view-all")) ||
-              (focused.dataset.section === kind &&
+              ((focused.dataset.section === kind ||
+                (scheduleTitle &&
+                  focused.matches(".md-place-catalog-schedule-tab"))) &&
                 message?.contains(focused) === true));
           const openedFromAction =
             fromOverview ||
@@ -4244,6 +5748,10 @@ export function installExploreLocationsControl({
             };
           };
           const context = isSection ? current() : null;
+          const overviewTrack = context?.message.querySelector<HTMLElement>(
+            ".md-place-catalog-track",
+          );
+          const overviewLeft = overviewTrack?.scrollLeft;
           const initialPhoto =
             kind === "photos"
               ? context?.message
@@ -4268,7 +5776,12 @@ export function installExploreLocationsControl({
             kind === "offers"
               ? currentOfferCatalog(detail.commerce)
               : detail.commerce;
-          const description =
+          const offers =
+            kind === "offers"
+              ? admissionCards(catalog, detail.locale, !!scheduleTitle)
+              : undefined;
+          if (scheduleTitle && !offers?.length) return;
+          const sectionText =
             kind === "photos"
               ? photosCopy(
                   detail.locale,
@@ -4277,8 +5790,30 @@ export function installExploreLocationsControl({
                   photoCount,
                 )
               : kind === "menu" || kind === "products" || kind === "offers"
-                ? publicPlaceCatalogText(kind, catalog, detail.locale)
+                ? publicPlaceCatalogText(
+                    kind,
+                    offers && catalog
+                      ? {
+                          ...catalog,
+                          offers: catalog.offers.filter((o) =>
+                            offers.some((c) => c.id === o.id),
+                          ),
+                        }
+                      : catalog,
+                    detail.locale,
+                  )
                 : detail.description;
+          const description =
+            offers?.length && detail.admission
+              ? [
+                  scheduleTitle ?? sectionText.split("\n")[0],
+                  ...offers.map((c) =>
+                    [c.name, c.priceLabel, c.scheduleLabel, c.description]
+                      .filter(Boolean)
+                      .join(" — "),
+                  ),
+                ].join("\n")
+              : sectionText;
           const turn = conversation.transition({
             cause: "place_details",
             messageKey: "place_details",
@@ -4305,8 +5840,10 @@ export function installExploreLocationsControl({
               ? { placeId: detail.placeId, media: detail.media ?? null }
               : undefined,
             kind === "products" || kind === "offers"
-              ? publicPlaceCatalogCards(kind, catalog, detail.locale)
+              ? (offers ??
+                  publicPlaceCatalogCards(kind, catalog, detail.locale))
               : undefined,
+            kind === "offers",
           );
           if (isSection && current() && message instanceof HTMLElement) {
             if (kind === "photos") {
@@ -4423,7 +5960,20 @@ export function installExploreLocationsControl({
                       contextualRail?.contains(focused))
                   )
                     focused.focus({ preventScroll: true });
-                  restoredContext.area.scrollTop = saved.scrollTop;
+                  if (
+                    overviewTrack &&
+                    overviewLeft !== undefined &&
+                    restoredContext.message.contains(overviewTrack)
+                  ) {
+                    overviewTrack.scrollTo?.({
+                      left: overviewLeft,
+                      behavior: "instant",
+                    });
+                  }
+                  restoredContext.area.scrollTo({
+                    top: saved.scrollTop,
+                    behavior: "instant",
+                  });
                 });
               }
             };
@@ -4630,6 +6180,17 @@ export function installExploreLocationsControl({
       if (railIsCurrent())
         renderPlaceActionsRail(placeActions, primaryAction, placeName, locale);
     };
+    // A published session may still be consulted when checkout is disabled.
+    // Keep the buy action out of both the DOM and the accepted rail tokens.
+    if (
+      railDetail?.publishedLocation?.category === "nightlife" &&
+      (ticketModules?.booking !== true || ticketModules.payments !== true)
+    ) {
+      if (primaryAction?.actionId === "tickets") primaryAction = null;
+      placeActions = placeActions.filter(
+        (action) => action.actionId !== "tickets",
+      );
+    }
     if (primaryAction?.actionId === "info") {
       primaryAction = readActivePlaceDetail(primaryAction.value)
         ? { ...primaryAction, label: getV1ExploreLabel("viewDetails", locale) }
@@ -4861,6 +6422,7 @@ export function installExploreLocationsControl({
       : undefined;
     if (activeStage === "places")
       placeRailOffset = contextualRailScroll?.scrollLeft ?? 0;
+    clearAdmissions();
     activePlace = presentationLocation.name;
     activePlaceLocation = presentationLocation;
     activeStage = "detail";
@@ -5184,7 +6746,31 @@ export function installExploreLocationsControl({
           activePlaceDetail = Object.freeze({
             visitLines,
             ...(ticket ? { ticketValue: ticket.value } : {}),
+            ...(admissionOwner &&
+            Array.isArray(detail.profile.capabilities) &&
+            publishedAdmissionSessions(detail, admissionOwner).length
+              ? {
+                  admission: {
+                    publication: detail,
+                    owner: admissionOwner,
+                    quantities: new Map<PublicOfferSummary, number>(),
+                    controls: new Map<HTMLButtonElement, PublicOfferSummary>(),
+                  },
+                }
+              : {}),
             ...(contactAuthorization ? { contactAuthorization } : {}),
+            ...(stayOwner &&
+            detail.profile.categoryId === "hotels" &&
+            detail.profile.destinationId === stayOwner.id &&
+            Number.isSafeInteger(detail.revision.number) &&
+            detail.partial?.actions === "ready" &&
+            Array.isArray(detail.profile.capabilities) &&
+            detail.profile.capabilities.includes("whatsapp") &&
+            contactAuthorization &&
+            contactAction?.disabled === false &&
+            contactAction.availability === "available"
+              ? { stayOwner }
+              : {}),
             placeId: canonicalPlaceId,
             location: presentationLocation,
             publishedLocation: Object.freeze({
@@ -5626,6 +7212,7 @@ export function installExploreLocationsControl({
   let pendingSearchReturn: (() => boolean) | undefined;
   const returnFromPlaceDetail = async (): Promise<void> => {
     if (pendingSearchReturn?.()) return;
+    clearAdmissions();
     clearCatalogControls();
     viewportRestorer.cancel();
     interactionGeneration += 1;
@@ -5729,6 +7316,7 @@ export function installExploreLocationsControl({
     interactionGeneration += 1;
     placeDetailStyles.cancel();
     activePlace = undefined;
+    clearAdmissions();
     activePlaceLocation = undefined;
     activePlaceDetail = undefined;
     activePlaceActionValues = Object.freeze([]);
@@ -6202,6 +7790,7 @@ export function installExploreLocationsControl({
           const category = datasetCategory;
           const returnAction = (): void => {
             activePlace = undefined;
+            clearAdmissions();
             activePlaceLocation = undefined;
             activePlaceDetail = undefined;
             activePlaceActionValues = Object.freeze([]);
@@ -6866,9 +8455,43 @@ export function installExploreLocationsControl({
   const onPlaceDestination = (
     d: Parameters<typeof exploreScope>[0] & {
       readonly modules?: Readonly<Record<string, boolean>>;
+      readonly timezone?: string;
+      readonly currency?: string;
     },
   ): void => {
+    if (admissionOwner) clearAdmissions();
+    admissionOwner = undefined;
+    stayOwner?.cancel?.();
+    stayOwner = undefined;
     catalog.setPlaceDestination(d);
+    if (d.modules?.map === true && d.timezone?.trim()) {
+      try {
+        stayOwner = {
+          id: d.id,
+          clock: new Intl.DateTimeFormat("sv-SE", { timeZone: d.timezone }),
+        };
+      } catch {
+        // An unknown local day cannot authorize a date inquiry.
+      }
+    }
+    if (
+      d.timezone &&
+      d.currency &&
+      d.modules?.map === true &&
+      d.modules.marketplace === true &&
+      d.modules.payments === false
+    ) {
+      admissionOwner = {
+        id: d.id,
+        timezone: d.timezone,
+        currency: d.currency,
+        modules: {
+          map: d.modules.map,
+          marketplace: d.modules.marketplace,
+          payments: d.modules.payments,
+        },
+      };
+    }
     ticketModules = d.modules;
     discardStaleEstimate();
   };
@@ -7067,6 +8690,7 @@ export function installExploreLocationsControl({
     },
     destroy() {
       clearCatalogControls();
+      clearAdmissions();
       viewportRestorer.cancel();
       detailLifecycle?.dispose();
       detailLifecycle = undefined;
