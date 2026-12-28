@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/cc-osm-review-20261228-r1",
-      "baseSha": "00c7aa72ef71e3b6df2b49a86e6089d604c88546",
+      "baseSha": "bfda94b74516227ed1010866579e40cd890a4d01",
       "paths": [
         "apps/control-center/public/control-center.js",
         "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
