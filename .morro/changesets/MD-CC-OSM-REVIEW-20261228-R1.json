@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-OSM-REVIEW-20261228-R1",
   "objective": "create-osm-drafts-and-require-independent-human-intent-for-verified-editorial-publication-in-the-current-destination",
-  "baseSha": "bfda94b74516227ed1010866579e40cd890a4d01",
-  "branch": "feat/cc-osm-review-20261228-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "cc4be0e0621482cefcd118cbcb46be7f25f2758a",
+  "branch": "chore/retire-cc-osm-review-650",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
