@@ -1,5 +1,25 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-STAGING-PAYMENTS-OFF-20261228": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/staging-payments-off-20261228",
+      "baseSha": "a620933aa1fc6e69ecfbc415d716d1d3087d1402",
+      "paths": [
+        "apps/morro-digital-platform/tooling/dev-server.mjs",
+        "apps/morro-digital-platform/tooling/payments-api.mjs",
+        "apps/morro-digital-platform/tooling/payments-authority-bootstrap.test.mjs",
+        "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+        "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+        ".morro/changesets/MD-STAGING-PAYMENTS-OFF-20261228.json"
+      ],
+      "domains": ["auth", "ci-release", "payments"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-28T21:25:40.578Z"
+    }
+  }
 }
