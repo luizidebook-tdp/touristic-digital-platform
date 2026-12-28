@@ -1693,6 +1693,8 @@ async function renderBusinesses(businessId) {
       escapeHtml,
       actorHasCapability,
       supportEntityContext,
+      currentAdminSession: () => state.adminSession,
+      currentDestinationScope: contentCreateScope,
       isCurrent,
       contextualRoute: (id) =>
         contextualBusinessRoute(globalThis.location.hash, id),

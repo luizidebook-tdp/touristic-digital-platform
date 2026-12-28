@@ -48,8 +48,10 @@ try {
   assert.equal(await createButton.isDisabled(), true);
   const registryUrl = origin + "/api/admin/v1/destinations";
   assert.equal((await context.request.get(registryUrl)).status(), 503);
+  let registryReads = 0;
   await page.route(registryUrl, async (route) => {
     assert.equal(route.request().method(), "GET");
+    registryReads++;
     await route.fulfill({
       json: {
         destinations: [
@@ -74,10 +76,26 @@ try {
     .locator('[name="destinationId"]')
     .selectOption("morro-de-sao-paulo");
   await wizard.locator('[name="shortDescription"]').fill("Experiência real");
+  const registryReadsBeforeSubmit = registryReads;
+  const draftPost = page.waitForRequest(
+    (request) =>
+      request.url() === origin + "/api/admin/v1/businesses/cms" &&
+      request.method() === "POST",
+  );
   await wizard.getByRole("button", { name: "Criar draft" }).click();
-  await page.unroute(registryUrl);
+  const request = await draftPost;
+  assert.ok(
+    registryReads > registryReadsBeforeSubmit,
+    "Creation must reconfirm the destination before POST",
+  );
+  assert.equal(request.postDataJSON().destinationId, "morro-de-sao-paulo");
+  assert.equal(request.postDataJSON().businessId, businessId);
   await page.getByRole("tab", { name: "Perfil" }).waitFor();
-  assert.ok(page.url().includes(`#businesses:${businessId}`));
+  assert.equal(
+    new URL(page.url()).hash,
+    `#businesses:${encodeURIComponent(businessId)}`,
+  );
+  await page.unroute(registryUrl);
 
   await page.getByRole("tab", { name: "Perfil" }).click();
   await page.locator("#business-cms-profile-form").waitFor();
