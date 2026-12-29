@@ -1344,3 +1344,92 @@ describe("OSM snapshot publication requires independent human intent", () => {
     },
   );
 });
+
+describe("OSM source-only Control Center", () => {
+  it("reads the scoped public collection, paginates and fails closed", async () => {
+    const start = dispatcher.indexOf("const osmSourceCategories =");
+    const end = dispatcher.indexOf("async function renderContent(", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const checks = (await runInNewContext(
+      dispatcher.slice(start, end) +
+        String.raw`
+(async()=>{
+  const checks=[];
+  const check=(label,pass)=>checks.push({label,pass:Boolean(pass)});
+  const scope={scope:"destination",destinationId:"itacare"};
+  const destinations=[{id:"itacare",status:"active"},{id:"morro",status:"active"}];
+  const stateActor={id:"owner",status:"active",capabilities:["content.read"]};
+  actorHasCapability=cap=>state.adminSession?.actor?.capabilities.includes(cap)===true;
+  contentCreateScope=()=>currentScope;
+  const source={provider:"openstreetmap",license:"ODbL-1.0",attribution:"© OpenStreetMap contributors",attributionUrl:"https://www.openstreetmap.org/copyright",receivedAt:"2026-12-29T08:00:00.000Z",sourceReportedSnapshotAt:"2026-12-28T08:00:00.000Z"};
+  const item=n=>({kind:"osm-source-reported",sourceReference:"osm:node:"+n,osmVersion:2,title:"<img src=x>",category:"restaurants",latitude:-14,longitude:-39,positionKind:"node"});
+  const first={destinationId:"itacare",collectionVersion:"a".repeat(64),source,availability:"fresh",items:Array.from({length:100},(_,i)=>item(i+1)),nextCursor:"valid_cursor"};
+  const last={...first,items:[item(101)],nextCursor:null,availability:"stale"};
+  const response=(data,status=200)=>({ok:status===200,status,json:async()=>data});
+  const node=()=>({innerHTML:"",textContent:"",hidden:false,disabled:true,handler:null,replaceChildren(){this.innerHTML="";},addEventListener(_,fn){this.handler=fn;}});
+  async function scenario(answers,options={}){
+    const nodes={status:node(),rows:node(),table:node(),next:node(),restart:node(),source:node()};
+    const panel={isConnected:true,setAttribute(){},querySelector(sel){return ({'[role="status"]':nodes.status,tbody:nodes.rows,'.table-wrap':nodes.table,'[data-osm-next]':nodes.next,'[data-osm-restart]':nodes.restart,'[data-osm-source]':nodes.source})[sel];}};
+    currentScope=options.scope??scope;
+    state.adminSession={actor:{...stateActor,capabilities:options.denied?[]:["content.read"]},support:options.support?{}:null};
+    let calls=[]; let released;
+    fetch=async(url,init)=>{calls.push([url,init]); if(options.delay&&calls.length===1)await new Promise(r=>released=r);return answers.shift();};
+    auth.captureAuthGuard=()=>()=>{if(options.expired)throw Error("expired");};
+    const pending=bindOsmSourcePanel(panel,currentScope,destinations,()=>!options.staleRender);
+    if(options.delay){
+      if(options.abort)cancelOsmSourceRequest();
+      else currentScope={scope:"destination",destinationId:"morro"};
+      released();
+    }
+    await pending;
+    const initial={status:nodes.status.textContent,html:nodes.rows.innerHTML,next:nodes.next.disabled};
+    if(options.next&&!nodes.next.disabled)await nodes.next.handler();
+    return {initial,nodes,calls};
+  }
+  let r=await scenario([response(first),response(last)],{next:true});
+  let u=new URL(r.calls[0][0],"https://fixture.invalid");
+  check("exact scoped public URL",u.pathname==="/d/itacare/api/places/v1/map"&&u.searchParams.get("destinationId")==="itacare"&&u.searchParams.get("projection")==="osm-source"&&u.searchParams.get("bbox")==="-180,-90,180,90"&&u.searchParams.get("limit")==="100");
+  check("read-only, no credentials or token",r.calls.every(([,i])=>i.method==="GET"&&i.credentials==="omit"&&i.redirect==="error"&&i.cache==="no-store"&&!i.headers.Authorization&&!i.body));
+  check("explicit cursor page and no eager requests",r.calls.length===2&&new URL(r.calls[1][0],"https://fixture.invalid").searchParams.get("cursor")==="valid_cursor"&&r.initial.next===false&&r.nodes.next.disabled===true);
+  check("escaped title and stale source date",r.initial.html.includes("&lt;img src=x&gt;")&&!r.initial.html.includes("<img")&&r.nodes.source.textContent.includes("dados desatualizados"));
+  r=await scenario([response(first),response({...last,collectionVersion:"b".repeat(64)})],{next:true});
+  check("exact collection version",r.nodes.rows.innerHTML===""&&r.nodes.next.disabled&&r.nodes.status.textContent.includes("confirmar"));
+  for(const options of [{scope:{scope:"global",destinationId:null}},{denied:true},{support:true},{scope:{scope:"destination",destinationId:"unknown"}},{expired:true}]){
+    r=await scenario([],options);check("no unauthorized or global fetch",r.calls.length===0);
+  }
+  for(const [status,fragment] of [[404,"não habilitada"],[503,"temporariamente indisponível"],[409,"coleção mudou"]]){
+    r=await scenario([response({},status)]);check("status "+status,r.nodes.status.textContent.includes(fragment)&&r.nodes.rows.innerHTML==="");
+  }
+  r=await scenario([response({...last,items:[]})]);check("valid empty distinct from unavailable",r.nodes.status.textContent.includes("Nenhum local retornado"));
+  for(const wrong of [{...last,destinationId:"morro"},{...last,items:[item(1),item(1)]},{...last,items:[{...item(1),category:"__proto__"}]},{...last,source:{...source,attributionUrl:"https://fake.invalid"}},{...first,nextCursor:"a".repeat(513)}]){
+    r=await scenario([response(wrong)]);check("invalid data never rendered",r.nodes.rows.innerHTML===""&&r.nodes.status.textContent.includes("confirmar"));
+  }
+  r=await scenario([response(first)],{delay:true});check("scope changes while in flight forbid display",r.nodes.rows.innerHTML==="");
+  r=await scenario([response(first)],{delay:true,abort:true});check("navigation aborts in-flight read",r.calls[0][1].signal.aborted&&r.nodes.rows.innerHTML==="");
+  return checks;
+})()`,
+      {
+        URL,
+        URLSearchParams,
+        AbortController,
+        state: {},
+        auth: {},
+        currentScope: null,
+        fetch: null,
+        actorHasCapability: () => false,
+        contentCreateScope: () => null,
+        sameContentCreateScope: (
+          a: { scope: string; destinationId: string },
+          b: { scope: string; destinationId: string },
+        ) => a.scope === b.scope && a.destinationId === b.destinationId,
+        escapeHtml: (v: unknown) =>
+          String(v)
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;"),
+      },
+    )) as { label: string; pass: boolean }[];
+    for (const check of checks) expect(check.pass, check.label).toBe(true);
+  });
+});
