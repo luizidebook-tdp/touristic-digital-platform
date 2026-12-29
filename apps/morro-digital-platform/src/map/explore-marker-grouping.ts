@@ -115,6 +115,7 @@ export function groupDatasetMarkers(
   ) => MapMarker,
   clusterLabel: (count: number) => string,
   choices: readonly DiscoveryOption[],
+  group = groupProjectedMarkers,
 ): readonly MapMarker[] {
   registry.clear();
   const members: (ProjectedMarkerMember & { location: DatasetMember })[] = [];
@@ -175,7 +176,7 @@ export function groupDatasetMarkers(
   );
   if (supported && !popup) {
     try {
-      groups = groupProjectedMarkers(members, (coordinates) =>
+      groups = group(members, (coordinates) =>
         projection!.call(nativeMap, coordinates),
       ).map((group) => ({
         members: [...group.members],

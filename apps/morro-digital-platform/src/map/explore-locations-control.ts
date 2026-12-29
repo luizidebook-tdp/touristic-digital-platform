@@ -40,6 +40,7 @@ import {
 } from "./public-place-catalog-presentation.js";
 import {
   groupDatasetMarkers,
+  groupProjectedMarkers,
   type DatasetMember,
 } from "./explore-marker-grouping.js";
 import {
@@ -1661,14 +1662,17 @@ export function installExploreLocationsControl({
   let nearbyOrder: readonly DiscoveryMember[] | undefined;
   const getDiscoverySelection = (): readonly DiscoveryOption[] => {
     if (!discoveryOptions.length || destroyed || externalTourOwnsMap) return [];
-    if (activeStage === "menu") return discoveryFor("");
+    // The cluster chooser changes the rail stage, not the dataset being projected.
+    const openGroup = activeMarkerMembers && !datasetCriteria.length;
+    if (activeStage === "menu" || (openGroup && !activeCategory))
+      return discoveryFor("");
     if (activeStage === "places" && datasetCategory === "search")
       return document.getElementById("map")?.dataset.exploreState === "error"
         ? []
         : discoveryFor(datasetCriteria);
     if (!activeCategory) return [];
     const options = discoveryFor(activeCategory.value);
-    if (activeStage === "filters") return options;
+    if (activeStage === "filters" || openGroup) return options;
     return activeStage === "places"
       ? selectedDiscovery(
           options,
@@ -1777,6 +1781,7 @@ export function installExploreLocationsControl({
         activeStage !== "detail"
         ? getDiscoverySelection()
         : [],
+      groupProjectedMarkers,
     );
 
   let mainMenuContainer: HTMLElement | undefined;
@@ -7604,8 +7609,11 @@ export function installExploreLocationsControl({
     }>[] = discoveryOptionsForRail(
       mergeDiscovery(locations, extra, criteria, nearbyOrder),
       createExploreLocationDetailsCommand,
-      currentLocale(),
-      false,
+      {
+        label: "🔙 " + getV1ExploreLabel("backFilters", currentLocale()),
+        value: "voltar_filtros",
+        action: "back-filters" as const,
+      },
     );
 
     const first = renderFlow(
@@ -7697,8 +7705,11 @@ export function installExploreLocationsControl({
     }>[] = discoveryOptionsForRail(
       [...locations, ...extra],
       createExploreLocationDetailsCommand,
-      currentLocale(),
-      true,
+      {
+        label: "🔙 " + getV1ExploreLabel("backMenu", currentLocale()),
+        value: "voltar_menu",
+        action: "back-menu" as const,
+      },
     );
     const first = renderFlow(
       message,

@@ -602,7 +602,7 @@ interface PlaceDetailConsumer {
   setMapMode(mode: string): void;
   search(locations: ExploreSearchResult[]): void;
   back(): void;
-  openMembers(locations: ExploreMapLocation[]): () => void;
+  openMembers(locations: (ExploreMapLocation | DiscoveryOption)[]): () => void;
   clickFlow(value: string): void;
   setCamera(longitude: number, latitude: number, zoom: number): void;
   camera(): {
@@ -3062,6 +3062,12 @@ describe("canonical command lookup causality", () => {
       action: "source" as const,
       select,
     }));
+    consumer.setDiscoveryOptions(choices);
+    const closeGroup = consumer.openMembers(choices.slice(0, 2));
+    expect(consumer.readState().locationCount).toBe(2);
+    expect(consumer.getDiscoveryMembers()).toEqual(choices);
+    closeGroup();
+    consumer.setDiscoveryOptions([]);
     expect(consumer.openCategory("beaches")).toBe(true);
     await consumer.execute({ type: "show_all" });
     expect(consumer.readState().locationCount).toBe(0);

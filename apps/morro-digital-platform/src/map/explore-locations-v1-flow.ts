@@ -701,20 +701,13 @@ export function mergeDiscovery<T extends MorroV1SearchCatalogItem>(
 export function discoveryOptionsForRail<T extends MorroV1SearchCatalogItem>(
   rows: readonly (T | DiscoveryOption)[],
   command: (name: string) => string,
-  locale: AssistantLocale,
-  search: boolean,
+  back: Readonly<{
+    label: string;
+    value: string;
+    action: "back-menu" | "back-filters";
+  }>,
 ) {
-  const back = search
-    ? {
-        label: "🔙 " + getV1ExploreLabel("backMenu", locale),
-        value: "voltar_menu",
-        action: "back-menu" as const,
-      }
-    : {
-        label: "🔙 " + getV1ExploreLabel("backFilters", locale),
-        value: "voltar_filtros",
-        action: "back-filters" as const,
-      };
+  const search = back.action === "back-menu";
   return [
     ...rows.map((item) =>
       "action" in item
