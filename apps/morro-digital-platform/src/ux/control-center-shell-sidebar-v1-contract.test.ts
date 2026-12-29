@@ -723,8 +723,14 @@ describe("Control Center async generation isolation", () => {
     };
     let heading = "";
     const render = runInNewContext(
-      "let renderGeneration=0;\n" +
-        ["captureRenderGuard", "renderAudit", "renderSystem", "render"]
+      "let renderGeneration=0, osmSourceRequest=null;\n" +
+        [
+          "cancelOsmSourceRequest",
+          "captureRenderGuard",
+          "renderAudit",
+          "renderSystem",
+          "render",
+        ]
           .map((name) => sourceFunction(dispatcher, name))
           .join("\n") +
         "\nrender;",
