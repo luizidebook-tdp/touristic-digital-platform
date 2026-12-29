@@ -8036,11 +8036,11 @@ export function installExploreLocationsControl({
     renderPlaces(result.locations, result.message, result.criteria);
   };
 
-  function renderFilters(focusFirst = true, refreshOnly = false): void {
+  function renderFilters(focus = true, refresh?: boolean): void {
     if (!activeCategory) return;
     const focused = document.activeElement;
     const focusedValue =
-      !focusFirst &&
+      !focus &&
       focused instanceof HTMLElement &&
       contextualRail?.contains(focused)
         ? focused.dataset.value
@@ -8063,7 +8063,7 @@ export function installExploreLocationsControl({
       filters,
       (option) => void applyFlowOption(option),
     );
-    if (focusFirst) first?.focus();
+    if (focus) first?.focus();
     else if (focusedValue) {
       Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -8073,8 +8073,8 @@ export function installExploreLocationsControl({
         .find((element) => element.dataset.value === focusedValue)
         ?.focus({ preventScroll: true });
     }
-    if (!refreshOnly)
-      void renderLocationsOnMap(allLocations, activeCategory.value);
+    if (refresh) return emitStateChange();
+    void renderLocationsOnMap(allLocations, activeCategory.value);
     emitStateChange();
   }
 
