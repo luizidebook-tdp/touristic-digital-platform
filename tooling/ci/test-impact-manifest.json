@@ -943,7 +943,9 @@
         "services/destinations/src/index.test.ts",
         "packages/destinations/src/index.ts",
         "apps/morro-digital-platform/tooling/destination-commerce-gate.mjs",
-        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs"
+        "apps/morro-digital-platform/tooling/destination-commerce-gate.test.mjs",
+        "tooling/render/osm-source-overlay-runtime.mjs",
+        "tooling/ci/osm-source-overlay-runtime.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["auth"],
@@ -968,7 +970,9 @@
         "apps/morro-digital-platform/tooling/platform-operations.test.mjs",
         "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
         "apps/morro-digital-platform/tooling/content-osm-evidence.mjs",
-        "services/content/src/content-admin-service.ts"
+        "services/content/src/content-admin-service.ts",
+        "tooling/render/osm-source-overlay-runtime.mjs",
+        "tooling/ci/osm-source-overlay-runtime.test.mjs"
       ],
       "risk": "CRITICAL",
       "dependsOn": ["business", "auth"],

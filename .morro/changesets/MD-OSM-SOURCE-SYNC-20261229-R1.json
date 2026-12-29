@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-SOURCE-SYNC-20261229-R1",
   "objective": "implement-destination-scoped-source-reported-osm-overlay-and-bounded-automatic-refresh-without-editorial-or-commerce-writes",
-  "baseSha": "b54c5da22c18bf3b383b835862c78175321e9b92",
+  "baseSha": "0ad74d8a800f473aaac9b1394f9c952f23fc4fa0",
   "branch": "fix/osm-source-sync-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

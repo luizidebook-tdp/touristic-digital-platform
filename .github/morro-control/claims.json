@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/osm-source-sync-20261229-r1",
-      "baseSha": "b54c5da22c18bf3b383b835862c78175321e9b92",
+      "baseSha": "0ad74d8a800f473aaac9b1394f9c952f23fc4fa0",
       "paths": [
         "apps/morro-digital-platform/tooling/dev-server.mjs",
         "tooling/render/osm-source-overlay-runtime.mjs",
