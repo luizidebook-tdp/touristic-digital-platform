@@ -270,6 +270,27 @@ describe("semantic dataset viewport", () => {
 });
 
 describe("mixed discovery physical viewport", () => {
+  it("leaves the single Primeira Praia search camera with the control across detail rotation and return", async () => {
+    const h = harness();
+    const point = [-38.9142193, -13.3776181];
+    Object.assign(h.dataset, {
+      exploreCategory: "search",
+      mapMarkerCount: "1",
+      mapMemberCount: "1",
+      exploreDatasetBounds: JSON.stringify([point, point]),
+    });
+    await h.flush();
+    h.dataset.exploreStage = "detail";
+    h.dataset.exploreCameraOwner = "detail";
+    h.view.innerWidth = 844;
+    h.view.innerHeight = 390;
+    await h.reframe();
+    h.dataset.exploreStage = "places";
+    h.dataset.exploreCameraOwner = "restore";
+    await h.reframe();
+    expect(h.fitBounds).not.toHaveBeenCalled();
+    h.controller.destroy();
+  });
   it.each(["leaflet", "mapbox"])(
     "frames seven beaches, one transport stop and 81 points on %s",
     async (provider) => {
@@ -286,6 +307,7 @@ describe("mixed discovery physical viewport", () => {
       for (const count of [7, 1, 81]) {
         const end = count === 1 ? [-39, -14] : [-38.96, -13.97];
         Object.assign(h.dataset, {
+          discoveryNative: "true",
           exploreCategory: count === 1 ? "transport" : "beaches",
           mapMemberCount: String(count),
           exploreDatasetGeneration: String(count),

@@ -259,6 +259,10 @@ export function installExploreMapViewportV1({
     if (newContract) {
       const geometry = datasetGeometry(mapElement);
       if (!geometry) return; // Present but partial/invalid never becomes legacy.
+      // The control already centers a lone catalog result at zoom 16.
+      // Only a discovery-only singleton needs a separate bounds fit.
+      if (geometry.count === 1 && mapElement.dataset.discoveryNative !== "true")
+        return;
       ({ bounds, count: expectedCount, identity: datasetIdentity } = geometry);
     } else {
       const category = mapElement.dataset.exploreCategory?.trim() ?? "";
