@@ -51,6 +51,7 @@ import {
   type GlobalViewControl,
 } from "./map/global-view-control.js";
 import {
+  type DiscoveryOption,
   legacyPage,
   readPublicPlaceShareId,
 } from "./map/explore-locations-control.js";
@@ -439,8 +440,19 @@ function installDiscoverPoiMarkers(
   let selectEditorial = homeNavigation.setEditorial(null);
   const credit = document.createElement("a");
   credit.href = "https://www.openstreetmap.org/copyright";
-  credit.style.cssText =
-    "position:absolute;bottom:32px;right:0;background:white;color:black;z-index:1101;font-size:12px;max-width:75%;overflow-wrap:anywhere";
+  // Follow the shell's measured dock height and its landscape side column.
+  const sideDock = window.matchMedia?.(
+    "(max-height: 38rem) and (orientation: landscape)",
+  );
+  const placeCredit = () => {
+    credit.style.cssText =
+      "position:absolute;z-index:1101;background:white;color:black;font-size:12px;line-height:1.25;padding:5px 6px;border-radius:6px;overflow-wrap:anywhere;pointer-events:auto;" +
+      (sideDock?.matches
+        ? "right:calc(var(--md-shell-gutter-end,8px) + 56px);bottom:max(32px,var(--md-shell-bottom,8px));max-width:calc(52% - 100px)"
+        : "left:var(--md-shell-gutter,8px);bottom:calc(var(--md-shell-bottom,8px) + var(--md-unified-dock-height,10rem) + 6px);max-width:calc(100% - 88px)");
+  };
+  placeCredit();
+  sideDock?.addEventListener("change", placeCredit);
   let entries: {
     marker: MapboxGlMarkerLike;
     element: HTMLElement;
@@ -521,12 +533,6 @@ function installDiscoverPoiMarkers(
       if (!element) continue;
       element.dataset.discoverInitialPoi = "true";
       element.dataset.osmSourceReported = "true";
-      const badge = document.createElement("span");
-      badge.textContent = "OSM";
-      badge.setAttribute("aria-hidden", "true");
-      badge.style.cssText =
-        "position:absolute;bottom:0;right:0;background:#fff;color:#334155;border:1px solid #334155;border-radius:5px;padding:1px 2px;font-size:9px;font-weight:700;pointer-events:none";
-      element.append(badge);
       const select = selectSource;
       const markerLabel = element.getAttribute("aria-label") ?? item.name;
       element.setAttribute(
@@ -567,6 +573,9 @@ function installDiscoverPoiMarkers(
         ?.element.focus();
   };
 
+  // Only geographic actions cross into the rail. Never project a source
+  // key into a commercial place, or derive identity from its display name.
+  let choices: readonly DiscoveryOption[] = [];
   const syncVisibility = (): void => {
     const markerCount = Number(mapContainer?.dataset.mapMarkerCount ?? "0");
     const exploreCategory = mapContainer?.dataset.exploreCategory?.trim() ?? "";
@@ -574,15 +583,32 @@ function installDiscoverPoiMarkers(
     const activeDiscover =
       document.body.dataset.mdMode === "discover" && tourState === "idle";
     const discover = activeDiscover && markerCount === 0;
+    // Commercial marker counts are a legacy visibility guard, not identity.
+    const owner = current();
+    const governed =
+      owner?.source === "destination-owner" &&
+      owner.destination.id !== "morro-de-sao-paulo" &&
+      owner.destination.id === document.documentElement.dataset.destinationId &&
+      owner.destination.modules.map === true;
+    const showEditorial = governed || discover;
     const home = discover && exploreCategory.length === 0;
-    const sourceHome = activeDiscover && exploreCategory.length === 0;
+    // A populated governed home uses "places" as the unfiltered dataset key.
+    const sourceHome =
+      activeDiscover &&
+      (exploreCategory.length === 0 ||
+        (governed &&
+          exploreCategory === "places" &&
+          mapContainer?.dataset.exploreStage === "menu" &&
+          mapContainer.dataset.exploreState === "ready"));
     const matching = new Set<string>();
     if (
       activeDiscover &&
       !sourceHome &&
       (catalog || sourceCatalog) &&
       mapContainer?.dataset.exploreState === "ready" &&
-      mapContainer.dataset.exploreStage === "places"
+      (mapContainer.dataset.exploreStage === "places" ||
+        ((governed || sourceCatalog) &&
+          mapContainer.dataset.exploreStage === "filters"))
     ) {
       try {
         const criteria: unknown = JSON.parse(
@@ -629,11 +655,20 @@ function installDiscoverPoiMarkers(
             (exploreCategory === "search" ||
               (exploreCategory === category && query === ""))
           ) {
-            if (discover)
-              for (const item of catalog?.search(query, category) ?? [])
-                matching.add(item.editorialKey);
-            for (const item of sourceCatalog?.search(query, category) ?? [])
-              matching.add(item.sourceKey);
+            if (exploreCategory === "search") {
+              if (showEditorial)
+                for (const item of catalog?.search(query, category) ?? [])
+                  matching.add(item.editorialKey);
+              for (const item of sourceCatalog?.search(query, category) ?? [])
+                matching.add(item.sourceKey);
+            } else {
+              for (const option of choices)
+                if (
+                  option.category === category &&
+                  (showEditorial || option.action === "source")
+                )
+                  matching.add(option.value);
+            }
           }
         }
       } catch {
@@ -646,7 +681,7 @@ function installDiscoverPoiMarkers(
       const shouldShow =
         home ||
         (entry.editorialKey !== undefined &&
-          matching.has(entry.editorialKey)) ||
+          ((sourceHome && governed) || matching.has(entry.editorialKey))) ||
         (entry.sourceKey !== undefined &&
           (sourceHome || matching.has(entry.sourceKey)));
       if (
@@ -719,6 +754,10 @@ function installDiscoverPoiMarkers(
   let lifetime: AbortController | undefined;
   const clear = () => {
     lifetime?.abort();
+    if (choices.length) {
+      choices = [];
+      application.exploreLocations.setDiscoveryOptions(choices);
+    }
     credit.remove();
     mapContainer?.removeAttribute("data-editorial-state");
     mapContainer?.removeAttribute("data-osm-source-state");
@@ -775,7 +814,46 @@ function installDiscoverPoiMarkers(
     const verifiedSources = new Set(
       (catalog?.search() ?? []).map((item) => item.sourceReference),
     );
+    const publishChoices = () => {
+      const editorial = selectEditorial;
+      const source = selectSource;
+      const notice = sourceCatalog?.notice(lang);
+      const warning =
+        notice &&
+        [
+          notice[0],
+          ...(sourceCatalog?.availability === "stale" ? [notice[1]] : []),
+        ].join(" · ");
+      choices = [
+        ...(catalog?.search() ?? []).map((item) => ({
+          destinationId: context.destination.id,
+          category: item.category,
+          label: item.name,
+          value: item.editorialKey,
+          action: "editorial" as const,
+          select: () => {
+            if (!signal.aborted && valid()) editorial(item.editorialKey);
+          },
+        })),
+        ...(sourceCatalog?.search() ?? [])
+          .filter((item) => !verifiedSources.has(item.sourceReference))
+          .map((item) => ({
+            destinationId: context.destination.id,
+            category: item.category,
+            name: item.name,
+            label: item.name + " · " + warning,
+            value: item.sourceKey,
+            action: "source" as const,
+            select: () => {
+              if (!signal.aborted && valid()) source(item.sourceKey);
+            },
+          })),
+      ];
+      if (choices.length)
+        application.exploreLocations.setDiscoveryOptions(choices);
+    };
     if (catalog?.search()[0]) {
+      publishChoices();
       credit.textContent = "© OpenStreetMap contributors · ODbL-1.0";
       if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
     }
@@ -794,6 +872,7 @@ function installDiscoverPoiMarkers(
       sourceCatalog,
       verifiedSources,
     );
+    if (sourceCatalog) publishChoices();
     if (
       sourceCatalog
         ?.search()
@@ -834,6 +913,7 @@ function installDiscoverPoiMarkers(
   return () => {
     disposed = true;
     observer.disconnect();
+    sideDock?.removeEventListener("change", placeCredit);
     window.removeEventListener("pagehide", clear);
     window.removeEventListener("pageshow", resume);
     clear();
@@ -920,6 +1000,110 @@ function discoverCameraPadding(): {
     ),
     left: 24,
     right: 24,
+  };
+}
+
+function fitGovernedHomeCamera(
+  map: MapboxGlMapLike,
+  destination: MorroPublicDestination,
+): boolean {
+  if (destination.id === morroDeSaoPauloDestination.id) return false;
+  const rect = mapContainer?.getBoundingClientRect();
+  if (!rect || rect.width < 160 || rect.height < 180) return false;
+  const dock = document
+    .getElementById("unified-assistant-dock")
+    ?.getBoundingClientRect();
+  const controls = document
+    .getElementById("globe-map-control")
+    ?.getBoundingClientRect();
+  const overlaps = (box?: DOMRect): box is DOMRect =>
+    !!box &&
+    box.width > 0 &&
+    box.height > 0 &&
+    box.left < rect.right &&
+    box.right > rect.left &&
+    box.bottom > rect.top &&
+    box.top < rect.bottom;
+  const side = Math.floor(Math.min(24, rect.width * 0.1));
+  const padding = {
+    top: Math.floor(Math.min(72, rect.height * 0.16)),
+    bottom: 24,
+    left: side,
+    right: side,
+  };
+  // The dock floats above the safe area. In landscape it can occupy the
+  // left column instead of the bottom of the map.
+  if (overlaps(controls)) {
+    if (
+      controls.width > controls.height &&
+      controls.bottom < rect.top + rect.height / 2
+    )
+      padding.top = Math.max(
+        padding.top,
+        Math.floor(controls.bottom - rect.top + 8),
+      );
+    else if (controls.left > rect.left + rect.width / 2)
+      padding.right = Math.max(
+        side,
+        Math.floor(rect.right - controls.left + 16),
+      );
+  }
+  if (overlaps(dock)) {
+    if (
+      rect.width > rect.height &&
+      dock.right + 24 <= rect.right - padding.right - 100 &&
+      dock.left < rect.left + rect.width / 4
+    )
+      padding.left = Math.max(side, Math.floor(dock.right - rect.left + 24));
+    else
+      padding.bottom = Math.floor(
+        Math.min(
+          rect.height - padding.top - 80,
+          Math.max(24, rect.bottom - dock.top + 24),
+        ),
+      );
+  }
+  const [west, south, east, north] = exploreScope(destination).bbox;
+  const bounds: [[number, number], [number, number]] = [
+    [west, south],
+    [east, north],
+  ];
+  const options = {
+    padding,
+    maxZoom: DISCOVER_HOME_ZOOM,
+    retainPadding: false,
+    pitch: 0,
+    bearing: 0,
+    duration: 0,
+  };
+  const compat = map as MapboxGlMapLike & {
+    fitDiscoverBounds?: (
+      area: typeof bounds,
+      camera: typeof options,
+    ) => boolean;
+  };
+  if (compat.fitDiscoverBounds?.(bounds, options)) return true;
+  if (!map.fitBounds) return false;
+  map.fitBounds(bounds, options);
+  return true;
+}
+
+// Reuse the provider's fitted camera for the existing globe return action.
+function discoverHomeView(map: MapboxGlMapLike, fitted: boolean) {
+  const center = fitted ? map.getCenter?.() : undefined;
+  const zoom = fitted ? map.getZoom?.() : undefined;
+  if (
+    center &&
+    zoom !== undefined &&
+    [center.lng, center.lat, zoom].every(Number.isFinite)
+  )
+    return { homeCenter: [center.lng, center.lat] as const, homeZoom: zoom };
+  return {
+    homeCenter: [
+      activeDestination.center.longitude,
+      activeDestination.center.latitude,
+    ] as const,
+    homeZoom: DISCOVER_HOME_ZOOM,
   };
 }
 
@@ -1301,14 +1485,11 @@ function installGovernedFallbackControls(
       button.setAttribute("aria-disabled", "true");
     }
   }
+  const fitted = fitGovernedHomeCamera(map, activeDestination);
   activeGlobalViewControl = installGlobalViewControl({
     document,
     map,
-    homeCenter: [
-      activeDestination.center.longitude,
-      activeDestination.center.latitude,
-    ],
-    homeZoom: DISCOVER_HOME_ZOOM,
+    ...discoverHomeView(map, fitted),
   });
   activeDiscoverRecenterCleanup = installDiscoverRecenterControl(map, sdk);
 }
@@ -1358,21 +1539,21 @@ async function startBrowserWithProvider(
                 provider.sdk,
                 currentAssistantDestination,
               );
-              map.setCenter([
-                activeDestination.center.longitude,
-                activeDestination.center.latitude,
-              ]);
-              map.setZoom?.(DISCOVER_HOME_ZOOM);
+              const fitted =
+                !!governedMap && fitGovernedHomeCamera(map, activeDestination);
+              if (!fitted) {
+                map.setCenter([
+                  activeDestination.center.longitude,
+                  activeDestination.center.latitude,
+                ]);
+                map.setZoom?.(DISCOVER_HOME_ZOOM);
+              }
               mapStyleReadiness.observe(map);
               setV1MapboxCompatibilityAliases(map);
               activeGlobalViewControl = installGlobalViewControl({
                 document,
                 map,
-                homeCenter: [
-                  activeDestination.center.longitude,
-                  activeDestination.center.latitude,
-                ],
-                homeZoom: DISCOVER_HOME_ZOOM,
+                ...discoverHomeView(map, fitted),
               });
               activeMapLayerCleanup = installMapLayerToggle(map);
               activeDiscoverRecenterCleanup = installDiscoverRecenterControl(

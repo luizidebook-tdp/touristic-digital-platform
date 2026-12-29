@@ -7,6 +7,7 @@ import {
 
 import {
   getV1ExploreLabel,
+  getV1ExploreUiCopy,
   type V1ExploreLabelKey,
 } from "./explore-v1-i18n.js";
 
@@ -486,4 +487,89 @@ export function resolveV1ExploreAppliedResult(
     criteria,
     applied,
   });
+}
+
+// Source-only geography has no tags or proximity ranking in the legacy catalog.
+// Never present a category fallback as a match for an unsupported attribute.
+export function resolveCategorySelection(
+  category: string,
+  label: string,
+  option: V1ExploreOption,
+  locations: readonly MorroV1SearchCatalogItem[],
+  position:
+    Readonly<{ latitude: number; longitude: number }> | null | undefined,
+  destinationId: string | undefined,
+  locale: AssistantLocale,
+  extraCount: number,
+) {
+  const result = resolveV1ExploreAppliedResult(
+    category,
+    option,
+    locations,
+    position,
+    destinationId,
+  );
+  const copy = getV1ExploreUiCopy(locale);
+  if (option.action === "nearby")
+    return {
+      ...result,
+      message: position
+        ? copy.nearbyPrompt(label, result.locations.length)
+        : copy.geoFallback(label, locations.length + extraCount),
+    };
+  const filter = option.label.replace(/^\S+\s/u, "");
+  if (
+    !result.applied &&
+    destinationId &&
+    destinationId !== "morro-de-sao-paulo" &&
+    (extraCount || !locations.length)
+  )
+    return {
+      locations: [],
+      criteria: [
+        ...result.criteria,
+        { kind: "filter" as const, value: option.value },
+      ],
+      message: copy.filterFound(label, 0, filter),
+    };
+  return {
+    ...result,
+    message: result.applied
+      ? copy.filterFound(label, result.locations.length, filter)
+      : copy.filterFallback(locations.length, filter),
+  };
+}
+
+/** Search against the published title only. Attribution and warning text are not terms. */
+export function discoveryMatches<
+  T extends {
+    destinationId: string;
+    category: string;
+    label: string;
+    name?: string;
+  },
+>(
+  options: readonly T[],
+  destinationId: string | undefined,
+  selector: string | readonly AppliedExploreCriterion[],
+) {
+  let category = "",
+    query = "";
+  if (typeof selector === "string") category = selector;
+  else {
+    if (!selector.length) return [];
+    for (const c of selector) {
+      if (c.kind === "category" && !category) category = c.value;
+      else if (c.kind === "search" && !query) {
+        query = normalizeSearchText(c.value);
+        if (!query) return [];
+      } else return [];
+    }
+  }
+  return options.filter(
+    (item) =>
+      item.destinationId === destinationId &&
+      (!category || category === item.category) &&
+      (!query || normalizeSearchText(item.name ?? item.label).includes(query)),
+  );
 }
