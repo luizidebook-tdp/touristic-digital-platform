@@ -1,3 +1,4 @@
+import type { DiscoveryOption } from "./explore-locations-control.js";
 import * as canonicalIdentity from "./explore-canonical-identity.js";
 import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
 import {
@@ -58,7 +59,8 @@ import {
 } from "../assistant/assistant-menu-command-router.js";
 import {
   getV1ExploreSubcategoryOptions,
-  resolveV1ExploreAppliedResult,
+  discoveryMatches,
+  resolveCategorySelection,
   type V1ExploreOption,
 } from "./explore-locations-v1-flow.js";
 
@@ -222,6 +224,9 @@ function actualDatasetProducer() {
     "clearDatasetGeometry",
     "publishDatasetGeometry",
     "syncLocationCounts",
+    "locationCount",
+    "categoryOnly",
+    "discoveryFor",
     "installDataset",
     "updateMapState",
     "loadHybridGlobalMarkers",
@@ -247,6 +252,7 @@ function actualDatasetProducer() {
     (name) => `const ${actual(name, ts.SyntaxKind.VariableDeclaration)};`,
   );
   const body = `
+    let discoveryOptions=[];
     let destroyed=false, datasetGeometryGeneration=0, datasetGeneration=0, interactionGeneration=0, renderGeneration=0;
     let externalTourOwnsMap=false, visibleLocations=[], activeMarkerMembers, retainedMenuContext=false, datasetCategory="places", datasetCriteria=[], placeReturnCriteria=[];
     let activeStage="menu", activeCategory, activeCategoryButton, activePlace, activePlaceLocation;
@@ -560,7 +566,13 @@ interface PlaceDetailConsumer {
   click(value: string): void;
   clickRail(value: string, rail?: number): void;
   opened: Array<{ url: string; target: string; features: string }>;
-  readState(): { placeId?: string | null; stage: string };
+  readState(): {
+    placeId?: string | null;
+    stage: string;
+    locationCount: number;
+  };
+  setDiscoveryOptions(options: readonly DiscoveryOption[]): void;
+  flow(): Array<{ value: string; label: string }>;
   setFavorites(value: unknown[]): void;
   refreshSaved(): void;
   setLocations(locations: ExploreMapLocation[], initial?: boolean): void;
@@ -618,6 +630,10 @@ function actualPlaceDetailConsumer(
     "renderExploreRuntimeStatus",
     "setExploreRuntimeStatus",
     "stateSnapshot",
+    "categoryOnly",
+    "locationCount",
+    "discoveryFor",
+    "setDiscoveryOptions",
     "renderPlaceDetailMessage",
     "appendCatalogEstimate",
     "bindOfferDetail",
@@ -656,6 +672,8 @@ function actualPlaceDetailConsumer(
     "pendingSearchReturn",
     "renderPlaces",
     "renderSearchPlaces",
+    "isSearchLocation",
+    "refreshSearchResults",
     "returnFromPlaceDetail",
     "placeCamera",
     "backToMenu",
@@ -782,12 +800,14 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,watchAdmissionAvailability,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,resolveV1ExploreAppliedResult,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,watchAdmissionAvailability,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,discoveryMatches,resolveCategorySelection,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
       let styleGeneration=0;
       let styleCancel;const placeDetailStyles={cancel(){styleGeneration++;const notify=styleCancel;styleCancel=undefined;notify?.();},run(action,onCancel){this.cancel();const generation=++styleGeneration;if(styleReady){styleCancel=onCancel;void styleReady.then(()=>{if(generation===styleGeneration){styleCancel=undefined;action();}}).catch(()=>{if(generation===styleGeneration)this.cancel();});}else action();}};
+      const categoryValues=new Set(morroV1SearchCatalog.map(location=>location.category));
+      let discoveryOptions=[];
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
       let refreshSavedPlaceActions=()=>{};
       let activePlaceActionValues=[],datasetCriteria=[],mapCalls=0,detailRequests=0;
@@ -912,7 +932,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,setDiscoveryOptions,flow:()=>flowOptions,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
@@ -1000,7 +1020,8 @@ function actualPlaceDetailConsumer(
     createExploreLocationDetailsCommand,
     resolveExploreLocationByName,
     getV1ExploreSubcategoryOptions,
-    resolveV1ExploreAppliedResult,
+    discoveryMatches,
+    resolveCategorySelection,
     morroV1SearchCatalog,
     getV1ExploreLabel,
     getV1ExploreUiCopy,
@@ -2894,6 +2915,8 @@ describe("canonical command lookup causality", () => {
         ts.isVariableDeclaration(node) &&
         [
           "renderContextualRail",
+          "categoryOnly",
+          "discoveryFor",
           "renderFlow",
           "renderPlaces",
           "catalogCleanups",
@@ -2932,6 +2955,7 @@ describe("canonical command lookup causality", () => {
     const document = { documentElement: { lang: "pt-BR" }, createElement: () => new Node(), getElementById: () => null };
     const MutationObserverCtor = class { constructor(cb) { this.change = cb; } };
     const currentLocale = () => normalizeAssistantVoiceLanguage(document.documentElement.lang);
+    const discoveryOptions=[];
     const scope = { destinationId: "itacare" };
     const contextualRailBack = new Node(), contextualRailScroll = new Node(), contextualRail = new Node();
     contextualRail.lastElementChild = contextualRailBack;
@@ -2976,6 +3000,201 @@ describe("canonical command lookup causality", () => {
         .map(({ value }) => value),
       writes: 2,
     });
+  });
+  it("keeps the category count, source-only selection and back navigation aligned when discovery arrives late", async () => {
+    const owner = {
+      id: "itacare",
+      center: { latitude: -14.28, longitude: -38.99 },
+      radiusMeters: 3000,
+      modules: { map: true },
+    };
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      () => null,
+      undefined,
+      true,
+      true,
+      owner,
+    );
+    const select = vi.fn();
+    const choices = Array.from({ length: 7 }, (_, i) => ({
+      category: "beaches",
+      destinationId: owner.id,
+      label: "Praia " + i + " · Dados não verificados",
+      value: "itacare:osm:node:" + (i + 1),
+      action: "source" as const,
+      select,
+    }));
+    expect(consumer.openCategory("beaches")).toBe(true);
+    await consumer.execute({ type: "show_all" });
+    expect(consumer.readState().locationCount).toBe(0);
+    consumer.setDiscoveryOptions([
+      ...choices,
+      { ...choices[0]!, destinationId: "ilheus", value: "ilheus:osm:node:1" },
+      { ...choices[0]!, category: "hotels", value: "hotel" },
+    ]);
+    expect(consumer.readState().locationCount).toBe(7);
+    expect(consumer.presenter().contextualState).toBe("results_found");
+    expect(
+      consumer
+        .flow()
+        .slice(0, -1)
+        .map((x) => x.value),
+    ).toEqual(choices.map((x) => x.value));
+    consumer.clickFlow(choices[2]!.value);
+    expect(select).toHaveBeenCalledOnce();
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    expect(consumer.getLocations()).toHaveLength(0);
+    consumer.clickFlow("voltar_filtros");
+    expect(consumer.readState().stage).toBe("filters");
+    expect(consumer.readState().locationCount).toBe(7);
+    await consumer.applyFilter(
+      getV1ExploreSubcategoryOptions("beaches", "pt", owner.id).find(
+        (o) => o.action === "filter",
+      )!,
+    );
+    expect(consumer.readState().locationCount).toBe(0);
+    expect(consumer.flow().map((x) => x.value)).toEqual(["voltar_filtros"]);
+    await consumer.execute({ type: "show_all" });
+    expect(consumer.readState().locationCount).toBe(7);
+    consumer.setDiscoveryOptions([]);
+    expect(consumer.readState().locationCount).toBe(0);
+    expect(consumer.flow().map((x) => x.value)).toEqual(["voltar_filtros"]);
+    expect(consumer.opened).toEqual([]);
+    const morro = actualPlaceDetailConsumer("pt", () => null);
+    morro.openCategory("beaches");
+    const before = morro.readState().locationCount;
+    morro.setDiscoveryOptions(choices);
+    expect(morro.readState().locationCount).toBe(before);
+  });
+  it("retains mixed discovery identities when the canonical result shares a name and coordinates", async () => {
+    const owner = {
+      id: "itacare",
+      center: { latitude: -14.28, longitude: -38.99 },
+      radiusMeters: 3000,
+      modules: { map: true },
+    };
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      () => null,
+      undefined,
+      true,
+      true,
+      owner,
+    );
+    const canonical = {
+      ...canonicalLocation("place-c"),
+      ...owner.center,
+      destinationId: owner.id,
+      category: "hotels",
+      name: "Raisis",
+    };
+    const release = consumer.holdCatalog();
+    release([canonical, canonical]);
+    const editorial = {
+      destinationId: owner.id,
+      category: "hotels",
+      value: "editorial:itacare:pt-br:osm:node:91",
+      label: "Raisis",
+      action: "editorial" as const,
+      select: vi.fn(),
+    };
+    const source = {
+      ...editorial,
+      value: "itacare:osm:node:94",
+      action: "source" as const,
+      name: "Raisis",
+      label: "Raisis · Dados não verificados",
+      select: vi.fn(),
+    };
+    consumer.setDiscoveryOptions([editorial, source]);
+    expect(consumer.openCategory("hotels")).toBe(true);
+    await consumer.execute({ type: "show_all" });
+    expect(consumer.getLocations()).toEqual([
+      expect.objectContaining({ placeId: "place-c" }),
+    ]);
+    expect(consumer.readState().locationCount).toBe(3);
+    const commands = consumer.flow().map((x) => x.value);
+    expect(commands).toEqual([
+      createExploreLocationDetailsCommand(canonical.name),
+      editorial.value,
+      source.value,
+      "voltar_filtros",
+    ]);
+    consumer.clickFlow(editorial.value);
+    consumer.clickFlow(source.value);
+    expect(editorial.select).toHaveBeenCalledOnce();
+    expect(source.select).toHaveBeenCalledOnce();
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    consumer.setDiscoveryOptions([editorial]);
+    await consumer.execute({
+      type: "show_search_results",
+      query: "RÁISIs",
+      category: "hotels",
+      results: [canonical],
+    });
+    expect(consumer.readState().locationCount).toBe(2);
+    consumer.setDiscoveryOptions([editorial, source]);
+    expect(consumer.readState().locationCount).toBe(3);
+    expect(consumer.flow().map((x) => x.value)).toEqual([
+      ...commands.slice(0, 3),
+      "voltar_menu",
+    ]);
+    consumer.clickFlow(commands[0]!);
+    await vi.waitFor(() => expect(consumer.snapshot().detailRequests).toBe(1));
+    expect(consumer.opened).toEqual([]);
+  });
+  it("shares every mapped category with the rail without admitting commercial actions", async () => {
+    const owner = {
+      id: "ilheus",
+      center: { latitude: -14.8, longitude: -39.04 },
+      radiusMeters: 2000,
+      modules: { map: true },
+    };
+    const consumer = actualPlaceDetailConsumer(
+      "pt",
+      () => null,
+      undefined,
+      true,
+      true,
+      owner,
+    );
+    const categories = [
+      "beaches",
+      "hotels",
+      "shops",
+      "restaurants",
+      "nightlife",
+      "transport",
+      "attractions",
+    ];
+    const options = categories.map((category, i) => ({
+      category,
+      destinationId: owner.id,
+      label: "Mesmo nome",
+      value: "ilheus:osm:node:" + (i + 1),
+      action: i === 1 ? ("editorial" as const) : ("source" as const),
+      select: vi.fn(),
+    }));
+    consumer.setDiscoveryOptions(options);
+    for (const option of options) {
+      expect(consumer.openCategory(option.category)).toBe(true);
+      await consumer.applyFilter(
+        getV1ExploreSubcategoryOptions(option.category, "pt", owner.id).find(
+          (o) => o.action === "all",
+        )!,
+      );
+      expect(consumer.readState().locationCount).toBe(1);
+      expect(consumer.flow().map((o) => o.value)).toEqual([
+        option.value,
+        "voltar_filtros",
+      ]);
+      consumer.clickFlow(option.value);
+      expect(option.select).toHaveBeenCalledOnce();
+      consumer.clickFlow("voltar_filtros");
+    }
+    expect(consumer.snapshot().detailRequests).toBe(0);
+    expect(consumer.opened).toEqual([]);
   });
   it("applies the native all filter to the completed published catalog", async () => {
     const consumer = catalogConsumer();

@@ -534,7 +534,8 @@ export function installHomeDiscoverNavigation({
     releaseEstimate = undefined;
     captureManualDraft?.();
     captureManualDraft = undefined;
-    const sourceFocus = showingSource ? sourceReturnFocus : null;
+    const sourceFocus =
+      showingSource || showingEditorial ? sourceReturnFocus : null;
     if (
       showingEditorial ||
       showingSource ||
@@ -597,7 +598,8 @@ export function installHomeDiscoverNavigation({
         ? returnConversation
         : undefined;
     const sourceFocus =
-      sourceKey && document.activeElement instanceof HTMLElement
+      (sourceKey || editorialKey) &&
+      document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     closeProfile();
@@ -643,6 +645,7 @@ export function installHomeDiscoverNavigation({
     manualPanel.hidden = false;
     if (editorialKey) {
       showingEditorial = true;
+      sourceReturnFocus = sourceFocus;
       const detail = document.createElement("section");
       if (!editorial?.render(detail, editorialKey, true)) return closeManual();
       manualPanel.append(detail);
@@ -1192,7 +1195,7 @@ export function installHomeDiscoverNavigation({
       showStatus(() =>
         !displayed.length && editorialCount()
           ? `OpenStreetMap · ${editorialCount()}`
-          : `${copy[{ canonical: 9, local: 10, map: 19 }[state.snapshot.source]]} · ${displayed.length ? start + 1 : 0}–${start + displayed.length} / ${valid.length}${displayed.length ? "" : ` · ${copy[11]}`}${ready ? "" : ` · ${copy[14]}`}`,
+          : `${copy[{ canonical: 9, local: 10, map: 19 }[state.snapshot.source]]} · ${displayed.length ? start + 1 : 0}–${start + displayed.length} / ${valid.length}${editorialCount() && destination() !== "morro-de-sao-paulo" ? ` · OpenStreetMap · ${editorialCount()}` : ""}${displayed.length ? "" : ` · ${copy[11]}`}${ready ? "" : ` · ${copy[14]}`}`,
       );
       const rows = displayed.map((place) => ({ place, button: addRow(place) }));
       refreshResultLabels = () => {

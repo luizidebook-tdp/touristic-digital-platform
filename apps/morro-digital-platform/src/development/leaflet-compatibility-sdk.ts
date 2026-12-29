@@ -7,6 +7,15 @@ import type {
 interface LeafletMapLike {
   readonly attributionControl: { setPosition(position: "topright"): unknown };
   setView(center: [number, number], zoom?: number, options?: object): this;
+  fitBounds?(
+    bounds: [[number, number], [number, number]],
+    options: {
+      paddingTopLeft: [number, number];
+      paddingBottomRight: [number, number];
+      maxZoom: number;
+      animate: boolean;
+    },
+  ): this;
   getCenter(): Readonly<{ lat: number; lng: number }>;
   getZoom(): number;
   latLngToContainerPoint(
@@ -154,6 +163,36 @@ export function createLeafletCompatibilitySdk(
     setZoom(zoom: number): void {
       const center = this.getCenter();
       this.jumpTo({ center: [center.lng, center.lat], zoom });
+    }
+
+    // Initial destination framing only; do not advertise generic tour fitBounds.
+    fitDiscoverBounds(
+      bounds: [[number, number], [number, number]],
+      options: {
+        readonly padding: {
+          top: number;
+          bottom: number;
+          left: number;
+          right: number;
+        };
+        readonly maxZoom: number;
+      },
+    ): boolean {
+      if (!this.nativeMap.fitBounds) return false;
+      const { padding, maxZoom } = options;
+      this.nativeMap.fitBounds(
+        [toLeafletCoordinates(bounds[0]), toLeafletCoordinates(bounds[1])],
+        {
+          paddingTopLeft: [padding.left, padding.top],
+          paddingBottomRight: [padding.right, padding.bottom],
+          maxZoom,
+          animate: false,
+        },
+      );
+      const center = this.nativeMap.getCenter();
+      this.#center = [center.lng, center.lat];
+      this.#zoom = this.nativeMap.getZoom();
+      return true;
     }
 
     stop(): void {

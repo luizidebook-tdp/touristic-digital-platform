@@ -18,6 +18,7 @@ function fixture() {
       zoom = nextZoom;
       return nativeMap;
     }),
+    fitBounds: vi.fn().mockReturnThis(),
     getCenter: () => center,
     getZoom: () => zoom,
     latLngToContainerPoint: vi.fn(() => ({ x: 120, y: 300 })),
@@ -259,4 +260,139 @@ it("preserves coordinate order, navigation and cleanup when WebGL is unavailable
   });
   map.remove();
   expect(nativeMap.remove).toHaveBeenCalledOnce();
+});
+
+it("fits the governed home in the visible map above the assistant for both providers", () => {
+  const sourcePath = new URL("../browser-entry.ts", import.meta.url);
+  const source = ts.createSourceFile(
+    sourcePath.pathname,
+    readFileSync(sourcePath, "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  const helper = source.statements.find(
+    (node) =>
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === "fitGovernedHomeCamera",
+  );
+  const home = source.statements.find(
+    (node) =>
+      ts.isFunctionDeclaration(node) && node.name?.text === "discoverHomeView",
+  );
+  expect(helper).toBeDefined();
+  expect(home).toBeDefined();
+  const bbox = [-39.025, -14.3, -38.97, -14.245];
+  const mapRect = {
+    left: 0,
+    top: 0,
+    right: 390,
+    bottom: 844,
+    width: 390,
+    height: 844,
+  };
+  const dockRect = {
+    left: 0,
+    top: 490,
+    right: 390,
+    bottom: 844,
+    width: 390,
+    height: 354,
+  };
+  const script = ts.transpileModule(
+    `
+    const { mapRect, dockRect, bbox, morroDeSaoPauloDestination } = deps;
+    const activeDestination = morroDeSaoPauloDestination;
+    const mapContainer = {getBoundingClientRect: () => mapRect};
+    const document = {getElementById: id => id === 'unified-assistant-dock' ? ({getBoundingClientRect: () => dockRect}) : null};
+    const exploreScope = () => ({bbox});
+    const DISCOVER_HOME_ZOOM = 14.8;
+    ${helper?.getText(source)}
+    ${home?.getText(source)}
+    return {fit:fitGovernedHomeCamera,readHome:discoverHomeView};
+  `,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const deps = {
+    mapRect,
+    dockRect,
+    bbox,
+    morroDeSaoPauloDestination,
+  };
+  const run = compileFunction(script, ["deps"]) as (input: typeof deps) => {
+    fit(map: unknown, destination: unknown): boolean;
+    readHome(
+      map: unknown,
+      fitted: boolean,
+    ): { homeCenter: readonly [number, number]; homeZoom: number };
+  };
+  const { fit, readHome } = run(deps);
+  const itacare = { id: "itacare" };
+  const mapbox = { fitBounds: vi.fn() };
+  expect(fit(mapbox, morroDeSaoPauloDestination)).toBe(false);
+  expect(fit({}, itacare)).toBe(false);
+  expect(fit(mapbox, itacare)).toBe(true);
+  const bounds = [
+    [bbox[0], bbox[1]],
+    [bbox[2], bbox[3]],
+  ];
+  const padding = { top: 72, bottom: 378, left: 24, right: 24 };
+  expect(mapbox.fitBounds).toHaveBeenCalledExactlyOnceWith(bounds, {
+    padding,
+    maxZoom: 14.8,
+    retainPadding: false,
+    pitch: 0,
+    bearing: 0,
+    duration: 0,
+  });
+  const { map, nativeMap } = fixture();
+  expect(fit(map, itacare)).toBe(true);
+  expect(nativeMap.fitBounds).toHaveBeenCalledExactlyOnceWith(
+    [
+      [bbox[1], bbox[0]],
+      [bbox[3], bbox[2]],
+    ],
+    {
+      paddingTopLeft: [24, 72],
+      paddingBottomRight: [24, 378],
+      maxZoom: 14.8,
+      animate: false,
+    },
+  );
+  expect(map.fitBounds).toBeUndefined();
+  nativeMap.setView([-14.286, -38.992], 11);
+  expect(readHome(map, true)).toEqual({
+    homeCenter: [-38.992, -14.286],
+    homeZoom: 11,
+  });
+  const { longitude, latitude } = morroDeSaoPauloDestination.center;
+  expect(readHome(map, false)).toEqual({
+    homeCenter: [longitude, latitude],
+    homeZoom: 14.8,
+  });
+  // The dock does not touch the viewport edge on devices with safe insets.
+  Object.assign(dockRect, { top: 456.5, bottom: 810.5 });
+  expect(fit(map, itacare)).toBe(true);
+  expect(nativeMap.fitBounds).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ paddingBottomRight: [24, 411] }),
+  );
+  Object.assign(mapRect, { width: 844, right: 844, height: 390, bottom: 390 });
+  Object.assign(dockRect, {
+    left: 16,
+    right: 400,
+    top: 73,
+    bottom: 374,
+    width: 384,
+    height: 301,
+  });
+  expect(fit(map, itacare)).toBe(true);
+  expect(nativeMap.fitBounds).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      paddingTopLeft: [424, 62],
+      paddingBottomRight: [24, 24],
+    }),
+  );
+  mapRect.width = 0;
+  expect(fit(map, itacare)).toBe(false);
+  expect(nativeMap.fitBounds).toHaveBeenCalledTimes(3);
 });
