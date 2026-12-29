@@ -33,7 +33,10 @@ import {
 } from "./development/leaflet-compatibility-sdk.js";
 import { createDevelopmentMapboxSdk } from "./development/mapbox-sdk.js";
 import { createManualPlaceSearch } from "./home/manual-place-search.js";
-import { createEditorialMapLoader } from "./map/public-place-map-client-v2.js";
+import {
+  createEditorialMapLoader,
+  createSourceReportedOsmLoader,
+} from "./map/public-place-map-client-v2.js";
 import { exploreScope } from "./map/explore-canonical-identity.js";
 import { installHomeDiscoverNavigation } from "./home/home-discover-navigation.js";
 import { bootstrapMorroDigitalApplication } from "./main.js";
@@ -426,19 +429,24 @@ function installDiscoverPoiMarkers(
   map: MapboxGlMapLike,
   sdk: MapboxGlModuleLike,
   current: () => ResolvedPublicDestination | null,
+  sourceScopeOnly = false,
 ): () => void {
   const load = createEditorialMapLoader();
+  const loadSource = createSourceReportedOsmLoader();
+  let sourceCatalog: Awaited<ReturnType<typeof loadSource>> | null = null;
+  let selectSource = homeNavigation.setSourceReported(null);
   let catalog: Awaited<ReturnType<typeof load>> | null = null;
   let selectEditorial = homeNavigation.setEditorial(null);
   const credit = document.createElement("a");
   credit.href = "https://www.openstreetmap.org/copyright";
   credit.style.cssText =
-    "position:absolute;bottom:32px;right:0;background:white;color:black;z-index:1101;font-size:12px";
+    "position:absolute;bottom:32px;right:0;background:white;color:black;z-index:1101;font-size:12px;max-width:75%;overflow-wrap:anywhere";
   let entries: {
     marker: MapboxGlMarkerLike;
     element: HTMLElement;
     mounted: boolean;
     editorialKey?: string;
+    sourceKey?: string;
   }[] = [];
   let disposed = false;
   let redrawQueued = false;
@@ -483,6 +491,67 @@ function installDiscoverPoiMarkers(
         editorialKey: item.editorialKey,
       });
     }
+    const verified = new Set(
+      (catalog?.search() ?? []).map((item) => item.sourceReference),
+    );
+    for (const item of sourceCatalog?.search() ?? []) {
+      if (verified.has(item.sourceReference)) continue;
+      // Keep the complete catalog searchable without mounting markers far outside the viewport.
+      if (
+        map.project &&
+        mapContainer &&
+        mapContainer.clientWidth > 0 &&
+        mapContainer.clientHeight > 0
+      ) {
+        const point = map.project([item.longitude, item.latitude]);
+        if (
+          Number.isFinite(point.x) &&
+          Number.isFinite(point.y) &&
+          (point.x < -80 ||
+            point.y < -80 ||
+            point.x > mapContainer.clientWidth + 80 ||
+            point.y > mapContainer.clientHeight + 80)
+        )
+          continue;
+      }
+      const element = createV1ExploreMarkerElement({
+        id: `explore:${item.category}:osm-source:${item.sourceKey}`,
+        label: item.name,
+      });
+      if (!element) continue;
+      element.dataset.discoverInitialPoi = "true";
+      element.dataset.osmSourceReported = "true";
+      const badge = document.createElement("span");
+      badge.textContent = "OSM";
+      badge.setAttribute("aria-hidden", "true");
+      badge.style.cssText =
+        "position:absolute;bottom:0;right:0;background:#fff;color:#334155;border:1px solid #334155;border-radius:5px;padding:1px 2px;font-size:9px;font-weight:700;pointer-events:none";
+      element.append(badge);
+      const select = selectSource;
+      const markerLabel = element.getAttribute("aria-label") ?? item.name;
+      element.setAttribute(
+        "aria-label",
+        `${markerLabel} · ${sourceCatalog?.notice(document.documentElement.lang)[0] ?? "OSM"}`,
+      );
+      element.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!disposed && !element.hidden && element.isConnected) {
+          element.focus({ preventScroll: true });
+          select(item.sourceKey);
+        }
+      });
+      const marker = new sdk.Marker({ element, anchor: "center" }).setLngLat([
+        item.longitude,
+        item.latitude,
+      ]);
+      entries.push({
+        element,
+        marker,
+        mounted: false,
+        sourceKey: item.sourceKey,
+      });
+    }
     activeDiscoverPoiMarkers = entries.map(({ marker }) => marker);
     mapContainer?.setAttribute(
       "data-discover-poi-count",
@@ -502,16 +571,16 @@ function installDiscoverPoiMarkers(
     const markerCount = Number(mapContainer?.dataset.mapMarkerCount ?? "0");
     const exploreCategory = mapContainer?.dataset.exploreCategory?.trim() ?? "";
     const tourState = mapContainer?.dataset.tourState ?? "idle";
-    const discover =
-      document.body.dataset.mdMode === "discover" &&
-      markerCount === 0 &&
-      tourState === "idle";
+    const activeDiscover =
+      document.body.dataset.mdMode === "discover" && tourState === "idle";
+    const discover = activeDiscover && markerCount === 0;
     const home = discover && exploreCategory.length === 0;
+    const sourceHome = activeDiscover && exploreCategory.length === 0;
     const matching = new Set<string>();
     if (
-      discover &&
-      !home &&
-      catalog &&
+      activeDiscover &&
+      !sourceHome &&
+      (catalog || sourceCatalog) &&
       mapContainer?.dataset.exploreState === "ready" &&
       mapContainer.dataset.exploreStage === "places"
     ) {
@@ -541,7 +610,7 @@ function installDiscoverPoiMarkers(
             if (
               criterion.kind === "category" &&
               !category &&
-              ["beaches", "restaurants", "hotels"].includes(criterion.value)
+              DISCOVER_POI_CATEGORIES.some((value) => value === criterion.value)
             ) {
               category = criterion.value;
             } else if (
@@ -559,20 +628,33 @@ function installDiscoverPoiMarkers(
             valid &&
             (exploreCategory === "search" ||
               (exploreCategory === category && query === ""))
-          )
-            for (const item of catalog.search(query, category))
-              matching.add(item.editorialKey);
+          ) {
+            if (discover)
+              for (const item of catalog?.search(query, category) ?? [])
+                matching.add(item.editorialKey);
+            for (const item of sourceCatalog?.search(query, category) ?? [])
+              matching.add(item.sourceKey);
+          }
         }
       } catch {
         // Invalid or stale criteria cannot expose editorial markers.
       }
     }
     let creditVisible = false;
+    let sourceVisible = false;
     for (const entry of entries) {
       const shouldShow =
         home ||
-        (entry.editorialKey !== undefined && matching.has(entry.editorialKey));
-      if (shouldShow && entry.editorialKey !== undefined) creditVisible = true;
+        (entry.editorialKey !== undefined &&
+          matching.has(entry.editorialKey)) ||
+        (entry.sourceKey !== undefined &&
+          (sourceHome || matching.has(entry.sourceKey)));
+      if (
+        shouldShow &&
+        (entry.editorialKey !== undefined || entry.sourceKey !== undefined)
+      )
+        creditVisible = true;
+      if (shouldShow && entry.sourceKey !== undefined) sourceVisible = true;
       if (shouldShow && !entry.mounted) {
         entry.marker.addTo(map);
         entry.mounted = true;
@@ -583,11 +665,20 @@ function installDiscoverPoiMarkers(
       entry.element.hidden = !shouldShow;
       entry.element.setAttribute("aria-hidden", String(!shouldShow));
     }
+    const notice = sourceCatalog?.notice(document.documentElement.lang);
+    credit.textContent =
+      "© OpenStreetMap contributors · ODbL-1.0" +
+      (sourceVisible && notice
+        ? " · " +
+          notice[0] +
+          (sourceCatalog?.availability === "stale" ? " · " + notice[1] : "")
+        : "");
     credit.hidden = !creditVisible;
   };
 
   const onCameraChanged = (): void => {
-    if (disposed || redrawQueued) return;
+    if (disposed || redrawQueued || (activeRealMap !== map && !sourceCatalog))
+      return;
     redrawQueued = true;
     queueMicrotask(() => {
       redrawQueued = false;
@@ -597,8 +688,7 @@ function installDiscoverPoiMarkers(
   const supportsProjection = Boolean(
     typeof map.project === "function" &&
     typeof map.on === "function" &&
-    typeof map.off === "function" &&
-    activeRealMap === map,
+    typeof map.off === "function",
   );
   if (supportsProjection)
     for (const event of ["zoomend", "moveend", "resize"])
@@ -631,9 +721,12 @@ function installDiscoverPoiMarkers(
     lifetime?.abort();
     credit.remove();
     mapContainer?.removeAttribute("data-editorial-state");
+    mapContainer?.removeAttribute("data-osm-source-state");
     selectEditorial = homeNavigation.setEditorial(null);
-    if (catalog) {
+    selectSource = homeNavigation.setSourceReported(null);
+    if (catalog || sourceCatalog) {
       catalog = null;
+      sourceCatalog = null;
       if (!disposed) rebuild();
     }
   };
@@ -648,6 +741,10 @@ function installDiscoverPoiMarkers(
       context === current() &&
       context.source === "destination-owner" &&
       context.destination.modules.map === true &&
+      (!sourceScopeOnly ||
+        (Number.isSafeInteger(context.destination.radiusMeters) &&
+          context.destination.radiusMeters >= 100 &&
+          context.destination.radiusMeters <= 3000)) &&
       root.dataset.destinationState !== "unavailable" &&
       root.dataset.destinationSource === context.source &&
       root.dataset.destinationId === context.destination.id &&
@@ -663,33 +760,53 @@ function installDiscoverPoiMarkers(
         ["he", "he-IL"],
       ]).get(lang.toLowerCase()) ?? lang;
     mapContainer?.setAttribute("data-editorial-state", "loading");
-    try {
-      const result = await load(
-        context,
-        locale,
-        exploreScope(context.destination).bbox,
-        signal,
-      );
-      if (signal.aborted || !valid()) return;
-      catalog = result;
-      selectEditorial = homeNavigation.setEditorial(result);
-      const first = result.search()[0];
-      if (first) {
-        credit.textContent = first.creditText;
-        mapContainer?.append(credit);
-      }
-      rebuild();
-      const params = new URLSearchParams(window.location.search);
-      const linked = params.size === 1 && result.fromLink(params);
-      if (linked) selectEditorial(linked.editorialKey);
-    } catch {
-      if (!signal.aborted) {
-        clear();
-        mapContainer?.setAttribute("data-editorial-state", "unavailable");
-      }
-      return;
+    mapContainer?.setAttribute("data-osm-source-state", "loading");
+    const bbox = exploreScope(context.destination).bbox;
+    const sourcePending = loadSource(context, locale, bbox, signal).then(
+      (value) => value,
+      () => null,
+    );
+    const editorialResult = await load(context, locale, bbox, signal).catch(
+      () => null,
+    );
+    if (signal.aborted || !valid()) return;
+    catalog = editorialResult;
+    selectEditorial = homeNavigation.setEditorial(catalog);
+    const verifiedSources = new Set(
+      (catalog?.search() ?? []).map((item) => item.sourceReference),
+    );
+    if (catalog?.search()[0]) {
+      credit.textContent = "© OpenStreetMap contributors · ODbL-1.0";
+      if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
     }
-    mapContainer?.setAttribute("data-editorial-state", "ready");
+    rebuild();
+    const params = new URLSearchParams(window.location.search);
+    const linked = params.size === 1 && catalog?.fromLink(params);
+    if (linked) selectEditorial(linked.editorialKey);
+    mapContainer?.setAttribute(
+      "data-editorial-state",
+      catalog ? "ready" : "unavailable",
+    );
+    const sourceResult = await sourcePending;
+    if (signal.aborted || !valid()) return;
+    sourceCatalog = sourceResult;
+    selectSource = homeNavigation.setSourceReported(
+      sourceCatalog,
+      verifiedSources,
+    );
+    if (
+      sourceCatalog
+        ?.search()
+        .some((item) => !verifiedSources.has(item.sourceReference))
+    ) {
+      credit.textContent = "© OpenStreetMap contributors · ODbL-1.0";
+      if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
+      rebuild();
+    }
+    mapContainer?.setAttribute(
+      "data-osm-source-state",
+      sourceCatalog ? "ready" : "unavailable",
+    );
   };
   const observer = new MutationObserver(() => void refresh());
   observer.observe(root, {
@@ -1280,6 +1397,13 @@ async function startBrowserWithProvider(
               if (provider.mode === "leaflet") {
                 leafletMap = map;
                 governedMap?.(map, provider.sdk);
+                if (governedMap)
+                  activeDiscoverPoiCleanup = installDiscoverPoiMarkers(
+                    map,
+                    provider.sdk,
+                    currentAssistantDestination,
+                    true,
+                  );
               }
               setV1MapboxCompatibilityAliases(map);
               activeNavigationRuntimeInstall = installBrowserNavigationRuntime({

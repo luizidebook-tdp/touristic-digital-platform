@@ -2,7 +2,10 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { createEditorialMapLoader } from "../map/public-place-map-client-v2.js";
+import {
+  createEditorialMapLoader,
+  createSourceReportedOsmLoader,
+} from "../map/public-place-map-client-v2.js";
 import { createV1ExploreMarkerElement } from "../map/explore-marker-element.js";
 import { readPublicPlaceShareId } from "../map/explore-locations-control.js";
 import { exploreScope } from "../map/explore-canonical-identity.js";
@@ -30,6 +33,7 @@ class ElementFixture {
   id = "";
   type = "";
   placeholder = "";
+  href = "";
   onclick?: () => void;
   onsubmit?: (event: { preventDefault(): void }) => void;
   oninput?: () => void;
@@ -59,6 +63,7 @@ class ElementFixture {
   }
   remove() {
     this.parent?.children.splice(this.parent.children.indexOf(this), 1);
+    delete this.parent;
   }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
@@ -212,6 +217,7 @@ async function fixture(
       exports,
       AbortController,
       Element: ElementFixture,
+      HTMLElement: ElementFixture,
       Event,
       CustomEvent,
       MutationObserver: class {
@@ -1000,6 +1006,18 @@ it("editorial discovery isolates marker, direct link and search across owners an
         discoverInitialMarkers: () => [],
         createV1ExploreMarkerElement,
         createEditorialMapLoader: () => createEditorialMapLoader(fetchPage),
+        createSourceReportedOsmLoader: () => async () => {
+          throw Error("Not enabled");
+        },
+        DISCOVER_POI_CATEGORIES: [
+          "beaches",
+          "restaurants",
+          "hotels",
+          "attractions",
+          "nightlife",
+          "shops",
+          "transport",
+        ],
         exploreScope,
       },
     ) as (
@@ -1194,7 +1212,12 @@ it("filters published editorial categories without commercial map results", asyn
   }
 });
 
-it("filters editorial markers without mixing legacy or commercial results", async () => {
+it("filters editorial markers without mixing legacy or commercial results", () =>
+  exerciseDiscovery(false));
+it("gates initial Leaflet source and editorial loaders across destination changes", () =>
+  exerciseDiscovery(true));
+
+async function exerciseDiscovery(initialLeaflet: boolean) {
   const f = await fixture();
   const root = f.document.documentElement;
   const destinationId = "itacare";
@@ -1205,7 +1228,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
   f.document.body.dataset.mdMode = "discover";
   const mapContainer = new ElementFixture("DIV");
   const point = { latitude: -14.28, longitude: -38.99 };
-  const owner = {
+  let owner = {
     source: "destination-owner",
     destination: {
       id: destinationId,
@@ -1234,6 +1257,36 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
         (!category || item.category === category),
     );
   const catalog = { search, fromLink: () => null };
+  Object.assign(items[0]!, { sourceReference: "osm:node:91" });
+  Object.assign(items[1]!, { sourceReference: "osm:node:92" });
+  let sourceEnabled = false;
+  const sourceSelected: string[] = [];
+  const sourceItems = [
+    {
+      ...point,
+      sourceKey: "itacare:osm:node:91",
+      sourceReference: "osm:node:91",
+      name: "Duplicate hotel",
+      category: "hotels",
+    },
+    {
+      ...point,
+      sourceKey: "itacare:osm:node:93",
+      sourceReference: "osm:node:93",
+      name: "New shop",
+      category: "shops",
+    },
+  ];
+  const sourceCatalog = {
+    availability: "stale",
+    notice: () => ["Dados não verificados", "desatualizado"],
+    search: (query = "", category = "") =>
+      sourceItems.filter(
+        (item) =>
+          item.name.toLowerCase().includes(query.toLowerCase()) &&
+          (!category || item.category === category),
+      ),
+  };
   class Marker {
     constructor(readonly options: { element: ElementFixture }) {}
     setLngLat() {
@@ -1257,6 +1310,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     source.indexOf("function installDiscoverPoiMarkers("),
     source.indexOf("async function installGrantedCurrentLocationMarker("),
   );
+  const requests: AbortSignal[] = [];
   const install = runInNewContext(
     transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
       "\ninstallDiscoverPoiMarkers",
@@ -1274,6 +1328,10 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
         setEditorial: (current: typeof catalog | null) => (key: string) => {
           if (current === catalog) selected.push(key);
         },
+        setSourceReported:
+          (current: typeof sourceCatalog | null) => (key: string) => {
+            if (current === sourceCatalog) sourceSelected.push(key);
+          },
       },
       MutationObserver: class {
         constructor(readonly callback: () => void) {}
@@ -1303,16 +1361,57 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
         created.set(model.id, element);
         return element;
       },
-      createEditorialMapLoader: () => async () => catalog,
+      createEditorialMapLoader:
+        () =>
+        async (...args: [unknown, unknown, unknown, AbortSignal]) => {
+          requests.push(args[3]);
+          return catalog;
+        },
+      createSourceReportedOsmLoader:
+        () =>
+        async (...args: [unknown, unknown, unknown, AbortSignal]) => {
+          requests.push(args[3]);
+          if (!sourceEnabled) throw Error("Not enabled");
+          return sourceCatalog;
+        },
+      DISCOVER_POI_CATEGORIES: [
+        "beaches",
+        "restaurants",
+        "hotels",
+        "attractions",
+        "nightlife",
+        "shops",
+        "transport",
+      ],
       exploreScope,
     },
   ) as (
     map: Record<string, never>,
     sdk: { Marker: typeof Marker },
     current: () => typeof owner,
+    sourceScopeOnly: boolean,
   ) => () => void;
-  const dispose = install({}, { Marker }, () => owner);
+  const changeDestination = (id: string, radiusMeters: number) => {
+    owner = {
+      ...owner,
+      destination: { ...owner.destination, id, radiusMeters },
+    };
+    root.dataset.destinationId = id;
+  };
+  if (initialLeaflet) changeDestination("wide", 35000);
+  const dispose = install({}, { Marker }, () => owner, initialLeaflet);
   try {
+    if (initialLeaflet) {
+      expect(requests).toHaveLength(0);
+      for (const radius of [99, 200.5, 3001]) {
+        changeDestination("outside", radius);
+        refresh();
+        expect(requests).toHaveLength(0);
+      }
+      changeDestination(destinationId, 3000);
+      refresh();
+      expect(requests).toHaveLength(2);
+    }
     await vi.waitFor(() =>
       expect(mapContainer.attributes.get("data-editorial-state")).toBe("ready"),
     );
@@ -1383,6 +1482,45 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     expect(selected).toEqual(["hotel"]);
     set("hotels", hotel);
     expect(visible()).toEqual(["explore:hotel"]);
+    sourceEnabled = true;
+    refresh();
+    await vi.waitFor(() =>
+      expect(mapContainer.attributes.get("data-osm-source-state")).toBe(
+        "ready",
+      ),
+    );
+    set("hotels", hotel);
+    expect(visible()).toEqual(["explore:hotel"]);
+    expect(created.has("explore:hotels:osm-source:itacare:osm:node:91")).toBe(
+      false,
+    );
+    set("shops", [{ kind: "category", value: "shops" }]);
+    expect(visible()).toEqual(["explore:shops:osm-source:itacare:osm:node:93"]);
+    const sourceMarker = created.get(
+      "explore:shops:osm-source:itacare:osm:node:93",
+    )!;
+    expect(
+      sourceMarker.children.some((child) => child.textContent === "OSM"),
+    ).toBe(true);
+    expect(mapContainer.querySelector("a")?.textContent).toContain(
+      "Dados não verificados · desatualizado",
+    );
+    sourceMarker.listeners.get("click")!(event);
+    expect(sourceSelected).toEqual(["itacare:osm:node:93"]);
+    set("shops", [{ kind: "category", value: "shops" }], "ready", "places", 1);
+    expect(visible()).toEqual(["explore:shops:osm-source:itacare:osm:node:93"]);
+    if (initialLeaflet) {
+      expect(requests).toHaveLength(4);
+      expect(requests.at(-1)?.aborted).toBe(false);
+      changeDestination("wide", 35000);
+      refresh();
+      expect(requests.every((signal) => signal.aborted)).toBe(true);
+      expect(requests).toHaveLength(4);
+      expect(visible()).toEqual([]);
+      expect(mapContainer.querySelector("a")).toBeNull();
+      sourceMarker.listeners.get("click")!(event);
+      expect(sourceSelected).toEqual(["itacare:osm:node:93"]);
+    }
     Object.assign(root.dataset, { destinationState: "unavailable" });
     refresh();
     expect(visible()).toEqual([]);
@@ -1391,7 +1529,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     dispose();
     f.controller.destroy();
   }
-});
+}
 
 it("restores Morro unless the published current selection resolves the only link", async () => {
   const source = await readFile(
@@ -1482,3 +1620,117 @@ it.each([true, false])(
     );
   },
 );
+
+it("lists source OSM separately and never selects a source duplicate of verified editorial", async () => {
+  const f = await fixture();
+  const id = "itacare";
+  f.destination(id);
+  f.search.mockResolvedValue({ source: "map", results: [] });
+  const point = { latitude: -14.28, longitude: -38.99 };
+  const context = {
+    source: "destination-owner" as const,
+    destination: {
+      id,
+      name: "Itacaré",
+      countryCode: "BR",
+      timezone: "America/Bahia",
+      currency: "BRL",
+      center: point,
+      radiusMeters: 3000,
+      modules: { map: true },
+    },
+  };
+  const source = {
+    provider: "openstreetmap",
+    license: "ODbL-1.0",
+    attribution: "© OpenStreetMap contributors",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+    receivedAt: "2026-12-29T07:20:07.253Z",
+  };
+  const items = [
+    {
+      kind: "osm-source-reported",
+      sourceReference: "osm:node:91",
+      osmVersion: 1,
+      title: "Duplicate hotel",
+      category: "hotels",
+      ...point,
+      positionKind: "node",
+    },
+    {
+      kind: "osm-source-reported",
+      sourceReference: "osm:node:93",
+      osmVersion: 1,
+      title: "New shop",
+      category: "shops",
+      ...point,
+      positionKind: "node",
+    },
+  ];
+  const load = createSourceReportedOsmLoader(async () =>
+    Response.json({
+      destinationId: id,
+      source,
+      availability: "fresh",
+      collectionVersion: "a".repeat(64),
+      items,
+      nextCursor: null,
+    }),
+  );
+  const abort = new AbortController();
+  const controller =
+    f.controller as unknown as HomeDiscoverNavigationController;
+  try {
+    const catalog = await load(
+      context,
+      "pt-BR",
+      [-39.01, -14.3, -38.97, -14.26],
+      abort.signal,
+    );
+    const select = controller.setSourceReported(
+      catalog,
+      new Set(["osm:node:91"]),
+    );
+    f.open();
+    expect(f.field("select").children.map((option) => option.value)).toContain(
+      "shops",
+    );
+    await f.submit("New", "shops");
+    const list = f
+      .panel()
+      .querySelectorAll("ul")
+      .find((list) => list.attributes.get("aria-label") === "OpenStreetMap")!;
+    expect(list.children.map((row) => row.children[0]?.textContent)).toEqual([
+      "New shop",
+    ]);
+    expect(list.children[0]?.children[1]?.textContent).toContain(
+      "Dados não verificados",
+    );
+    select("itacare:osm:node:91");
+    expect(
+      f
+        .panel()
+        .querySelectorAll("h2")
+        .some((x) => x.textContent === "Duplicate hotel"),
+    ).toBe(false);
+    select("itacare:osm:node:93");
+    await settle();
+    expect(
+      f
+        .panel()
+        .querySelectorAll("h2")
+        .some((x) => x.textContent === "New shop"),
+    ).toBe(true);
+    expect(
+      f
+        .panel()
+        .querySelectorAll("a")
+        .map((x) => x.href),
+    ).toContain("https://www.openstreetmap.org/copyright");
+    controller.setSourceReported(null);
+    expect(f.panel().hidden).toBe(true);
+  } finally {
+    abort.abort();
+    controller.destroy();
+  }
+});

@@ -21,6 +21,8 @@ function fixture() {
     getCenter: () => center,
     getZoom: () => zoom,
     latLngToContainerPoint: vi.fn(() => ({ x: 120, y: 300 })),
+    on: vi.fn().mockReturnThis(),
+    off: vi.fn().mockReturnThis(),
     stop: vi.fn(),
     remove: vi.fn(),
   };
@@ -29,6 +31,9 @@ function fixture() {
     map: vi.fn(() => nativeMap),
     tileLayer: vi.fn(() => tiles),
     marker: vi.fn(),
+    divIcon: vi.fn(
+      (options: { html: HTMLElement; className: string }) => options,
+    ),
   };
   const sdk = createLeafletCompatibilitySdk({ L: leaflet });
   const map = new sdk.Map({
@@ -37,7 +42,7 @@ function fixture() {
     zoom: 14,
     style: "development://morro-digital",
   });
-  return { map, nativeMap, tiles, leaflet };
+  return { sdk, map, nativeMap, tiles, leaflet };
 }
 
 it("loads canonical OSM tiles with an origin-only referrer and visible attribution", () => {
@@ -90,6 +95,32 @@ it("projects through the native viewport after manual panning", () => {
   expect(nativeMap.latLngToContainerPoint).toHaveBeenCalledWith([
     -13.4, -38.93,
   ]);
+});
+
+it("forwards viewport events and preserves the actual interactive marker element", () => {
+  const { sdk, map, nativeMap, leaflet } = fixture();
+  const listener = vi.fn();
+  map.on?.("moveend", listener);
+  map.off?.("moveend", listener);
+  expect(nativeMap.on).toHaveBeenCalledWith("moveend", listener);
+  expect(nativeMap.off).toHaveBeenCalledWith("moveend", listener);
+  const element = new EventTarget() as HTMLElement;
+  element.addEventListener("click", listener);
+  const nativeMarker = {
+    addTo: vi.fn().mockReturnThis(),
+    remove: vi.fn(),
+    setLatLng: vi.fn(),
+  };
+  leaflet.marker.mockReturnValue(nativeMarker);
+  const marker = new sdk.Marker({ element })
+    .setLngLat([-38.99, -14.28])
+    .addTo(map);
+  const html = leaflet.divIcon.mock.calls[0]![0].html;
+  expect(html).toBe(element);
+  html.dispatchEvent(new Event("click"));
+  expect(listener).toHaveBeenCalledOnce();
+  marker.remove();
+  expect(nativeMarker.remove).toHaveBeenCalledOnce();
 });
 
 it.each([false, true])(
