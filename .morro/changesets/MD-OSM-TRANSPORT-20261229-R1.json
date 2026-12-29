@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-OSM-TRANSPORT-20261229-R1",
+  "objective": "validate-bounded-stage-only-osm-transport-pairs-and-preserve-immutable-private-storage-and-published-disk-only-reads",
+  "baseSha": "686d8763ab11c9983811d486c75af10e9a9bbba6",
+  "branch": "fix/osm-transport-20261229-r1",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "tooling/render/mysql-content-osm-identity.mjs",
+      "tooling/render/mysql-content-osm-identity.test.mjs",
+      ".morro/changesets/MD-OSM-TRANSPORT-20261229-R1.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "osm-transport-identity",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/render/mysql-content-osm-identity.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
