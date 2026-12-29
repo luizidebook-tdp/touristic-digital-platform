@@ -4,7 +4,7 @@
   "objective": "preserve-source-reported-osm-facts-v1-in-overlay-and-map-presentation",
   "baseSha": "45680c94e60d119a8e99883d60c67f60b42065d7",
   "branch": "feat/osm-facts-v1-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
