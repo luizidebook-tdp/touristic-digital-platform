@@ -238,7 +238,7 @@ test("readOsmNode rejects explicit non-visible evidence", async (t) => {
   }
 });
 
-async function sandbox(t) {
+async function sandbox(t, project) {
   const env = process.env;
   process.env = { ...staging };
   t.after(() => {
@@ -262,6 +262,11 @@ async function sandbox(t) {
       calls.push(path);
       const actual = path.startsWith("/proc/self/fd/") ? path : root + path;
       const result = await original(actual, ...args);
+      if (project && method === "lstat") return project(result);
+      if (project && method === "open") {
+        const stat = result.stat.bind(result);
+        result.stat = async (...opts) => project(await stat(...opts));
+      }
       if (method !== "realpath") return result;
       assert.ok(result.startsWith(root + "/"));
       return result.slice(root.length);
@@ -1069,4 +1074,99 @@ test("transport verification: reject expired record and self-consistent substitu
   );
   await assert.rejects(v.run());
   assert.deepEqual(await fs.readdir(s.out), before);
+});
+
+// Real Linux mkdir, SGID inheritance, directory FDs, chmod and fsync.
+// Project only the deployment identities onto the sandbox's own inodes.
+async function sgidFixture(t) {
+  const s = await sandbox(t, (stat) => project(stat));
+  const parent = join(s.root, "var/data");
+  await fs.chmod(parent, 0o2775);
+  const c = capture({
+    ...snapshot,
+    elements: [
+      { ...sampleNode, tags: { tourism: "hotel", name: "Synthetic" } },
+    ],
+  });
+  const b = { ...s.plan.binding, ...c.binding };
+  transportFixture(t, "draft", b, c.json, c.bytes);
+  const ids = { uid: 65532, gid: 1000 };
+  const parentIno = (await fs.stat(parent)).ino;
+  const project = (stat) =>
+    Object.assign(stat, stat.ino === parentIno ? { uid: 0, gid: 1000 } : ids);
+  t.mock.method(process, "getuid", () => 65532);
+  t.mock.method(process, "getgid", () => 65532);
+  t.mock.method(process, "getgroups", () => [1000, 65532]);
+  const mode = async (path) => (await fs.stat(path)).mode & 0o7777;
+  return {
+    ...s,
+    ids,
+    parent,
+    mode,
+    b,
+    check: () =>
+      checkOsmProvision({ ...s.plan, binding: b }, "/code", "/files"),
+  };
+}
+for (const initial of ["missing", "inherited", "private"]) {
+  test("SGID draft: " + initial, async (t) => {
+    const s = await sgidFixture(t);
+    if (initial !== "missing") {
+      await fs.mkdir(s.out, { mode: 0o700 });
+      assert.equal(await s.mode(s.out), 0o2700);
+      if (initial === "private") await fs.chmod(s.out, 0o700);
+    }
+    assert.equal(await s.check(), true);
+    assert.equal((await probeTransport()).ok, true);
+    if (initial === "missing")
+      await assert.rejects(fs.stat(s.out), { code: "ENOENT" });
+    else {
+      assert.equal(await s.mode(s.out), initial === "private" ? 0o700 : 0o2700);
+      assert.deepEqual(await fs.readdir(s.out), []);
+    }
+    assert.equal(await s.run(s.b), true);
+    assert.equal(await s.mode(s.parent), 0o2775);
+    assert.equal(await s.mode(s.out), 0o700);
+    assert.equal(await s.mode(s.file), 0o600);
+    const inode = (await fs.stat(s.file)).ino;
+    assert.equal(await s.run(s.b), true);
+    assert.equal((await fs.stat(s.file)).ino, inode);
+  });
+}
+for (const bad of ["symlink", "mode", "owner", "group", "nonempty"]) {
+  test("SGID draft refuses " + bad, async (t) => {
+    const s = await sgidFixture(t);
+    const leaf = bad === "symlink" ? s.out + "-other" : s.out;
+    await fs.mkdir(leaf, { mode: 0o700 });
+    if (bad === "symlink") await fs.symlink(leaf, s.out);
+    if (bad === "mode") await fs.chmod(leaf, 0o2750);
+    if (bad === "owner") s.ids.uid = 123;
+    if (bad === "group") s.ids.gid = 123;
+    if (bad === "nonempty") await fs.writeFile(join(leaf, "keep"), "x");
+    const mode = await s.mode(leaf);
+    await assert.rejects(s.check());
+    assert.equal((await probeTransport()).ok, false);
+    await assert.rejects(s.run(s.b));
+    assert.equal(await s.mode(leaf), mode);
+    assert.deepEqual(
+      await fs.readdir(leaf),
+      bad === "nonempty" ? ["keep"] : [],
+    );
+  });
+}
+
+test("SGID draft: rejected region cannot normalize the inherited leaf", async (t) => {
+  const s = await sgidFixture(t);
+  await fs.mkdir(s.out, { mode: 0o700 });
+  await assert.rejects(
+    provisionOsmDraft(
+      { ...s.plan, binding: s.b },
+      "/code",
+      "/files",
+      () => false,
+    ),
+    /OSM_PROVISION_INVALID/u,
+  );
+  assert.equal(await s.mode(s.out), 0o2700);
+  assert.deepEqual(await fs.readdir(s.out), []);
 });
