@@ -429,6 +429,7 @@ function installDiscoverPoiMarkers(
   map: MapboxGlMapLike,
   sdk: MapboxGlModuleLike,
   current: () => ResolvedPublicDestination | null,
+  sourceScopeOnly = false,
 ): () => void {
   const load = createEditorialMapLoader();
   const loadSource = createSourceReportedOsmLoader();
@@ -740,6 +741,10 @@ function installDiscoverPoiMarkers(
       context === current() &&
       context.source === "destination-owner" &&
       context.destination.modules.map === true &&
+      (!sourceScopeOnly ||
+        (Number.isSafeInteger(context.destination.radiusMeters) &&
+          context.destination.radiusMeters >= 100 &&
+          context.destination.radiusMeters <= 3000)) &&
       root.dataset.destinationState !== "unavailable" &&
       root.dataset.destinationSource === context.source &&
       root.dataset.destinationId === context.destination.id &&
@@ -1397,6 +1402,7 @@ async function startBrowserWithProvider(
                     map,
                     provider.sdk,
                     currentAssistantDestination,
+                    true,
                   );
               }
               setV1MapboxCompatibilityAliases(map);

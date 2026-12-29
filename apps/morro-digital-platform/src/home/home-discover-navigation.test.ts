@@ -1212,7 +1212,12 @@ it("filters published editorial categories without commercial map results", asyn
   }
 });
 
-it("filters editorial markers without mixing legacy or commercial results", async () => {
+it("filters editorial markers without mixing legacy or commercial results", () =>
+  exerciseDiscovery(false));
+it("gates initial Leaflet source and editorial loaders across destination changes", () =>
+  exerciseDiscovery(true));
+
+async function exerciseDiscovery(initialLeaflet: boolean) {
   const f = await fixture();
   const root = f.document.documentElement;
   const destinationId = "itacare";
@@ -1223,7 +1228,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
   f.document.body.dataset.mdMode = "discover";
   const mapContainer = new ElementFixture("DIV");
   const point = { latitude: -14.28, longitude: -38.99 };
-  const owner = {
+  let owner = {
     source: "destination-owner",
     destination: {
       id: destinationId,
@@ -1305,6 +1310,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     source.indexOf("function installDiscoverPoiMarkers("),
     source.indexOf("async function installGrantedCurrentLocationMarker("),
   );
+  const requests: AbortSignal[] = [];
   const install = runInNewContext(
     transpileModule(block, { compilerOptions: { target: 9 } }).outputText +
       "\ninstallDiscoverPoiMarkers",
@@ -1355,11 +1361,19 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
         created.set(model.id, element);
         return element;
       },
-      createEditorialMapLoader: () => async () => catalog,
-      createSourceReportedOsmLoader: () => async () => {
-        if (!sourceEnabled) throw Error("Not enabled");
-        return sourceCatalog;
-      },
+      createEditorialMapLoader:
+        () =>
+        async (...args: [unknown, unknown, unknown, AbortSignal]) => {
+          requests.push(args[3]);
+          return catalog;
+        },
+      createSourceReportedOsmLoader:
+        () =>
+        async (...args: [unknown, unknown, unknown, AbortSignal]) => {
+          requests.push(args[3]);
+          if (!sourceEnabled) throw Error("Not enabled");
+          return sourceCatalog;
+        },
       DISCOVER_POI_CATEGORIES: [
         "beaches",
         "restaurants",
@@ -1375,9 +1389,29 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     map: Record<string, never>,
     sdk: { Marker: typeof Marker },
     current: () => typeof owner,
+    sourceScopeOnly: boolean,
   ) => () => void;
-  const dispose = install({}, { Marker }, () => owner);
+  const changeDestination = (id: string, radiusMeters: number) => {
+    owner = {
+      ...owner,
+      destination: { ...owner.destination, id, radiusMeters },
+    };
+    root.dataset.destinationId = id;
+  };
+  if (initialLeaflet) changeDestination("wide", 35000);
+  const dispose = install({}, { Marker }, () => owner, initialLeaflet);
   try {
+    if (initialLeaflet) {
+      expect(requests).toHaveLength(0);
+      for (const radius of [99, 200.5, 3001]) {
+        changeDestination("outside", radius);
+        refresh();
+        expect(requests).toHaveLength(0);
+      }
+      changeDestination(destinationId, 3000);
+      refresh();
+      expect(requests).toHaveLength(2);
+    }
     await vi.waitFor(() =>
       expect(mapContainer.attributes.get("data-editorial-state")).toBe("ready"),
     );
@@ -1475,6 +1509,18 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     expect(sourceSelected).toEqual(["itacare:osm:node:93"]);
     set("shops", [{ kind: "category", value: "shops" }], "ready", "places", 1);
     expect(visible()).toEqual(["explore:shops:osm-source:itacare:osm:node:93"]);
+    if (initialLeaflet) {
+      expect(requests).toHaveLength(4);
+      expect(requests.at(-1)?.aborted).toBe(false);
+      changeDestination("wide", 35000);
+      refresh();
+      expect(requests.every((signal) => signal.aborted)).toBe(true);
+      expect(requests).toHaveLength(4);
+      expect(visible()).toEqual([]);
+      expect(mapContainer.querySelector("a")).toBeNull();
+      sourceMarker.listeners.get("click")!(event);
+      expect(sourceSelected).toEqual(["itacare:osm:node:93"]);
+    }
     Object.assign(root.dataset, { destinationState: "unavailable" });
     refresh();
     expect(visible()).toEqual([]);
@@ -1483,7 +1529,7 @@ it("filters editorial markers without mixing legacy or commercial results", asyn
     dispose();
     f.controller.destroy();
   }
-});
+}
 
 it("restores Morro unless the published current selection resolves the only link", async () => {
   const source = await readFile(
