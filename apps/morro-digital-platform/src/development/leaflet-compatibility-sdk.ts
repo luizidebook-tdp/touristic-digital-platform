@@ -12,6 +12,8 @@ interface LeafletMapLike {
   latLngToContainerPoint(
     center: [number, number],
   ): Readonly<{ x: number; y: number }>;
+  on?(event: string, listener: () => void): this;
+  off?(event: string, listener: () => void): this;
   stop?(): this;
   remove(): void;
 }
@@ -30,7 +32,7 @@ interface LeafletNamespaceLike {
   tileLayer(url: string, options?: object): LeafletLayerLike;
   marker(position: [number, number], options?: object): LeafletMarkerLike;
   divIcon?(options: {
-    readonly html: string;
+    readonly html: HTMLElement;
     readonly className: string;
   }): object;
 }
@@ -141,6 +143,14 @@ export function createLeafletCompatibilitySdk(
       );
     }
 
+    on(event: string, listener: () => void): void {
+      this.nativeMap.on?.(event, listener);
+    }
+
+    off(event: string, listener: () => void): void {
+      this.nativeMap.off?.(event, listener);
+    }
+
     setZoom(zoom: number): void {
       const center = this.getCenter();
       this.jumpTo({ center: [center.lng, center.lat], zoom });
@@ -206,7 +216,7 @@ export function createLeafletCompatibilitySdk(
       const icon =
         this.#element && leaflet.divIcon
           ? leaflet.divIcon({
-              html: this.#element.outerHTML,
+              html: this.#element,
               className: "morro-leaflet-compatibility-marker",
             })
           : undefined;

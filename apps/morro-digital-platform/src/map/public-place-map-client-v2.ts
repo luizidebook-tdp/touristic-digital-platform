@@ -309,3 +309,137 @@ export function createEditorialMapLoader(fetchImpl: typeof fetch = fetch) {
     }
   };
 }
+
+// Independent from the verified/editorial loader: a missing discovery snapshot
+// must not suppress the editorial or commercial map.
+export function createSourceReportedOsmLoader(fetchImpl: typeof fetch = fetch) {
+  let active: AbortController | undefined;
+  return async function load(
+    context: ResolvedPublicDestination | null,
+    language: string,
+    bbox: Parameters<PublicPlaceMapClient["listMap"]>[0]["bbox"],
+    lifetime: AbortSignal,
+    limit = 100,
+  ) {
+    active?.abort();
+    const controller = new AbortController();
+    active = controller;
+    const signal = AbortSignal.any([controller.signal, lifetime]);
+    signal.throwIfAborted();
+    const d = context?.destination;
+    const locale = language.replaceAll("_", "-").toLowerCase();
+    if (
+      !context ||
+      context.source !== "destination-owner" ||
+      !d ||
+      d.modules?.map !== true ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(d.id) ||
+      d.id.length > 120 ||
+      !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(locale) ||
+      locale.length > 40 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100 ||
+      !Number.isSafeInteger(d.radiusMeters) ||
+      d.radiusMeters < 100 ||
+      d.radiusMeters > 3000 ||
+      !Number.isFinite(d.center?.latitude) ||
+      Math.abs(d.center.latitude) > 89 ||
+      !Number.isFinite(d.center?.longitude) ||
+      Math.abs(d.center.longitude) > 180 ||
+      bbox.length !== 4 ||
+      !bbox.every(Number.isFinite) ||
+      bbox[0] < -180 ||
+      bbox[1] < -90 ||
+      bbox[2] > 180 ||
+      bbox[3] > 90 ||
+      bbox[0] >= bbox[2] ||
+      bbox[1] >= bbox[3]
+    )
+      throw new Error("OSM_SOURCE_INVALID_SCOPE");
+    const id = d.id;
+    const radius = d.radiusMeters;
+    const { latitude, longitude } = d.center;
+    const check = () => {
+      if (
+        context.source !== "destination-owner" ||
+        context.destination !== d ||
+        d.id !== id ||
+        d.modules?.map !== true ||
+        d.radiusMeters !== radius ||
+        d.center?.latitude !== latitude ||
+        d.center?.longitude !== longitude
+      )
+        controller.abort();
+      signal.throwIfAborted();
+    };
+    const params = new URLSearchParams({
+      projection: "osm-source",
+      destinationId: id,
+      locale,
+      bbox: bbox.join(","),
+      limit: String(limit),
+    });
+    const pages: unknown[] = [];
+    const cursors = new Set<string>();
+    let count = 0;
+    const { sourceReportedOsmPlaces, SOURCE_OSM_MAX_POINTS } =
+      await import("./editorial-place-presentation.js");
+    check();
+    try {
+      for (;;) {
+        check();
+        const res = await fetchImpl(`/d/${id}/api/places/v1/map?${params}`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          redirect: "error",
+          cache: "no-store",
+          credentials: "omit",
+          signal,
+        });
+        check();
+        if (res.status !== 200)
+          throw new Error(`OSM_SOURCE_HTTP_${res.status}`);
+        const page: unknown = await res.json();
+        check();
+        if (
+          !isRecord(page) ||
+          page.destinationId !== id ||
+          !Array.isArray(page.items) ||
+          page.items.length > limit ||
+          (page.nextCursor !== null && page.items.length !== limit) ||
+          (count += page.items.length) > SOURCE_OSM_MAX_POINTS
+        )
+          throw new Error("OSM_SOURCE_INVALID_PAGE");
+        for (const row of page.items)
+          if (
+            !isRecord(row) ||
+            typeof row.latitude !== "number" ||
+            !(row.latitude >= bbox[1] && row.latitude <= bbox[3]) ||
+            typeof row.longitude !== "number" ||
+            !(row.longitude >= bbox[0] && row.longitude <= bbox[2])
+          )
+            throw new Error("OSM_SOURCE_INVALID_POINT");
+        pages.push(page);
+        if (page.nextCursor === null) break;
+        if (
+          count >= SOURCE_OSM_MAX_POINTS ||
+          typeof page.nextCursor !== "string" ||
+          !page.nextCursor ||
+          page.nextCursor.length > 512 ||
+          cursors.has(page.nextCursor)
+        )
+          throw new Error("OSM_SOURCE_INVALID_CURSOR");
+        cursors.add(page.nextCursor);
+        params.set("cursor", page.nextCursor);
+      }
+      check();
+      const catalog = sourceReportedOsmPlaces(context, pages, signal);
+      if (!catalog) throw new Error("OSM_SOURCE_INVALID_PAGE");
+      return catalog;
+    } catch (error) {
+      check();
+      throw error;
+    }
+  };
+}

@@ -1,5 +1,6 @@
 import {
   createEditorialMapLoader,
+  createSourceReportedOsmLoader,
   createPublicPlaceMapClient,
 } from "./public-place-map-client-v2.js";
 import { expect, test } from "vitest";
@@ -235,4 +236,92 @@ test("collection version is mandatory on first and last pages and mismatch never
     ).rejects.toThrow(error);
     expect(attempts).toBe(calls);
   }
+});
+
+const sourceRow = (ref = "osm:node:91") => ({
+  kind: "osm-source-reported",
+  sourceReference: ref,
+  osmVersion: 3,
+  title: "Fixture",
+  category: "hotels",
+  ...center,
+  positionKind: "node",
+});
+const sourcePage = (
+  items: unknown[] = [sourceRow()],
+  changes: Record<string, unknown> = {},
+) => ({
+  destinationId: ita,
+  source: {
+    provider: "openstreetmap",
+    license: "ODbL-1.0",
+    attribution: "© OpenStreetMap contributors",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+    receivedAt: "2026-12-27T06:02:20.482Z",
+  },
+  availability: "fresh",
+  collectionVersion: "a".repeat(64),
+  items,
+  nextCursor: null,
+  ...changes,
+});
+test("source reported loader keeps separate first-party scope, no commercial identity", async () => {
+  const load = createSourceReportedOsmLoader(async (url, options) => {
+    expect(options).toMatchObject({
+      method: "GET",
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+    });
+    const u = fixtureUrl(url);
+    expect(u.pathname).toBe("/d/itacare/api/places/v1/map");
+    expect(u.searchParams.get("projection")).toBe("osm-source");
+    return Response.json(sourcePage());
+  });
+  const catalog = await load(context(ita), "pt-BR", box, lifetime());
+  const item = catalog.search("fixture", "hotels")[0];
+  expect(item).toMatchObject({
+    kind: "osm-source-reported",
+    sourceReference: "osm:node:91",
+  });
+  expect(item).not.toHaveProperty("placeId");
+  expect(item).not.toHaveProperty("editorialKey");
+});
+test("source reported loader rejects cross destination, duplicate, stale snapshot chain and mixed verification", async () => {
+  for (const invalid of [
+    sourcePage(undefined, { destinationId: morro }),
+    sourcePage([sourceRow(), sourceRow()]),
+    sourcePage([{ ...sourceRow(), kind: "editorial" }]),
+    sourcePage([{ ...sourceRow(), latitude: 10 }]),
+  ]) {
+    const load = createSourceReportedOsmLoader(async () =>
+      Response.json(invalid),
+    );
+    await expect(
+      load(context(ita), "pt-BR", box, lifetime()),
+    ).rejects.toThrow();
+  }
+  let i = 0;
+  const load = createSourceReportedOsmLoader(async () =>
+    Response.json(
+      ++i === 1
+        ? sourcePage([sourceRow()], { nextCursor: "cursor" })
+        : sourcePage([sourceRow("osm:node:92")], {
+            collectionVersion: "b".repeat(64),
+          }),
+    ),
+  );
+  await expect(
+    load(context(ita), "pt-BR", box, lifetime(), 1),
+  ).rejects.toThrow();
+});
+test("source reported loader aborts stale context after fetch", async () => {
+  const controller = new AbortController();
+  const load = createSourceReportedOsmLoader(async () => {
+    controller.abort();
+    return Response.json(sourcePage());
+  });
+  await expect(
+    load(context(ita), "pt-BR", box, controller.signal),
+  ).rejects.toThrow();
 });

@@ -1,4 +1,7 @@
-import type { editorialPlaces } from "../map/editorial-place-presentation.js";
+import type {
+  editorialPlaces,
+  sourceReportedOsmPlaces,
+} from "../map/editorial-place-presentation.js";
 import { createFeatureStyleGate } from "../map/feature-styles.js";
 import {
   createManualPlaceSearch,
@@ -298,8 +301,13 @@ export interface HomeDiscoverNavigationOptions {
 }
 
 type Editorial = NonNullable<ReturnType<typeof editorialPlaces>>;
+type SourceReported = NonNullable<ReturnType<typeof sourceReportedOsmPlaces>>;
 export interface HomeDiscoverNavigationController {
   setEditorial(catalog: Editorial | null): (key: string) => void;
+  setSourceReported(
+    catalog: SourceReported | null,
+    verifiedSources?: ReadonlySet<string>,
+  ): (key: string) => void;
   closeProfile(): void;
   destroy(): void;
 }
@@ -515,6 +523,10 @@ export function installHomeDiscoverNavigation({
   const manualCopy = () =>
     MANUAL_COPY[normalizeLocale(document.documentElement.lang || "pt")];
   let editorial: Editorial | null = null;
+  let sourceReported: SourceReported | null = null;
+  let verifiedSources: ReadonlySet<string> = new Set();
+  let showingSource = false;
+  let sourceReturnFocus: HTMLElement | null = null;
   let refreshEditorial: (() => void) | undefined;
   let showingEditorial = false;
   const closeManual = (restoreFocus = false): void => {
@@ -522,10 +534,17 @@ export function installHomeDiscoverNavigation({
     releaseEstimate = undefined;
     captureManualDraft?.();
     captureManualDraft = undefined;
-    if (showingEditorial || (refreshEditorial && editorial))
+    const sourceFocus = showingSource ? sourceReturnFocus : null;
+    if (
+      showingEditorial ||
+      showingSource ||
+      (refreshEditorial && (editorial || sourceReported))
+    )
       manualPanel.replaceChildren();
     refreshEditorial = undefined;
     showingEditorial = false;
+    showingSource = false;
+    sourceReturnFocus = null;
     featureStyles.cancel();
     manualPanelGeneration += 1;
     refreshManualLocale = undefined;
@@ -547,6 +566,8 @@ export function installHomeDiscoverNavigation({
       nav
         ?.querySelector<HTMLElement>(`[data-home-nav-action="${manualAction}"]`)
         ?.focus();
+    if (restoreFocus && sourceFocus?.isConnected && !sourceFocus.hidden)
+      sourceFocus.focus();
   };
   const destination = () => document.documentElement.dataset.destinationId;
   let searchDestination = destination();
@@ -566,11 +587,19 @@ export function installHomeDiscoverNavigation({
     manualSearchState = undefined;
     manualOperationSequence += 1;
   };
-  const showManual = (action: string, editorialKey?: string): void => {
+  const showManual = (
+    action: string,
+    editorialKey?: string,
+    sourceKey?: string,
+  ): void => {
     const restore =
-      action === "tours" && !editorialKey && destination()
+      action === "tours" && !editorialKey && !sourceKey && destination()
         ? returnConversation
         : undefined;
+    const sourceFocus =
+      sourceKey && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     closeProfile();
     closeManual();
     syncSearchDestination();
@@ -616,6 +645,23 @@ export function installHomeDiscoverNavigation({
       showingEditorial = true;
       const detail = document.createElement("section");
       if (!editorial?.render(detail, editorialKey, true)) return closeManual();
+      manualPanel.append(detail);
+      close.focus();
+      return;
+    }
+    if (sourceKey) {
+      const item = sourceReported?.select(sourceKey);
+      if (
+        !item ||
+        verifiedSources.has(item.sourceReference) ||
+        item.destinationId !== destination()
+      )
+        return closeManual();
+      showingSource = true;
+      sourceReturnFocus = sourceFocus;
+      const detail = document.createElement("section");
+      if (!sourceReported?.render(detail, sourceKey, true))
+        return closeManual();
       manualPanel.append(detail);
       close.focus();
       return;
@@ -925,15 +971,47 @@ export function installHomeDiscoverNavigation({
     input.placeholder = copy[1];
     const category = document.createElement("select");
     category.setAttribute("aria-label", copy[2]);
-    ["", "beaches", "restaurants", "tours", "hotels"].forEach(
-      (value, index) => {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent =
-          option.value === "hotels" ? copy[26] : (copy[index + 2] ?? copy[2]);
-        category.append(option);
-      },
-    );
+    const initialCategories = ["", "beaches", "restaurants", "tours", "hotels"];
+    const sourceCategories = ["attractions", "nightlife", "shops", "transport"];
+    const sourceCategoryCopy = {
+      pt: ["Atrações", "Vida noturna", "Lojas", "Transporte"],
+      en: ["Attractions", "Nightlife", "Shops", "Transport"],
+      es: ["Atracciones", "Vida nocturna", "Tiendas", "Transporte"],
+      he: ["אטרקציות", "חיי לילה", "חנויות", "תחבורה"],
+    } as const;
+    const categoryLabel = (value: string) => {
+      const sourceIndex = sourceCategories.indexOf(value);
+      if (sourceIndex >= 0)
+        return (
+          sourceCategoryCopy[
+            normalizeLocale(document.documentElement.lang || "pt")
+          ][sourceIndex] ?? value
+        );
+      return value === "hotels"
+        ? copy[26]
+        : (copy[initialCategories.indexOf(value) + 2] ?? copy[2]);
+    };
+    const syncCategoryOptions = () => {
+      const values = sourceReported
+        ? [...initialCategories, ...sourceCategories]
+        : initialCategories;
+      const previousValue = category.value;
+      if (
+        Array.from(category.options)
+          .map((option) => option.value)
+          .join() !== values.join()
+      ) {
+        category.replaceChildren();
+        for (const value of values) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = categoryLabel(value);
+          category.append(option);
+        }
+        category.value = values.includes(previousValue) ? previousValue : "";
+      }
+    };
+    syncCategoryOptions();
     input.value = manualSearchDraft.query;
     category.value = manualSearchDraft.category;
     captureManualDraft = () => {
@@ -967,19 +1045,36 @@ export function installHomeDiscoverNavigation({
         editorialList.remove();
         editorialList.replaceChildren();
         refreshStatus();
+        syncCategoryOptions();
         const catalog = editorial;
-        if (!catalog || !panelIsCurrent()) return;
-        for (const item of catalog.search(query, category)) {
+        if (!panelIsCurrent()) return;
+        for (const item of catalog?.search(query, category) ?? []) {
           if (item.destinationId !== destination()) continue;
           const row = document.createElement("li");
-          if (!catalog.render(row, item.editorialKey)) continue;
+          if (!catalog?.render(row, item.editorialKey)) continue;
           row.querySelector("a")?.addEventListener("click", (event) => {
             event.preventDefault();
-            if (panelIsCurrent() && row.parentNode === editorialList)
+            if (catalog && panelIsCurrent() && row.parentNode === editorialList)
               openEditorial(catalog, item.editorialKey);
           });
           editorialList.append(row);
         }
+        const unverified = sourceReported;
+        if (unverified)
+          for (const item of unverified.search(query, category)) {
+            if (
+              item.destinationId !== destination() ||
+              verifiedSources.has(item.sourceReference)
+            )
+              continue;
+            const row = document.createElement("li");
+            if (!unverified.render(row, item.sourceKey)) continue;
+            row.querySelector("button")?.addEventListener("click", () => {
+              if (panelIsCurrent() && row.parentNode === editorialList)
+                openSourceReported(unverified, item.sourceKey);
+            });
+            editorialList.append(row);
+          }
         if (editorialCount()) manualPanel.append(editorialList);
         refreshStatus();
       };
@@ -994,9 +1089,8 @@ export function installHomeDiscoverNavigation({
       input.setAttribute("aria-label", copy[1]);
       input.placeholder = copy[1];
       category.setAttribute("aria-label", copy[2]);
-      Array.from(category.options).forEach((option, index) => {
-        option.textContent =
-          option.value === "hotels" ? copy[26] : (copy[index + 2] ?? copy[2]);
+      Array.from(category.options).forEach((option) => {
+        option.textContent = categoryLabel(option.value);
       });
       submit.textContent = copy[6];
       previous.textContent = copy[17];
@@ -1230,6 +1324,23 @@ export function installHomeDiscoverNavigation({
         if (current()) showManual("tours", key);
       });
   };
+  const openSourceReported = (catalog: SourceReported, key: string) => {
+    const current = () => {
+      const item = catalog.select(key);
+      return (
+        !destroyed &&
+        sourceReported === catalog &&
+        document.documentElement.dataset.destinationState !== "unavailable" &&
+        !!item &&
+        item.destinationId === destination() &&
+        !verifiedSources.has(item.sourceReference)
+      );
+    };
+    if (current())
+      featureStyles.run(() => {
+        if (current()) showManual("tours", undefined, key);
+      });
+  };
   const openManual = (action: string): void =>
     featureStyles.run(() => {
       if (!destroyed) showManual(action);
@@ -1335,6 +1446,18 @@ export function installHomeDiscoverNavigation({
       refreshEditorial?.();
       return (key: string) => {
         if (catalog) openEditorial(catalog, key);
+      };
+    },
+    setSourceReported(
+      catalog: SourceReported | null,
+      verified: ReadonlySet<string> = new Set(),
+    ) {
+      if (showingSource) closeManual();
+      sourceReported = catalog;
+      verifiedSources = new Set(verified);
+      refreshEditorial?.();
+      return (key: string) => {
+        if (catalog) openSourceReported(catalog, key);
       };
     },
     destroy(): void {

@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { editorialPlaces } from "./editorial-place-presentation.js";
+import {
+  editorialPlaces,
+  sourceReportedOsmPlaces,
+  sourceOsmNotice,
+} from "./editorial-place-presentation.js";
 
 const ita = "itacare",
   morro = "morro-de-sao-paulo";
@@ -69,8 +73,8 @@ function dom() {
     replaceChildren() {
       children.length = 0;
     },
-    append(child: (typeof children)[number]) {
-      children.push(child);
+    append(...nodes: typeof children) {
+      children.push(...nodes);
     },
   };
   return { children, root: root as unknown as HTMLElement };
@@ -202,4 +206,74 @@ test("reject missing or invalid category before indexing", () => {
   const fields = { ...a.fields, osmCategory: "beaches", tags: ["surf"] };
   for (const category of [undefined, null, " beaches", "Beaches", "surf", 1])
     expect(open(ita, [page({ ...a, fields, category })])).toBeNull();
+});
+
+test("source only renders all seven eligible categories with explicit credit and no commercial fields", () => {
+  const categories = [
+    "beaches",
+    "restaurants",
+    "hotels",
+    "attractions",
+    "nightlife",
+    "shops",
+    "transport",
+  ];
+  const source = {
+    provider: "openstreetmap",
+    license: "ODbL-1.0",
+    attribution: "© OpenStreetMap contributors",
+    attributionUrl: "https://www.openstreetmap.org/copyright",
+    receivedAt: "2026-12-29T07:20:07.253Z",
+  };
+  const items = categories.map((category, i) => ({
+    kind: "osm-source-reported",
+    sourceReference: `osm:node:${11 + i}`,
+    osmVersion: 1,
+    title: `Local ${category}`,
+    ...center,
+    category,
+    positionKind: "node",
+    businessId: "ignored",
+    actions: { offer: "ignored" },
+  }));
+  const input = {
+    destinationId: ita,
+    source,
+    availability: "stale",
+    collectionVersion: "a".repeat(64),
+    items,
+    nextCursor: null,
+  };
+  const c = sourceReportedOsmPlaces(
+    context(ita),
+    [input],
+    new AbortController().signal,
+  )!;
+  expect(c.search()).toHaveLength(7);
+  expect(c.search("local", "shops")).toHaveLength(1);
+  const item = c.search("local", "shops")[0]!;
+  expect(item).not.toHaveProperty("businessId");
+  expect(item).not.toHaveProperty("actions");
+  const { root, children } = dom();
+  expect(c.render(root, item.sourceKey, true)).toBe(true);
+  expect(children.map((x) => x.textContent)).toEqual([
+    "Local shops",
+    "Dados não verificados · OSM · 2026-12-29 · desatualizado",
+    "© OpenStreetMap contributors · ODbL-1.0",
+  ]);
+  expect(sourceOsmNotice("en-US")[0]).toBe("Unverified information");
+  expect(
+    sourceReportedOsmPlaces(
+      context(morro),
+      [input],
+      new AbortController().signal,
+    ),
+  ).toBeNull();
+  expect(
+    sourceReportedOsmPlaces(
+      context(ita),
+      [{ ...input, items: [items[0], items[0]] }],
+      new AbortController().signal,
+    ),
+  ).toBeNull();
 });
