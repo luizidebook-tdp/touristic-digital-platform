@@ -4,7 +4,7 @@
   "objective": "view-destination-scoped-osm-source-in-control-center-read-only",
   "baseSha": "b2bca90cd384033191f1cb667156bde701ff245b",
   "branch": "feat/cc-osm-source-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
