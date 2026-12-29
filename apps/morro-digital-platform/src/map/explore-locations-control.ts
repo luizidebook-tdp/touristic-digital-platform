@@ -1655,8 +1655,12 @@ export function installExploreLocationsControl({
     discoveryOptions.length && activeDestinationContext()
       ? discoveryMatches(discoveryOptions, scope?.destinationId, selector)
       : [];
-  const categoryOnly = (criteria: readonly AppliedExploreCriterion[]) =>
-    criteria.length === 1 &&
+  const refreshableCategory = (criteria: readonly AppliedExploreCriterion[]) =>
+    (criteria.length === 1 ||
+      (criteria.length === 2 &&
+        criteria[1]?.kind === "filter" &&
+        scope?.destinationId &&
+        scope.destinationId !== "morro-de-sao-paulo")) &&
     criteria[0]?.kind === "category" &&
     criteria[0].value === activeCategory?.value;
   let nearbyOrder: readonly DiscoveryMember[] | undefined;
@@ -7584,6 +7588,19 @@ export function installExploreLocationsControl({
       activeCategory.value,
       nearbyOrder,
     );
+    if (
+      refreshOnly &&
+      criteria[1]?.kind === "filter" &&
+      !locations.length &&
+      !extra.length
+    )
+      notice = filterNotice(
+        activeCategory.value,
+        currentLocale(),
+        scope?.destinationId,
+        runtimeLocations(activeCategory.value),
+        discoveryFor(activeCategory.value).length,
+      );
     message ??= getV1ExploreUiCopy(currentLocale()).allPrompt(
       activeCategory.label,
       locations.length + extra.length,
@@ -8017,18 +8034,19 @@ export function installExploreLocationsControl({
     activeStage = "filters";
     clearExploreRuntimeStatus();
     const allLocations = runtimeLocations(activeCategory.value);
+    const discovery = discoveryFor(activeCategory.value);
     const filters = getV1ExploreSubcategoryOptions(
       activeCategory.value,
       currentLocale(),
       scope?.destinationId,
       allLocations,
-      discoveryFor(activeCategory.value).length,
+      discovery,
     );
 
     const first = renderFlow(
       getV1ExploreUiCopy(currentLocale()).filtersPrompt(
         activeCategory.label,
-        allLocations.length + discoveryFor(activeCategory.value).length,
+        allLocations.length + discovery.length,
       ),
       filters,
       (option) => void applyFlowOption(option),
@@ -8040,7 +8058,7 @@ export function installExploreLocationsControl({
         currentLocale(),
         scope?.destinationId,
         allLocations,
-        discoveryFor(activeCategory.value).length,
+        discovery.length,
       ),
     );
     if (focus) first?.focus();
@@ -8095,7 +8113,7 @@ export function installExploreLocationsControl({
       return refreshSearchResults(true);
     if (!activeCategory) return;
     if (activeStage === "filters") renderFilters(false, true);
-    if (activeStage === "places" && categoryOnly(placeReturnCriteria))
+    if (activeStage === "places" && refreshableCategory(placeReturnCriteria))
       renderPlaces(
         placeReturnLocations,
         undefined,
@@ -8649,7 +8667,7 @@ export function installExploreLocationsControl({
       currentLocale(),
       scope?.destinationId,
       allLocations,
-      discoveryFor(activeCategory.value).length,
+      discoveryFor(activeCategory.value),
     );
     if (command.type === "show_nearby") {
       const nearby = flowOptions.find((option) => option.action === "nearby");

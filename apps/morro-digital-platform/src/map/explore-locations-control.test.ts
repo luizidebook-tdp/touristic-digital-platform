@@ -233,7 +233,7 @@ function actualDatasetProducer() {
     "getDiscoveryMembers",
     "getDiscoverySelection",
     "locationCount",
-    "categoryOnly",
+    "refreshableCategory",
     "discoveryFor",
     "installDataset",
     "updateMapState",
@@ -589,6 +589,7 @@ interface PlaceDetailConsumer {
   getDiscoveryMembers(): readonly (ExploreMapLocation | DiscoveryOption)[];
   getDiscoverySelection(): readonly DiscoveryOption[];
   setDiscoveryOptions(options: readonly DiscoveryOption[]): void;
+  flowNotice(): string | undefined;
   flow(): Array<{ value: string; label: string }>;
   setFavorites(value: unknown[]): void;
   refreshSaved(): void;
@@ -647,7 +648,7 @@ function actualPlaceDetailConsumer(
     "renderExploreRuntimeStatus",
     "setExploreRuntimeStatus",
     "stateSnapshot",
-    "categoryOnly",
+    "refreshableCategory",
     "getDiscoveryMembers",
     "getDiscoverySelection",
     "locationCount",
@@ -938,7 +939,7 @@ function actualPlaceDetailConsumer(
       const frameLocationsOnMap=(_document,locations)=>{framedLocations=locations;framingCalls.push(locations);if(locations[0])camera={...camera,center:[locations[0].longitude,locations[0].latitude],zoom:16};},clearTourPresentation=()=>{},resetCategoryTriggerState=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{};
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
-      let flowOptions=[],flowCallback;const renderFlow=(text,options,onSelect)=>{flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
+      let flowOptions=[],flowCallback,flowNotice;const renderFlow=(text,options,onSelect,content,status,statusText,notice)=>{flowNotice=notice;flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
       let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
@@ -951,7 +952,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,getDiscoveryMembers,getDiscoverySelection,setDiscoveryOptions,flow:()=>flowOptions,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,getDiscoveryMembers,getDiscoverySelection,setDiscoveryOptions,flowNotice:()=>flowNotice,flow:()=>flowOptions,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
@@ -2941,7 +2942,7 @@ describe("canonical command lookup causality", () => {
         ts.isVariableDeclaration(node) &&
         [
           "renderContextualRail",
-          "categoryOnly",
+          "refreshableCategory",
           "discoveryFor",
           "renderFlow",
           "renderPlaces",
@@ -3311,6 +3312,88 @@ describe("canonical command lookup causality", () => {
       expect(c.opened).toEqual([]);
     },
   );
+  it("projects reported pizza into the same list, count and discovery geometry without upgrading unknown or duplicate points", async () => {
+    const owner = {
+      id: "itacare",
+      center: { latitude: -14.28, longitude: -38.99 },
+      radiusMeters: 3000,
+      modules: { map: true },
+    };
+    const c = actualPlaceDetailConsumer(
+      "pt",
+      () => null,
+      undefined,
+      true,
+      true,
+      owner,
+    );
+    const base = {
+      ...owner.center,
+      destinationId: owner.id,
+      category: "restaurants",
+      action: "source" as const,
+      positionKind: "node" as const,
+      approximate: false,
+      sourceReference: "osm:node:10",
+      value: "itacare:osm:node:10",
+      name: "Local A",
+      label: "Local A · Dados não verificados",
+      select: vi.fn(),
+    };
+    const unknown = {
+      ...base,
+      sourceReference: "osm:node:11",
+      value: "itacare:osm:node:11",
+      name: "Pizza",
+      label: "Pizza · Dados não verificados",
+      select: vi.fn(),
+    };
+    const editorial = {
+      ...base,
+      action: "editorial" as const,
+      locale: "pt-br",
+      value: "editorial:itacare:pt-br:osm:node:12",
+      sourceReference: "osm:node:12",
+      select: vi.fn(),
+    };
+    const pizza = { ...base, facts: Object.freeze(["cuisine=pizza"]) };
+    const duplicate = {
+      ...pizza,
+      sourceReference: editorial.sourceReference,
+      value: "itacare:osm:node:12",
+    };
+    c.setDiscoveryOptions([unknown, duplicate, editorial]);
+    expect(c.openCategory("restaurants")).toBe(true);
+    expect(c.flow().map((x) => x.value)).not.toContain("pizza");
+    c.setDiscoveryOptions([unknown, duplicate, editorial, pizza]);
+    expect(c.flow().map((x) => x.value)).toContain("pizza");
+    expect(await c.execute({ type: "apply_option", value: "pizza" })).toBe(
+      true,
+    );
+    expect(c.getDiscoverySelection()).toEqual([pizza]);
+    expect(c.getDiscoveryMembers()).toEqual([pizza]);
+    expect(c.readState().locationCount).toBe(1);
+    expect(c.flow().map((x) => x.value)).toEqual([
+      pizza.value,
+      "voltar_filtros",
+    ]);
+    c.clickFlow(pizza.value);
+    expect(base.select).toHaveBeenCalledOnce();
+    expect(unknown.select).not.toHaveBeenCalled();
+    expect(c.snapshot().detailRequests).toBe(0);
+    c.setDiscoveryOptions([unknown, editorial]);
+    expect(c.readState().locationCount).toBe(0);
+    expect(c.flowNotice()).toContain("atributos informados");
+    expect(c.flow().map((x) => x.value)).toEqual(["voltar_filtros"]);
+    c.setDiscoveryOptions([unknown, editorial, pizza]);
+    expect(c.flow().map((x) => x.value)).toEqual([
+      pizza.value,
+      "voltar_filtros",
+    ]);
+    await c.execute({ type: "show_all" });
+    expect(c.getDiscoveryMembers()).toEqual([unknown, editorial, pizza]);
+    expect(c.opened).toEqual([]);
+  });
   it("shares every mapped category with the rail without admitting commercial actions", async () => {
     const owner = {
       id: "ilheus",
