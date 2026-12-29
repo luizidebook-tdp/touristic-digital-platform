@@ -176,6 +176,201 @@ export const SOURCE_OSM_CATEGORIES = [
 ] as const;
 export const SOURCE_OSM_MAX_POINTS = 2000;
 type SourceCategory = (typeof SOURCE_OSM_CATEGORIES)[number];
+// Only these exact source codes may reach a detail. Never render a raw tag.
+type Labels = readonly [pt: string, en: string, es: string, he: string];
+const sourceCategories: Record<SourceCategory, Labels> = {
+  beaches: ["Praia", "Beach", "Playa", "חוף"],
+  restaurants: ["Restaurante", "Restaurant", "Restaurante", "מסעדה"],
+  hotels: ["Hospedagem", "Accommodation", "Alojamiento", "לינה"],
+  attractions: ["Atração", "Attraction", "Atracción", "אטרקציה"],
+  nightlife: ["Vida noturna", "Nightlife", "Vida nocturna", "חיי לילה"],
+  shops: ["Loja", "Shop", "Tienda", "חנות"],
+  transport: ["Transporte", "Transport", "Transporte", "תחבורה"],
+};
+const reported: Labels = [
+  "Informações reportadas pelo OSM (não verificadas)",
+  "Information reported by OSM (unverified)",
+  "Información reportada por OSM (no verificada)",
+  "מידע שדווח על ידי OSM (לא מאומת)",
+];
+const factGroups: readonly (readonly [
+  readonly SourceCategory[],
+  readonly string[],
+  Labels,
+])[] = [
+  [
+    SOURCE_OSM_CATEGORIES,
+    ["wheelchair=yes"],
+    [
+      "Acesso para cadeira de rodas",
+      "Wheelchair access",
+      "Acceso para silla de ruedas",
+      "גישה לכיסא גלגלים",
+    ],
+  ],
+  [
+    SOURCE_OSM_CATEGORIES,
+    ["wheelchair=limited"],
+    [
+      "Acesso limitado para cadeira de rodas",
+      "Limited wheelchair access",
+      "Acceso limitado para silla de ruedas",
+      "גישה מוגבלת לכיסא גלגלים",
+    ],
+  ],
+  [
+    SOURCE_OSM_CATEGORIES,
+    ["wheelchair=no"],
+    [
+      "Sem acesso para cadeira de rodas",
+      "No wheelchair access",
+      "Sin acceso para silla de ruedas",
+      "אין גישה לכיסא גלגלים",
+    ],
+  ],
+  [["restaurants"], ["cuisine=pizza"], ["Pizza", "Pizza", "Pizza", "פיצה"]],
+  [
+    ["restaurants"],
+    ["cuisine=seafood"],
+    ["Frutos do mar", "Seafood", "Mariscos", "מאכלי ים"],
+  ],
+  [
+    ["restaurants"],
+    ["diet:vegetarian=yes"],
+    [
+      "Opções vegetarianas",
+      "Vegetarian options",
+      "Opciones vegetarianas",
+      "אפשרויות צמחוניות",
+    ],
+  ],
+  [
+    ["restaurants"],
+    ["diet:vegetarian=only"],
+    [
+      "Apenas opções vegetarianas",
+      "Vegetarian only",
+      "Solo opciones vegetarianas",
+      "צמחוני בלבד",
+    ],
+  ],
+  [
+    ["restaurants"],
+    ["diet:vegetarian=no"],
+    [
+      "Sem opções vegetarianas",
+      "No vegetarian options",
+      "Sin opciones vegetarianas",
+      "אין אפשרויות צמחוניות",
+    ],
+  ],
+  [
+    ["beaches", "attractions"],
+    ["sport=surfing"],
+    ["Surfe", "Surfing", "Surf", "גלישה"],
+  ],
+  [
+    ["beaches", "attractions"],
+    ["sport=scuba_diving"],
+    ["Mergulho autônomo", "Scuba diving", "Buceo autónomo", "צלילת מכלים"],
+  ],
+  [
+    ["shops"],
+    ["shop=clothes"],
+    ["Loja de roupas", "Clothing shop", "Tienda de ropa", "חנות בגדים"],
+  ],
+  [
+    ["shops"],
+    ["shop=supermarket"],
+    ["Supermercado", "Supermarket", "Supermercado", "סופרמרקט"],
+  ],
+  [
+    ["attractions"],
+    [
+      "historic=castle",
+      "historic=fort",
+      "historic=monument",
+      "historic=memorial",
+      "historic=ruins",
+    ],
+    ["Local histórico", "Historic place", "Lugar histórico", "אתר היסטורי"],
+  ],
+  [
+    ["nightlife"],
+    ["amenity=nightclub"],
+    ["Casa noturna", "Nightclub", "Discoteca", "מועדון לילה"],
+  ],
+  [["hotels"], ["tourism=hotel"], ["Hotel", "Hotel", "Hotel", "מלון"]],
+  [["hotels"], ["tourism=hostel"], ["Hostel", "Hostel", "Hostal", "אכסניה"]],
+  [
+    ["hotels"],
+    ["tourism=guest_house"],
+    ["Casa de hóspedes", "Guest house", "Casa de huéspedes", "בית הארחה"],
+  ],
+  [["hotels"], ["tourism=motel"], ["Motel", "Motel", "Motel", "מוטל"]],
+  [["hotels"], ["internet_access=wlan"], ["Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi"]],
+  [
+    ["hotels"],
+    ["internet_access=yes"],
+    [
+      "Acesso à internet",
+      "Internet access",
+      "Acceso a internet",
+      "גישה לאינטרנט",
+    ],
+  ],
+  [
+    ["hotels"],
+    ["internet_access=no"],
+    [
+      "Sem acesso à internet",
+      "No internet access",
+      "Sin acceso a internet",
+      "אין גישה לאינטרנט",
+    ],
+  ],
+  [
+    ["hotels"],
+    ["swimming_pool=yes"],
+    ["Piscina", "Swimming pool", "Piscina", "בריכה"],
+  ],
+  [
+    ["hotels"],
+    ["swimming_pool=no"],
+    ["Sem piscina", "No swimming pool", "Sin piscina", "אין בריכה"],
+  ],
+];
+function validatedFacts(
+  category: SourceCategory,
+  input: unknown,
+): readonly string[] {
+  if (!Array.isArray(input) || input.length > 32) return [];
+  const unique = new Set<string>();
+  for (const code of input)
+    if (
+      typeof code === "string" &&
+      factGroups.some(
+        ([categories, codes]) =>
+          categories.includes(category) && codes.includes(code),
+      )
+    )
+      unique.add(code);
+  const values = [...unique];
+  return Object.freeze(
+    values.filter((value) => {
+      const key = value.slice(0, value.indexOf("="));
+      return (
+        key === "sport" ||
+        key === "cuisine" ||
+        !values.some((other) => other !== value && other.startsWith(key + "="))
+      );
+    }),
+  );
+}
+function sourceLanguage(language: string) {
+  const code = language.toLowerCase().split(/[-_]/u)[0];
+  return code === "en" || code === "es" || code === "he" ? code : "pt";
+}
 const isSourceCategory = (value: unknown): value is SourceCategory =>
   SOURCE_OSM_CATEGORIES.some((category) => category === value);
 const sourceCopy = {
@@ -185,8 +380,7 @@ const sourceCopy = {
   he: ["מידע לא מאומת", "לא מעודכן", "מיקום משוער"],
 } as const;
 export function sourceOsmNotice(language: string) {
-  const locale = language.toLowerCase().split(/[-_]/u)[0];
-  return sourceCopy[locale as keyof typeof sourceCopy] ?? sourceCopy.pt;
+  return sourceCopy[sourceLanguage(language)];
 }
 export type SourceReportedOsmPoint = Readonly<{
   kind: "osm-source-reported";
@@ -199,6 +393,7 @@ export type SourceReportedOsmPoint = Readonly<{
   longitude: number;
   osmVersion: number;
   positionKind: "node" | "approximate-center";
+  facts?: readonly string[];
 }>;
 
 export function sourceReportedOsmPlaces(
@@ -219,6 +414,7 @@ export function sourceReportedOsmPlaces(
   let receivedAt = "";
   let availability: "fresh" | "stale" = "fresh";
   let version = "";
+  let hasFacts = false;
   let previous = "";
   for (const [index, page] of pages.entries()) {
     if (
@@ -240,9 +436,11 @@ export function sourceReportedOsmPlaces(
       (!page.items.length && pages.length !== 1)
     )
       return null;
+    const pageHasFacts = page.factsVersion === "facts-v1";
     if (
       index &&
-      (receivedAt !== page.source.receivedAt ||
+      (hasFacts !== pageHasFacts ||
+        receivedAt !== page.source.receivedAt ||
         availability !== page.availability ||
         version !== page.collectionVersion)
     )
@@ -250,6 +448,7 @@ export function sourceReportedOsmPlaces(
     receivedAt = page.source.receivedAt;
     availability = page.availability;
     version = page.collectionVersion;
+    hasFacts = pageHasFacts;
     for (const row of page.items) {
       if (
         !record(row) ||
@@ -283,6 +482,7 @@ export function sourceReportedOsmPlaces(
       previous = row.sourceReference;
       const sourceKey = `${d.id}:${row.sourceReference}`;
       if (points.size >= SOURCE_OSM_MAX_POINTS) return null;
+      const facts = hasFacts ? validatedFacts(row.category, row.facts) : [];
       points.set(
         sourceKey,
         Object.freeze({
@@ -296,6 +496,7 @@ export function sourceReportedOsmPlaces(
           longitude: row.longitude,
           osmVersion: row.osmVersion,
           positionKind: row.positionKind,
+          ...(facts.length ? { facts } : {}),
         }),
       );
     }
@@ -322,9 +523,8 @@ export function sourceReportedOsmPlaces(
       const item = select(key);
       if (!item) return false;
       const doc = root.ownerDocument;
-      const [unverified, stale, approximate] = sourceOsmNotice(
-        doc.documentElement?.lang || "pt",
-      );
+      const language = sourceLanguage(doc.documentElement?.lang || "pt");
+      const [unverified, stale, approximate] = sourceCopy[language];
       const title = doc.createElement(detail ? "h2" : "button");
       if (!detail) title.setAttribute("type", "button");
       title.textContent = item.name;
@@ -333,7 +533,24 @@ export function sourceReportedOsmPlaces(
       const source = doc.createElement("a");
       source.href = copyright;
       source.textContent = credit;
-      root.append(title, notice, source);
+      root.append(title, notice);
+      if (detail) {
+        const locale = ({ pt: 0, en: 1, es: 2, he: 3 } as const)[language];
+        const category = doc.createElement("p");
+        category.textContent = sourceCategories[item.category][locale];
+        root.append(category);
+        if (item.facts) {
+          const labels = factGroups
+            .filter(([, codes]) =>
+              codes.some((code) => item.facts?.includes(code)),
+            )
+            .map(([, , copy]) => copy[locale]);
+          const facts = doc.createElement("p");
+          facts.textContent = reported[locale] + ": " + labels.join(" · ");
+          root.append(facts);
+        }
+      }
+      root.append(source);
       return true;
     },
   });

@@ -85,6 +85,50 @@ const categories = (tags) =>
       .filter(([, key, values]) => values.includes(tags[key]))
       .map(([category]) => category),
   );
+// A projection revision affects public cursors only. The private v1 digest
+// already binds the source bytes, including tags omitted from the legacy items.
+const FACTS_VERSION = "facts-v1";
+const factRules = [
+  [null, "wheelchair", ["yes", "limited", "no"]],
+  [["restaurants"], "cuisine", ["pizza", "seafood"], true],
+  [["restaurants"], "diet:vegetarian", ["yes", "only", "no"]],
+  [["beaches", "attractions"], "sport", ["surfing", "scuba_diving"], true],
+  [["shops"], "shop", ["clothes", "supermarket"]],
+  [
+    ["attractions"],
+    "historic",
+    ["castle", "fort", "monument", "memorial", "ruins"],
+  ],
+  [["nightlife"], "amenity", ["nightclub"]],
+  [["hotels"], "tourism", ["hotel", "hostel", "guest_house", "motel"]],
+  [["hotels"], "internet_access", ["wlan", "yes", "no"]],
+  [["hotels"], "swimming_pool", ["yes", "no"]],
+];
+function sourceFacts(category, tags) {
+  const facts = [];
+  for (const [applicable, key, allowed, multi] of factRules) {
+    if (applicable && !applicable.includes(category)) continue;
+    const value = tags[key];
+    if (
+      typeof value !== "string" ||
+      value.length > 256 ||
+      !/^[a-z0-9_; ]+$/u.test(value)
+    )
+      continue;
+    const tokens = multi
+      ? value.split(";").map((token) => token.trim())
+      : [value];
+    if (
+      tokens.length > 16 ||
+      tokens.some((token) => !/^[a-z0-9_]+$/u.test(token))
+    )
+      continue;
+    for (const token of allowed)
+      if (tokens.includes(token)) facts.push(key + "=" + token);
+  }
+  return Object.freeze(facts);
+}
+
 const rad = (value) => (value * Math.PI) / 180;
 function distance(a, b) {
   const h =
@@ -176,6 +220,8 @@ export function projectOsmSnapshot(raw, scope, receivedAt) {
       doc.elements.length <= MAX_POINTS,
   );
   const seen = new Map();
+  const rawRefs = new Set();
+  const factsByRef = Object.create(null);
   const stats = { sourceRows: doc.elements.length, excluded: 0, duplicates: 0 };
   for (const row of doc.elements) {
     prove(
@@ -188,11 +234,15 @@ export function projectOsmSnapshot(raw, scope, receivedAt) {
         obj(row.tags) &&
         (!Object.hasOwn(row, "visible") || typeof row.visible === "boolean"),
     );
+    // Even a filtered duplicate makes provenance ambiguous for this reference.
+    const ref = `osm:${row.type}:${row.id}`;
+    const duplicate = rawRefs.has(ref);
+    if (duplicate) delete factsByRef[ref];
+    else rawRefs.add(ref);
     if (row.visible === false) {
       stats.excluded++;
       continue;
     }
-    const ref = `osm:${row.type}:${row.id}`;
     prove(REF.test(ref));
     const matching = categories(row.tags);
     const title =
@@ -226,6 +276,10 @@ export function projectOsmSnapshot(raw, scope, receivedAt) {
     prove(!old || JSON.stringify(old) === JSON.stringify(item));
     if (old) stats.duplicates++;
     seen.set(ref, item);
+    if (!duplicate) {
+      const facts = sourceFacts(item.category, row.tags);
+      if (facts.length) factsByRef[ref] = facts;
+    }
   }
   const items = [...seen.values()].sort((a, b) =>
     a.sourceReference < b.sourceReference
@@ -253,6 +307,7 @@ export function projectOsmSnapshot(raw, scope, receivedAt) {
   return Object.freeze({
     ...snapshot,
     collectionVersion: sha(Buffer.from(JSON.stringify(snapshot))),
+    factsByRef: Object.freeze(factsByRef),
   });
 }
 const DAY = 86400000;
@@ -852,6 +907,11 @@ export function createOsmSourceOverlayRuntime({
         scopeKey(newest) !== scopeKey(scope)
       )
         return reply(404, { error: "PLACE_NOT_FOUND" });
+      const publicVersion = sha(
+        Buffer.from(
+          JSON.stringify([snapshot.collectionVersion, FACTS_VERSION]),
+        ),
+      );
       const limit = Number(limitText),
         points = snapshot.items.filter(
           (p) =>
@@ -864,7 +924,7 @@ export function createOsmSourceOverlayRuntime({
       try {
         offset = readCursor(
           params.get("cursor"),
-          snapshot.collectionVersion,
+          publicVersion,
           id,
           locale,
           bbox,
@@ -874,26 +934,23 @@ export function createOsmSourceOverlayRuntime({
       } catch {
         return reply(409, { error: "OSM_SOURCE_CURSOR_INVALID" });
       }
-      const items = points.slice(offset, offset + limit);
+      const items = points.slice(offset, offset + limit).map((item) => {
+        const facts = snapshot.factsByRef?.[item.sourceReference];
+        return facts?.length ? { ...item, facts } : item;
+      });
       const stale =
         now() - Date.parse(snapshot.source.receivedAt) > 2 * DAY ||
         now() - Date.parse(snapshot.source.sourceReportedSnapshotAt) > 2 * DAY;
       return reply(200, {
         destinationId: id,
-        collectionVersion: snapshot.collectionVersion,
+        collectionVersion: publicVersion,
+        factsVersion: FACTS_VERSION,
         source: snapshot.source,
         availability: stale ? "stale" : "fresh",
         items,
         nextCursor:
           offset + limit < points.length
-            ? cursorOf(
-                snapshot.collectionVersion,
-                id,
-                locale,
-                bbox,
-                limit,
-                offset + limit,
-              )
+            ? cursorOf(publicVersion, id, locale, bbox, limit, offset + limit)
             : null,
       });
     } catch {

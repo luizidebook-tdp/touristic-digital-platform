@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,6 +159,132 @@ test("seven explicit categories, stable typed refs, source attribution, no priva
     ),
   );
 });
+const publicVersion = (version) =>
+  createHash("sha256")
+    .update(JSON.stringify([version, "facts-v1"]))
+    .digest("hex");
+
+test("facts preserve a v1 envelope, public revision and privacy without a fetch", async (t) => {
+  const bytes = raw([
+    element(1, {
+      amenity: "restaurant",
+      cuisine: "pizza; seafood;unknown",
+      "diet:vegetarian": "yes",
+      wheelchair: "limited",
+      website: "never-expose",
+      sport: "surfing",
+      "addr:suburb": "never-expose",
+    }),
+  ]);
+  // Golden digest from the unmodified v1 projector for these exact fixture bytes.
+  const collectionVersion =
+    "3825a5870bda1b4a8963822cef486c50852781cf6c15ad161cc433d404446264";
+  const base = await fs.mkdtemp(join(tmpdir(), "osm-facts-"));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const root = join(base, "osm-discovery"),
+    dir = join(root, scope.id),
+    path = join(dir, "snapshot.json");
+  await fs.mkdir(root, { mode: 0o700 });
+  await fs.mkdir(dir, { mode: 0o700 });
+  const envelope = Buffer.from(
+    JSON.stringify({
+      raw: bytes.toString("base64"),
+      receivedAt: received,
+      collectionVersion,
+    }),
+  );
+  await fs.writeFile(path, envelope, { mode: 0o600 });
+  const store = privateOsmStore(root);
+  const loaded = await store.load(scope);
+  assert.equal(loaded.collectionVersion, collectionVersion);
+  assert.equal(loaded.items.length, 1);
+  assert.equal(Object.hasOwn(loaded.items[0], "facts"), false);
+  let calls = 0;
+  const runtime = createOsmSourceOverlayRuntime({
+    now: () => T,
+    providerAllowed: false,
+    listScopes: async () => [scope],
+    resolveScope: async (id) => (id === scope.id ? scope : null),
+    store,
+    fetchImpl: async () => {
+      calls++;
+      throw Error("unexpected fetch");
+    },
+  });
+  t.after(() => runtime.stop());
+  const { status, data } = await get(runtime);
+  assert.equal(status, 200);
+  assert.equal(data.factsVersion, "facts-v1");
+  assert.equal(data.collectionVersion, publicVersion(collectionVersion));
+  assert.deepEqual(data.items, [
+    {
+      ...loaded.items[0],
+      facts: [
+        "wheelchair=limited",
+        "cuisine=pizza",
+        "cuisine=seafood",
+        "diet:vegetarian=yes",
+      ],
+    },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /never-expose|not-for-public|rawSha256|factsByRef|sport=surfing|addr:suburb/u,
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(await fs.readFile(path), envelope);
+});
+test("facts require an eligible category, bounded exact values and one raw reference", () => {
+  const { factsByRef, items, stats } = projectOsmSnapshot(
+    raw([
+      element(1, { amenity: "restaurant", cuisine: "pizza" }),
+      element(1, { amenity: "restaurant", cuisine: "seafood" }),
+      element(2, { natural: "beach", sport: "surfing;scuba_diving;surfing" }),
+      element(3, { natural: "beach", sport: "surfing;;scuba_diving" }),
+      element(4, {
+        tourism: "hotel",
+        internet_access: "wlan",
+        swimming_pool: "yes",
+      }),
+      element(5, { shop: "clothes", wheelchair: "no" }),
+      element(6, { shop: "bakery", wheelchair: "yes;no" }),
+      element(7, { amenity: "restaurant", cuisine: "pizzaria" }),
+      element(8, { natural: "beach", sport: "surfing" }, { visible: false }),
+      element(8, { natural: "beach", sport: "surfing" }),
+      element(9, {
+        amenity: "restaurant",
+        cuisine: "pizza;".repeat(16) + "pizza",
+      }),
+      element(10, {
+        amenity: "restaurant",
+        cuisine: "pizza;" + "a".repeat(251),
+      }),
+      element(
+        11,
+        { historic: "ruins", sport: "scuba_diving" },
+        { type: "way", center: { lat: -14.28, lon: -38.99 } },
+      ),
+    ]),
+    scope,
+    received,
+  );
+  assert.equal(items.length, 11);
+  assert.deepEqual(stats, { sourceRows: 13, excluded: 1, duplicates: 1 });
+  assert.deepEqual(
+    { ...factsByRef },
+    {
+      "osm:node:2": ["sport=surfing", "sport=scuba_diving"],
+      "osm:node:4": [
+        "tourism=hotel",
+        "internet_access=wlan",
+        "swimming_pool=yes",
+      ],
+      "osm:node:5": ["wheelchair=no", "shop=clothes"],
+      "osm:way:11": ["sport=scuba_diving", "historic=ruins"],
+    },
+  );
+});
+
 function harness() {
   let time = T,
     source = scope,
@@ -271,6 +398,18 @@ test("visitor never fetches; off/absent, full pages, wrong scope and cursor/vers
   });
   assert.equal(b.status, 200);
   assert.equal(b.data.collectionVersion, a.data.collectionVersion);
+  assert.equal(b.data.factsVersion, "facts-v1");
+  const legacyCursor = JSON.parse(
+    Buffer.from(a.data.nextCursor, "base64url").toString("utf8"),
+  );
+  legacyCursor[0] = h.saved().collectionVersion;
+  const cursor = Buffer.from(JSON.stringify(legacyCursor)).toString(
+    "base64url",
+  );
+  assert.equal(
+    (await get(h.runtime, { query: "&limit=1&cursor=" + cursor })).status,
+    409,
+  );
   assert.notEqual(
     b.data.items[0].sourceReference,
     a.data.items[0].sourceReference,
@@ -311,7 +450,8 @@ test("last-good survives partial, DNS and rate limit, state prevents repeated ca
   assert.equal(h.fetches(), 3);
   const a = await get(h.runtime);
   assert.equal(a.status, 200);
-  assert.equal(a.data.collectionVersion, original);
+  assert.equal(a.data.collectionVersion, publicVersion(original));
+  assert.equal(h.saved().collectionVersion, original);
   assert.equal(a.data.availability, "stale");
   h.advance(7 * DAY);
   h.mode("dns");

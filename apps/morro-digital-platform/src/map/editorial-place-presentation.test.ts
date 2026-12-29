@@ -233,6 +233,16 @@ test("source only renders all seven eligible categories with explicit credit and
     ...center,
     category,
     positionKind: "node",
+    facts:
+      category === "shops"
+        ? [
+            "shop=clothes",
+            "wheelchair=limited",
+            "cuisine=pizza",
+            "wheelchair=unknown",
+            "PRIVATE",
+          ]
+        : [],
     businessId: "ignored",
     actions: { offer: "ignored" },
   }));
@@ -240,6 +250,7 @@ test("source only renders all seven eligible categories with explicit credit and
     destinationId: ita,
     source,
     availability: "stale",
+    factsVersion: "facts-v1",
     collectionVersion: "a".repeat(64),
     items,
     nextCursor: null,
@@ -252,6 +263,7 @@ test("source only renders all seven eligible categories with explicit credit and
   expect(c.search()).toHaveLength(7);
   expect(c.search("local", "shops")).toHaveLength(1);
   const item = c.search("local", "shops")[0]!;
+  expect(item.facts).toEqual(["shop=clothes", "wheelchair=limited"]);
   expect(item).not.toHaveProperty("businessId");
   expect(item).not.toHaveProperty("actions");
   const { root, children } = dom();
@@ -259,8 +271,80 @@ test("source only renders all seven eligible categories with explicit credit and
   expect(children.map((x) => x.textContent)).toEqual([
     "Local shops",
     "Dados não verificados · OSM · 2026-12-29 · desatualizado",
+    "Loja",
+    "Informações reportadas pelo OSM (não verificadas): Acesso limitado para cadeira de rodas · Loja de roupas",
     "© OpenStreetMap contributors · ODbL-1.0",
   ]);
+  expect(c.render(root, item.sourceKey)).toBe(true);
+  expect(children.map((x) => x.textContent)).toEqual([
+    "Local shops",
+    "Dados não verificados · OSM · 2026-12-29 · desatualizado",
+    "© OpenStreetMap contributors · ODbL-1.0",
+  ]);
+  for (const [lang, label, detail] of [
+    ["he-IL", "חנות", "חנות בגדים"],
+    ["es_AR", "Tienda", "Tienda de ropa"],
+    ["en-US", "Shop", "Clothing shop"],
+  ] as const) {
+    Object.assign(root.ownerDocument, { documentElement: { lang } });
+    expect(c.render(root, item.sourceKey, true)).toBe(true);
+    expect(children[2]?.textContent).toBe(label);
+    expect(children[3]?.textContent).toContain(detail);
+    expect(JSON.stringify(children)).not.toMatch(
+      /PRIVATE|pizza|wheelchair=|shop=|ignored/u,
+    );
+  }
+  const parse = (...pages: unknown[]) =>
+    sourceReportedOsmPlaces(context(ita), pages, new AbortController().signal);
+  for (const factsVersion of [undefined, "facts-v2"]) {
+    const older = { ...input, factsVersion };
+    const selected = parse(older)?.select(item.sourceKey);
+    expect(selected?.name).toBe(item.name);
+    expect(selected).not.toHaveProperty("facts");
+    const page1 = { ...input, items: items.slice(0, 1), nextCursor: "second" };
+    const page2 = { ...older, items: items.slice(1) };
+    expect(parse(page1, page2)).toBeNull();
+    expect(
+      parse({ ...page1, factsVersion }, { ...page2, factsVersion: "facts-v1" }),
+    ).toBeNull();
+  }
+  const shop = items.find((row) => row.category === "shops")!;
+  const withFacts = (facts: unknown) =>
+    parse({ ...input, items: [{ ...shop, facts }] });
+  expect(
+    withFacts([
+      "wheelchair=yes",
+      "wheelchair=no",
+      "shop=clothes",
+      "shop=clothes",
+    ])?.select(item.sourceKey)?.facts,
+  ).toEqual(["shop=clothes"]);
+  for (const invalid of [
+    Array(33).fill("shop=clothes"),
+    "shop=clothes",
+    ["PRIVATE", "sport=surfing", false],
+  ])
+    expect(withFacts(invalid)?.select(item.sourceKey)).not.toHaveProperty(
+      "facts",
+    );
+  const way = {
+    ...shop,
+    sourceReference: "osm:way:31",
+    positionKind: "approximate-center",
+  };
+  const controller = new AbortController();
+  const approximate = sourceReportedOsmPlaces(
+    context(ita),
+    [{ ...input, items: [way] }],
+    controller.signal,
+  )!;
+  const key = ita + ":" + way.sourceReference;
+  expect(approximate.search("", "shops", "clothes")).toEqual([]);
+  expect(approximate.render(root, key, true)).toBe(true);
+  expect(children[1]?.textContent).toContain("approximate location");
+  controller.abort();
+  expect(approximate.render(root, key, true)).toBe(false);
+  expect(children).toHaveLength(0);
   expect(sourceOsmNotice("en-US")[0]).toBe("Unverified information");
   expect(
     sourceReportedOsmPlaces(
