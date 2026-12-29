@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/osm-render-gid-20261229-r1",
-      "baseSha": "be844e85100a9e8304a161719419c4f703ba2352",
+      "baseSha": "91b66d4ac42adf17714464bdc3a12f3f5fca2d4a",
       "paths": [
         "Dockerfile",
         "apps/morro-digital-platform/tooling/dev-server.mjs",
