@@ -913,3 +913,160 @@ test("callback reports only the stage and an allowlisted errno on failed open", 
     { event: "osm.storage.provision", stage: "envelope-read", code: "ENOENT" },
   ]);
 });
+
+function transportFixture(t, kind, binding, first, second) {
+  const argv = process.argv;
+  t.after(() => {
+    process.argv = argv;
+  });
+  process.argv = [
+    argv[0],
+    "/app/apps/morro-digital-platform/tooling/dev-server.mjs",
+  ];
+  process.env.RENDER_SERVICE_TYPE = "web";
+  const config = {
+    policy: "authorized-bindings-v1",
+    directory: output,
+    ...(kind === "draft" ? { prepare: { binding } } : { review: [binding] }),
+  };
+  process.env.CONTENT_OSM_PRIVATE_JSON = JSON.stringify(config);
+  const data = {
+    schema: "osm-transport-v1",
+    kind,
+    binding,
+    blobs: [first, second].map((b) => ({
+      sha256: sha(b),
+      base64: Buffer.from(b).toString("base64"),
+    })),
+  };
+  process.env.CONTENT_OSM_TRANSPORT_JSON = JSON.stringify(data);
+  return data;
+}
+const probeTransport = () => osmStoragePreflight("/code", "/files");
+test("transport draft: no secret mount, read-only probe, immutable install and replay", async (t) => {
+  const s = await sandbox(t);
+  const c = capture({
+    ...snapshot,
+    elements: [
+      { ...sampleNode, tags: { tourism: "hotel", name: "Synthetic" } },
+    ],
+  });
+  const b = { ...s.plan.binding, ...c.binding };
+  transportFixture(t, "draft", b, c.json, c.bytes);
+  await fs.rm(join(s.root, "etc/secrets"), { recursive: true });
+  const report = await probeTransport();
+  assert.equal(report.transportVerified, true);
+  assert.equal(report.phase, "draft");
+  assert.doesNotMatch(JSON.stringify(report), /Synthetic|sample|[a-f0-9]{64}/u);
+  await assert.rejects(fs.stat(s.out), { code: "ENOENT" });
+  assert.equal(await s.run(b), true);
+  const inode = (await fs.stat(s.file)).ino;
+  assert.equal(await s.run(b), true);
+  assert.equal((await fs.stat(s.file)).ino, inode);
+  assert.equal((await fs.stat(s.out)).mode & 0o777, 0o700);
+  for (const [file, bytes] of [
+    [s.file, c.json],
+    [join(s.out, c.name), c.bytes],
+  ]) {
+    assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+    assert.deepEqual(await fs.readFile(file), Buffer.from(bytes));
+  }
+  assert.ok(!s.calls.some((p) => p.startsWith("/etc/secrets")));
+});
+test("transport draft: invalid config never falls back to valid secrets or accepts another environment", async (t) => {
+  const s = await sandbox(t);
+  const c = capture({
+    ...snapshot,
+    elements: [
+      { ...sampleNode, tags: { tourism: "hotel", name: "Synthetic" } },
+    ],
+  });
+  await fs.writeFile(s.src, c.json);
+  await fs.writeFile(join(s.root, "etc/secrets", c.name), c.bytes);
+  const b = { ...s.plan.binding, ...c.binding };
+  const data = transportFixture(t, "draft", b, c.json, c.bytes);
+  const [one, two] = data.blobs;
+  const valid = JSON.stringify(data);
+  for (const value of [
+    "",
+    "{",
+    valid + " ".repeat(32768),
+    '{"kind":"draft",' + valid.slice(1),
+    ...[
+      { kind: "verification" },
+      { schema: "v2" },
+      { path: "other" },
+      { binding: { ...b, documentId: "wrong" } },
+      { blobs: [two, one] },
+      { blobs: [one, two, two] },
+      { blobs: [one, { ...two, name: "bad" }] },
+      { blobs: [{ ...one, base64: one.base64 + " " }, two] },
+      { blobs: [one, { ...two, sha256: one.sha256 }] },
+    ].map((v) => JSON.stringify({ ...data, ...v })),
+  ]) {
+    process.env.CONTENT_OSM_TRANSPORT_JSON = value;
+    await assert.rejects(s.run(b), /OSM_PROVISION_INVALID/u);
+    assert.equal((await probeTransport()).ok, false);
+  }
+  process.env.CONTENT_OSM_TRANSPORT_JSON = valid;
+  await assert.rejects(s.run({ ...b, locale: "en" }));
+  for (const [k, v] of Object.entries({
+    RENDER_SERVICE_TYPE: "worker",
+    IS_PULL_REQUEST: "true",
+    RENDER_SERVICE_ID: "prod",
+  })) {
+    const before = process.env[k];
+    process.env[k] = v;
+    await assert.rejects(s.run(b));
+    process.env[k] = before;
+  }
+  process.argv[1] =
+    "/app/apps/morro-digital-platform/tooling/staging-predeploy.mjs";
+  await assert.rejects(s.run(b));
+  await assert.rejects(fs.stat(s.out), { code: "ENOENT" });
+});
+test("transport verification: personal tuple, immutable proof, invalid replay denied and published disk independent", async (t) => {
+  const s = await verificationSandbox(t);
+  const v = await s.stage();
+  const data = transportFixture(t, "verification", v.binding, v.json, s.proof);
+  await fs.rm(s.secret, { recursive: true });
+  const before = await fs.readdir(s.out);
+  const report = await probeTransport();
+  assert.equal(report.phase, "verification");
+  assert.equal(report.transportVerified, true);
+  assert.doesNotMatch(JSON.stringify(report), /fixture|sample|[a-f0-9]{64}/u);
+  await assert.rejects(v.run({}, { ...s.reviewer, reviewerSubject: "other" }));
+  await assert.rejects(v.run({}, s.reviewer, { ...s.doc, version: 2 }));
+  await assert.rejects(v.run({}, s.reviewer, { ...s.doc, updatedAt: "stale" }));
+  assert.deepEqual(await fs.readdir(s.out), before);
+  assert.equal(await v.run(), true);
+  assert.equal(await v.run(), true);
+  for (const name of [v.name, v.proofName])
+    assert.equal((await fs.stat(join(s.out, name))).mode & 0o777, 0o600);
+  process.env.CONTENT_OSM_TRANSPORT_JSON = JSON.stringify({
+    ...data,
+    kind: "draft",
+  });
+  await assert.rejects(v.run());
+  assert.ok(await readOsmSnapshotVerification(output, v.binding));
+});
+
+test("transport verification: reject expired record and self-consistent substituted proof before install", async (t) => {
+  const s = await verificationSandbox(t);
+  const before = await fs.readdir(s.out);
+  const expired = await s.stage({
+    validUntil: new Date(Date.now() - 500).toISOString(),
+  });
+  transportFixture(t, "verification", expired.binding, expired.json, s.proof);
+  await assert.rejects(expired.run());
+  const v = await s.stage();
+  transportFixture(
+    t,
+    "verification",
+    v.binding,
+    v.json,
+    Buffer.from("substitution"),
+  );
+  await assert.rejects(v.run());
+  assert.deepEqual(await fs.readdir(s.out), before);
+});
