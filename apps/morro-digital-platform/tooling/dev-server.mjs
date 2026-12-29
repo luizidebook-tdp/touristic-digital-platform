@@ -360,11 +360,25 @@ await notificationsRuntime.start();
 await adminAuditRuntime.start();
 await affiliateAdminRuntime.start();
 
-const destinationRuntime = createDestinationAdminRuntime({
+const destinationOwnerRuntime = createDestinationAdminRuntime({
   DESTINATIONS_DATABASE_URL: getEnvironmentValue("DESTINATIONS_DATABASE_URL"),
   DESTINATIONS_DATABASE_POOL_SIZE: getEnvironmentValue(
     "DESTINATIONS_DATABASE_POOL_SIZE",
   ),
+});
+// Stop the source scheduler before closing its destination authority/pool.
+const destinationRuntime = Object.freeze({
+  ...destinationOwnerRuntime,
+  get service() {
+    return destinationOwnerRuntime.service;
+  },
+  async stop() {
+    try {
+      await osmOverlay?.stop();
+    } finally {
+      await destinationOwnerRuntime.stop();
+    }
+  },
 });
 await destinationRuntime.start();
 const sharedDestinations = createSharedDestinationPolicy(
@@ -1493,7 +1507,6 @@ async function shutdown(signal) {
     });
   }
 
-  await osmOverlay?.stop();
   const stops = await Promise.allSettled([
     analyticsApi.stop(),
     notificationsRuntime ? notificationsRuntime.stop() : Promise.resolve(),
