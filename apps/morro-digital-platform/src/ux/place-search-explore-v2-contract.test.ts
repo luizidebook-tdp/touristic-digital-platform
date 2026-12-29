@@ -4,6 +4,10 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 
 import { describe, expect, it } from "vitest";
+import {
+  restoreListFocus,
+  discoveryOptionsForRail,
+} from "../map/explore-locations-v1-flow.js";
 import * as identity from "../map/explore-canonical-identity.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -189,7 +193,7 @@ describe("Place + Search/Explore V2 contract", () => {
         placeReturnMessage="",placeReturnIsSearch=false,activePlace,activePlaceLocation,activeStage;
       const resetCategoryTriggerState=()=>{},clearExploreRuntimeStatus=()=>{},currentLocale=()=>"pt";
       const createExploreLocationDetailsCommand=x=>x,getV1ExploreLabel=()=>"Back";
-      const contextualRailScroll=null, focusPlaceList=(${focusExpression});
+      const contextualRailScroll=null, placeRailOffset=0, focusPlaceList=(${focusExpression});
       let focusCount=0;
       const renderFlow=()=>({focus(){focusCount++}}),selectLocation=()=>{},backToMenu=()=>{},emitStateChange=()=>{};
       const calls=[],renderLocationsOnMap=(...args)=>calls.push(args);
@@ -204,8 +208,14 @@ describe("Place + Search/Explore V2 contract", () => {
     `,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText;
-    const executeSearch = compileFunction(code, ["identity"]) as (
+    const executeSearch = compileFunction(code, [
+      "identity",
+      "restoreListFocus",
+      "discoveryOptionsForRail",
+    ]) as (
       module: typeof identity,
+      focus: typeof restoreListFocus,
+      rail: typeof discoveryOptionsForRail,
     ) => {
       focusCount: number;
       calls: unknown[][];
@@ -215,7 +225,11 @@ describe("Place + Search/Explore V2 contract", () => {
       activeStage: string;
       activeSearchQuery: string;
     };
-    const searchProjection = executeSearch(identity);
+    const searchProjection = executeSearch(
+      identity,
+      restoreListFocus,
+      discoveryOptionsForRail,
+    );
     expect(searchProjection.focusCount).toBe(1);
     expect(searchProjection.calls).toEqual([
       [

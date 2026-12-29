@@ -59,6 +59,12 @@ import {
 } from "../assistant/assistant-menu-command-router.js";
 import {
   getV1ExploreSubcategoryOptions,
+  scopedDiscovery,
+  mergeDiscovery,
+  selectedDiscovery,
+  discoveryOptionsForRail,
+  filterNotice,
+  restoreListFocus,
   discoveryMatches,
   resolveCategorySelection,
   type V1ExploreOption,
@@ -224,6 +230,8 @@ function actualDatasetProducer() {
     "clearDatasetGeometry",
     "publishDatasetGeometry",
     "syncLocationCounts",
+    "getDiscoveryMembers",
+    "getDiscoverySelection",
     "locationCount",
     "categoryOnly",
     "discoveryFor",
@@ -252,7 +260,7 @@ function actualDatasetProducer() {
     (name) => `const ${actual(name, ts.SyntaxKind.VariableDeclaration)};`,
   );
   const body = `
-    let discoveryOptions=[];
+    let discoveryOptions=[],nearbyOrder;
     let destroyed=false, datasetGeometryGeneration=0, datasetGeneration=0, interactionGeneration=0, renderGeneration=0;
     let externalTourOwnsMap=false, visibleLocations=[], activeMarkerMembers, retainedMenuContext=false, datasetCategory="places", datasetCriteria=[], placeReturnCriteria=[];
     let activeStage="menu", activeCategory, activeCategoryButton, activePlace, activePlaceLocation;
@@ -300,7 +308,13 @@ function actualDatasetProducer() {
   const javascript = ts.transpileModule(body, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const execute = compileFunction(javascript, []) as () => Actions & {
+  const execute = compileFunction(javascript, [
+    "mergeDiscovery",
+    "activeDestinationContext",
+  ]) as (
+    merge: typeof mergeDiscovery,
+    current: () => boolean,
+  ) => Actions & {
     install(
       records: readonly object[],
       category: string,
@@ -322,7 +336,7 @@ function actualDatasetProducer() {
       criteria: readonly object[];
     };
   };
-  return execute();
+  return execute(mergeDiscovery, () => true);
 }
 
 describe("actual dataset geometry and external ownership lifecycle", () => {
@@ -562,6 +576,7 @@ interface PlaceDetailConsumer {
   openCategory(value: string): boolean;
   applyFilter(option: V1ExploreOption): Promise<void>;
   holdPosition(): () => void;
+  gpsError(mode: "unavailable" | "denied" | "throw"): void;
   listenerCount(type: string): number;
   click(value: string): void;
   clickRail(value: string, rail?: number): void;
@@ -571,6 +586,8 @@ interface PlaceDetailConsumer {
     stage: string;
     locationCount: number;
   };
+  getDiscoveryMembers(): readonly (ExploreMapLocation | DiscoveryOption)[];
+  getDiscoverySelection(): readonly DiscoveryOption[];
   setDiscoveryOptions(options: readonly DiscoveryOption[]): void;
   flow(): Array<{ value: string; label: string }>;
   setFavorites(value: unknown[]): void;
@@ -585,7 +602,7 @@ interface PlaceDetailConsumer {
   setMapMode(mode: string): void;
   search(locations: ExploreSearchResult[]): void;
   back(): void;
-  openMembers(locations: ExploreMapLocation[]): () => void;
+  openMembers(locations: (ExploreMapLocation | DiscoveryOption)[]): () => void;
   clickFlow(value: string): void;
   setCamera(longitude: number, latitude: number, zoom: number): void;
   camera(): {
@@ -631,6 +648,8 @@ function actualPlaceDetailConsumer(
     "setExploreRuntimeStatus",
     "stateSnapshot",
     "categoryOnly",
+    "getDiscoveryMembers",
+    "getDiscoverySelection",
     "locationCount",
     "discoveryFor",
     "setDiscoveryOptions",
@@ -800,14 +819,14 @@ function actualPlaceDetailConsumer(
   // are fixtures; the ID, generation, copy and dispatch decisions are real.
   const javascript = ts.transpileModule(
     `
-      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,watchAdmissionAvailability,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,discoveryMatches,resolveCategorySelection,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
+      const {publicPlaceShareUrl,previewAdmissionCart,publishedAdmissionSessions,readSavedPlaces,canonicalRuntime,resolveExplorePlaceIdentity,mergeExplorePlaceCatalog,uniqueExplorePlaceIdentities,createDetailViewportRestorer,createDetailSurfaceLifecycle,capturePlaceSectionOrigin,createPlaceSectionReturn,registeredWhatsAppUrl,projectMapContactAction,createExploreCameraReturn,createPlaceDetailMedia,resolvePlaceDetailGallery,photosCopy,isExploreLocationVisible,styleReady,projectInquiryCatalog,renderShopCard,watchAdmissionAvailability,renderDiningMenu,inquiryCopy,renderTravelRoute,publicPlaceCatalogText,publicPlaceCatalogCards,locale,getDetail,normalizeSearchText,normalizeAssistantVoiceLanguage,getExploreLocationsCategories,getExploreLocationsForCategory,getAssistantCategoryButtonId,createExploreLocationDetailsCommand,resolveExploreLocationByName,getV1ExploreSubcategoryOptions,scopedDiscovery,mergeDiscovery,selectedDiscovery,discoveryOptionsForRail,filterNotice,restoreListFocus,discoveryMatches,resolveCategorySelection,morroV1SearchCatalog,getV1ExploreLabel,getV1ExploreUiCopy,getV1ExplorePlaceActionOptions,getAssistantConversationOrchestrator,contextualEvents,normalizeAssistantContextualLanguage,resolveAssistantContextualCategoryLabel,resolveAssistantContextualCopy,resolveExploreContextualState,resolveExploreLocationCount,composeConversationResponse,composeConversationVoice,evaluateConversationPolicy}=dependencies;
       const canonicalPlaceRuntimeAvailable=()=>dependencies.destination?activeDestinationContext():canonicalRuntime;let catalogCommandGeneration=0,publishedLocations=[],catalogReady=Promise.resolve();
       const loadPublishedLocations=()=>catalogReady;
       const ${binding("runtimeLocations")};
       let styleGeneration=0;
       let styleCancel;const placeDetailStyles={cancel(){styleGeneration++;const notify=styleCancel;styleCancel=undefined;notify?.();},run(action,onCancel){this.cancel();const generation=++styleGeneration;if(styleReady){styleCancel=onCancel;void styleReady.then(()=>{if(generation===styleGeneration){styleCancel=undefined;action();}}).catch(()=>{if(generation===styleGeneration)this.cancel();});}else action();}};
       const categoryValues=new Set(morroV1SearchCatalog.map(location=>location.category));
-      let discoveryOptions=[];
+      let discoveryOptions=[],nearbyOrder;
       let activePlace,activePlaceLocation,activePlaceDetail,activeCategory,activeStage="menu",interactionGeneration=0;
       let refreshSavedPlaceActions=()=>{};
       let activePlaceActionValues=[],datasetCriteria=[],mapCalls=0,detailRequests=0;
@@ -932,7 +951,7 @@ function actualPlaceDetailConsumer(
       const options={document},conversation=getAssistantConversationOrchestrator(document),readExploreState=stateSnapshot;
       ${contextualConsumer}
       if(contextualEvents)document.addEventListener("morro:explore-state-changed",()=>syncExploreContextualMessage());
-      return {document,execute,setDiscoveryOptions,flow:()=>flowOptions,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
+      return {document,execute,getDiscoveryMembers,getDiscoverySelection,setDiscoveryOptions,flow:()=>flowOptions,openCurrentOffers,readLocalEstimate,setOwner:onPlaceDestination,openCategory:openCategoryByValue,applyFilter:applyFlowOption,holdCatalog:()=>{let release;catalogReady=new Promise(resolve=>{release=resolve;});return rows=>{publishedLocations=rows;catalogReady=Promise.resolve();release();};},select:selectLocation,click:handlePlaceAction,opened,clickRail:(value,rail=rails.length-1)=>{const option=rails[rail]?.find(option=>option.value===value);if(option)railCallbacks[rail]?.(option);},readState:stateSnapshot,setFavorites:(value)=>{storedFavorites=value;},refreshSaved:()=>refreshSavedPlaceActions(),rails,messages,events,
         search:locations=>renderSearchPlaces(locations,"Resultados","query"),back:returnFromPlaceDetail,
         clickFlow:value=>{const option=flowOptions.find(option=>option.value===value);if(!option)throw Error("Missing flow option "+value);flowCallback?.(option);},
         openMembers:locations=>{openMarkerMembers(locations);const restore=closeMarkerList;return ()=>restore?.();},
@@ -945,6 +964,7 @@ function actualPlaceDetailConsumer(
         getRuntimeStatus:()=>exploreRuntimeStatusDescriptor,
         setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
         holdMarkers:()=>{let release;markerProviderReady=new Promise(resolve=>{release=resolve;});return ()=>{markerProviderReady=Promise.resolve();release();};},
+        gpsError:mode=>{document.defaultView.navigator.geolocation=mode==="unavailable"?undefined:{getCurrentPosition(_ok,fail){if(mode==="throw")throw Error();fail();}};},
         holdPosition:()=>{holdPosition=true;return ()=>{holdPosition=false;resolvePosition?.({coords:{latitude:-13.38,longitude:-38.91}});};},
         changeDestination:id=>{const oldValue=document.documentElement.getAttribute("data-destination-id");document.documentElement.dataset.destinationId=id;localeObserver.callback([{attributeName:"data-destination-id",oldValue}]);},
         changeLocale:locale=>{document.documentElement.lang=locale;localeObserver.callback([{attributeName:"lang"}]);},
@@ -1020,6 +1040,12 @@ function actualPlaceDetailConsumer(
     createExploreLocationDetailsCommand,
     resolveExploreLocationByName,
     getV1ExploreSubcategoryOptions,
+    scopedDiscovery,
+    mergeDiscovery,
+    selectedDiscovery,
+    discoveryOptionsForRail,
+    filterNotice,
+    restoreListFocus,
     discoveryMatches,
     resolveCategorySelection,
     morroV1SearchCatalog,
@@ -2935,6 +2961,11 @@ describe("canonical command lookup causality", () => {
       getV1ExploreLabel,
       getV1ExploreUiCopy,
       getV1ExploreSubcategoryOptions,
+      mergeDiscovery,
+      selectedDiscovery,
+      discoveryOptionsForRail,
+      filterNotice,
+      createExploreLocationDetailsCommand,
     };
     const body = `
     const noop = () => {};
@@ -2949,19 +2980,19 @@ describe("canonical command lookup causality", () => {
       replaceChildren(...els) { this.children = els; }
       addEventListener() {}
       querySelector() { return null; }
-      focus() {}
+      focus() {document.activeElement=this;}
     }
     const HTMLElement = Node, area = new Node();
     const document = { documentElement: { lang: "pt-BR" }, createElement: () => new Node(), getElementById: () => null };
     const MutationObserverCtor = class { constructor(cb) { this.change = cb; } };
     const currentLocale = () => normalizeAssistantVoiceLanguage(document.documentElement.lang);
-    const discoveryOptions=[];
+    const discoveryOptions=[],nearbyOrder=undefined;
     const scope = { destinationId: "itacare" };
     const contextualRailBack = new Node(), contextualRailScroll = new Node(), contextualRail = new Node();
     contextualRail.lastElementChild = contextualRailBack;
     const ASSISTANT_FLOW_RESULTS_ID = "results", ASSISTANT_FLOW_MESSAGE_ID = "message";
-    const assistantMessagesArea = () => area, runtimeLocations = () => [];
-    const hideMainMenu = noop, clearExploreRuntimeStatus = noop, emitStateChange = noop, focusPlaceList = noop;
+    const assistantMessagesArea = () => area, runtimeLocations = () => [{tags:["surf","mergulho","sunset","familiar","estrutura"]}];
+    const hideMainMenu = noop, clearExploreRuntimeStatus = noop, emitStateChange = noop, focusPlaceList = first=>first?.focus();
     const bindContextualSheet = noop, returnPremiumDetailActions = noop, layoutPremiumDetailActions = noop;
     const refreshCategoryPresentation = noop, destroyed = false;
     const activeCategory = { value: "beaches", label: "Praias" };
@@ -2972,6 +3003,7 @@ describe("canonical command lookup causality", () => {
     const renderLocationsOnMap = () => { mapWrites++; };
     ${declarations.join("\n")}
     renderPlaces([], "Para surf", [{ kind: "category", value: "beaches" }, { kind: "filter", value: "surf" }]);
+    if(document.activeElement!==contextualRailBack)throw Error("Empty results lost Back focus");
     const event = { stopImmediatePropagation: noop };
     const old = contextualRailBack.onclick;
     document.documentElement.lang = "he-IL";
@@ -3020,11 +3052,22 @@ describe("canonical command lookup causality", () => {
     const choices = Array.from({ length: 7 }, (_, i) => ({
       category: "beaches",
       destinationId: owner.id,
+      ...owner.center,
+      name: "Praia " + i,
+      sourceReference: "osm:node:" + (i + 1),
+      approximate: false,
+      positionKind: "node" as const,
       label: "Praia " + i + " · Dados não verificados",
       value: "itacare:osm:node:" + (i + 1),
       action: "source" as const,
       select,
     }));
+    consumer.setDiscoveryOptions(choices);
+    const closeGroup = consumer.openMembers(choices.slice(0, 2));
+    expect(consumer.readState().locationCount).toBe(2);
+    expect(consumer.getDiscoveryMembers()).toEqual(choices);
+    closeGroup();
+    consumer.setDiscoveryOptions([]);
     expect(consumer.openCategory("beaches")).toBe(true);
     await consumer.execute({ type: "show_all" });
     expect(consumer.readState().locationCount).toBe(0);
@@ -3048,6 +3091,11 @@ describe("canonical command lookup causality", () => {
     consumer.clickFlow("voltar_filtros");
     expect(consumer.readState().stage).toBe("filters");
     expect(consumer.readState().locationCount).toBe(7);
+    expect(consumer.flow().map((x) => x.value)).toEqual([
+      "proximo",
+      "ver todos",
+      "voltar_menu",
+    ]);
     await consumer.applyFilter(
       getV1ExploreSubcategoryOptions("beaches", "pt", owner.id).find(
         (o) => o.action === "filter",
@@ -3094,6 +3142,11 @@ describe("canonical command lookup causality", () => {
     const editorial = {
       destinationId: owner.id,
       category: "hotels",
+      ...owner.center,
+      locale: "pt-br",
+      sourceReference: "osm:node:91",
+      approximate: false,
+      name: "Raisis",
       value: "editorial:itacare:pt-br:osm:node:91",
       label: "Raisis",
       action: "editorial" as const,
@@ -3101,19 +3154,35 @@ describe("canonical command lookup causality", () => {
     };
     const source = {
       ...editorial,
+      sourceReference: "osm:node:94",
+      positionKind: "node" as const,
       value: "itacare:osm:node:94",
       action: "source" as const,
       name: "Raisis",
       label: "Raisis · Dados não verificados",
       select: vi.fn(),
     };
-    consumer.setDiscoveryOptions([editorial, source]);
+    consumer.setDiscoveryOptions([
+      {
+        ...source,
+        sourceReference: editorial.sourceReference,
+        value: "itacare:osm:node:91",
+      },
+      editorial,
+      source,
+      source,
+    ]);
     expect(consumer.openCategory("hotels")).toBe(true);
     await consumer.execute({ type: "show_all" });
     expect(consumer.getLocations()).toEqual([
       expect.objectContaining({ placeId: "place-c" }),
     ]);
     expect(consumer.readState().locationCount).toBe(3);
+    expect(consumer.getDiscoveryMembers()).toEqual([
+      expect.objectContaining({ placeId: "place-c" }),
+      editorial,
+      source,
+    ]);
     const commands = consumer.flow().map((x) => x.value);
     expect(commands).toEqual([
       createExploreLocationDetailsCommand(canonical.name),
@@ -3140,10 +3209,108 @@ describe("canonical command lookup causality", () => {
       ...commands.slice(0, 3),
       "voltar_menu",
     ]);
+    await consumer.execute({
+      type: "show_search_results",
+      query: "",
+      results: [canonical, canonical],
+    });
+    expect(consumer.readState().locationCount).toBe(3);
+    expect(consumer.flow().map((x) => x.value)).toEqual([
+      ...commands.slice(0, 3),
+      "voltar_menu",
+    ]);
     consumer.clickFlow(commands[0]!);
     await vi.waitFor(() => expect(consumer.snapshot().detailRequests).toBe(1));
     expect(consumer.opened).toEqual([]);
   });
+  it.each(["allowed", "denied", "unavailable", "throw", "stale"] as const)(
+    "shares one local ranking and rejects stale GPS (%s)",
+    async (mode) => {
+      const owner = {
+        id: "itacare",
+        center: { latitude: -14.28, longitude: -38.99 },
+        radiusMeters: 3000,
+        modules: { map: true },
+      };
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => null,
+        undefined,
+        true,
+        true,
+        owner,
+      );
+      const canonical = {
+        ...canonicalLocation("canonical"),
+        ...owner.center,
+        destinationId: owner.id,
+      };
+      c.holdCatalog()([canonical]);
+      const options = Array.from({ length: 14 }, (_, i) => ({
+        destinationId: owner.id,
+        category: "beaches",
+        name: "Beach " + i,
+        label: "Beach " + i,
+        ...owner.center,
+        latitude: owner.center.latitude + (i === 1 ? 0 : i * 0.0001),
+        sourceReference: "osm:node:" + (i + 1),
+        approximate: false,
+        select: vi.fn(),
+        ...(i === 0
+          ? {
+              action: "editorial" as const,
+              locale: "pt-br",
+              value: "editorial:itacare:pt-br:osm:node:1",
+            }
+          : {
+              action: "source" as const,
+              positionKind: "node" as const,
+              value: "itacare:osm:node:" + (i + 1),
+            }),
+      }));
+      const editorial = options[0]!;
+      c.setDiscoveryOptions(options);
+      expect(c.openCategory("beaches")).toBe(true);
+      expect(c.snapshot().positionRequests).toBe(0);
+      if (mode === "stale") {
+        const release = c.holdPosition();
+        const pending = c.execute({ type: "show_nearby" });
+        await vi.waitFor(() => expect(c.snapshot().positionRequests).toBe(1));
+        c.setDiscoveryOptions([editorial]);
+        release();
+        await pending;
+        expect(c.readState().stage).toBe("filters");
+        expect(c.getDiscoverySelection()).toEqual([editorial]);
+        return;
+      }
+      if (mode !== "allowed") c.gpsError(mode);
+      expect(await c.execute({ type: "show_nearby" })).toBe(true);
+      const rows = c.getDiscoveryMembers();
+      const expected =
+        mode === "allowed" ? options.slice(2).reverse() : options;
+      expect(c.getDiscoverySelection()).toEqual(expected);
+      expect(rows).toEqual(
+        mode === "allowed"
+          ? expected
+          : [expect.objectContaining({ placeId: "canonical" }), ...options],
+      );
+      expect(c.readState().locationCount).toBe(rows.length);
+      expect(
+        c
+          .flow()
+          .slice(0, -1)
+          .map((x) => x.value),
+      ).toEqual(
+        rows.map((item) =>
+          "action" in item
+            ? item.value
+            : createExploreLocationDetailsCommand(item.name),
+        ),
+      );
+      expect(c.snapshot().detailRequests).toBe(0);
+      expect(c.opened).toEqual([]);
+    },
+  );
   it("shares every mapped category with the rail without admitting commercial actions", async () => {
     const owner = {
       id: "ilheus",
@@ -3171,9 +3338,15 @@ describe("canonical command lookup causality", () => {
     const options = categories.map((category, i) => ({
       category,
       destinationId: owner.id,
+      name: "Mesmo nome",
       label: "Mesmo nome",
       value: "ilheus:osm:node:" + (i + 1),
-      action: i === 1 ? ("editorial" as const) : ("source" as const),
+      ...owner.center,
+      approximate: false,
+      sourceReference: "osm:node:" + (i + 1),
+      ...(i === 1
+        ? { action: "editorial" as const, locale: "pt-br" }
+        : { action: "source" as const, positionKind: "node" as const }),
       select: vi.fn(),
     }));
     consumer.setDiscoveryOptions(options);

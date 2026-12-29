@@ -1,3 +1,5 @@
+import type { ExploreMapLocation } from "./explore-locations-control.js";
+import type { Scope } from "./explore-canonical-identity.js";
 import type { AssistantLocale } from "@touristic/assistant";
 
 import {
@@ -214,6 +216,8 @@ export function getV1ExploreSubcategoryOptions(
   category: string,
   locale: AssistantLocale = "pt",
   destinationId?: string,
+  rows?: readonly MorroV1SearchCatalogItem[],
+  extra = 0,
 ): readonly V1ExploreOption[] {
   const specs = (
     SUBCATEGORY_SPECS as Readonly<Record<string, readonly FilterSpec[]>>
@@ -231,6 +235,18 @@ export function getV1ExploreSubcategoryOptions(
   }
   options.push(shared("seeAll", "all", "ver todos", "🗺️", locale));
   options.push(shared("backMenu", "back-menu", "voltar_menu", "🔙", locale));
+  if (destinationId && destinationId !== "morro-de-sao-paulo" && rows) {
+    return Object.freeze(
+      options.filter((o) => {
+        if (o.action === "back-menu") return true;
+        if (!rows.length && !extra) return false;
+        return (
+          o.action !== "filter" ||
+          filterV1ExploreLocations(category, o.value, rows, false).length > 0
+        );
+      }),
+    );
+  }
   return Object.freeze(options);
 }
 
@@ -267,6 +283,7 @@ export function filterV1ExploreLocations(
   category: string,
   rawFilter: string,
   locations: readonly MorroV1SearchCatalogItem[],
+  legacy = true,
 ): readonly MorroV1SearchCatalogItem[] {
   const filter = normalizeSearchText(rawFilter.replaceAll("_", " "));
   const matches = (location: MorroV1SearchCatalogItem): boolean => {
@@ -280,7 +297,7 @@ export function filterV1ExploreLocations(
       case "restaurants:pizza":
         return (
           hasTag(location, "pizza", "italiana") ||
-          nameIncludes(location, "pizza")
+          (legacy && nameIncludes(location, "pizza"))
         );
       case "restaurants:frutos do mar":
         return hasTag(location, "frutos do mar", "seafood");
@@ -312,15 +329,15 @@ export function filterV1ExploreLocations(
       case "hotels:pousada":
         return (
           hasTag(location, "pousada", "charme") ||
-          nameIncludes(location, "pousada")
+          (legacy && nameIncludes(location, "pousada"))
         );
       case "shops:roupa":
         return hasTag(location, "roupas", "moda");
       case "shops:supermercado":
         return (
           hasTag(location, "mercado", "alimentos") ||
-          nameIncludes(location, "super") ||
-          nameIncludes(location, "mercad")
+          (legacy && nameIncludes(location, "super")) ||
+          (legacy && nameIncludes(location, "mercad"))
         );
       case "shops:artesanato":
         return hasTag(location, "artesanato", "souvenir");
@@ -328,7 +345,8 @@ export function filterV1ExploreLocations(
         return hasTag(location, "bijuteria", "acessorios");
       case "shops:farmacia":
         return (
-          hasTag(location, "farmacia") || nameIncludes(location, "farmacia")
+          hasTag(location, "farmacia") ||
+          (legacy && nameIncludes(location, "farmacia"))
         );
       case "attractions:natureza":
         return hasTag(location, "natureza", "trilha");
@@ -375,7 +393,7 @@ export function filterV1ExploreLocations(
       case "transport:agencia":
         return hasTag(location, "agencia");
       default:
-        return true;
+        return legacy;
     }
   };
 
@@ -392,19 +410,23 @@ function haversineMeters(
   const toRadians = (value: number): number => (value * Math.PI) / 180;
   const deltaLatitude = toRadians(latitudeB - latitudeA);
   const deltaLongitude = toRadians(longitudeB - longitudeA);
-  const a =
+  const a = Math.min(
+    1,
     Math.sin(deltaLatitude / 2) ** 2 +
-    Math.cos(toRadians(latitudeA)) *
-      Math.cos(toRadians(latitudeB)) *
-      Math.sin(deltaLongitude / 2) ** 2;
+      Math.cos(toRadians(latitudeA)) *
+        Math.cos(toRadians(latitudeB)) *
+        Math.sin(deltaLongitude / 2) ** 2,
+  );
   return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function sortV1ExploreNearby(
-  locations: readonly MorroV1SearchCatalogItem[],
+export function sortV1ExploreNearby<
+  T extends { latitude: number; longitude: number },
+>(
+  locations: readonly T[],
   userPosition: Readonly<{ latitude: number; longitude: number }>,
   limit = 12,
-): readonly MorroV1SearchCatalogItem[] {
+): readonly T[] {
   return Object.freeze(
     [...locations]
       .sort(
@@ -458,6 +480,7 @@ export function resolveV1ExploreAppliedResult(
       category,
       option.value,
       locations,
+      !destinationId || destinationId === "morro-de-sao-paulo",
     );
     applied = filtered.length > 0;
     result = applied ? filtered : locations;
@@ -489,8 +512,94 @@ export function resolveV1ExploreAppliedResult(
   });
 }
 
-// Source-only geography has no tags or proximity ranking in the legacy catalog.
-// Never present a category fallback as a match for an unsupported attribute.
+export type DiscoveryOption = Readonly<
+  {
+    name: string;
+    destinationId: string;
+    category: string;
+    label: string;
+    value: string;
+    latitude: number;
+    longitude: number;
+    approximate: boolean;
+    sourceReference: string;
+    currentGeneration?(): boolean;
+    select(): void;
+  } & (
+    | { action: "source"; positionKind: "node" | "approximate-center" }
+    | { action: "editorial"; locale: string }
+  )
+>;
+
+export type DiscoveryMember = ExploreMapLocation | DiscoveryOption;
+
+// Identity comes from the validated destination/locale catalogs, never from labels or geometry.
+export function scopedDiscovery(
+  options: readonly DiscoveryOption[],
+  scope?: Scope,
+) {
+  if (!scope) return [];
+  const [w, s, e, n] = scope.bbox;
+  const rows = options.filter(
+    (item) =>
+      item.destinationId === scope.destinationId &&
+      item.latitude >= s &&
+      item.latitude <= n &&
+      item.longitude >= w &&
+      item.longitude <= e,
+  );
+  const verified = new Set(
+    rows.filter((r) => r.action === "editorial").map((r) => r.sourceReference),
+  );
+  const seen = new Set<string>();
+  return rows.filter((item) => {
+    if (
+      seen.has(item.value) ||
+      (item.action === "source" && verified.has(item.sourceReference))
+    )
+      return false;
+    seen.add(item.value);
+    return true;
+  });
+}
+
+const hints = {
+  pt: [
+    "Alguns locais não informam atributos para os filtros.",
+    "Nenhum passeio publicado.",
+    "Localização indisponível. Mostrando todos os locais desta categoria.",
+  ],
+  en: [
+    "Some places lack filter details.",
+    "No published tours.",
+    "Location unavailable. Showing all places in this category.",
+  ],
+  es: [
+    "Faltan datos de filtros para algunos lugares.",
+    "No hay excursiones publicadas.",
+    "Ubicación no disponible. Se muestran todos los lugares de la categoría.",
+  ],
+  he: [
+    "לחלק מהמקומות חסרים פרטי סינון.",
+    "לא פורסמו סיורים.",
+    "המיקום אינו זמין. מוצגים כל המקומות בקטגוריה.",
+  ],
+} as const;
+
+export function filterNotice(
+  category: string,
+  locale: AssistantLocale,
+  destinationId: string | undefined,
+  locations: readonly MorroV1SearchCatalogItem[],
+  extra: number,
+) {
+  if (!destinationId || destinationId === "morro-de-sao-paulo") return;
+  if (!locations.length && !extra)
+    return category === "tours" ? hints[locale][1] : undefined;
+  if (extra || locations.some((row) => !row.tags?.length))
+    return hints[locale][0];
+}
+
 export function resolveCategorySelection(
   category: string,
   label: string,
@@ -500,38 +609,58 @@ export function resolveCategorySelection(
     Readonly<{ latitude: number; longitude: number }> | null | undefined,
   destinationId: string | undefined,
   locale: AssistantLocale,
-  extraCount: number,
+  extra: readonly DiscoveryOption[],
 ) {
+  const copy = getV1ExploreUiCopy(locale);
+  if (option.action === "nearby") {
+    const ranked =
+      position &&
+      Math.abs(position.latitude) <= 90 &&
+      Math.abs(position.longitude) <= 180
+        ? sortV1ExploreNearby([...locations, ...extra], position)
+        : undefined;
+    const criteria: AppliedExploreCriterion[] = [
+      { kind: "category", value: category },
+    ];
+    if (ranked) criteria.push({ kind: "nearby", value: option.value });
+    return {
+      ranked,
+      criteria,
+      locations: ranked?.filter((row) => !("action" in row)) ?? locations,
+      message: ranked
+        ? copy.nearbyPrompt(label, ranked.length)
+        : copy.geoFallback(label, locations.length + extra.length),
+      notice: ranked ? undefined : hints[locale][2],
+    };
+  }
   const result = resolveV1ExploreAppliedResult(
     category,
     option,
     locations,
-    position,
+    undefined,
     destinationId,
   );
-  const copy = getV1ExploreUiCopy(locale);
-  if (option.action === "nearby")
-    return {
-      ...result,
-      message: position
-        ? copy.nearbyPrompt(label, result.locations.length)
-        : copy.geoFallback(label, locations.length + extraCount),
-    };
   const filter = option.label.replace(/^\S+\s/u, "");
-  if (
-    !result.applied &&
-    destinationId &&
-    destinationId !== "morro-de-sao-paulo" &&
-    (extraCount || !locations.length)
-  )
+  if (destinationId && destinationId !== "morro-de-sao-paulo") {
+    const found = result.applied ? result.locations : [];
     return {
-      locations: [],
-      criteria: [
-        ...result.criteria,
-        { kind: "filter" as const, value: option.value },
-      ],
-      message: copy.filterFound(label, 0, filter),
+      locations: found,
+      criteria: result.applied
+        ? result.criteria
+        : [
+            ...result.criteria,
+            { kind: "filter" as const, value: option.value },
+          ],
+      message: copy.filterFound(label, found.length, filter),
+      notice: filterNotice(
+        category,
+        locale,
+        destinationId,
+        locations,
+        extra.length,
+      ),
     };
+  }
   return {
     ...result,
     message: result.applied
@@ -540,15 +669,62 @@ export function resolveCategorySelection(
   };
 }
 
-/** Search against the published title only. Attribution and warning text are not terms. */
-export function discoveryMatches<
-  T extends {
-    destinationId: string;
-    category: string;
+export function selectedDiscovery(
+  options: readonly DiscoveryOption[],
+  criteria: readonly AppliedExploreCriterion[],
+  category: string | undefined,
+  ranked: readonly DiscoveryMember[] | undefined,
+) {
+  if (criteria.some((c) => c.kind === "nearby"))
+    return (
+      ranked?.filter(
+        (r): r is DiscoveryOption => "action" in r && options.includes(r),
+      ) ?? []
+    );
+  return criteria.length === 1 &&
+    criteria[0]?.kind === "category" &&
+    criteria[0].value === category
+    ? options
+    : [];
+}
+export function mergeDiscovery<T extends MorroV1SearchCatalogItem>(
+  locations: readonly T[],
+  extra: readonly DiscoveryOption[],
+  criteria: readonly AppliedExploreCriterion[],
+  ranked: readonly DiscoveryMember[] | undefined,
+) {
+  const members = [...locations, ...extra];
+  if (ranked && criteria.some((c) => c.kind === "nearby"))
+    members.sort((a, b) => ranked.indexOf(a) - ranked.indexOf(b));
+  return Object.freeze(members);
+}
+export function discoveryOptionsForRail<T extends MorroV1SearchCatalogItem>(
+  rows: readonly (T | DiscoveryOption)[],
+  command: (name: string) => string,
+  back: Readonly<{
     label: string;
-    name?: string;
-  },
->(
+    value: string;
+    action: "back-menu" | "back-filters";
+  }>,
+) {
+  const search = back.action === "back-menu";
+  return [
+    ...rows.map((item) =>
+      "action" in item
+        ? item
+        : Object.freeze({
+            label:
+              search && item.area ? item.name + " · " + item.area : item.name,
+            value: command(item.name),
+            action: "location" as const,
+            location: item,
+          }),
+    ),
+    back,
+  ];
+}
+/** Search against the published title only. Attribution and warning text are not terms. */
+export function discoveryMatches<T extends DiscoveryOption>(
   options: readonly T[],
   destinationId: string | undefined,
   selector: string | readonly AppliedExploreCriterion[],
@@ -557,7 +733,6 @@ export function discoveryMatches<
     query = "";
   if (typeof selector === "string") category = selector;
   else {
-    if (!selector.length) return [];
     for (const c of selector) {
       if (c.kind === "category" && !category) category = c.value;
       else if (c.kind === "search" && !query) {
@@ -569,7 +744,83 @@ export function discoveryMatches<
   return options.filter(
     (item) =>
       item.destinationId === destinationId &&
+      item.currentGeneration?.() !== false &&
       (!category || category === item.category) &&
-      (!query || normalizeSearchText(item.name ?? item.label).includes(query)),
+      (!query || normalizeSearchText(item.name).includes(query)),
   );
 }
+
+export function appliedMapFilterSummary(
+  dataset: Partial<Pick<DOMStringMap, "exploreState" | "exploreCriteria">>,
+) {
+  let criteria: readonly AppliedExploreCriterion[] = [];
+  try {
+    const parsed: unknown = JSON.parse(dataset.exploreCriteria ?? "[]");
+    if (
+      !Array.isArray(parsed) ||
+      !parsed.every(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          ["category", "filter", "nearby", "search"].includes(
+            String(Reflect.get(item, "kind")),
+          ) &&
+          typeof Reflect.get(item, "value") === "string",
+      )
+    ) {
+      return { phase: "error", criteria, count: null };
+    }
+    criteria = parsed;
+  } catch {
+    return { phase: "error", criteria, count: null };
+  }
+  return {
+    phase: dataset.exploreState ?? "unavailable",
+    criteria,
+    count: dataset.exploreState === "ready" ? criteria.length : null,
+  };
+}
+
+export function isBackToMenuValue(value: string): boolean {
+  const normalized = normalizeSearchText(value);
+  return [
+    "voltar ao menu",
+    "voltar ao menu principal",
+    "back to main menu",
+    "volver al menu",
+    "volver al menu principal",
+    "חזרה לתפריט",
+    "חזורה לתפריט",
+  ].includes(normalized);
+}
+
+export const restoreListFocus = (
+  rail: HTMLElement | null,
+  placeRailOffset: number,
+  first: HTMLButtonElement | null,
+  id?: string | null,
+  restoreFocus = true,
+) => {
+  const target =
+    id && rail && first?.parentElement === rail
+      ? Array.from(
+          rail.querySelectorAll<HTMLButtonElement>(
+            "button[data-canonical-place-id]",
+          ),
+        ).find(
+          (button) =>
+            !button.disabled && button.dataset.canonicalPlaceId === id,
+        )
+      : undefined;
+  if (!rail || !target) {
+    if (restoreFocus) first?.focus();
+    return;
+  }
+  rail.scrollLeft = placeRailOffset;
+  const bounds = rail.getBoundingClientRect();
+  const item = target.getBoundingClientRect();
+  if (item.left < bounds.left || item.right > bounds.right)
+    rail.scrollLeft +=
+      item.left + item.width / 2 - bounds.left - bounds.width / 2;
+  if (restoreFocus) target.focus({ preventScroll: true });
+};

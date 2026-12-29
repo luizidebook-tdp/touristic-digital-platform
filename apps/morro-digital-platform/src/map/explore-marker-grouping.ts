@@ -1,3 +1,9 @@
+import type { MapMarker, MapboxGlMapLike } from "@touristic/geospatial";
+import type {
+  DiscoveryOption,
+  ExploreMapLocation,
+} from "./explore-locations-control.js";
+
 export interface ProjectedMarkerMember {
   readonly key: string;
   readonly longitude: number;
@@ -86,6 +92,147 @@ export function groupProjectedMarkers<T extends ProjectedMarkerMember>(
       return Object.freeze({
         members: Object.freeze(indices.map((index) => sorted[index]!)),
         anchor: sorted[anchor]!,
+      });
+    }),
+  );
+}
+
+export type DatasetMember =
+  | ExploreMapLocation
+  | (DiscoveryOption & { latitude: number; longitude: number });
+
+export function groupDatasetMarkers(
+  locations: readonly ExploreMapLocation[],
+  registry: Map<string, readonly DatasetMember[]>,
+  prefix: string,
+  popup: boolean,
+  nativeMap: MapboxGlMapLike | undefined,
+  container: HTMLElement | null,
+  markerForLocation: (
+    location: ExploreMapLocation,
+    index: number,
+    popup: boolean,
+  ) => MapMarker,
+  clusterLabel: (count: number) => string,
+  choices: readonly DiscoveryOption[],
+  group = groupProjectedMarkers,
+): readonly MapMarker[] {
+  registry.clear();
+  const members: (ProjectedMarkerMember & { location: DatasetMember })[] = [];
+  const keys = new Set<string>();
+  for (const [index, location] of locations.entries()) {
+    const key =
+      "source" in location &&
+      location.source === "canonical" &&
+      location.placeId
+        ? JSON.stringify([
+            "canonical",
+            location.destinationId,
+            location.placeId,
+          ])
+        : prefix + ":" + index;
+    if (keys.has(key)) continue;
+    keys.add(key);
+    members.push({
+      key,
+      longitude: location.longitude,
+      latitude: location.latitude,
+      location,
+    });
+  }
+  for (const option of choices) {
+    const { latitude, longitude } = option;
+    if (
+      latitude === undefined ||
+      longitude === undefined ||
+      !(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)
+    )
+      continue;
+    const key = JSON.stringify([
+      option.destinationId,
+      option.action,
+      option.value,
+      option.sourceReference,
+      option.action === "source" ? option.positionKind : option.locale,
+    ]);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    members.push({
+      key,
+      longitude,
+      latitude,
+      location: option,
+    });
+  }
+  let groups = members.map((member) => ({
+    members: [member],
+    anchor: member,
+  }));
+  const projection = nativeMap?.project?.bind(nativeMap);
+  let supported = Boolean(
+    projection &&
+    typeof nativeMap?.on === "function" &&
+    typeof nativeMap?.off === "function",
+  );
+  if (supported && !popup) {
+    try {
+      groups = group(members, (coordinates) =>
+        projection!.call(nativeMap, coordinates),
+      ).map((group) => ({
+        members: [...group.members],
+        anchor: group.anchor,
+      }));
+    } catch {
+      supported = false;
+    }
+  }
+  container?.setAttribute(
+    "data-marker-grouping",
+    supported ? "projected" : "unavailable",
+  );
+  return Object.freeze(
+    groups.map((group) => {
+      const location = group.anchor.location;
+      const sameCategory = group.members.every(
+        (member) => member.location.category === location.category,
+      );
+      const category = sameCategory ? location.category : "mixed";
+      const id =
+        group.members.length > 1
+          ? `explore:${category}:cluster:${group.members.length}:${group.members.map((member) => member.key).join("|")}`
+          : "select" in location
+            ? "explore:" +
+              category +
+              ":" +
+              (location.action === "source" ? "osm-source" : location.action) +
+              ":" +
+              location.value
+            : "placeId" in location &&
+                location.placeId &&
+                "source" in location &&
+                location.source === "canonical"
+              ? markerForLocation(location, 0, popup).id
+              : `explore:${category}:member:${group.anchor.key}`;
+      registry.set(
+        id,
+        Object.freeze(group.members.map((member) => member.location)),
+      );
+      return Object.freeze({
+        ...("select" in location
+          ? {
+              position: {
+                latitude: location.latitude,
+                longitude: location.longitude,
+              },
+            }
+          : markerForLocation(location, 0, popup)),
+        id,
+        label:
+          group.members.length > 1
+            ? clusterLabel(group.members.length)
+            : "select" in location
+              ? (location.name ?? location.label)
+              : location.name,
       });
     }),
   );

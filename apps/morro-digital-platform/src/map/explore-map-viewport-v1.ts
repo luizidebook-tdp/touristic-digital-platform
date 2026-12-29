@@ -12,6 +12,13 @@ export interface ExploreMapViewportV1Controller {
 
 interface ExploreMapboxGlobal {
   readonly mapboxPrimaryInstance?: MapboxGlMapLike & {
+    fitDiscoverBounds?(
+      bounds: Bounds,
+      options: {
+        padding: ReturnType<typeof categoryViewportPadding>;
+        maxZoom: number;
+      },
+    ): boolean;
     fitBounds?(
       bounds: [[number, number], [number, number]],
       options?: {
@@ -54,6 +61,37 @@ function categoryViewportPadding(
     Math.max(dockHeight + 40, viewportHeight * 0.28),
   );
 
+  const width =
+    document.defaultView?.innerWidth ?? document.documentElement.clientWidth;
+  const rect = dock?.getBoundingClientRect?.();
+  if (
+    rect &&
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.top < viewportHeight &&
+    rect.bottom > 0
+  ) {
+    if (
+      width > viewportHeight &&
+      rect.left < width / 4 &&
+      rect.right + 160 < width
+    )
+      return {
+        left: Math.ceil(rect.right + 24),
+        right: 56,
+        top: 72,
+        bottom: 32,
+      };
+    return {
+      top: 80,
+      bottom: Math.min(
+        viewportHeight - 150,
+        Math.max(bottom, viewportHeight - rect.top + 24),
+      ),
+      left: 32,
+      right: 32,
+    };
+  }
   if (totalLocations >= 30) {
     return Object.freeze({ top: 80, bottom, left: 20, right: 20 });
   }
@@ -104,7 +142,7 @@ function datasetGeometry(
   const generation = Number(map.dataset.exploreDatasetGeneration);
   if (
     !Number.isSafeInteger(count) ||
-    count < 2 ||
+    count < 1 ||
     !Number.isSafeInteger(generation) ||
     generation <= 0
   )
@@ -128,6 +166,7 @@ function datasetGeometry(
       return null;
     const [[west, south], [east, north]] = bounds as Bounds;
     if (
+      (count === 1 && (west !== east || south !== north)) ||
       west < -180 ||
       east > 180 ||
       south < -90 ||
@@ -162,6 +201,23 @@ export function installExploreMapViewportV1({
   let destroyed = false;
   let frameScheduled = false;
   let lastSignature = "";
+  let restored = "";
+  let manualGeneration: string | undefined;
+  const manual = (event: Event) => {
+    if (
+      !mapElement ||
+      (event.type === "pointermove" && !(event as PointerEvent).buttons) ||
+      (event.type === "keydown" &&
+        !/^(Arrow(Up|Down|Left|Right)|[+=_-])$/.test(
+          (event as KeyboardEvent).key,
+        ))
+    )
+      return;
+    manualGeneration = mapElement.dataset.exploreDatasetGeneration;
+  };
+  const gestures = ["wheel", "pointermove", "dblclick", "keydown"];
+  for (const name of gestures)
+    mapElement?.addEventListener?.(name, manual, true);
 
   const reframe = (): void => {
     frameScheduled = false;
@@ -171,9 +227,12 @@ export function installExploreMapViewportV1({
     // current owner here, after both animation frames, so an older scheduled
     // dataset render cannot overwrite a return that happened in between.
     const cameraOwner = mapElement.dataset.exploreCameraOwner;
+    if (cameraOwner !== "restore") restored = "";
+    const returning =
+      cameraOwner === "restore" && mapElement.dataset.exploreStage === "places";
     if (
       mapElement.dataset.exploreStage === "detail" ||
-      (cameraOwner !== undefined && cameraOwner !== "dataset")
+      (cameraOwner !== undefined && cameraOwner !== "dataset" && !returning)
     )
       return;
 
@@ -200,6 +259,10 @@ export function installExploreMapViewportV1({
     if (newContract) {
       const geometry = datasetGeometry(mapElement);
       if (!geometry) return; // Present but partial/invalid never becomes legacy.
+      // The control already centers a lone catalog result at zoom 16.
+      // Only a discovery-only singleton needs a separate bounds fit.
+      if (geometry.count === 1 && mapElement.dataset.discoveryNative !== "true")
+        return;
       ({ bounds, count: expectedCount, identity: datasetIdentity } = geometry);
     } else {
       const category = mapElement.dataset.exploreCategory?.trim() ?? "";
@@ -220,7 +283,42 @@ export function installExploreMapViewportV1({
 
     const map = (globalThis as typeof globalThis & ExploreMapboxGlobal)
       .mapboxPrimaryInstance;
-    if (!map?.fitBounds) return;
+    if (!map?.fitBounds && !map?.fitDiscoverBounds) return;
+    const padding = categoryViewportPadding(document, expectedCount);
+    const generation = mapElement.dataset.exploreDatasetGeneration;
+    if (generation && generation === manualGeneration) return;
+    if (returning) {
+      if (!map.project || restored === datasetIdentity) return;
+      restored = datasetIdentity;
+      const rect = mapElement.getBoundingClientRect?.();
+      if (!rect?.width || !rect.height) return;
+      try {
+        const [[w, s], [e, n]] = bounds;
+        const corners: [number, number][] = [
+          [w, s],
+          [w, n],
+          [e, s],
+          [e, n],
+        ];
+        const pixels = corners.map((c) => map.project!(c));
+        if (
+          pixels.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))
+        )
+          return;
+        if (
+          pixels.every(
+            ({ x, y }) =>
+              x >= padding.left - 1 &&
+              x <= rect.width - padding.right + 1 &&
+              y >= padding.top - 1 &&
+              y <= rect.height - padding.bottom + 1,
+          )
+        )
+          return;
+      } catch {
+        return;
+      }
+    }
 
     const dockHeight = unifiedDock?.offsetHeight ?? 0;
     const viewportWidth =
@@ -237,17 +335,22 @@ export function installExploreMapViewportV1({
       viewportWidth,
       viewportHeight,
     ].join(":");
-    if (signature === lastSignature) return;
+    if (!returning && signature === lastSignature) return;
     lastSignature = signature;
 
-    map.fitBounds(bounds, {
-      padding: categoryViewportPadding(document, expectedCount),
-      pitch: expectedCount > 12 ? 30 : 35,
+    const options = {
+      padding,
+      retainPadding: false,
+      pitch: 0,
       bearing: 0,
-      duration: 2_000,
+      duration: 0,
       maxZoom: categoryMaxZoom(expectedCount),
       essential: true,
-    });
+    };
+    if (map.fitDiscoverBounds) {
+      if (["places", "filters"].includes(mapElement.dataset.exploreStage ?? ""))
+        map.fitDiscoverBounds(bounds, options);
+    } else map.fitBounds?.(bounds, options);
   };
 
   const scheduleReframe = (): void => {
@@ -309,6 +412,8 @@ export function installExploreMapViewportV1({
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      for (const name of gestures)
+        mapElement?.removeEventListener?.(name, manual, true);
       mapObserver?.disconnect();
       assistantObserver?.disconnect();
       dockObserver?.disconnect();
