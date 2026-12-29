@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-OSM-SOURCE-20261229-R1",
   "objective": "view-destination-scoped-osm-source-in-control-center-read-only",
-  "baseSha": "5537deb5a3aced37f9369a4e37806bb3c0f90fa0",
+  "baseSha": "b2bca90cd384033191f1cb667156bde701ff245b",
   "branch": "feat/cc-osm-source-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

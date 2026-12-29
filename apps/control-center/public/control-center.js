@@ -548,6 +548,13 @@ async function renderOverview() {
 
 globalThis.addEventListener("md:destination-context-changed", () => {
   if (state.view === "overview") void render("overview");
+  else if (state.view === "content") {
+    const route = parseControlCenterHash(
+      globalThis.location.hash,
+      readControlCenterPreferences().defaultView,
+    );
+    if (route.view === "content" && !route.detail) void render("content");
+  }
 });
 
 async function renderUsers(userId) {
@@ -3945,6 +3952,236 @@ function bindOsmDraft(form, scope, creator, current) {
   });
 }
 
+const osmSourceCategories = Object.freeze({
+  beaches: "Praias",
+  restaurants: "Restaurantes",
+  hotels: "Hospedagem",
+  attractions: "Atrações",
+  nightlife: "Vida noturna",
+  shops: "Lojas",
+  transport: "Transporte",
+});
+let osmSourceRequest = null;
+
+function cancelOsmSourceRequest() {
+  osmSourceRequest?.abort();
+  osmSourceRequest = null;
+}
+
+function osmSourceIso(value) {
+  return (
+    typeof value === "string" &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  );
+}
+
+function validOsmSourcePage(page, id) {
+  const s = page?.source;
+  const refs = new Set();
+  return (
+    page?.destinationId === id &&
+    typeof page.collectionVersion === "string" &&
+    /^[a-f0-9]{64}$/u.test(page.collectionVersion) &&
+    ["fresh", "stale"].includes(page.availability) &&
+    s?.provider === "openstreetmap" &&
+    s.license === "ODbL-1.0" &&
+    s.attribution === "© OpenStreetMap contributors" &&
+    s.attributionUrl === "https://www.openstreetmap.org/copyright" &&
+    osmSourceIso(s.receivedAt) &&
+    osmSourceIso(s.sourceReportedSnapshotAt) &&
+    Array.isArray(page.items) &&
+    page.items.length <= 100 &&
+    (page.nextCursor === null ||
+      (typeof page.nextCursor === "string" &&
+        /^[A-Za-z0-9_-]{1,512}$/u.test(page.nextCursor) &&
+        page.items.length === 100)) &&
+    page.items.every((p) => {
+      if (
+        p?.kind !== "osm-source-reported" ||
+        typeof p.sourceReference !== "string" ||
+        !/^osm:(node|way|relation):[1-9][0-9]{0,15}$/u.test(
+          p.sourceReference,
+        ) ||
+        refs.has(p.sourceReference) ||
+        !Number.isSafeInteger(p.osmVersion) ||
+        p.osmVersion < 1 ||
+        typeof p.title !== "string" ||
+        !p.title.trim() ||
+        p.title.length > 220 ||
+        typeof p.category !== "string" ||
+        !Object.hasOwn(osmSourceCategories, p.category) ||
+        !Number.isFinite(p.latitude) ||
+        Math.abs(p.latitude) > 90 ||
+        !Number.isFinite(p.longitude) ||
+        Math.abs(p.longitude) > 180 ||
+        p.positionKind !==
+          (p.sourceReference.startsWith("osm:node:")
+            ? "node"
+            : "approximate-center")
+      )
+        return false;
+      refs.add(p.sourceReference);
+      return true;
+    })
+  );
+}
+
+function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
+  if (!panel) return;
+  cancelOsmSourceRequest();
+  const status = panel.querySelector('[role="status"]');
+  const rows = panel.querySelector("tbody");
+  const table = panel.querySelector(".table-wrap");
+  const next = panel.querySelector("[data-osm-next]");
+  const restart = panel.querySelector("[data-osm-restart]");
+  const source = panel.querySelector("[data-osm-source]");
+  const id = scope?.destinationId;
+  const actor = state.adminSession?.actor;
+  if (
+    !actorHasCapability("content.read") ||
+    actor?.status !== "active" ||
+    state.adminSession?.support
+  ) {
+    status.textContent = "Consulta indisponível neste acesso.";
+    return;
+  }
+  if (
+    scope?.scope !== "destination" ||
+    !destinations.some((d) => d.id === id && d.status === "active")
+  ) {
+    status.textContent =
+      "Selecione um destino ativo para consultar os locais do mapa.";
+    return;
+  }
+  const checkAuth = auth.captureAuthGuard();
+  const current = () => {
+    try {
+      checkAuth();
+    } catch {
+      return false;
+    }
+    return (
+      panel.isConnected &&
+      isCurrent() &&
+      sameContentCreateScope(scope, contentCreateScope()) &&
+      state.adminSession?.actor?.id === actor.id &&
+      state.adminSession?.actor?.status === "active" &&
+      !state.adminSession?.support &&
+      actorHasCapability("content.read")
+    );
+  };
+  let version = null;
+  let cursor = null;
+  let pageNumber = 0;
+  const clear = () => {
+    rows.replaceChildren();
+    table.hidden = true;
+    source.textContent = "";
+    next.disabled = true;
+  };
+  async function load(requestCursor = null) {
+    if (!current()) return;
+    cancelOsmSourceRequest();
+    const controller = new AbortController();
+    osmSourceRequest = controller;
+    const live = () =>
+      current() &&
+      osmSourceRequest === controller &&
+      !controller.signal.aborted;
+    clear();
+    restart.disabled = true;
+    panel.setAttribute("aria-busy", "true");
+    status.textContent = "Carregando locais informados pela fonte…";
+    try {
+      // This bbox only filters the server's already bounded, owner-scoped
+      // collection. It neither expands the source radius nor starts a fetch.
+      const params = new URLSearchParams({
+        projection: "osm-source",
+        destinationId: id,
+        locale: "pt-br",
+        bbox: "-180,-90,180,90",
+        limit: "100",
+      });
+      if (requestCursor) params.set("cursor", requestCursor);
+      const response = await globalThis.fetch(
+        `/d/${encodeURIComponent(id)}/api/places/v1/map?${params}`,
+        {
+          method: "GET",
+          credentials: "omit",
+          cache: "no-store",
+          redirect: "error",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        },
+      );
+      if (!live()) return;
+      if (!response.ok) {
+        status.textContent =
+          response.status === 404
+            ? "Fonte não habilitada para este destino."
+            : response.status === 409
+              ? "A coleção mudou. Atualize desde o início."
+              : "Fonte temporariamente indisponível.";
+        cursor = null;
+        version = null;
+        pageNumber = 0;
+        return;
+      }
+      const page = await response.json();
+      if (!live()) return;
+      if (
+        !validOsmSourcePage(page, id) ||
+        (requestCursor &&
+          (page.collectionVersion !== version ||
+            page.nextCursor === requestCursor)) ||
+        pageNumber >= 20 ||
+        (pageNumber === 19 && page.nextCursor !== null)
+      )
+        throw Error("OSM_SOURCE_RESPONSE_INVALID");
+      version = page.collectionVersion;
+      cursor = page.nextCursor;
+      pageNumber++;
+      source.textContent = `Fonte de ${page.source.sourceReportedSnapshotAt} · recebida ${page.source.receivedAt} · ${page.availability === "stale" ? "dados desatualizados" : "dados recentes"}.`;
+      rows.innerHTML = page.items
+        .map(
+          (p) =>
+            `<tr><td><strong>${escapeHtml(p.title)}</strong><br><small>${escapeHtml(p.sourceReference)} · v${escapeHtml(p.osmVersion)}</small></td><td>${escapeHtml(osmSourceCategories[p.category])}</td><td>${escapeHtml(p.latitude)}, ${escapeHtml(p.longitude)}<br><small>${p.positionKind === "node" ? "Ponto informado" : "Centro aproximado"}</small></td></tr>`,
+        )
+        .join("");
+      table.hidden = page.items.length === 0;
+      next.disabled = !cursor;
+      status.textContent = page.items.length
+        ? `Página ${pageNumber} · ${page.items.length} locais (não verificados).`
+        : "Nenhum local retornado pela fonte nesta coleção.";
+    } catch {
+      if (live()) {
+        clear();
+        cursor = null;
+        version = null;
+        pageNumber = 0;
+        status.textContent =
+          "Não foi possível confirmar os dados da fonte. Atualize desde o início.";
+      }
+    } finally {
+      if (live()) {
+        panel.setAttribute("aria-busy", "false");
+        restart.disabled = false;
+      }
+    }
+  }
+  next.addEventListener("click", () => {
+    if (cursor && !next.disabled) return load(cursor);
+  });
+  restart.addEventListener("click", () => {
+    version = null;
+    cursor = null;
+    pageNumber = 0;
+    return load();
+  });
+  return load();
+}
+
 async function renderContent(contentId) {
   const isCurrent = captureRenderGuard();
   const canManage = actorHasCapability("content.manage");
@@ -4175,8 +4412,27 @@ async function renderContent(contentId) {
               : ""
           }
         </section>
-      </div>`;
+      </div>
+      ${
+        actorHasCapability("content.read")
+          ? `<section id="osm-source-panel" class="card section-card" aria-labelledby="osm-source-title">
+            <div class="section-title"><h2 id="osm-source-title">Locais informados pelo OpenStreetMap</h2></div>
+            <p>Somente consulta. Dados da fonte, não são fichas editoriais ou comerciais verificadas.</p>
+            <p data-osm-source></p>
+            <p><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · ODbL 1.0</p>
+            <p role="status" aria-live="polite">Carregando…</p>
+            <div class="table-wrap" tabindex="0" hidden><table><caption>Locais OSM deste destino</caption><thead><tr><th scope="col">Local informado</th><th scope="col">Categoria</th><th scope="col">Posição informada</th></tr></thead><tbody></tbody></table></div>
+            <div class="section-title"><button type="button" class="secondary-button" data-osm-restart disabled>Atualizar consulta</button><button type="button" class="secondary-button" data-osm-next disabled>Próxima página</button></div>
+          </section>`
+          : ""
+      }`;
 
+    bindOsmSourcePanel(
+      document.querySelector("#osm-source-panel"),
+      creationScope,
+      destinations,
+      isCurrentCreation,
+    );
     if (canDraftOsm)
       bindOsmDraft(
         document.querySelector("#osm-draft-form"),
@@ -5223,6 +5479,7 @@ async function renderSupport() {
 }
 
 async function render(view, detail) {
+  cancelOsmSourceRequest();
   renderGeneration += 1;
   const isCurrent = captureRenderGuard();
   state.view = view;
