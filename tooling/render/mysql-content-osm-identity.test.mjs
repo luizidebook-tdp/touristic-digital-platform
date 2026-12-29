@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   checkOsmProvision,
+  osmStoragePreflight,
   inspectOsmIdentity,
   provisionOsmDraft,
   provisionOsmVerification,
@@ -254,7 +255,7 @@ async function sandbox(t) {
   const calls = [];
   // Map only absolute deployment paths into this test's private directory.
   // Descriptor-relative operations and hard links use the actual kernel.
-  for (const method of ["realpath", "open", "lstat"]) {
+  for (const method of ["realpath", "open", "lstat", "access"]) {
     const original = fs[method];
     t.mock.method(fs, method, async (path, ...args) => {
       if (path.startsWith(root + "/")) return original(path, ...args);
@@ -861,4 +862,54 @@ test("verification provision: conflicting private proof never overwritten", asyn
   await assert.rejects(v.run());
   assert.equal(await fs.readFile(outputProof, "utf8"), "conflict");
   assert.ok(!(await fs.readdir(s.out)).includes(v.name));
+});
+
+test("staging storage diagnostic is read-only, pinned, verifies both hashes and rejects substitutions", async (t) => {
+  const { root, src, out, calls } = await sandbox(t);
+  const { bytes, json, name, binding } = capture();
+  const probe = () => osmStoragePreflight("/code", "/files");
+  const configure = (binding) => {
+    process.env.CONTENT_OSM_PRIVATE_JSON = JSON.stringify({
+      policy: "authorized-bindings-v1",
+      directory: output,
+      prepare: { binding },
+    });
+  };
+  configure({ ...binding, sourceReference: "osm:node:../secret" });
+  assert.equal((await probe()).stage, "config");
+  assert.deepEqual(calls, []);
+  configure(binding);
+  process.env.CONTENT_OSM_PROVISION_ENABLED = "0";
+  assert.equal(await probe(), null);
+  assert.deepEqual(calls, []);
+  process.env.CONTENT_OSM_PROVISION_ENABLED = "1";
+  const path = join(root, "etc/secrets", name);
+  await fs.writeFile(src, json);
+  await fs.writeFile(path, bytes);
+  const result = await probe();
+  assert.equal(result.parentWritable, true);
+  assert.equal(result.rawMatch, true);
+  assert.equal(result.envelopeMatch, true);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /fixture|sample|overpass|[a-f0-9]{64}|\/etc|\/var/u,
+  );
+  await fs.writeFile(path, "wrong");
+  assert.equal((await probe()).stage, "raw-hash");
+  await fs.writeFile(src, "wrong");
+  assert.equal((await probe()).stage, "envelope-hash");
+  await fs.unlink(src);
+  await fs.symlink(path, src);
+  assert.equal((await probe()).code, "ELOOP");
+  await assert.rejects(fs.stat(out), { code: "ENOENT" });
+});
+test("callback reports only the stage and an allowlisted errno on failed open", async (t) => {
+  const { src, run } = await sandbox(t);
+  await fs.unlink(src);
+  const logs = [];
+  t.mock.method(console, "warn", (s) => logs.push(JSON.parse(s)));
+  await assert.rejects(run());
+  assert.deepEqual(logs, [
+    { event: "osm.storage.provision", stage: "envelope-read", code: "ENOENT" },
+  ]);
 });

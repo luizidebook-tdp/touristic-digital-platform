@@ -58,7 +58,7 @@ const canonicalConfigs = Object.freeze({
 });
 const accountAppend = Object.freeze({
   "etc/passwd": "nonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n",
-  "etc/group": "nonroot:x:65532:\n",
+  "etc/group": "nonroot:x:65532:\nrender-secrets:x:1000:nonroot\n",
 });
 const forbiddenPaths = [
   "bin/sh",
@@ -289,8 +289,17 @@ export function copyPackagePayloads({ sourceRoot, targetRoot, records }) {
 }
 
 export function appendNonrootIdentity(root) {
-  for (const [relative, suffix] of Object.entries(accountAppend)) {
+  const overlays = Object.entries(accountAppend).map(([relative, suffix]) => {
+    const group = relative === "etc/group";
     const path = join(root, relative);
+    const stat = lstatSync(path);
+    assert.ok(
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        stat.uid === process.getuid() &&
+        !(stat.mode & 0o022),
+      "RUNTIME_ACCOUNT_FILE_UNSAFE",
+    );
     const original = readFileSync(path, "utf8");
     assert.ok(original.endsWith("\n"), "RUNTIME_ACCOUNT_FILE_INVALID");
     assert.ok(
@@ -299,11 +308,22 @@ export function appendNonrootIdentity(root) {
         .split("\n")
         .every((line) => {
           const fields = line.split(":");
-          return fields[0] !== "nonroot" && fields[2] !== "65532";
+          return (
+            fields[0] !== "nonroot" &&
+            Number(fields[2]) !== 65532 &&
+            (group
+              ? fields[0] !== "render-secrets" &&
+                Number(fields[2]) !== 1000 &&
+                !fields[3].split(",").includes("nonroot")
+              : ![65532, 1000].includes(Number(fields[3])))
+          );
         }),
       "RUNTIME_ACCOUNT_ALREADY_PRESENT",
     );
-    writeFileSync(path, original + suffix);
+    return [path, original + suffix];
+  });
+  for (const [path, content] of overlays) {
+    writeFileSync(path, content);
   }
 }
 
@@ -341,6 +361,12 @@ export function composeRuntimeRoot({ sourceRoot = "/", destination }) {
   const database = records.map((record) => record.raw).join("\n\n") + "\n\n";
   mkdirSync(dirname(join(target, installedPath)), { recursive: true });
   writeFileSync(join(target, installedPath), database, { mode: 0o644 });
+  for (const path of Object.keys(accountAppend))
+    assert.equal(
+      owned.get(path),
+      "alpine-baselayout-data",
+      "RUNTIME_ACCOUNT_OWNER",
+    );
   appendNonrootIdentity(target);
   mkdirSync(join(target, "nodejs/bin"), { recursive: true });
   symlinkSync("/usr/bin/node", join(target, "nodejs/bin/node"));
@@ -442,6 +468,11 @@ function verifyReadablePayload(root, records) {
 export function verifyRuntime() {
   assert.equal(process.getuid(), 65532, "RUNTIME_UID_MISMATCH");
   assert.equal(process.getgid(), 65532, "RUNTIME_GID_MISMATCH");
+  assert.deepEqual(
+    new Set(process.getgroups()),
+    new Set([1000, 65532]),
+    "RUNTIME_GROUPS_MISMATCH",
+  );
   assert.equal(
     userInfo().username,
     "nonroot",
@@ -473,6 +504,12 @@ export function verifyRuntime() {
     "/usr/bin/node",
     "RUNTIME_NODE_ALIAS",
   );
+  for (const [path, append] of Object.entries(accountAppend))
+    assert.deepEqual(
+      manifest.configurationOverlays[path],
+      { append },
+      "RUNTIME_ACCOUNT_MANIFEST",
+    );
   const fileScope = verifyReadablePayload("/", records);
   assertNoRuntimeTools("/");
   assert.equal(

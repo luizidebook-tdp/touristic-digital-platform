@@ -33,7 +33,7 @@ const modern = historical(
 test("checked-in Dockerfile must match the exact trusted runtime contract", () => {
   const state = validateReleaseContainerEntrypoint(canonical);
   assert.equal(state.runtime, "scratch");
-  assert.equal(state.nonrootUser, "65532:65532");
+  assert.equal(state.nonrootUser, "nonroot");
   assert.equal(state.composition, "alpine-3.22-pinned-node22");
 });
 
@@ -108,7 +108,12 @@ for (const [label, from, to] of [
     'RUN ["/nodejs/bin/node", "/app/tooling/quality/runtime-image-composition.mjs", "verify"]',
     "# verification omitted",
   ],
-  ["root final user", "USER 65532:65532", "USER 0:0"],
+  ["root final user", "USER nonroot", "USER 0:0"],
+  [
+    "explicit group drops supplementary access",
+    "USER nonroot",
+    "USER 65532:65532",
+  ],
   [
     "different executable",
     'ENTRYPOINT ["/nodejs/bin/node"]',

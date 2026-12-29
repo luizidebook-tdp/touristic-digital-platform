@@ -21,6 +21,7 @@ import {
   readCheckedPayload,
   selectRuntimeRecords,
   validatePayloadAcl,
+  verifyRuntime,
 } from "./runtime-image-composition.mjs";
 
 const identity =
@@ -292,10 +293,42 @@ test("named nonroot overlays append to original passwd/group and reject identity
   );
   assert.equal(
     readFileSync(join(context.targetRoot, "etc/group"), "utf8"),
-    group + "nonroot:x:65532:\n",
+    group + "nonroot:x:65532:\nrender-secrets:x:1000:nonroot\n",
   );
   assert.throws(
     () => appendNonrootIdentity(context.targetRoot),
     /RUNTIME_ACCOUNT_ALREADY_PRESENT/u,
   );
+});
+
+test("reserved group name, gid, primary assignment and stray memberships fail before either overlay", (t) => {
+  const { targetRoot: root } = fixture(t);
+  mkdirSync(join(root, "etc"));
+  for (const [user, entry] of [
+    ["", "other:x:1000:"],
+    ["", "render-secrets:x:99:"],
+    ["", "other:x:88:foo,nonroot"],
+    ["other:x:88:1000::/:/bin/sh\n", ""],
+  ]) {
+    const passwd = "root:x:0:0:root:/root:/bin/ash\n" + user;
+    const group = "root:x:0:\n" + (entry ? entry + "\n" : "");
+    writeFileSync(join(root, "etc/passwd"), passwd);
+    writeFileSync(join(root, "etc/group"), group);
+    assert.throws(
+      () => appendNonrootIdentity(root),
+      /RUNTIME_ACCOUNT_ALREADY_PRESENT/u,
+    );
+    assert.equal(readFileSync(join(root, "etc/passwd"), "utf8"), passwd);
+    assert.equal(readFileSync(join(root, "etc/group"), "utf8"), group);
+  }
+});
+
+test("runtime identity rejects missing, root or unrelated groups before reading payload", (t) => {
+  t.mock.method(process, "getuid", () => 65532);
+  t.mock.method(process, "getgid", () => 65532);
+  let groups;
+  t.mock.method(process, "getgroups", () => groups);
+  for (groups of [[], [65532], [1000], [0, 1000, 65532], [1000, 65532, 2000]]) {
+    assert.throws(() => verifyRuntime(), /RUNTIME_GROUPS_MISMATCH/u);
+  }
 });
