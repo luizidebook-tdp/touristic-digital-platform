@@ -1,5 +1,21 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-OSM-SOURCE-20261229-R1": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/cc-osm-source-20261229-r1",
+      "baseSha": "5537deb5a3aced37f9369a4e37806bb3c0f90fa0",
+      "paths": [
+        "apps/control-center/public/control-center.js",
+        "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
+        ".morro/changesets/MD-CC-OSM-SOURCE-20261229-R1.json"
+      ],
+      "domains": ["auth"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-29T21:27:49.807Z"
+    }
+  }
 }
