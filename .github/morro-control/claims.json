@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/osm-facts-v1-20261229-r1",
-      "baseSha": "5c930d0e8c772337d6e834923393d3816f326d25",
+      "baseSha": "45680c94e60d119a8e99883d60c67f60b42065d7",
       "paths": [
         "tooling/render/osm-source-overlay-runtime.mjs",
         "tooling/ci/osm-source-overlay-runtime.test.mjs",
