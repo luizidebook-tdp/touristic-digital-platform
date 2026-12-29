@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-OSM-RENDER-GID-20261229-R1",
+  "objective": "retain-nonroot-runtime-identity-with-exact-render-supplementary-group-and-sanitized-read-only-staging-osm-storage-diagnostics",
+  "baseSha": "be844e85100a9e8304a161719419c4f703ba2352",
+  "branch": "fix/osm-render-gid-20261229-r1",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "Dockerfile",
+      "apps/morro-digital-platform/tooling/dev-server.mjs",
+      "tooling/quality/release-container-entrypoint.mjs",
+      "tooling/quality/release-container-entrypoint.test.mjs",
+      "tooling/quality/runtime-image-composition.mjs",
+      "tooling/quality/runtime-image-composition.test.mjs",
+      "tooling/render/mysql-content-osm-identity.mjs",
+      "tooling/render/mysql-content-osm-identity.test.mjs",
+      ".morro/changesets/MD-OSM-RENDER-GID-20261229-R1.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "render-nonroot-group-and-osm-storage",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/release-container-entrypoint.test.mjs",
+          "tooling/quality/runtime-image-composition.test.mjs",
+          "tooling/render/mysql-content-osm-identity.test.mjs",
+          "tooling/ci/runtime-image-contract.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
