@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
@@ -133,17 +134,109 @@ export async function readOsmNode(dir, binding) {
   }
 }
 
-async function readEvidence(dir, b, id, local, report) {
+// Transport is optional, but never falls through to mounted secrets once set.
+// Only the canonical staging web entry point may consume the two ordered blobs.
+function transport() {
+  const value = process.env.CONTENT_OSM_TRANSPORT_JSON;
+  if (value === undefined) return null;
+  requireProof(
+    osmProvisionEnabled() &&
+      process.env.RENDER_SERVICE_TYPE === "web" &&
+      process.argv[1] ===
+        "/app/apps/morro-digital-platform/tooling/dev-server.mjs" &&
+      Buffer.byteLength(value) <= 32768,
+  );
+  const data = parseEvidence(Buffer.from(value));
+  requireProof(
+    fieldsOnly(data, ["schema", "kind", "binding", "blobs"]) &&
+      data.schema === "osm-transport-v1" &&
+      ["draft", "verification"].includes(data.kind) &&
+      Array.isArray(data.blobs) &&
+      data.blobs.length === 2,
+  );
+  const config = parseEvidence(
+    Buffer.from(process.env.CONTENT_OSM_PRIVATE_JSON ?? ""),
+  );
+  requireProof(
+    config?.policy === "authorized-bindings-v1" &&
+      config.directory === directory,
+  );
+  const draft = data.kind === "draft";
+  const b = draft
+    ? config.prepare?.binding
+    : Array.isArray(config.review) && config.review.length === 1
+      ? config.review[0]
+      : null;
+  const keys = draft ? draftKeys : reviewKeys;
+  requireProof(
+    b &&
+      Object.keys(b).sort().join(",") === keys &&
+      isDeepStrictEqual(data.binding, b) &&
+      typeof b.sourceReference === "string" &&
+      /^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference) &&
+      digest(b.fileSha256) &&
+      digest(b.rawSha256) &&
+      positive(b.osmVersion),
+  );
+  const files = data.blobs.map((blob, i) => {
+    requireProof(
+      fieldsOnly(blob, ["sha256", "base64"]) &&
+        digest(blob.sha256) &&
+        typeof blob.base64 === "string",
+    );
+    const bytes = Buffer.from(blob.base64, "base64");
+    requireProof(
+      bytes.length > 0 &&
+        bytes.length <= (i === 0 ? 16384 : rawLimit) &&
+        bytes.toString("base64") === blob.base64 &&
+        sha(bytes) === blob.sha256,
+    );
+    return { bytes };
+  });
+  requireProof(
+    data.blobs[0].sha256 === (draft ? b.fileSha256 : b.verificationSha256) &&
+      (!draft || data.blobs[1].sha256 === b.rawSha256),
+  );
+  return { kind: data.kind, binding: b, files };
+}
+
+async function readDraftSource(input, b, report) {
+  const id = b.sourceReference.slice(9);
+  if (input) {
+    requireProof(input.kind === "draft" && isDeepStrictEqual(input.binding, b));
+    const evidence = await readEvidence(
+      null,
+      b,
+      id,
+      false,
+      report,
+      input.files,
+    );
+    requireProof(evidence?.raw && evidence.snapshot?.title === b.title);
+    return evidence;
+  }
+  const secrets = await openDir(source, source);
+  try {
+    return await readEvidence(secrets, b, id, false, report);
+  } finally {
+    await secrets.close();
+  }
+}
+
+async function readEvidence(dir, b, id, local, report, files) {
   const name = local ? id + ".json" : "osm-node-" + id + ".json";
   if (report) {
     report.stage = "envelope-read";
-    report.envelope = metadata(await fs.lstat(join(pinned(dir), name)));
+    if (!files)
+      report.envelope = metadata(await fs.lstat(join(pinned(dir), name)));
   }
-  const envelope = await readBounded(join(pinned(dir), name));
+  const envelope = files
+    ? files[0]
+    : await readBounded(join(pinned(dir), name));
   if (!envelope) return null;
   const { bytes, stat } = envelope;
   if (report) {
-    report.envelope = metadata(stat);
+    if (!files) report.envelope = metadata(stat);
     report.stage = "envelope-hash";
   }
   if (sha(bytes) !== b.fileSha256) return null;
@@ -198,13 +291,16 @@ async function readEvidence(dir, b, id, local, report) {
     const name = "overpass-" + r.rawSha256 + ".json";
     if (report) {
       report.stage = "raw-read";
-      report.raw = metadata(await fs.lstat(join(pinned(dir), name)));
+      if (!files)
+        report.raw = metadata(await fs.lstat(join(pinned(dir), name)));
     }
-    const file = await readBounded(join(pinned(dir), name), rawLimit);
+    const file = files
+      ? files[1]
+      : await readBounded(join(pinned(dir), name), rawLimit);
     if (!file) return null;
     if (local) privateMode(file.stat, 0o600);
     if (report) {
-      report.raw = metadata(file.stat);
+      if (!files) report.raw = metadata(file.stat);
       report.stage = "raw-hash";
     }
     if (file.bytes.length !== r.rawBytes || sha(file.bytes) !== r.rawSha256)
@@ -268,6 +364,11 @@ const verificationTuple = [
   "fileSha256",
   "rawSha256",
 ];
+const draftKeys =
+  "destinationId,documentId,fileSha256,locale,osmVersion,rawSha256,sourceReference,title";
+const reviewKeys = [...verificationTuple, "verificationSha256"]
+  .sort()
+  .join(",");
 const verificationFields = [
   ...verificationTuple,
   "schema",
@@ -342,9 +443,9 @@ function validateSnapshotVerification(record, binding, evidence) {
   return record;
 }
 
-async function readVerificationPair(dir, binding, evidence, local) {
+async function readVerificationPair(dir, binding, evidence, local, files) {
   const name = "verification-" + binding.verificationSha256 + ".json";
-  const file = await readBounded(join(pinned(dir), name));
+  const file = files ? files[0] : await readBounded(join(pinned(dir), name));
   if (!file || sha(file.bytes) !== binding.verificationSha256) return null;
   if (local) privateMode(file.stat, 0o600);
   const record = validateSnapshotVerification(
@@ -354,7 +455,9 @@ async function readVerificationPair(dir, binding, evidence, local) {
   );
   if (!record) return null;
   const proofName = "verification-evidence-" + record.independentEvidenceSha256;
-  const proof = await readBounded(join(pinned(dir), proofName), rawLimit);
+  const proof = files
+    ? files[1]
+    : await readBounded(join(pinned(dir), proofName), rawLimit);
   if (!proof || sha(proof.bytes) !== record.independentEvidenceSha256)
     return null;
   if (local) privateMode(proof.stat, 0o600);
@@ -454,8 +557,7 @@ export async function checkOsmProvision(plan, repositoryRoot, media) {
       d.radiusMeters <= 100000 &&
       b &&
       !Array.isArray(b) &&
-      Object.keys(b).sort().join(",") ===
-        "destinationId,documentId,fileSha256,locale,osmVersion,rawSha256,sourceReference,title" &&
+      Object.keys(b).sort().join(",") === draftKeys &&
       text(b.documentId) &&
       /^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(b.documentId) &&
       text(b.destinationId) &&
@@ -612,14 +714,22 @@ function failureCode(error) {
     : "INVALID";
 }
 
-// Only the pinned staging service and its existing prepare binding. No client input,
+function currentVerification(pair) {
+  const now = new Date().toISOString();
+  return pair && pair.record.verifiedAt <= now && now <= pair.record.validUntil;
+}
+
+// Only the pinned staging service and its configured evidence binding. No client input,
 // arbitrary paths, raw errors, document IDs, hashes or payloads in the log.
 export async function osmStoragePreflight(repositoryRoot, media) {
   const report = { event: "osm.storage.preflight", stage: "config", ok: false };
   try {
     if (!osmProvisionEnabled()) return null;
     const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");
-    const b = config?.prepare?.binding;
+    const input = transport();
+    report.phase = input?.kind ?? "draft";
+    report.transportConfigured = !!input;
+    const b = input?.binding ?? config?.prepare?.binding;
     requireProof(
       config?.policy === "authorized-bindings-v1" &&
         config.directory === directory &&
@@ -653,23 +763,34 @@ export async function osmStoragePreflight(repositoryRoot, media) {
       await fs.access(directory, constants.W_OK | constants.X_OK);
     }
     report.stage = "source";
-    const dir = await openDir(source, source);
-    try {
-      const evidence = await readEvidence(
-        dir,
-        b,
-        b.sourceReference.slice(9),
-        false,
-        report,
-      );
+    if (input?.kind === "verification") {
+      const dir = await openDir(directory, directory);
+      try {
+        const evidence = await readEvidence(
+          dir,
+          b,
+          b.sourceReference.slice(9),
+          true,
+        );
+        requireProof(evidence?.snapshot);
+        report.stage = "verification";
+        requireProof(
+          currentVerification(
+            await readVerificationPair(null, b, evidence, false, input.files),
+          ),
+        );
+      } finally {
+        await dir.close();
+      }
+    } else {
+      const evidence = await readDraftSource(input, b, report);
       requireProof(
         evidence?.raw &&
           evidence.node.category &&
           evidence.node.visible !== false,
       );
-    } finally {
-      await dir.close();
     }
+    if (input) report.transportVerified = true;
     report.stage = "parent";
     const data = await openDir(parent, parent);
     await data.close();
@@ -710,13 +831,7 @@ async function installDraft(plan, repositoryRoot, media, within, report) {
   const id = b.sourceReference.slice(9);
   const name = id + ".json";
   report.stage = "source";
-  const secrets = await openDir(source, source);
-  let evidence;
-  try {
-    evidence = await readEvidence(secrets, b, id, false, report);
-  } finally {
-    await secrets.close();
-  }
+  const evidence = await readDraftSource(transport(), b, report);
   requireProof(evidence);
   report.stage = "region";
   const { node, bytes, raw } = evidence;
@@ -787,8 +902,7 @@ export async function provisionOsmVerification(
       d.radiusMeters <= 100000 &&
       plan.bindings?.length === 1 &&
       b &&
-      Object.keys(b).sort().join(",") ===
-        [...verificationTuple, "verificationSha256"].sort().join(",") &&
+      Object.keys(b).sort().join(",") === reviewKeys &&
       typeof b.sourceReference === "string" &&
       /^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference) &&
       [b.verificationSha256, b.fileSha256, b.rawSha256].every(digest) &&
@@ -831,15 +945,18 @@ export async function provisionOsmVerification(
           d.radiusMeters,
         ) === true,
     );
-    const valid = (pair) => {
-      const now = new Date().toISOString();
-      return (
-        pair &&
-        pair.record.verifierSubject === reviewer.reviewerSubject &&
-        pair.record.verifiedAt <= now &&
-        now <= pair.record.validUntil
+    const valid = (pair) =>
+      currentVerification(pair) &&
+      pair.record.verifierSubject === reviewer.reviewerSubject;
+    const input = transport();
+    let pair;
+    if (input) {
+      requireProof(
+        input.kind === "verification" && isDeepStrictEqual(input.binding, b),
       );
-    };
+      pair = await readVerificationPair(null, b, evidence, false, input.files);
+      requireProof(valid(pair));
+    }
     let local;
     try {
       local = await readVerificationPair(dir, b, evidence, true);
@@ -850,14 +967,15 @@ export async function provisionOsmVerification(
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    const secrets = await openDir(source, source);
-    let pair;
-    try {
-      pair = await readVerificationPair(secrets, b, evidence, false);
-    } finally {
-      await secrets.close();
+    if (!input) {
+      const secrets = await openDir(source, source);
+      try {
+        pair = await readVerificationPair(secrets, b, evidence, false);
+      } finally {
+        await secrets.close();
+      }
+      requireProof(valid(pair));
     }
-    requireProof(valid(pair));
     // A partial installation can leave only inert, content-addressed proof.
     await installImmutable(dir, pair.proofName, pair.proof.bytes, rawLimit);
     await installImmutable(dir, pair.name, pair.file.bytes);

@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-TRANSPORT-20261229-R1",
   "objective": "validate-bounded-stage-only-osm-transport-pairs-and-preserve-immutable-private-storage-and-published-disk-only-reads",
-  "baseSha": "686d8763ab11c9983811d486c75af10e9a9bbba6",
+  "baseSha": "bd39a8ec7abe2ee0995e75236b749aef1b9cd316",
   "branch": "fix/osm-transport-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
