@@ -626,6 +626,13 @@ test("catalog and owner panel impact additions preserve all prior rules and cove
   additions["destination-public-ui"].push(...detailAdapter, ...editorialPoints);
   additions.payments.push(commerceApi, ...commerceGate);
   additions["destination-host-isolation"].push(...commerceGate);
+  const osmSourcePaths = [
+    "tooling/render/osm-source-overlay-runtime.mjs",
+    "tooling/ci/osm-source-overlay-runtime.test.mjs",
+  ];
+  additions["destination-host-isolation"].push(...osmSourcePaths);
+  additions["destination-scoped-public-place"].push(...osmSourcePaths);
+
   additions.cicd.push(...releaseChecks);
   additions.database = releaseChecks;
   additions.payments.push(
@@ -1219,4 +1226,22 @@ test("pilot scopes retain exact owners and risk boundaries", () => {
       }
     }
   }
+});
+
+test("OSM discovery runtime and unit tests have exact critical destination impact", () => {
+  const runtime = "tooling/render/osm-source-overlay-runtime.mjs";
+  const unit = "tooling/ci/osm-source-overlay-runtime.test.mjs";
+  for (const path of [runtime, unit]) {
+    const p = analyzeFiles([path]);
+    assert.equal(p.classificationBlocked, false, path);
+    assert.equal(p.risk, "CRITICAL", path);
+    assert.equal(p.qualityProfile, "DEEP_PROOF", path);
+    assert.ok(p.suites.includes("itacare-product-candidate-proof.yml"), path);
+  }
+  for (const alias of [
+    runtime + ".bak",
+    runtime + "x",
+    "tooling/render/osm-source-overlay-mock.mjs",
+  ])
+    assert.equal(analyzeFiles([alias]).classificationBlocked, true, alias);
 });

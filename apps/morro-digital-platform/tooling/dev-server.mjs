@@ -26,12 +26,18 @@ import { createDatabaseEnvironmentResolver } from "./database-environment.mjs";
 import {
   createSharedDestinationPolicy,
   PlaceOwnerUnavailable,
+  projectPublicDestination,
   publicPlaceScopes,
   requirePlaceOwner,
   requiresDestinationOwner,
   resolvePublicDestination,
 } from "./destination-public-projection.mjs";
 import { createDestinationCommerceGate } from "./destination-commerce-gate.mjs";
+import {
+  createOsmSourceOverlayRuntime,
+  isOsmSourceStaging,
+  proveOsmStorageIsolation,
+} from "../../../tooling/render/osm-source-overlay-runtime.mjs";
 import { parsePublicDestinationTemplates } from "./destination-public-templates.mjs";
 import { resolvePublicDestinationPage } from "./destination-page-resolver.mjs";
 import {
@@ -368,6 +374,78 @@ const sharedDestinations = createSharedDestinationPolicy(
   destinationRuntime,
 );
 destinationRuntimeReady = (await destinationRuntime.readiness()).ready;
+
+// Source-reported discovery is never a commerce or verified editorial route.
+// The runtime is off outside the exact staging web service; the owner enables
+// source-map and sync separately by destination. No visitor can start a fetch.
+async function resolveOsmScope(id) {
+  if (
+    destinationRuntime.state !== "configured" ||
+    !destinationRuntime.service ||
+    typeof id !== "string"
+  )
+    return null;
+  const template =
+    destinationPublicTemplates[id] ?? (await sharedDestinations.lookup(id));
+  if (template?.id !== id) return null;
+  const result = await destinationRuntime.service.read(id);
+  const doc = result?.data;
+  if (
+    result?.status !== "found" ||
+    doc?.id !== id ||
+    doc.status !== "active" ||
+    !Number.isSafeInteger(doc.version) ||
+    doc.featureFlags?.osmSourceMap !== true
+  )
+    return null;
+  const owner = projectPublicDestination(doc, template);
+  if (owner?.id !== id || owner.modules.map !== true) return null;
+  return {
+    id,
+    center: owner.center,
+    radiusMeters: owner.radiusMeters,
+    map: true,
+    sync: doc.featureFlags?.osmSourceSync === true,
+    authorityVersion: String(doc.version),
+  };
+}
+const osmSourceStage = isOsmSourceStaging(process.env, process.argv[1]);
+if (osmSourceStage)
+  await proveOsmStorageIsolation([
+    repositoryRoot,
+    getEnvironmentValue("MEDIA_STORAGE_BASE_PATH"),
+  ]);
+const osmOverlay = osmSourceStage
+  ? createOsmSourceOverlayRuntime({
+      resolveScope: resolveOsmScope,
+      async listScopes() {
+        const docs = await destinationRuntime.service?.list();
+        if (!Array.isArray(docs)) return [];
+        const ids = docs
+          .filter(
+            (doc) =>
+              doc.status === "active" &&
+              doc.featureFlags?.osmSourceMap === true &&
+              doc.featureFlags?.osmSourceSync === true,
+          )
+          .map((doc) => doc.id);
+        if (ids.length > 16) return [];
+        return (await Promise.all(ids.map(resolveOsmScope))).filter(Boolean);
+      },
+      providerAllowed: process.env.OSM_SOURCE_NETWORK_ENABLED === "1",
+      onResult(event) {
+        platformOperations.emit({
+          kind: "log",
+          name: "osm.source.sync",
+          severity: event.result === "success" ? "info" : "warn",
+          correlationId: platformOperations.correlationIdFromRequest({
+            headers: {},
+          }),
+          attributes: event,
+        });
+      },
+    })
+  : null;
 
 const crmApi = createCrmApi({ authApi, getEnvironmentValue });
 await crmApi.start();
@@ -1185,6 +1263,18 @@ const server = createServer(async (request, response) => {
         requestUrl.pathname === "/api/places/v1/map" &&
         requestUrl.searchParams.has("projection")
       ) {
+        if (
+          requestUrl.searchParams.get("projection") === "osm-source" &&
+          osmOverlay
+        ) {
+          await osmOverlay.handle(
+            request,
+            response,
+            requestUrl,
+            trustedPlace?.scope?.destinationId,
+          );
+          return;
+        }
         await contentAdminRuntime.editorialMap(
           request,
           response,
@@ -1403,6 +1493,7 @@ async function shutdown(signal) {
     });
   }
 
+  await osmOverlay?.stop();
   const stops = await Promise.allSettled([
     analyticsApi.stop(),
     notificationsRuntime ? notificationsRuntime.stop() : Promise.resolve(),
@@ -1452,6 +1543,7 @@ server.listen(port, host, () => {
     headers: {},
   });
   platformOperations.setListening(true, correlationId);
+  osmOverlay?.start();
   console.log(
     `Morro Digital disponível em http://${host}:${server.address().port}`,
   );
