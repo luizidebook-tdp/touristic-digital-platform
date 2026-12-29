@@ -33,11 +33,6 @@ import {
   resolvePublicDestination,
 } from "./destination-public-projection.mjs";
 import { createDestinationCommerceGate } from "./destination-commerce-gate.mjs";
-import {
-  createOsmSourceOverlayRuntime,
-  isOsmSourceStaging,
-  proveOsmStorageIsolation,
-} from "../../../tooling/render/osm-source-overlay-runtime.mjs";
 import { parsePublicDestinationTemplates } from "./destination-public-templates.mjs";
 import { resolvePublicDestinationPage } from "./destination-page-resolver.mjs";
 import {
@@ -423,14 +418,22 @@ async function resolveOsmScope(id) {
     authorityVersion: String(doc.version),
   };
 }
-const osmSourceStage = isOsmSourceStaging(process.env, process.argv[1]);
+const osmSource =
+  process.env.RENDER === "true" &&
+  process.env.RENDER_SERVICE_ID === "srv-da4hb6c9v7es7386ttt0"
+    ? await import("../../../tooling/render/osm-source-overlay-runtime.mjs")
+    : null;
+const osmSourceStage = osmSource?.isOsmSourceStaging(
+  process.env,
+  process.argv[1],
+);
 if (osmSourceStage)
-  await proveOsmStorageIsolation([
+  await osmSource.proveOsmStorageIsolation([
     repositoryRoot,
     getEnvironmentValue("MEDIA_STORAGE_BASE_PATH"),
   ]);
 const osmOverlay = osmSourceStage
-  ? createOsmSourceOverlayRuntime({
+  ? osmSource.createOsmSourceOverlayRuntime({
       resolveScope: resolveOsmScope,
       async listScopes() {
         const docs = await destinationRuntime.service?.list();
