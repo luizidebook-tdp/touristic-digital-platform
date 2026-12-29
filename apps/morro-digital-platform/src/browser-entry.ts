@@ -908,6 +908,7 @@ function installDiscoverPoiMarkers(
             longitude: item.longitude,
             sourceReference: item.sourceReference,
             positionKind: item.positionKind,
+            ...(item.facts ? { facts: item.facts } : {}),
             approximate: item.positionKind === "approximate-center",
             label: [
               item.name,

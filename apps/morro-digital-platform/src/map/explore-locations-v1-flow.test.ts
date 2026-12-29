@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { morroV1SearchCatalog } from "@touristic/search";
 
 import {
+  type DiscoveryOption,
+  selectedDiscovery,
   filterNotice,
   resolveCategorySelection,
   scopedDiscovery,
@@ -244,7 +246,13 @@ describe("governed discovery", () => {
   const center = { latitude: -14.28, longitude: -38.99 };
   const place = { category: "restaurants", name: "Pizza de teste", ...center };
   const opts = (rows: readonly (typeof place)[], extra = 0) =>
-    getV1ExploreSubcategoryOptions("restaurants", "pt", owner, rows, extra);
+    getV1ExploreSubcategoryOptions(
+      "restaurants",
+      "pt",
+      owner,
+      rows,
+      Array.from({ length: extra }, () => source),
+    );
   const named = { ...place, tags: ["pizza"] };
   it("requires actual metadata and distinguishes a genuine zero from absent or partial attributes", () => {
     expect(opts([place]).map((o) => o.value)).toEqual([
@@ -272,7 +280,7 @@ describe("governed discovery", () => {
     expect(apply([{ ...named, tags: ["bar"] }]).notice).toBeUndefined();
     expect(apply([{ ...named, tags: ["bar"] }]).locations).toEqual([]);
     expect(
-      getV1ExploreSubcategoryOptions("tours", "pt", owner, [], 0).map(
+      getV1ExploreSubcategoryOptions("tours", "pt", owner, [], []).map(
         (o) => o.value,
       ),
     ).toEqual(["voltar_menu"]);
@@ -291,6 +299,131 @@ describe("governed discovery", () => {
     label: "Pizza de teste · posição aproximada",
     select() {},
   };
+  it.each([
+    ["pt", "Surfe", "Para surf"],
+    ["en", "Surfing", "Good waves for surfing"],
+    ["es", "Surf", "Con olas para surf"],
+    ["he", "גלישה", "עם גלים לגלישה"],
+  ] as const)(
+    "uses a neutral surf label for matching source points even in a mixed list (%s)",
+    (locale, neutral, legacy) => {
+      const beach = {
+        ...place,
+        category: "beaches",
+        name: "A",
+        tags: ["surf"],
+      };
+      const match = {
+        ...source,
+        category: "beaches",
+        name: "B",
+        facts: ["sport=surfing"],
+      };
+      const label = (
+        rows: (typeof beach)[],
+        extra: DiscoveryOption[],
+        id = owner,
+      ) =>
+        getV1ExploreSubcategoryOptions("beaches", locale, id, rows, extra).find(
+          (o) => o.value === "surf",
+        )?.label;
+      expect(label([beach], [match])).toBe("🏄 " + neutral);
+      expect(label([], [match])).toBe("🏄 " + neutral);
+      expect(label([beach], [])).toBe("🏄 " + legacy);
+      expect(label([beach], [{ ...match, facts: [] }])).toBe("🏄 " + legacy);
+      expect(
+        label([beach], [{ ...match, currentGeneration: () => false }]),
+      ).toBe("🏄 " + legacy);
+      const morro = "morro-de-sao-paulo";
+      expect(label([beach], [{ ...match, destinationId: morro }], morro)).toBe(
+        "🏄 " + legacy,
+      );
+    },
+  );
+  it.each([
+    ["restaurants", "pizza", "cuisine=pizza"],
+    ["restaurants", "frutos do mar", "cuisine=seafood"],
+    ["restaurants", "vegetariano", "diet:vegetarian=yes"],
+    ["restaurants", "vegetariano", "diet:vegetarian=only"],
+    ["beaches", "surf", "sport=surfing"],
+    ["beaches", "mergulho", "sport=scuba_diving"],
+    ["attractions", "mergulho", "sport=scuba_diving"],
+    ["attractions", "historico", "historic=ruins"],
+    ["shops", "roupa", "shop=clothes"],
+    ["shops", "supermercado", "shop=supermarket"],
+    ["nightlife", "balada", "amenity=nightclub"],
+  ] as const)(
+    "pairs %s/%s with only the reported %s",
+    (category, value, fact) => {
+      const match = { ...source, name: "Local A", category, facts: [fact] };
+      const others = [
+        { ...source, category, name: value },
+        { ...match, facts: [fact + "x", "diet:vegetarian=no"] },
+        { ...match, currentGeneration: () => false },
+        { ...match, action: "editorial" as const, locale: "pt-br" },
+      ];
+      const available = getV1ExploreSubcategoryOptions(
+        category,
+        "pt",
+        owner,
+        [],
+        [match, ...others],
+      );
+      const option = available.find((o) => o.value === value)!;
+      expect(option.action).toBe("filter");
+      expect(
+        getV1ExploreSubcategoryOptions(category, "pt", owner, [], others).some(
+          (o) => o.value === value,
+        ),
+      ).toBe(false);
+      expect(
+        getV1ExploreSubcategoryOptions(
+          category,
+          "pt",
+          "ilheus",
+          [],
+          [match],
+        ).some((o) => o.value === value),
+      ).toBe(false);
+      const result = resolveCategorySelection(
+        category,
+        "Locais",
+        option,
+        [],
+        undefined,
+        owner,
+        "pt",
+        [match, ...others],
+      );
+      expect(result.message).toContain("1 opção");
+      expect(result.criteria.map((c) => c.kind)).toEqual([
+        "category",
+        "filter",
+      ]);
+      const selected = selectedDiscovery(
+        [match, ...others],
+        result.criteria,
+        category,
+        undefined,
+      );
+      expect(Object.isFrozen(selected)).toBe(true);
+      expect(selected).toEqual([match]);
+      expect(
+        selectedDiscovery([match], result.criteria, "hotels", undefined),
+      ).toEqual([]);
+      expect(
+        getV1ExploreSubcategoryOptions(
+          category,
+          "pt",
+          "morro-de-sao-paulo",
+          [],
+          [match],
+        ),
+      ).toEqual(
+        getV1ExploreSubcategoryOptions(category, "pt", "morro-de-sao-paulo"),
+      );
+    },
+  );
   it("uses titles only, prevents cross-owner suppression and preserves order on tied coordinates", () => {
     const foreign = {
       ...source,

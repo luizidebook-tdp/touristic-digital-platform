@@ -212,12 +212,68 @@ const SUBCATEGORY_SPECS = Object.freeze({
   ]),
 } satisfies Readonly<Record<string, readonly FilterSpec[]>>);
 
+// Match only the positive facts validated by the destination-scoped source loader.
+// Missing metadata is unknown. A name, nearby point or linked editorial is not evidence.
+const reportedFilters: Readonly<Record<string, readonly string[]>> = {
+  "restaurants:pizza": ["cuisine=pizza"],
+  "restaurants:frutos do mar": ["cuisine=seafood"],
+  "restaurants:vegetariano": ["diet:vegetarian=yes", "diet:vegetarian=only"],
+  "beaches:surf": ["sport=surfing"],
+  "beaches:mergulho": ["sport=scuba_diving"],
+  "attractions:mergulho": ["sport=scuba_diving"],
+  "attractions:historico": [
+    "historic=castle",
+    "historic=fort",
+    "historic=monument",
+    "historic=memorial",
+    "historic=ruins",
+  ],
+  "shops:roupa": ["shop=clothes"],
+  "shops:supermercado": ["shop=supermarket"],
+  "nightlife:balada": ["amenity=nightclub"],
+};
+
+// Some legacy labels imply related activities or guarantees not in the source.
+const reportedLabels: Readonly<
+  Partial<Record<string, Readonly<Record<AssistantLocale, string>>>>
+> = {
+  pizza: { pt: "Pizza", en: "Pizza", es: "Pizza", he: "פיצה" },
+  vegetariano: {
+    pt: "Opções vegetarianas",
+    en: "Vegetarian options",
+    es: "Opciones vegetarianas",
+    he: "אפשרויות צמחוניות",
+  },
+  surf: { pt: "Surfe", en: "Surfing", es: "Surf", he: "גלישה" },
+  mergulho: {
+    pt: "Mergulho autônomo",
+    en: "Scuba diving",
+    es: "Buceo autónomo",
+    he: "צלילת מכלים",
+  },
+};
+
+function matchesReportedFilter(
+  item: DiscoveryOption,
+  category: string,
+  value: string,
+) {
+  const codes = reportedFilters[category + ":" + value];
+  return (
+    item.action === "source" &&
+    item.category === category &&
+    item.destinationId !== "morro-de-sao-paulo" &&
+    item.currentGeneration?.() !== false &&
+    Boolean(codes?.some((code) => item.facts?.includes(code)))
+  );
+}
+
 export function getV1ExploreSubcategoryOptions(
   category: string,
   locale: AssistantLocale = "pt",
   destinationId?: string,
   rows?: readonly MorroV1SearchCatalogItem[],
-  extra = 0,
+  extra: readonly DiscoveryOption[] = [],
 ): readonly V1ExploreOption[] {
   const specs = (
     SUBCATEGORY_SPECS as Readonly<Record<string, readonly FilterSpec[]>>
@@ -237,13 +293,31 @@ export function getV1ExploreSubcategoryOptions(
   options.push(shared("backMenu", "back-menu", "voltar_menu", "🔙", locale));
   if (destinationId && destinationId !== "morro-de-sao-paulo" && rows) {
     return Object.freeze(
-      options.filter((o) => {
-        if (o.action === "back-menu") return true;
-        if (!rows.length && !extra) return false;
-        return (
-          o.action !== "filter" ||
-          filterV1ExploreLocations(category, o.value, rows, false).length > 0
-        );
+      options.flatMap((o) => {
+        if (o.action === "back-menu") return [o];
+        if (!rows.length && !extra.length) return [];
+        if (o.action !== "filter") return [o];
+        const canonical =
+          filterV1ExploreLocations(category, o.value, rows, false).length > 0;
+        // A mixed surf list cannot promise wave quality for every beach.
+        if (canonical && o.value !== "surf") return [o];
+        if (
+          !extra.some(
+            (item) =>
+              item.destinationId === destinationId &&
+              matchesReportedFilter(item, category, o.value),
+          )
+        )
+          return canonical ? [o] : [];
+        const label = reportedLabels[o.value]?.[locale];
+        return [
+          label
+            ? Object.freeze({
+                ...o,
+                label: o.label.split(" ")[0] + " " + label,
+              })
+            : o,
+        ];
       }),
     );
   }
@@ -526,7 +600,11 @@ export type DiscoveryOption = Readonly<
     currentGeneration?(): boolean;
     select(): void;
   } & (
-    | { action: "source"; positionKind: "node" | "approximate-center" }
+    | {
+        action: "source";
+        positionKind: "node" | "approximate-center";
+        facts?: readonly string[];
+      }
     | { action: "editorial"; locale: string }
   )
 >;
@@ -565,22 +643,22 @@ export function scopedDiscovery(
 
 const hints = {
   pt: [
-    "Alguns locais não informam atributos para os filtros.",
+    "Filtros usam apenas atributos informados.",
     "Nenhum passeio publicado.",
     "Localização indisponível. Mostrando todos os locais desta categoria.",
   ],
   en: [
-    "Some places lack filter details.",
+    "Filters use only reported details.",
     "No published tours.",
     "Location unavailable. Showing all places in this category.",
   ],
   es: [
-    "Faltan datos de filtros para algunos lugares.",
+    "Los filtros solo usan datos declarados.",
     "No hay excursiones publicadas.",
     "Ubicación no disponible. Se muestran todos los lugares de la categoría.",
   ],
   he: [
-    "לחלק מהמקומות חסרים פרטי סינון.",
+    "הסינון מבוסס רק על מידע שדווח.",
     "לא פורסמו סיורים.",
     "המיקום אינו זמין. מוצגים כל המקומות בקטגוריה.",
   ],
@@ -643,6 +721,11 @@ export function resolveCategorySelection(
   const filter = option.label.replace(/^\S+\s/u, "");
   if (destinationId && destinationId !== "morro-de-sao-paulo") {
     const found = result.applied ? result.locations : [];
+    const reported = extra.filter(
+      (item) =>
+        item.destinationId === destinationId &&
+        matchesReportedFilter(item, category, option.value),
+    );
     return {
       locations: found,
       criteria: result.applied
@@ -651,7 +734,7 @@ export function resolveCategorySelection(
             ...result.criteria,
             { kind: "filter" as const, value: option.value },
           ],
-      message: copy.filterFound(label, found.length, filter),
+      message: copy.filterFound(label, found.length + reported.length, filter),
       notice: filterNotice(
         category,
         locale,
@@ -675,6 +758,18 @@ export function selectedDiscovery(
   category: string | undefined,
   ranked: readonly DiscoveryMember[] | undefined,
 ) {
+  if (
+    category &&
+    criteria.length === 2 &&
+    criteria[0]?.kind === "category" &&
+    criteria[0].value === category &&
+    criteria[1]?.kind === "filter"
+  ) {
+    const value = criteria[1].value;
+    return Object.freeze(
+      options.filter((item) => matchesReportedFilter(item, category, value)),
+    );
+  }
   if (criteria.some((c) => c.kind === "nearby"))
     return (
       ranked?.filter(
