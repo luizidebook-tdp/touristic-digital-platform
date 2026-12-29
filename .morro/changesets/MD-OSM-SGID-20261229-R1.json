@@ -4,7 +4,7 @@
   "objective": "normalize-only-empty-pinned-inherited-sgid-osm-private-directory-during-personal-draft-install",
   "baseSha": "0e8100f6ac5bebd7269e9cc7cd15a4297660dee5",
   "branch": "fix/osm-sgid-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
