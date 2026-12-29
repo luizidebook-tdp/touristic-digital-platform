@@ -194,7 +194,7 @@ function validateComposedRuntime(dockerfile) {
         "NODE_ENV=production MORRO_RELEASE_SHA=$MORRO_RELEASE_SHA MORRO_RELEASE_VERSION=$MORRO_RELEASE_VERSION MORRO_RELEASE_IMAGE_RUN_ID=$MORRO_RELEASE_IMAGE_RUN_ID",
       ],
       ["COPY", "--from=build --chown=65532:65532 /app /app"],
-      ["USER", "65532:65532"],
+      ["USER", "nonroot"],
       ["RUN", [runtimeNode, `/app/${compositionHelper}`, "verify"]],
       ["EXPOSE", "3000"],
       ["ENTRYPOINT", [runtimeNode]],
@@ -205,7 +205,7 @@ function validateComposedRuntime(dockerfile) {
   return Object.freeze({
     runtime: "scratch",
     entrypoint: [expectedScript],
-    nonrootUser: "65532:65532",
+    nonrootUser: "nonroot",
     composition: "alpine-3.22-pinned-node22",
   });
 }

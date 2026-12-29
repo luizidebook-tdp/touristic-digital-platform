@@ -133,12 +133,24 @@ export async function readOsmNode(dir, binding) {
   }
 }
 
-async function readEvidence(dir, b, id, local) {
+async function readEvidence(dir, b, id, local, report) {
   const name = local ? id + ".json" : "osm-node-" + id + ".json";
+  if (report) {
+    report.stage = "envelope-read";
+    report.envelope = metadata(await fs.lstat(join(pinned(dir), name)));
+  }
   const envelope = await readBounded(join(pinned(dir), name));
   if (!envelope) return null;
   const { bytes, stat } = envelope;
+  if (report) {
+    report.envelope = metadata(stat);
+    report.stage = "envelope-hash";
+  }
   if (sha(bytes) !== b.fileSha256) return null;
+  if (report) {
+    report.envelopeMatch = true;
+    report.stage = "envelope-validation";
+  }
   const r = parseEvidence(bytes);
   if (
     r?.status !== 200 ||
@@ -184,11 +196,23 @@ async function readEvidence(dir, b, id, local) {
       privateMode(stat, 0o600);
     }
     const name = "overpass-" + r.rawSha256 + ".json";
+    if (report) {
+      report.stage = "raw-read";
+      report.raw = metadata(await fs.lstat(join(pinned(dir), name)));
+    }
     const file = await readBounded(join(pinned(dir), name), rawLimit);
     if (!file) return null;
     if (local) privateMode(file.stat, 0o600);
+    if (report) {
+      report.raw = metadata(file.stat);
+      report.stage = "raw-hash";
+    }
     if (file.bytes.length !== r.rawBytes || sha(file.bytes) !== r.rawSha256)
       return null;
+    if (report) {
+      report.rawMatch = true;
+      report.stage = "snapshot-validation";
+    }
     const selected = selectSnapshot(file.bytes, id, r.receivedAt);
     n = selected?.node;
     if (!n || !verifiedCategory(n.tags)) return null;
@@ -564,7 +588,119 @@ async function installImmutable(dir, name, bytes, limit) {
   await verify(file);
 }
 
+function metadata(stat) {
+  return {
+    uid: Number(stat.uid),
+    gid: Number(stat.gid),
+    mode: (Number(stat.mode) & 0o7777).toString(8),
+  };
+}
+function failureCode(error) {
+  return [
+    "EACCES",
+    "EPERM",
+    "ENOENT",
+    "ELOOP",
+    "ENOTDIR",
+    "EROFS",
+    "ENOSPC",
+    "EEXIST",
+    "EXDEV",
+    "EIO",
+  ].includes(error?.code)
+    ? error.code
+    : "INVALID";
+}
+
+// Only the pinned staging service and its existing prepare binding. No client input,
+// arbitrary paths, raw errors, document IDs, hashes or payloads in the log.
+export async function osmStoragePreflight(repositoryRoot, media) {
+  const report = { event: "osm.storage.preflight", stage: "config", ok: false };
+  try {
+    if (!osmProvisionEnabled()) return null;
+    const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");
+    const b = config?.prepare?.binding;
+    requireProof(
+      config?.policy === "authorized-bindings-v1" &&
+        config.directory === directory &&
+        typeof b?.sourceReference === "string" &&
+        /^osm:node:[1-9][0-9]{0,15}$/u.test(b.sourceReference) &&
+        digest(b.rawSha256) &&
+        digest(b.fileSha256) &&
+        positive(b.osmVersion),
+    );
+    report.uid = process.getuid();
+    report.gid = process.getgid();
+    report.groups = process.getgroups();
+    report.stage = "mount";
+    await checkPrivateProvisionDirectory(repositoryRoot, media, true);
+    report.parent = metadata(await fs.lstat(parent));
+    await fs.access(parent, constants.W_OK | constants.X_OK).then(
+      () => {
+        report.parentWritable = true;
+      },
+      (err) => {
+        report.parentWritable = false;
+        report.parentError = failureCode(err);
+      },
+    );
+    const leaf = await fs.lstat(directory).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (leaf) {
+      report.leaf = metadata(leaf);
+      await fs.access(directory, constants.W_OK | constants.X_OK);
+    }
+    report.stage = "source";
+    const dir = await openDir(source, source);
+    try {
+      const evidence = await readEvidence(
+        dir,
+        b,
+        b.sourceReference.slice(9),
+        false,
+        report,
+      );
+      requireProof(
+        evidence?.raw &&
+          evidence.node.category &&
+          evidence.node.visible !== false,
+      );
+    } finally {
+      await dir.close();
+    }
+    report.stage = "parent";
+    const data = await openDir(parent, parent);
+    await data.close();
+    report.stage = "permissions";
+    requireProof(
+      (leaf || report.parentWritable) &&
+        report.uid === 65532 &&
+        report.gid === 65532 &&
+        report.groups.includes(1000) &&
+        report.groups.every((g) => g === 1000 || g === 65532),
+    );
+    report.stage = "complete";
+    report.ok = true;
+  } catch (error) {
+    report.code = failureCode(error);
+  }
+  return report;
+}
+
 export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
+  if (!osmProvisionEnabled()) return false;
+  const report = { event: "osm.storage.provision", stage: "plan" };
+  try {
+    return await installDraft(plan, repositoryRoot, media, within, report);
+  } catch (error) {
+    console.warn(JSON.stringify({ ...report, code: failureCode(error) }));
+    throw error;
+  }
+}
+
+async function installDraft(plan, repositoryRoot, media, within, report) {
   if (!(await checkOsmProvision(plan, repositoryRoot, media))) return false;
   const b = { ...plan.binding };
   requireProof(
@@ -573,14 +709,16 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
   );
   const id = b.sourceReference.slice(9);
   const name = id + ".json";
+  report.stage = "source";
   const secrets = await openDir(source, source);
   let evidence;
   try {
-    evidence = await readEvidence(secrets, b, id, false);
+    evidence = await readEvidence(secrets, b, id, false, report);
   } finally {
     await secrets.close();
   }
   requireProof(evidence);
+  report.stage = "region";
   const { node, bytes, raw } = evidence;
   const d = plan.scope.destination;
   requireProof(
@@ -594,8 +732,10 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
         d.radiusMeters,
       ) === true,
   );
+  report.stage = "parent";
   const data = await openDir(parent, parent);
   try {
+    report.stage = "private-directory";
     const leaf = join(pinned(data), "osm-private");
     try {
       await fs.mkdir(leaf, { mode: 0o700 });
@@ -606,8 +746,11 @@ export async function provisionOsmDraft(plan, repositoryRoot, media, within) {
     const dir = await openDir(leaf, directory);
     try {
       // A partial installation can leave only inert, content-addressed raw bytes.
+      report.stage = "raw-install";
       if (raw) await installImmutable(dir, raw.name, raw.bytes, rawLimit);
+      report.stage = "envelope-install";
       await installImmutable(dir, name, bytes);
+      report.stage = "readback";
       // Validate the pair again after linking the envelope to a shared snapshot.
       if (raw) requireProof(await readEvidence(dir, b, id, true));
       requireProof((await fs.realpath(pinned(dir))) === directory);

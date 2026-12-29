@@ -430,6 +430,21 @@ const provisionEnabled = process.env.CONTENT_OSM_PROVISION_ENABLED === "1";
 const mediaBase = () =>
   String(getEnvironmentValue("MEDIA_STORAGE_BASE_PATH") ?? "").trim();
 
+if (
+  provisionEnabled &&
+  process.env.RENDER_SERVICE_ID === "srv-da4hb6c9v7es7386ttt0" &&
+  process.env.RENDER === "true" &&
+  process.env.IS_PULL_REQUEST === "false" &&
+  process.env.RENDER_EXTERNAL_HOSTNAME ===
+    "morro-digital-v2-staging.onrender.com"
+) {
+  const { osmStoragePreflight } =
+    await import("../../../tooling/render/mysql-content-osm-identity.mjs");
+  console.info(
+    JSON.stringify(await osmStoragePreflight(repositoryRoot, mediaBase())),
+  );
+}
+
 async function resolveEditorialSource(key, operator, prospective = false) {
   try {
     const config = JSON.parse(process.env.CONTENT_OSM_PRIVATE_JSON ?? "null");

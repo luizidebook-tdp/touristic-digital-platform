@@ -77,7 +77,7 @@ ENV NODE_ENV=production \
     MORRO_RELEASE_VERSION=$MORRO_RELEASE_VERSION \
     MORRO_RELEASE_IMAGE_RUN_ID=$MORRO_RELEASE_IMAGE_RUN_ID
 COPY --from=build --chown=65532:65532 /app /app
-USER 65532:65532
+USER nonroot
 RUN ["/nodejs/bin/node", "/app/tooling/quality/runtime-image-composition.mjs", "verify"]
 EXPOSE 3000
 ENTRYPOINT ["/nodejs/bin/node"]

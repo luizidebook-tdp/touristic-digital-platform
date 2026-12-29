@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-RENDER-GID-20261229-R1",
   "objective": "retain-nonroot-runtime-identity-with-exact-render-supplementary-group-and-sanitized-read-only-staging-osm-storage-diagnostics",
-  "baseSha": "be844e85100a9e8304a161719419c4f703ba2352",
+  "baseSha": "91b66d4ac42adf17714464bdc3a12f3f5fca2d4a",
   "branch": "fix/osm-render-gid-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
