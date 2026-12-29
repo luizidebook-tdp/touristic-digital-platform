@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { groupProjectedMarkers } from "./explore-marker-grouping.js";
+import {
+  groupDatasetMarkers,
+  type DatasetMember,
+  groupProjectedMarkers,
+} from "./explore-marker-grouping.js";
 
 const project = ([x, y]: [number, number]) => ({ x, y });
 const member = (key: string, longitude: number, latitude: number) => ({
@@ -86,4 +90,60 @@ describe("projection-based discovery membership", () => {
     ).toThrow("membership");
     expect(groupProjectedMarkers([], project)).toEqual([]);
   });
+});
+
+it("keeps 81 scoped members including coincident canonical, editorial and raw callbacks through zoom", () => {
+  const registry = new Map<string, readonly DatasetMember[]>(),
+    calls: string[] = [];
+  const point = {
+    longitude: -39,
+    latitude: -14,
+    category: "beaches",
+    destinationId: "itacare",
+    name: "Praia",
+  };
+  const c = { ...point, source: "canonical" as const, placeId: "beach-a" };
+  const choices = Array.from({ length: 80 }, (_, i) => ({
+    ...point,
+    longitude: -39 + Math.max(0, i - 1) / 10000,
+    ...(i === 0
+      ? { action: "editorial" as const, locale: "pt-BR" }
+      : { action: "source" as const, positionKind: "node" as const }),
+    approximate: false,
+    sourceReference: "osm:node:" + (i + 1),
+    value: "itacare:" + i,
+    label: "Praia",
+    select: () => calls.push(String(i)),
+  }));
+  const render = (scale: number) =>
+    groupDatasetMarkers(
+      [c, c],
+      registry,
+      "dataset:1",
+      false,
+      {
+        on() {},
+        off() {},
+        project: ([x, y]: [number, number]) => ({ x: x * scale, y }),
+      } as unknown as NonNullable<Parameters<typeof groupDatasetMarkers>[4]>,
+      null,
+      () => ({ id: "explore:beaches:canonical:beach-a", position: point }),
+      String,
+      choices,
+    );
+  const dense = render(1000);
+  expect(dense).toHaveLength(1);
+  expect(registry.get(dense[0]!.id)).toHaveLength(81);
+  const spread = render(1000000);
+  expect(spread).toHaveLength(79);
+  const group = spread.find((m) => m.id.includes(":cluster:3:"))!;
+  const members = registry.get(group.id)!;
+  expect(members).toContain(c);
+  for (const m of members)
+    if ("select" in m) {
+      expect(m).not.toHaveProperty("placeId");
+      m.select();
+    }
+  expect(calls.sort()).toEqual(["0", "1"]);
+  expect([...registry.values()].flat()).toHaveLength(81);
 });

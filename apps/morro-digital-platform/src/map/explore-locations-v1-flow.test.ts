@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { morroV1SearchCatalog } from "@touristic/search";
 
 import {
+  filterNotice,
+  resolveCategorySelection,
+  scopedDiscovery,
+  discoveryMatches,
   filterV1ExploreLocations,
   resolveV1ExploreAppliedResult,
   getV1ExploreSubcategoryOptions,
@@ -232,5 +236,112 @@ describe("destination-scoped restaurant filters", () => {
         "morro-de-sao-paulo",
       ).applied,
     ).toBe(false);
+  });
+});
+
+describe("governed discovery", () => {
+  const owner = "itacare";
+  const center = { latitude: -14.28, longitude: -38.99 };
+  const place = { category: "restaurants", name: "Pizza de teste", ...center };
+  const opts = (rows: readonly (typeof place)[], extra = 0) =>
+    getV1ExploreSubcategoryOptions("restaurants", "pt", owner, rows, extra);
+  const named = { ...place, tags: ["pizza"] };
+  it("requires actual metadata and distinguishes a genuine zero from absent or partial attributes", () => {
+    expect(opts([place]).map((o) => o.value)).toEqual([
+      "proximo",
+      "ver todos",
+      "voltar_menu",
+    ]);
+    const pizza = opts([place, named], 1).find((o) => o.value === "pizza")!;
+    expect(pizza.action).toBe("filter");
+    const apply = (rows: (typeof place & { tags?: string[] })[], extra = 0) =>
+      resolveCategorySelection(
+        "restaurants",
+        "Restaurantes",
+        pizza,
+        rows,
+        undefined,
+        owner,
+        "pt",
+        Array.from({ length: extra }, () => source),
+      );
+    expect(apply([place, named], 1).locations).toEqual([named]);
+    expect(apply([place, named], 1).notice).toContain("atributos");
+    expect(apply([place]).locations).toEqual([]);
+    expect(apply([place]).notice).toContain("atributos");
+    expect(apply([{ ...named, tags: ["bar"] }]).notice).toBeUndefined();
+    expect(apply([{ ...named, tags: ["bar"] }]).locations).toEqual([]);
+    expect(
+      getV1ExploreSubcategoryOptions("tours", "pt", owner, [], 0).map(
+        (o) => o.value,
+      ),
+    ).toEqual(["voltar_menu"]);
+    expect(filterNotice("tours", "pt", owner, [], 0)).toContain(
+      "Nenhum passeio",
+    );
+  });
+  const source = {
+    ...place,
+    action: "source" as const,
+    positionKind: "approximate-center" as const,
+    destinationId: owner,
+    sourceReference: "osm:way:7",
+    value: "itacare:osm:way:7",
+    approximate: true,
+    label: "Pizza de teste · posição aproximada",
+    select() {},
+  };
+  it("uses titles only, prevents cross-owner suppression and preserves order on tied coordinates", () => {
+    const foreign = {
+      ...source,
+      action: "editorial" as const,
+      destinationId: "ilheus",
+      locale: "pt-br",
+      value: "editorial:ilheus:pt-br:osm:way:7",
+    };
+    const chosen = scopedDiscovery(
+      [
+        foreign,
+        { ...foreign, destinationId: owner, latitude: 0 },
+        source,
+        source,
+      ],
+      { destinationId: owner, bbox: [-39, -15, -38, -14] },
+    );
+    expect(chosen).toEqual([source]);
+    expect(discoveryMatches(chosen, owner, [])).toEqual([source]);
+    expect(
+      discoveryMatches(chosen, owner, [
+        { kind: "search", value: "aproximada" },
+      ]),
+    ).toEqual([]);
+    expect(
+      discoveryMatches(chosen, owner, [{ kind: "search", value: "PÍZZA" }]),
+    ).toEqual([source]);
+    const nearby = opts([place]).find((o) => o.action === "nearby")!;
+    const rank = resolveCategorySelection(
+      "restaurants",
+      "Restaurantes",
+      nearby,
+      [place],
+      center,
+      owner,
+      "pt",
+      chosen,
+    );
+    expect(rank.ranked).toEqual([place, source]);
+    expect(rank.ranked?.[1]).toMatchObject({ approximate: true });
+    expect(
+      resolveCategorySelection(
+        "restaurants",
+        "Restaurantes",
+        nearby,
+        [place],
+        { ...center, latitude: NaN },
+        owner,
+        "pt",
+        chosen,
+      ).criteria.map((c) => c.kind),
+    ).toEqual(["category"]);
   });
 });

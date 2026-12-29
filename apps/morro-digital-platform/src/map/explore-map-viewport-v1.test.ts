@@ -59,6 +59,7 @@ function harness(semantic = true, animationFrames = false) {
     await flush();
   };
   return {
+    document,
     dataset,
     body,
     view,
@@ -265,5 +266,93 @@ describe("semantic dataset viewport", () => {
       "resize",
       expect.any(Function),
     );
+  });
+});
+
+describe("mixed discovery physical viewport", () => {
+  it.each(["leaflet", "mapbox"])(
+    "frames seven beaches, one transport stop and 81 points on %s",
+    async (provider) => {
+      const h = harness();
+      const fit = vi.fn<
+        (bounds: unknown, options: { padding: { bottom: number } }) => boolean
+      >(() => true);
+      vi.stubGlobal(
+        "mapboxPrimaryInstance",
+        provider === "leaflet"
+          ? { fitDiscoverBounds: fit }
+          : { fitBounds: fit },
+      );
+      for (const count of [7, 1, 81]) {
+        const end = count === 1 ? [-39, -14] : [-38.96, -13.97];
+        Object.assign(h.dataset, {
+          exploreCategory: count === 1 ? "transport" : "beaches",
+          mapMemberCount: String(count),
+          exploreDatasetGeneration: String(count),
+          exploreDatasetBounds: JSON.stringify([[-39, -14], end]),
+        });
+        await h.reframe();
+        expect(fit.mock.calls.at(-1)?.[1].padding.bottom).toBeGreaterThan(0);
+        expect(fit).toHaveBeenLastCalledWith(
+          [[-39, -14], end],
+          expect.objectContaining({
+            duration: 0,
+            retainPadding: false,
+          }),
+        );
+      }
+      expect(fit).toHaveBeenCalledTimes(3);
+    },
+  );
+  it("recovers offscreen Morro results once after return, except for deliberate zoom", async () => {
+    const h = harness();
+    const fit = vi.fn();
+    const gesture =
+      vi.fn<
+        (event: string, listener: (value: { type: string }) => void) => void
+      >();
+    const doc = h.document;
+    const map = doc.getElementById("map")!;
+    Object.assign(map, {
+      getBoundingClientRect: () => ({ width: 390, height: 844 }),
+      addEventListener: gesture,
+    });
+    h.controller.destroy();
+    vi.stubGlobal("mapboxPrimaryInstance", {
+      fitBounds: fit,
+      project: () => ({ x: -50, y: 910 }),
+    });
+    const ctrl = installExploreMapViewportV1({ document: doc });
+    h.dataset.exploreCameraOwner = "restore";
+    await h.flush();
+    ctrl.reframe();
+    await h.flush();
+    expect(fit).toHaveBeenCalledTimes(1);
+    h.dataset.exploreCameraOwner = "dataset";
+    gesture.mock.calls.find((c) => c[0] === "wheel")![1]({ type: "wheel" });
+    ctrl.reframe();
+    await h.flush();
+    h.dataset.exploreCameraOwner = "restore";
+    ctrl.reframe();
+    await h.flush();
+    expect(fit).toHaveBeenCalledTimes(1);
+    ctrl.destroy();
+  });
+  it("keeps the landscape side dock clear", async () => {
+    const h = harness();
+    h.view.innerWidth = 844;
+    h.view.innerHeight = 390;
+    Object.assign(h.dock, {
+      getBoundingClientRect: () => ({
+        left: 8,
+        right: 300,
+        top: 120,
+        bottom: 380,
+        width: 292,
+        height: 260,
+      }),
+    });
+    await h.flush();
+    expect(h.fitBounds.mock.calls[0]?.[1].padding.left).toBe(324);
   });
 });

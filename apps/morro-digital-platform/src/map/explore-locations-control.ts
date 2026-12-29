@@ -38,7 +38,10 @@ import {
   publicPlaceCatalogCards,
   type PublicCatalogCard,
 } from "./public-place-catalog-presentation.js";
-import { groupProjectedMarkers } from "./explore-marker-grouping.js";
+import {
+  groupDatasetMarkers,
+  type DatasetMember,
+} from "./explore-marker-grouping.js";
 import {
   readSavedPlaces,
   getAssistantMainMenu,
@@ -76,6 +79,15 @@ import {
 } from "./explore-flow-bottom-sheet.js";
 import { createPublicPlaceMapClient } from "./public-place-map-client-v2.js";
 import {
+  type DiscoveryOption,
+  type DiscoveryMember,
+  isBackToMenuValue,
+  restoreListFocus,
+  scopedDiscovery,
+  mergeDiscovery,
+  selectedDiscovery,
+  discoveryOptionsForRail,
+  filterNotice,
   discoveryMatches,
   resolveCategorySelection,
   type AppliedExploreCriterion,
@@ -707,17 +719,15 @@ export interface ExternalTourMapPreparation {
   ): boolean;
 }
 
-export type DiscoveryOption = Readonly<{
-  name?: string;
-  destinationId: string;
-  category: string;
-  label: string;
-  value: string;
-  action: "source" | "editorial";
-  select(): void;
-}>;
+export {
+  type DiscoveryOption,
+  appliedMapFilterSummary,
+} from "./explore-locations-v1-flow.js";
+export type { DiscoveryMember } from "./explore-locations-v1-flow.js";
 
 export interface ExploreLocationsControl {
+  getDiscoverySelection(): readonly DiscoveryOption[];
+  getDiscoveryMembers(): readonly DiscoveryMember[];
   setDiscoveryOptions(options: readonly DiscoveryOption[]): void;
   prepareExternalTour(): Promise<ExternalTourMapPreparation | null>;
   execute(
@@ -771,37 +781,6 @@ export function legacyPage(doc = globalThis.document): boolean {
 const categoryValues = new Set(
   morroV1SearchCatalog.map((location) => location.category),
 );
-
-export function appliedMapFilterSummary(
-  dataset: Partial<Pick<DOMStringMap, "exploreState" | "exploreCriteria">>,
-) {
-  let criteria: readonly AppliedExploreCriterion[] = [];
-  try {
-    const parsed: unknown = JSON.parse(dataset.exploreCriteria ?? "[]");
-    if (
-      !Array.isArray(parsed) ||
-      !parsed.every(
-        (item) =>
-          item &&
-          typeof item === "object" &&
-          ["category", "filter", "nearby", "search"].includes(
-            String(Reflect.get(item, "kind")),
-          ) &&
-          typeof Reflect.get(item, "value") === "string",
-      )
-    ) {
-      return { phase: "error", criteria, count: null };
-    }
-    criteria = parsed;
-  } catch {
-    return { phase: "error", criteria, count: null };
-  }
-  return {
-    phase: dataset.exploreState ?? "unavailable",
-    criteria,
-    count: dataset.exploreState === "ready" ? criteria.length : null,
-  };
-}
 
 export function getExploreLocationsCategories(
   locale: AssistantLocale = "pt",
@@ -985,7 +964,7 @@ function removeAssistantFlowResults(document: Document): void {
 }
 
 function categoryBounds(
-  locations: readonly ExploreMapLocation[],
+  locations: readonly DiscoveryMember[],
 ): [[number, number], [number, number]] | null {
   if (
     locations.length === 0 ||
@@ -1252,19 +1231,6 @@ function tourTicketingUrl(value: string): string | null {
   return null;
 }
 
-function isBackToMenuValue(value: string): boolean {
-  const normalized = normalizeSearchText(value);
-  return [
-    "voltar ao menu",
-    "voltar ao menu principal",
-    "back to main menu",
-    "volver al menu",
-    "volver al menu principal",
-    "חזרה לתפריט",
-    "חזורה לתפריט",
-  ].includes(normalized);
-}
-
 function getCurrentPosition(
   document: Document,
 ): Promise<Readonly<{ latitude: number; longitude: number }> | null> {
@@ -1272,17 +1238,21 @@ function getCurrentPosition(
   if (!geolocation) return Promise.resolve(null);
 
   return new Promise((resolve) => {
-    geolocation.getCurrentPosition(
-      (position) =>
-        resolve(
-          Object.freeze({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          }),
-        ),
-      () => resolve(null),
-      { enableHighAccuracy: true, maximumAge: 15_000, timeout: 10_000 },
-    );
+    try {
+      geolocation.getCurrentPosition(
+        (position) =>
+          resolve(
+            Object.freeze({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+            }),
+          ),
+        () => resolve(null),
+        { enableHighAccuracy: true, maximumAge: 15_000, timeout: 10_000 },
+      );
+    } catch {
+      resolve(null);
+    }
   });
 }
 
@@ -1657,14 +1627,15 @@ export function installExploreLocationsControl({
     geometryElement?.removeAttribute("data-explore-dataset-generation");
   };
   const publishDatasetGeometry = (): void => {
-    const bounds = categoryBounds(visibleLocations);
+    const members = getDiscoveryMembers();
+    const bounds = categoryBounds(members);
     if (!bounds || destroyed || datasetGeometryGeneration <= 0) {
       clearDatasetGeometry();
       return;
     }
     geometryElement?.setAttribute(
       "data-map-member-count",
-      String(visibleLocations.length),
+      String(members.length),
     );
     geometryElement?.setAttribute(
       "data-explore-dataset-bounds",
@@ -1675,7 +1646,7 @@ export function installExploreLocationsControl({
       String(datasetGeometryGeneration),
     );
   };
-  let activeMarkerMembers: readonly ExploreMapLocation[] | undefined;
+  let activeMarkerMembers: readonly DatasetMember[] | undefined;
   let discoveryOptions: readonly DiscoveryOption[] = [];
   const discoveryFor = (
     selector: string | readonly AppliedExploreCriterion[],
@@ -1687,30 +1658,53 @@ export function installExploreLocationsControl({
     criteria.length === 1 &&
     criteria[0]?.kind === "category" &&
     criteria[0].value === activeCategory?.value;
+  let nearbyOrder: readonly DiscoveryMember[] | undefined;
+  const getDiscoverySelection = (): readonly DiscoveryOption[] => {
+    if (!discoveryOptions.length || destroyed || externalTourOwnsMap) return [];
+    if (activeStage === "menu") return discoveryFor("");
+    if (activeStage === "places" && datasetCategory === "search")
+      return document.getElementById("map")?.dataset.exploreState === "error"
+        ? []
+        : discoveryFor(datasetCriteria);
+    if (!activeCategory) return [];
+    const options = discoveryFor(activeCategory.value);
+    if (activeStage === "filters") return options;
+    return activeStage === "places"
+      ? selectedDiscovery(
+          options,
+          datasetCriteria,
+          activeCategory.value,
+          nearbyOrder,
+        )
+      : [];
+  };
+  const getDiscoveryMembers = (): readonly DiscoveryMember[] =>
+    context() && !activeDestinationContext()
+      ? []
+      : mergeDiscovery(
+          visibleLocations,
+          getDiscoverySelection(),
+          datasetCriteria,
+          nearbyOrder,
+        );
   const locationCount = () =>
-    activeMarkerMembers?.length ??
-    visibleLocations.length +
-      (activeCategory &&
-      (activeStage === "filters" ||
-        (activeStage === "places" && categoryOnly(datasetCriteria)))
-        ? discoveryFor(activeCategory.value).length
-        : activeStage === "places" && datasetCategory === "search"
-          ? discoveryFor(datasetCriteria).length
-          : activeStage === "menu"
-            ? discoveryFor("").length
-            : 0);
+    activeMarkerMembers?.length ?? getDiscoveryMembers().length;
   const syncLocationCounts = (): void => {
     const map = document.getElementById("map");
-    map?.setAttribute("data-map-member-count", String(visibleLocations.length));
-    map?.setAttribute("data-explore-location-count", String(locationCount()));
+    const count = getDiscoveryMembers().length;
+    map?.setAttribute("data-map-member-count", String(count));
+    map?.setAttribute(
+      "data-explore-location-count",
+      String(activeMarkerMembers?.length ?? count),
+    );
   };
-  syncLocationCounts();
   let datasetCriteria: readonly AppliedExploreCriterion[] = Object.freeze([]);
+  syncLocationCounts();
   let placeReturnCriteria: readonly AppliedExploreCriterion[] = Object.freeze(
     [],
   );
-  const markerRegistry = new Map<string, readonly ExploreMapLocation[]>();
-  const initialRegistry = new Map<string, readonly ExploreMapLocation[]>();
+  const markerRegistry = new Map<string, readonly DatasetMember[]>();
+  const initialRegistry = new Map<string, readonly DatasetMember[]>();
   let initialLocations: readonly ExploreMapLocation[] = [];
   let initialSourceLocations: readonly ExploreMapLocation[] | undefined;
   let initialGeneration = 0;
@@ -1765,76 +1759,25 @@ export function installExploreLocationsControl({
 
   const groupedMarkers = (
     locations: readonly ExploreMapLocation[],
-    registry: Map<string, readonly ExploreMapLocation[]>,
+    registry: Map<string, readonly DatasetMember[]>,
     prefix: string,
     popup = false,
-  ): readonly MapMarker[] => {
-    registry.clear();
-    const members = locations.map((location, index) => ({
-      key: `${prefix}:${index}`,
-      longitude: location.longitude,
-      latitude: location.latitude,
-      location,
-    }));
-    let groups = members.map((member) => ({
-      members: [member],
-      anchor: member,
-    }));
-    const projection = nativeMap?.project?.bind(nativeMap);
-    let supported = Boolean(
-      projection &&
-      typeof nativeMap?.on === "function" &&
-      typeof nativeMap?.off === "function",
+  ) =>
+    groupDatasetMarkers(
+      locations,
+      registry,
+      prefix,
+      popup,
+      nativeMap,
+      document.getElementById("map"),
+      markerForLocation,
+      (count) => discoveryClusterLabel(count, currentLocale()),
+      registry === markerRegistry &&
+        !externalTourOwnsMap &&
+        activeStage !== "detail"
+        ? getDiscoverySelection()
+        : [],
     );
-    if (supported && !popup) {
-      try {
-        groups = groupProjectedMarkers(members, (coordinates) =>
-          projection!.call(nativeMap, coordinates),
-        ).map((group) => ({
-          members: [...group.members],
-          anchor: group.anchor,
-        }));
-      } catch {
-        supported = false;
-      }
-    }
-    document
-      .getElementById("map")
-      ?.setAttribute(
-        "data-marker-grouping",
-        supported ? "projected" : "unavailable",
-      );
-    return Object.freeze(
-      groups.map((group) => {
-        const location = group.anchor.location;
-        const sameCategory = group.members.every(
-          (member) => member.location.category === location.category,
-        );
-        const category = sameCategory ? location.category : "mixed";
-        const id =
-          group.members.length > 1
-            ? `explore:${category}:cluster:${group.members.length}:${group.members.map((member) => member.key).join("|")}`
-            : "placeId" in location &&
-                location.placeId &&
-                "source" in location &&
-                location.source === "canonical"
-              ? markerForLocation(location, 0, popup).id
-              : `explore:${category}:member:${group.anchor.key}`;
-        registry.set(
-          id,
-          Object.freeze(group.members.map((member) => member.location)),
-        );
-        return Object.freeze({
-          ...markerForLocation(location, 0, popup),
-          id,
-          label:
-            group.members.length > 1
-              ? discoveryClusterLabel(group.members.length, currentLocale())
-              : location.name,
-        });
-      }),
-    );
-  };
 
   let mainMenuContainer: HTMLElement | undefined;
   let interactionGeneration = 0;
@@ -2527,7 +2470,7 @@ export function installExploreLocationsControl({
     }
     layoutPremiumDetailActions();
     bindContextualSheet(stage, accessibleLabel, railEpoch);
-    return buttons[0] ?? null;
+    return buttons[0] ?? (backOption ? contextualRailBack : null);
   };
 
   let exploreRuntimeStatusDescriptor:
@@ -2758,7 +2701,10 @@ export function installExploreLocationsControl({
     );
     document
       .getElementById("map")
-      ?.setAttribute("data-map-member-count", String(locations.length));
+      ?.setAttribute(
+        "data-map-member-count",
+        String(getDiscoveryMembers().length),
+      );
 
     setSheetStatus("loading");
     if (!geospatialEngine?.initialized) {
@@ -2793,6 +2739,22 @@ export function installExploreLocationsControl({
       ) {
         return;
       }
+      if (
+        discoveryOptions.length ||
+        document.getElementById("map")?.dataset.discoveryNative
+      )
+        document
+          .getElementById("map")
+          ?.setAttribute(
+            "data-discovery-native",
+            discoveryOptions.length
+              ? [...markerRegistry.values()].some((group) =>
+                  group.some((member) => "select" in member),
+                )
+                ? "true"
+                : "empty"
+              : "false",
+          );
       updateMapState(renderedMarkers.length, category, "ready");
       if (
         returnMarker &&
@@ -5429,6 +5391,7 @@ export function installExploreLocationsControl({
     content?: HTMLElement,
     statusOverride?: "loading" | "ready" | "empty" | "error",
     statusTextOverride?: string,
+    notice?: string,
   ): HTMLButtonElement | null => {
     restoreCurrentFlow = () => {
       renderFlow(
@@ -5438,6 +5401,7 @@ export function installExploreLocationsControl({
         content,
         statusOverride,
         statusTextOverride,
+        notice,
       );
     };
     const area = assistantMessagesArea(document);
@@ -5455,6 +5419,10 @@ export function installExploreLocationsControl({
     message.className = "message assistant";
     message.dataset.messageType = "category-flow";
     message.dataset.category = activeCategory?.value ?? "";
+    if (notice) {
+      content = document.createElement("span");
+      content.textContent = notice;
+    }
     if (content) {
       message.dataset.preserveContent = "true";
       message.replaceChildren(content);
@@ -7590,32 +7558,9 @@ export function installExploreLocationsControl({
   const focusPlaceList = (
     first: HTMLButtonElement | null,
     id?: string | null,
-    restoreFocus = true,
-  ) => {
-    const rail = contextualRailScroll;
-    const target =
-      id && rail && first?.parentElement === rail
-        ? Array.from(
-            rail.querySelectorAll<HTMLButtonElement>(
-              "button[data-canonical-place-id]",
-            ),
-          ).find(
-            (button) =>
-              !button.disabled && button.dataset.canonicalPlaceId === id,
-          )
-        : undefined;
-    if (!rail || !target) {
-      if (restoreFocus) first?.focus();
-      return;
-    }
-    rail.scrollLeft = placeRailOffset;
-    const bounds = rail.getBoundingClientRect();
-    const item = target.getBoundingClientRect();
-    if (item.left < bounds.left || item.right > bounds.right)
-      rail.scrollLeft +=
-        item.left + item.width / 2 - bounds.left - bounds.width / 2;
-    if (restoreFocus) target.focus({ preventScroll: true });
-  };
+    restore = true,
+  ) =>
+    restoreListFocus(contextualRailScroll, placeRailOffset, first, id, restore);
 
   const renderPlaces = (
     locations: readonly ExploreMapLocation[],
@@ -7625,11 +7570,15 @@ export function installExploreLocationsControl({
       : [],
     preserveCamera = false,
     refreshOnly = false,
+    notice?: string,
   ): void => {
     if (!activeCategory) return;
-    const extra = categoryOnly(criteria)
-      ? discoveryFor(activeCategory.value)
-      : [];
+    const extra = selectedDiscovery(
+      discoveryFor(activeCategory.value),
+      criteria,
+      activeCategory.value,
+      nearbyOrder,
+    );
     message ??= getV1ExploreUiCopy(currentLocale()).allPrompt(
       activeCategory.label,
       locations.length + extra.length,
@@ -7648,33 +7597,34 @@ export function installExploreLocationsControl({
     const options: readonly Readonly<{
       label: string;
       value: string;
-      action: "location" | "back-filters" | DiscoveryOption["action"];
+      action:
+        "location" | "back-filters" | "back-menu" | DiscoveryOption["action"];
       select?: () => void;
       location?: ExploreMapLocation;
-    }>[] = [
-      ...locations.map((location) => ({
-        label: location.name,
-        value: createExploreLocationDetailsCommand(location.name),
-        action: "location" as const,
-        location,
-      })),
-      ...extra,
-      {
-        label: `🔙 ${getV1ExploreLabel("backFilters", currentLocale())}`,
-        value: "voltar_filtros",
-        action: "back-filters" as const,
-      },
-    ];
+    }>[] = discoveryOptionsForRail(
+      mergeDiscovery(locations, extra, criteria, nearbyOrder),
+      createExploreLocationDetailsCommand,
+      currentLocale(),
+      false,
+    );
 
-    const first = renderFlow(message, options, (option) => {
-      if (option.action === "back-filters") {
-        interactionGeneration += 1;
-        renderFilters();
-        return;
-      }
-      if (option.select) option.select();
-      else if (option.location) void selectLocation(option.location);
-    });
+    const first = renderFlow(
+      message,
+      options,
+      (option) => {
+        if (option.action === "back-filters") {
+          interactionGeneration += 1;
+          renderFilters();
+          return;
+        }
+        if (option.select) option.select();
+        else if (option.location) void selectLocation(option.location);
+      },
+      undefined,
+      undefined,
+      undefined,
+      notice,
+    );
     if (refreshOnly) return emitStateChange();
     const marker = preserveCamera ? markerReturn : undefined;
     markerReturn = undefined;
@@ -7740,27 +7690,16 @@ export function installExploreLocationsControl({
     const options: readonly Readonly<{
       label: string;
       value: string;
-      action: "location" | "back-menu" | DiscoveryOption["action"];
+      action:
+        "location" | "back-menu" | "back-filters" | DiscoveryOption["action"];
       select?: () => void;
       location?: ExploreSearchResult;
-    }>[] = [
-      ...locations.map((location) =>
-        Object.freeze({
-          label: location.area
-            ? `${location.name} · ${location.area}`
-            : location.name,
-          value: createExploreLocationDetailsCommand(location.name),
-          action: "location" as const,
-          location,
-        }),
-      ),
-      ...extra,
-      Object.freeze({
-        label: `🔙 ${getV1ExploreLabel("backMenu", currentLocale())}`,
-        value: "voltar_menu",
-        action: "back-menu" as const,
-      }),
-    ];
+    }>[] = discoveryOptionsForRail(
+      [...locations, ...extra],
+      createExploreLocationDetailsCommand,
+      currentLocale(),
+      true,
+    );
     const first = renderFlow(
       message,
       options,
@@ -7975,6 +7914,14 @@ export function installExploreLocationsControl({
     if (!activeCategory) return;
     const generation = ++interactionGeneration;
     const request = ++catalogCommandGeneration;
+    const epoch = catalogEpoch,
+      lang = currentLocale(),
+      sourceOptions = discoveryOptions;
+    const stale = () =>
+      destroyed ||
+      epoch !== catalogEpoch ||
+      lang !== currentLocale() ||
+      (context() && !activeDestinationContext());
     const clusterEpoch = clusterSheetEpoch;
     const conversation = getAssistantConversationOrchestrator(document);
     const sequence = conversation.issueSequence();
@@ -7992,7 +7939,7 @@ export function installExploreLocationsControl({
     if (canonicalPlaceRuntimeAvailable()) {
       await loadPublishedLocations();
       if (
-        destroyed ||
+        stale() ||
         !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
@@ -8012,7 +7959,9 @@ export function installExploreLocationsControl({
     if (option.action === "nearby") {
       position = await getCurrentPosition(document);
       if (
-        destroyed ||
+        sourceOptions !== discoveryOptions ||
+        sourceOptions[0]?.currentGeneration?.() === false ||
+        stale() ||
         !conversation.isCurrentSequence(sequence) ||
         clusterEpoch !== clusterSheetEpoch ||
         request !== catalogCommandGeneration ||
@@ -8031,9 +7980,17 @@ export function installExploreLocationsControl({
       position,
       scope?.destinationId,
       currentLocale(),
-      discoveryFor(categoryValue).length,
+      discoveryFor(categoryValue),
     );
-    renderPlaces(result.locations, result.message, result.criteria);
+    nearbyOrder = result.ranked;
+    renderPlaces(
+      result.locations,
+      result.message,
+      result.criteria,
+      false,
+      false,
+      result.notice,
+    );
   };
 
   function renderFilters(focus = true, refresh?: boolean): void {
@@ -8053,6 +8010,8 @@ export function installExploreLocationsControl({
       activeCategory.value,
       currentLocale(),
       scope?.destinationId,
+      allLocations,
+      discoveryFor(activeCategory.value).length,
     );
 
     const first = renderFlow(
@@ -8062,6 +8021,16 @@ export function installExploreLocationsControl({
       ),
       filters,
       (option) => void applyFlowOption(option),
+      undefined,
+      undefined,
+      undefined,
+      filterNotice(
+        activeCategory.value,
+        currentLocale(),
+        scope?.destinationId,
+        allLocations,
+        discoveryFor(activeCategory.value).length,
+      ),
     );
     if (focus) first?.focus();
     else if (focusedValue) {
@@ -8080,7 +8049,29 @@ export function installExploreLocationsControl({
 
   const setDiscoveryOptions = (options: readonly DiscoveryOption[]) => {
     if (destroyed || !context()) return;
-    discoveryOptions = options;
+    const previous = discoveryOptions;
+    discoveryOptions = scopedDiscovery(options, scope);
+    const redraw = previous.length || discoveryOptions.length;
+    if (redraw) closeMarkerList?.();
+    if (nearbyOrder) {
+      nearbyOrder = undefined;
+      if (
+        activeStage === "places" &&
+        activeCategory &&
+        datasetCriteria.some((c) => c.kind === "nearby")
+      )
+        return renderFilters(false);
+    }
+    if (
+      redraw &&
+      !externalTourOwnsMap &&
+      activeStage !== "detail" &&
+      activeStage !== "tour" &&
+      geospatialEngine?.initialized
+    )
+      void renderLocationsOnMap(visibleLocations, datasetCategory, false, true);
+    else if (document.getElementById("map")?.dataset.exploreState === "ready")
+      publishDatasetGeometry();
     refreshCategoryPresentation();
     if (activeStage === "menu") return emitStateChange();
     if (activeMarkerMembers || externalTourOwnsMap) return;
@@ -8193,7 +8184,7 @@ export function installExploreLocationsControl({
   };
 
   const openMarkerMembers = (
-    members: readonly ExploreMapLocation[],
+    members: readonly DatasetMember[],
     forceDatasetExit = false,
   ): void => {
     const generation = datasetGeneration;
@@ -8325,13 +8316,18 @@ export function installExploreLocationsControl({
         value: string;
         action: string;
         location?: ExploreMapLocation;
+        select?: () => void;
       }[] = [
-        ...members.map((location, index) => ({
-          label: `${location.name} · ${currentCategories().find((category) => category.value === location.category)?.label ?? location.category}`,
-          value: `member:${index}`,
-          action: "location",
-          location,
-        })),
+        ...members.map((location, index) =>
+          "select" in location
+            ? location
+            : {
+                label: `${location.name} · ${currentCategories().find((category) => category.value === location.category)?.label ?? location.category}`,
+                value: `member:${index}`,
+                action: "location",
+                location,
+              },
+        ),
         {
           label: getV1ExploreLabel("back", currentLocale()),
           value: "back-cluster",
@@ -8348,6 +8344,7 @@ export function installExploreLocationsControl({
             closeMarkerList !== restore
           )
             return;
+          if (option.select) return option.select();
           if (!option.location) {
             restore();
             return;
@@ -8521,7 +8518,9 @@ export function installExploreLocationsControl({
       }
       if (!members || activeStage === "tour") return false;
       if (members.length === 1) {
-        await selectLocation(members[0]!);
+        const member = members[0]!;
+        if ("select" in member) member.select();
+        else await selectLocation(member);
       } else openMarkerMembers(members);
       return true;
     }
@@ -8638,6 +8637,8 @@ export function installExploreLocationsControl({
       activeCategory.value,
       currentLocale(),
       scope?.destinationId,
+      allLocations,
+      discoveryFor(activeCategory.value).length,
     );
     if (command.type === "show_nearby") {
       const nearby = flowOptions.find((option) => option.action === "nearby");
@@ -9179,6 +9180,8 @@ export function installExploreLocationsControl({
     openCurrentOffers,
     readLocalEstimate,
     getState: stateSnapshot,
+    getDiscoverySelection,
+    getDiscoveryMembers,
     setDiscoveryOptions,
     loadPublishedLocations,
     refreshSavedPlaceActions: () => refreshSavedPlaceActions(),
@@ -9251,7 +9254,7 @@ export function installExploreLocationsControl({
             document.getElementById("map")?.dataset.tourState === "ready" ||
             activeStage === "detail" ||
             activeStage === "tour" ||
-            visibleLocations.length === 0
+            (!visibleLocations.length && !discoveryOptions.length)
           )
             return;
           void renderLocationsOnMap(

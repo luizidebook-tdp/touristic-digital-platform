@@ -11,6 +11,7 @@ import {
   type DiscoveryOption,
   readPublicPlaceShareId,
 } from "../map/explore-locations-control.js";
+import { discoveryMatches } from "../map/explore-locations-v1-flow.js";
 import { exploreScope } from "../map/explore-canonical-identity.js";
 import type { HomeDiscoverNavigationController } from "./home-discover-navigation.js";
 import { manualSearchResultLabel } from "./manual-place-search.js";
@@ -167,12 +168,22 @@ async function fixture(
   rail.append(chip);
   body.append(nav, profile, rail);
   const documentListeners = new Map<string, (event: unknown) => void>();
+  const rootStyle = new Map<string, { value: string; priority: string }>();
   const document = {
     activeElement: null as ElementFixture | null,
     body,
     documentElement: {
       lang: "pt",
       dataset: { destinationId: "morro-de-sao-paulo" },
+      style: {
+        getPropertyValue: (name: string) => rootStyle.get(name)?.value ?? "",
+        getPropertyPriority: (name: string) =>
+          rootStyle.get(name)?.priority ?? "",
+        setProperty: (name: string, value: string, priority = "") => {
+          if (value) rootStyle.set(name, { value, priority });
+          else rootStyle.delete(name);
+        },
+      },
     },
     defaultView: {
       location: { href: "/" },
@@ -915,6 +926,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     },
   });
   let owner = context("itacare");
+  let choices: readonly DiscoveryOption[] = [];
   f.destination(owner.destination.id);
   const key = (id: string) => "editorial:" + id + ":pt-br:osm:node:91";
   const location = {
@@ -990,7 +1002,15 @@ it("editorial discovery isolates marker, direct link and search across owners an
         HTMLElement: ElementFixture,
         URLSearchParams,
         AbortController,
-        application: { exploreLocations: { setDiscoveryOptions: vi.fn() } },
+        application: {
+          exploreLocations: {
+            setDiscoveryOptions: (items: readonly DiscoveryOption[]) => {
+              choices = items;
+            },
+            getDiscoverySelection: () =>
+              discoveryMatches(choices, owner.destination.id, ""),
+          },
+        },
         homeNavigation: f.controller,
         MutationObserver: class {
           constructor(fn: () => void) {
@@ -1034,7 +1054,15 @@ it("editorial discovery isolates marker, direct link and search across owners an
     expect(f.panel().hidden).toBe(true);
     const marker = [...mounted][0]!;
     expect(marker.dataset.canonicalPlaceId).toBeUndefined();
-    expect(mapContainer.querySelector("a")?.textContent).toContain("ODbL");
+    const credit = mapContainer.querySelector("a")!;
+    expect(credit.textContent).toBe("© OpenStreetMap");
+    expect(credit.href).toBe("https://www.openstreetmap.org/copyright");
+    expect(Reflect.get(credit.style, "cssText")).toContain(
+      "bottom:calc(var(--md-safe-bottom,0px) + 2px)",
+    );
+    expect(root.style.getPropertyValue("--md-shell-bottom")).toBe(
+      "calc(var(--md-safe-bottom,0px) + 28px)",
+    );
     f.document.activeElement = marker;
     const refocus = vi.spyOn(marker, "focus");
     marker.listeners.get("click")!(event);
@@ -1277,6 +1305,7 @@ it("gates initial Leaflet source and editorial loaders across destination change
 async function exerciseDiscovery(initialLeaflet: boolean) {
   const f = await fixture();
   const root = f.document.documentElement;
+  root.style.setProperty("--md-shell-bottom", "17px", "important");
   const destinationId = "itacare";
   Object.assign(root.dataset, {
     destinationId,
@@ -1322,6 +1351,7 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
   const sourceItems = [
     {
       ...point,
+      positionKind: "node",
       sourceKey: "itacare:osm:node:91",
       sourceReference: "osm:node:91",
       name: "Duplicate hotel",
@@ -1329,6 +1359,7 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     },
     {
       ...point,
+      positionKind: "node",
       sourceKey: "itacare:osm:node:93",
       sourceReference: "osm:node:93",
       name: "New shop",
@@ -1384,6 +1415,15 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
       AbortController,
       application: {
         exploreLocations: {
+          getDiscoverySelection: () =>
+            discoveryMatches(
+              choices,
+              owner.destination.id,
+              JSON.parse(mapContainer.dataset.exploreCriteria ?? "[]") as {
+                kind: "category" | "search";
+                value: string;
+              }[],
+            ),
           setDiscoveryOptions: (items: readonly DiscoveryOption[]) => {
             choices = items;
           },
@@ -1529,6 +1569,9 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
       set("search", criteria);
       expect(visible()).toEqual([]);
       expect(creditHidden()).toBe(true);
+      expect(root.style.getPropertyValue("--md-shell-bottom")).toBe(
+        "calc(var(--md-safe-bottom,0px) + 28px)",
+      );
     }
     set("restaurants", hotel);
     expect(visible()).toEqual([]);
@@ -1543,12 +1586,17 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     set("hotels", hotel, "ready", "places", 0, "active");
     expect(visible()).toEqual([]);
     expect(creditHidden()).toBe(true);
+    expect(root.style.getPropertyValue("--md-shell-bottom")).toBe("17px");
+    expect(root.style.getPropertyPriority("--md-shell-bottom")).toBe(
+      "important",
+    );
     created.get("explore:hotel")!.listeners.get("click")!(event);
     expect(selected).toEqual(["hotel"]);
     set("hotels", hotel);
     expect(visible()).toEqual(["explore:hotel"]);
     sourceItems.push({
       ...sourceItems[0]!,
+      positionKind: "node",
       sourceKey: "itacare:osm:node:94",
       sourceReference: "osm:node:94",
       name: "Memtawai",
@@ -1566,6 +1614,12 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     ];
     set("hotels", hotel);
     expect(visible()).toEqual(mixedMarkers);
+    set("search", [], "ready", "places", 1);
+    expect(visible()).toEqual([
+      ...mixedMarkers,
+      "explore:restaurant",
+      "explore:shops:osm-source:itacare:osm:node:93",
+    ]);
     set("places", [], "ready", "menu", 1);
     expect(visible()).toEqual([
       ...mixedMarkers,
@@ -1614,6 +1668,26 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     expect(visible()).toEqual([]);
     set("shops", [{ kind: "category", value: "shops" }]);
     const shop = choices.find((x) => x.category === "shops")!;
+    expect(shop).toMatchObject({
+      ...point,
+      action: "source",
+      positionKind: "node",
+      sourceReference: "osm:node:93",
+      approximate: false,
+    });
+    const before = owner;
+    owner = {
+      ...owner,
+      destination: { ...owner.destination, radiusMeters: 2300 },
+    };
+    shop.select();
+    expect(sourceSelected).toEqual([]);
+    owner = before;
+    const oldLang = root.lang;
+    root.lang = "es";
+    shop.select();
+    expect(sourceSelected).toEqual([]);
+    root.lang = oldLang;
     expect(shop.label).toContain("Dados não verificados · desatualizado");
     shop.select();
     expect(sourceSelected.splice(0)).toEqual(["itacare:osm:node:93"]);
@@ -1626,8 +1700,11 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     expect(sourceMarker.attributes.get("aria-label")).toContain(
       "Dados não verificados",
     );
-    expect(mapContainer.querySelector("a")?.textContent).toContain(
-      "Dados não verificados · desatualizado",
+    expect(mapContainer.querySelector("a")?.textContent).toBe(
+      "© OpenStreetMap",
+    );
+    expect(mapContainer.querySelector("a")?.href).toBe(
+      "https://www.openstreetmap.org/copyright",
     );
     sourceMarker.listeners.get("click")!(event);
     expect(sourceSelected).toEqual(["itacare:osm:node:93"]);
@@ -1663,6 +1740,10 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     refresh();
     expect(visible()).toEqual([]);
     expect(mapContainer.querySelector("a")).toBeNull();
+    expect(root.style.getPropertyValue("--md-shell-bottom")).toBe("17px");
+    expect(root.style.getPropertyPriority("--md-shell-bottom")).toBe(
+      "important",
+    );
     expect(choices).toEqual([]);
     shop.select();
     expect(sourceSelected).toEqual(["itacare:osm:node:93"]);

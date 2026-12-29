@@ -438,21 +438,33 @@ function installDiscoverPoiMarkers(
   let selectSource = homeNavigation.setSourceReported(null);
   let catalog: Awaited<ReturnType<typeof load>> | null = null;
   let selectEditorial = homeNavigation.setEditorial(null);
+  const root = document.documentElement;
   const credit = document.createElement("a");
   credit.href = "https://www.openstreetmap.org/copyright";
-  // Follow the shell's measured dock height and its landscape side column.
-  const sideDock = window.matchMedia?.(
-    "(max-height: 38rem) and (orientation: landscape)",
-  );
-  const placeCredit = () => {
-    credit.style.cssText =
-      "position:absolute;z-index:1101;background:white;color:black;font-size:12px;line-height:1.25;padding:5px 6px;border-radius:6px;overflow-wrap:anywhere;pointer-events:auto;" +
-      (sideDock?.matches
-        ? "right:calc(var(--md-shell-gutter-end,8px) + 56px);bottom:max(32px,var(--md-shell-bottom,8px));max-width:calc(52% - 100px)"
-        : "left:var(--md-shell-gutter,8px);bottom:calc(var(--md-shell-bottom,8px) + var(--md-unified-dock-height,10rem) + 6px);max-width:calc(100% - 88px)");
+  credit.textContent = "© OpenStreetMap";
+  credit.style.cssText =
+    "position:fixed;left:var(--md-shell-gutter,8px);bottom:calc(var(--md-safe-bottom,0px) + 2px);z-index:1101;background:white;color:black;font-size:12px;line-height:20px;padding:2px 4px;border-radius:3px;pointer-events:auto;";
+  let restoreCreditMargin: (() => void) | undefined;
+  const reserveCreditMargin = (reserve: boolean) => {
+    if (!reserve) {
+      restoreCreditMargin?.();
+      restoreCreditMargin = undefined;
+      return;
+    }
+    if (restoreCreditMargin) return;
+    const name = "--md-shell-bottom";
+    const value = root.style.getPropertyValue(name);
+    const priority = root.style.getPropertyPriority(name);
+    root.style.setProperty(name, "calc(var(--md-safe-bottom,0px) + 28px)");
+    const installed = root.style.getPropertyValue(name);
+    restoreCreditMargin = () => {
+      if (
+        root.style.getPropertyValue(name) === installed &&
+        !root.style.getPropertyPriority(name)
+      )
+        root.style.setProperty(name, value, priority);
+    };
   };
-  placeCredit();
-  sideDock?.addEventListener("change", placeCredit);
   let entries: {
     marker: MapboxGlMarkerLike;
     element: HTMLElement;
@@ -590,7 +602,7 @@ function installDiscoverPoiMarkers(
       owner.destination.id !== "morro-de-sao-paulo" &&
       owner.destination.id === document.documentElement.dataset.destinationId &&
       owner.destination.modules.map === true;
-    const showEditorial = governed || discover;
+    const showEditorial = discover;
     const home = discover && exploreCategory.length === 0;
     // A populated governed home uses "places" as the unfiltered dataset key.
     const sourceHome =
@@ -602,13 +614,31 @@ function installDiscoverPoiMarkers(
           mapContainer.dataset.exploreState === "ready"));
     const matching = new Set<string>();
     if (
+      governed &&
+      activeDiscover &&
+      (sourceHome ||
+        (mapContainer?.dataset.exploreState === "ready" &&
+          ["places", "filters"].includes(
+            mapContainer.dataset.exploreStage ?? "",
+          )))
+    ) {
+      for (const item of application.exploreLocations.getDiscoverySelection())
+        if (
+          sourceHome ||
+          exploreCategory === "search" ||
+          item.category === exploreCategory
+        )
+          matching.add(item.value);
+    }
+    // Morro's legacy markers do not pass through the governed catalog.
+    if (
+      !governed &&
       activeDiscover &&
       !sourceHome &&
       (catalog || sourceCatalog) &&
       mapContainer?.dataset.exploreState === "ready" &&
       (mapContainer.dataset.exploreStage === "places" ||
-        ((governed || sourceCatalog) &&
-          mapContainer.dataset.exploreStage === "filters"))
+        (sourceCatalog && mapContainer.dataset.exploreStage === "filters"))
     ) {
       try {
         const criteria: unknown = JSON.parse(
@@ -675,39 +705,62 @@ function installDiscoverPoiMarkers(
         // Invalid or stale criteria cannot expose editorial markers.
       }
     }
-    let creditVisible = false;
-    let sourceVisible = false;
+    const nativeDiscovery =
+      governed &&
+      ["true", "empty"].includes(mapContainer?.dataset.discoveryNative ?? "");
+    if (nativeDiscovery && mapContainer) {
+      const labels = new Map(
+        choices
+          .filter((c) => c.action === "source")
+          .map((c) => [
+            "explore:" + c.category + ":osm-source:" + c.value,
+            c.label,
+          ]),
+      );
+      for (const marker of Array.from(
+        mapContainer.querySelectorAll<HTMLElement>(".morro-explore-marker"),
+      )) {
+        const label = labels.get(marker.dataset.markerId ?? "");
+        if (label && !marker.dataset.discoverInitialPoi) {
+          marker.dataset.osmSourceReported = "true";
+          marker.setAttribute("aria-label", label);
+        }
+      }
+    }
+    let creditVisible =
+      activeDiscover &&
+      nativeDiscovery &&
+      mapContainer?.dataset.discoveryNative === "true";
     for (const entry of entries) {
+      const key = entry.editorialKey ?? entry.sourceKey;
       const shouldShow =
-        home ||
-        (entry.editorialKey !== undefined &&
-          ((sourceHome && governed) || matching.has(entry.editorialKey))) ||
-        (entry.sourceKey !== undefined &&
-          (sourceHome || matching.has(entry.sourceKey)));
+        governed && key !== undefined
+          ? matching.has(key)
+          : home ||
+            (key !== undefined && matching.has(key)) ||
+            (entry.sourceKey !== undefined && sourceHome);
       if (
+        !nativeDiscovery &&
         shouldShow &&
         (entry.editorialKey !== undefined || entry.sourceKey !== undefined)
       )
         creditVisible = true;
-      if (shouldShow && entry.sourceKey !== undefined) sourceVisible = true;
-      if (shouldShow && !entry.mounted) {
+      const mount =
+        shouldShow &&
+        !(nativeDiscovery && (entry.sourceKey || entry.editorialKey));
+      if (mount && !entry.mounted) {
         entry.marker.addTo(map);
         entry.mounted = true;
-      } else if (!shouldShow && entry.mounted) {
+      } else if (!mount && entry.mounted) {
         entry.marker.remove();
         entry.mounted = false;
       }
-      entry.element.hidden = !shouldShow;
-      entry.element.setAttribute("aria-hidden", String(!shouldShow));
+      entry.element.hidden = !mount;
+      entry.element.setAttribute("aria-hidden", String(!mount));
     }
-    const notice = sourceCatalog?.notice(document.documentElement.lang);
-    credit.textContent =
-      "© OpenStreetMap contributors · ODbL-1.0" +
-      (sourceVisible && notice
-        ? " · " +
-          notice[0] +
-          (sourceCatalog?.availability === "stale" ? " · " + notice[1] : "")
-        : "");
+    reserveCreditMargin(
+      activeDiscover && !!mapContainer && credit.parentNode === mapContainer,
+    );
     credit.hidden = !creditVisible;
   };
 
@@ -734,6 +787,7 @@ function installDiscoverPoiMarkers(
     visibilityObserver.observe(mapContainer, {
       attributes: true,
       attributeFilter: [
+        "data-discovery-native",
         "data-map-marker-count",
         "data-explore-category",
         "data-explore-state",
@@ -759,6 +813,7 @@ function installDiscoverPoiMarkers(
       application.exploreLocations.setDiscoveryOptions(choices);
     }
     credit.remove();
+    reserveCreditMargin(false);
     mapContainer?.removeAttribute("data-editorial-state");
     mapContainer?.removeAttribute("data-osm-source-state");
     selectEditorial = homeNavigation.setEditorial(null);
@@ -769,7 +824,6 @@ function installDiscoverPoiMarkers(
       if (!disposed) rebuild();
     }
   };
-  const root = document.documentElement;
   const refresh = async () => {
     clear();
     const context = current();
@@ -815,6 +869,7 @@ function installDiscoverPoiMarkers(
       (catalog?.search() ?? []).map((item) => item.sourceReference),
     );
     const publishChoices = () => {
+      const currentGeneration = () => !signal.aborted && Boolean(valid());
       const editorial = selectEditorial;
       const source = selectSource;
       const notice = sourceCatalog?.notice(lang);
@@ -828,11 +883,18 @@ function installDiscoverPoiMarkers(
         ...(catalog?.search() ?? []).map((item) => ({
           destinationId: context.destination.id,
           category: item.category,
+          currentGeneration,
+          name: item.name,
+          latitude: item.latitude,
+          longitude: item.longitude,
+          locale: item.locale,
+          sourceReference: item.sourceReference,
+          approximate: !item.sourceReference.startsWith("osm:node:"),
           label: item.name,
           value: item.editorialKey,
           action: "editorial" as const,
           select: () => {
-            if (!signal.aborted && valid()) editorial(item.editorialKey);
+            if (currentGeneration()) editorial(item.editorialKey);
           },
         })),
         ...(sourceCatalog?.search() ?? [])
@@ -840,12 +902,24 @@ function installDiscoverPoiMarkers(
           .map((item) => ({
             destinationId: context.destination.id,
             category: item.category,
+            currentGeneration,
             name: item.name,
-            label: item.name + " · " + warning,
+            latitude: item.latitude,
+            longitude: item.longitude,
+            sourceReference: item.sourceReference,
+            positionKind: item.positionKind,
+            approximate: item.positionKind === "approximate-center",
+            label: [
+              item.name,
+              warning,
+              ...(item.positionKind === "approximate-center"
+                ? [notice?.[2]]
+                : []),
+            ].join(" · "),
             value: item.sourceKey,
             action: "source" as const,
             select: () => {
-              if (!signal.aborted && valid()) source(item.sourceKey);
+              if (currentGeneration()) source(item.sourceKey);
             },
           })),
       ];
@@ -854,7 +928,6 @@ function installDiscoverPoiMarkers(
     };
     if (catalog?.search()[0]) {
       publishChoices();
-      credit.textContent = "© OpenStreetMap contributors · ODbL-1.0";
       if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
     }
     rebuild();
@@ -878,7 +951,6 @@ function installDiscoverPoiMarkers(
         ?.search()
         .some((item) => !verifiedSources.has(item.sourceReference))
     ) {
-      credit.textContent = "© OpenStreetMap contributors · ODbL-1.0";
       if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
       rebuild();
     }
@@ -913,7 +985,6 @@ function installDiscoverPoiMarkers(
   return () => {
     disposed = true;
     observer.disconnect();
-    sideDock?.removeEventListener("change", placeCredit);
     window.removeEventListener("pagehide", clear);
     window.removeEventListener("pageshow", resume);
     clear();
