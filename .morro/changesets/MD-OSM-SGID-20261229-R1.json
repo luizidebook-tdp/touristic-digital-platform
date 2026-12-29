@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-OSM-SGID-20261229-R1",
   "objective": "normalize-only-empty-pinned-inherited-sgid-osm-private-directory-during-personal-draft-install",
-  "baseSha": "66adff6d70b2e5cbb0e47ef7316aba9a6c65f256",
+  "baseSha": "0e8100f6ac5bebd7269e9cc7cd15a4297660dee5",
   "branch": "fix/osm-sgid-20261229-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

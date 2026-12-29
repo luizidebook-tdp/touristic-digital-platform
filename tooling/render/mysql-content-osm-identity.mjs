@@ -579,11 +579,7 @@ export async function checkOsmProvision(plan, repositoryRoot, media) {
   return checkPrivateProvisionDirectory(repositoryRoot, media, true);
 }
 
-async function checkPrivateProvisionDirectory(
-  repositoryRoot,
-  media,
-  allowMissing,
-) {
+async function checkPrivateProvisionDirectory(repositoryRoot, media, draft) {
   for (const path of [repositoryRoot, ...(media ? [media] : [])]) {
     const root = resolve(path);
     disjoint(root);
@@ -600,13 +596,21 @@ async function checkPrivateProvisionDirectory(
   try {
     stat = await fs.lstat(directory);
   } catch (error) {
-    if (error.code === "ENOENT" && allowMissing) return true;
+    if (error.code === "ENOENT" && draft) return true;
     throw error;
   }
   requireProof(
     stat.isDirectory() && (await fs.realpath(directory)) === directory,
   );
-  privateMode(stat, 0o700);
+  if (draft && (stat.mode & 0o7777) === 0o2700) {
+    const data = await openDir(parent, parent);
+    try {
+      const dir = await openDraftDirectory(data, false);
+      await dir.close();
+    } finally {
+      await data.close();
+    }
+  } else privateMode(stat, 0o700);
   return true;
 }
 
@@ -620,6 +624,51 @@ async function openDir(path, expected) {
     return h;
   } catch (error) {
     await h.close();
+    throw error;
+  }
+}
+
+// Linux inherits SGID even for mkdir(0700). Only the personal draft
+// installer may clear it, and only on the pinned, empty Render leaf.
+async function openDraftDirectory(data, normalize) {
+  const leaf = join(pinned(data), "osm-private");
+  const dir = await fs.open(leaf, flags | constants.O_DIRECTORY);
+  try {
+    const initial = await dir.stat();
+    const inherited = (initial.mode & 0o7777) === 0o2700;
+    const check = async (mode) => {
+      const current = await dir.stat();
+      const named = await fs.lstat(leaf);
+      requireProof(
+        named.isDirectory() &&
+          named.dev === initial.dev &&
+          named.ino === initial.ino &&
+          (await fs.realpath(pinned(data))) === parent &&
+          (await fs.realpath(pinned(dir))) === directory &&
+          (await fs.realpath(directory)) === directory,
+      );
+      privateMode(current, mode);
+      if (inherited) {
+        const mount = await data.stat();
+        requireProof(
+          current.uid === 65532 &&
+            current.gid === 1000 &&
+            mount.uid === 0 &&
+            mount.gid === current.gid &&
+            (mount.mode & 0o7777) === 0o2775 &&
+            (await fs.readdir(pinned(dir))).length === 0,
+        );
+      }
+    };
+    await check(inherited ? 0o2700 : 0o700);
+    if (inherited && normalize) {
+      await dir.chmod(0o700);
+      await dir.sync();
+      await check(0o700);
+    }
+    return dir;
+  } catch (error) {
+    await dir.close();
     throw error;
   }
 }
@@ -743,7 +792,11 @@ export async function osmStoragePreflight(repositoryRoot, media) {
     report.gid = process.getgid();
     report.groups = process.getgroups();
     report.stage = "mount";
-    await checkPrivateProvisionDirectory(repositoryRoot, media, true);
+    await checkPrivateProvisionDirectory(
+      repositoryRoot,
+      media,
+      report.phase === "draft",
+    );
     report.parent = metadata(await fs.lstat(parent));
     await fs.access(parent, constants.W_OK | constants.X_OK).then(
       () => {
@@ -858,7 +911,7 @@ async function installDraft(plan, repositoryRoot, media, within, report) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const dir = await openDir(leaf, directory);
+    const dir = await openDraftDirectory(data, true);
     try {
       // A partial installation can leave only inert, content-addressed raw bytes.
       report.stage = "raw-install";
