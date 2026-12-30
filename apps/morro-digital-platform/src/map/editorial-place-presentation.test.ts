@@ -64,6 +64,7 @@ function dom() {
       createElement(tag: string) {
         return {
           tag,
+          style: {},
           setAttribute(key: string, value: string) {
             Object.assign(this, { [key]: value });
           },
@@ -111,10 +112,20 @@ test.each([ita, morro])(
     params.append("editorial", a.editorialKey);
     expect(catalog.fromLink(params)).toBeNull();
     expect(catalog.render(root, b.editorialKey, true)).toBe(true);
-    expect(children.map((c) => c.tag)).toEqual(["h2", "p", "a"]);
+    expect(children.map((c) => c.tag)).toEqual([
+      "span",
+      "h2",
+      "p",
+      "p",
+      "p",
+      "a",
+    ]);
     expect(children.map((c) => c.textContent)).toEqual([
+      "Praia",
       b.fields.title,
       b.fields.description,
+      "Ponto no mapa · \u20661.00000, 2.00000\u2069",
+      "Serviços ainda não verificados. Sem ofertas publicadas nesta ficha.",
       b.creditText,
     ]);
   },
@@ -208,6 +219,87 @@ test("reject missing or invalid category before indexing", () => {
     expect(open(ita, [page({ ...a, fields, category })])).toBeNull();
 });
 
+test.each([false, true])(
+  "a source in a third destination stays informational with marketplace %s",
+  (marketplace) => {
+    const owner = context("ilheus");
+    Object.assign(owner.destination.modules, { marketplace });
+    const malicious = {
+      placeId: "foreign-place",
+      businessId: "foreign-business",
+      actions: { contact: "foreign-number" },
+      offers: [{ name: "foreign-offer", price: 14213 }],
+    };
+    const input = {
+      destinationId: owner.destination.id,
+      source: {
+        provider: "openstreetmap",
+        license: "ODbL-1.0",
+        attribution: "© OpenStreetMap contributors",
+        attributionUrl: "https://www.openstreetmap.org/copyright",
+        receivedAt: "2026-12-29T07:20:07.253Z",
+      },
+      availability: "stale",
+      factsVersion: "facts-v1",
+      collectionVersion: "a".repeat(64),
+      items: [
+        {
+          ...malicious,
+          kind: "osm-source-reported",
+          sourceReference: "osm:node:81",
+          osmVersion: 1,
+          title: "Hotel do teste",
+          ...center,
+          category: "hotels",
+          positionKind: "node",
+          facts: ["foreign-fact"],
+        },
+      ],
+      nextCursor: null,
+    };
+    const live = new AbortController();
+    const catalog = sourceReportedOsmPlaces(owner, [input], live.signal)!;
+    const { root, children } = dom();
+    expect(catalog.render(root, "ilheus:osm:node:81", true)).toBe(true);
+    expect(children.map((x) => x.textContent)).toContain("Hospedagem");
+    expect(children.map((x) => x.textContent)).toContain(
+      "Serviços ainda não verificados. Sem ofertas publicadas nesta ficha.",
+    );
+    expect(children.filter((x) => x.tag === "a").map((x) => x.href)).toEqual([
+      input.source.attributionUrl,
+    ]);
+    expect(children.some((x) => x.tag === "button")).toBe(false);
+    expect(JSON.stringify(children)).not.toMatch(/foreign|14213/u);
+    expect(catalog.render(root, ita + ":osm:node:81", true)).toBe(false);
+    expect(children).toHaveLength(0);
+    expect(
+      sourceReportedOsmPlaces(context(ita), [input], live.signal),
+    ).toBeNull();
+    const entry = {
+      ...row(owner.destination.id),
+      ...malicious,
+      category: "restaurants",
+    };
+    const editorial = editorialPlaces(
+      owner,
+      "pt-BR",
+      [page(entry)],
+      live.signal,
+    )!;
+    expect(editorial.render(root, entry.editorialKey, true)).toBe(true);
+    expect(children.map((x) => x.textContent)).toContain("Restaurante");
+    expect(children.map((x) => x.textContent)).toContain(
+      "Serviços ainda não verificados. Sem ofertas publicadas nesta ficha.",
+    );
+    expect(JSON.stringify(children)).not.toMatch(
+      /foreign|14213|Hotel do teste/u,
+    );
+    live.abort();
+    expect(editorial.render(root, entry.editorialKey, true)).toBe(false);
+    expect(children).toHaveLength(0);
+  },
+);
+
 test("source only renders all seven eligible categories with explicit credit and no commercial fields", () => {
   const categories = [
     "beaches",
@@ -269,10 +361,12 @@ test("source only renders all seven eligible categories with explicit credit and
   const { root, children } = dom();
   expect(c.render(root, item.sourceKey, true)).toBe(true);
   expect(children.map((x) => x.textContent)).toEqual([
+    "Loja",
     "Local shops",
     "Dados não verificados · OSM · 2026-12-29 · desatualizado",
-    "Loja",
     "Informações reportadas pelo OSM (não verificadas): Acesso limitado para cadeira de rodas · Loja de roupas",
+    "Ponto no mapa · \u20661.00000, 2.00000\u2069",
+    "Serviços ainda não verificados. Sem ofertas publicadas nesta ficha.",
     "© OpenStreetMap contributors · ODbL-1.0",
   ]);
   expect(c.render(root, item.sourceKey)).toBe(true);
@@ -288,7 +382,7 @@ test("source only renders all seven eligible categories with explicit credit and
   ] as const) {
     Object.assign(root.ownerDocument, { documentElement: { lang } });
     expect(c.render(root, item.sourceKey, true)).toBe(true);
-    expect(children[2]?.textContent).toBe(label);
+    expect(children[0]?.textContent).toBe(label);
     expect(children[3]?.textContent).toContain(detail);
     expect(JSON.stringify(children)).not.toMatch(
       /PRIVATE|pizza|wheelchair=|shop=|ignored/u,
@@ -341,7 +435,7 @@ test("source only renders all seven eligible categories with explicit credit and
   const key = ita + ":" + way.sourceReference;
   expect(approximate.search("", "shops", "clothes")).toEqual([]);
   expect(approximate.render(root, key, true)).toBe(true);
-  expect(children[1]?.textContent).toContain("approximate location");
+  expect(children[2]?.textContent).toContain("approximate location");
   controller.abort();
   expect(approximate.render(root, key, true)).toBe(false);
   expect(children).toHaveLength(0);
