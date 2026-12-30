@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MYSQL-DS2-RENEWAL-20261230-R1",
   "objective": "renew-avd-ds-0002-only-for-two-mysql-server-dockerfiles-until-20270106-0000-utc",
-  "baseSha": "53d7df06283639fc5dc359e865eb518a6f0b2bea",
-  "branch": "fix/mysql-ds2-renewal-20261230-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "b7403e6d334ad97acb7beccd2e1c6fbdf1122e9c",
+  "branch": "chore/retire-mysql-ds2-678",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
