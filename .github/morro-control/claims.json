@@ -1,20 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-MYSQL-DS2-RENEWAL-20261230-R1": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/mysql-ds2-renewal-20261230-r1",
-      "baseSha": "53d7df06283639fc5dc359e865eb518a6f0b2bea",
-      "paths": [
-        ".trivyignore.yaml",
-        ".morro/changesets/MD-MYSQL-DS2-RENEWAL-20261230-R1.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-30T02:23:41.954Z"
-    }
-  }
+  "claims": {}
 }
