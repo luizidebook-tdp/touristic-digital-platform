@@ -37,7 +37,12 @@ import {
   createEditorialMapLoader,
   createSourceReportedOsmLoader,
 } from "./map/public-place-map-client-v2.js";
-import { exploreScope } from "./map/explore-canonical-identity.js";
+import {
+  exploreScope,
+  uniqueExplorePlaceIdentities,
+  osmEdition,
+  publishedOsmIndex,
+} from "./map/explore-canonical-identity.js";
 import { installHomeDiscoverNavigation } from "./home/home-discover-navigation.js";
 import { bootstrapMorroDigitalApplication } from "./main.js";
 import {
@@ -150,12 +155,6 @@ const initialDiscoverLocations = Object.freeze(
       )
     : [],
 );
-
-function discoverInitialMarkers() {
-  return application.exploreLocations.createInitialDiscoveryMarkers(
-    initialDiscoverLocations,
-  );
-}
 
 function installDiscoverCategoryRail(): void {
   const rail = document.getElementById("discover-category-rail");
@@ -432,6 +431,14 @@ function installDiscoverPoiMarkers(
   current: () => ResolvedPublicDestination | null,
   sourceScopeOnly = false,
 ): () => void {
+  let initialLocations: ReturnType<typeof uniqueExplorePlaceIdentities> =
+    initialDiscoverLocations;
+  const discoverInitialMarkers = () =>
+    application.exploreLocations.createInitialDiscoveryMarkers(
+      initialLocations,
+    );
+  let refreshPins = false,
+    hasPins = false;
   const load = createEditorialMapLoader();
   const loadSource = createSourceReportedOsmLoader();
   let sourceCatalog: Awaited<ReturnType<typeof loadSource>> | null = null;
@@ -516,11 +523,7 @@ function installDiscoverPoiMarkers(
         editorialKey: item.editorialKey,
       });
     }
-    const verified = new Set(
-      (catalog?.search() ?? []).map((item) => item.sourceReference),
-    );
     for (const item of sourceCatalog?.search() ?? []) {
-      if (verified.has(item.sourceReference)) continue;
       // Keep the complete catalog searchable without mounting markers far outside the viewport.
       if (
         map.project &&
@@ -730,8 +733,8 @@ function installDiscoverPoiMarkers(
     }
     let creditVisible =
       activeDiscover &&
-      nativeDiscovery &&
-      mapContainer?.dataset.discoveryNative === "true";
+      (hasPins ||
+        (nativeDiscovery && mapContainer?.dataset.discoveryNative === "true"));
     for (const entry of entries) {
       const key = entry.editorialKey ?? entry.sourceKey;
       const shouldShow =
@@ -815,6 +818,9 @@ function installDiscoverPoiMarkers(
   let lifetime: AbortController | undefined;
   const clear = () => {
     lifetime?.abort();
+    const hadPins = hasPins;
+    hasPins = false;
+    initialLocations = initialDiscoverLocations;
     if (choices.length) {
       choices = [];
       application.exploreLocations.setDiscoveryOptions(choices);
@@ -825,7 +831,7 @@ function installDiscoverPoiMarkers(
     mapContainer?.removeAttribute("data-osm-source-state");
     selectEditorial = homeNavigation.setEditorial(null);
     selectSource = homeNavigation.setSourceReported(null);
-    if (catalog || sourceCatalog) {
+    if (catalog || sourceCatalog || hadPins) {
       catalog = null;
       sourceCatalog = null;
       if (!disposed) rebuild();
@@ -861,7 +867,10 @@ function installDiscoverPoiMarkers(
       ]).get(lang.toLowerCase()) ?? lang;
     mapContainer?.setAttribute("data-editorial-state", "loading");
     mapContainer?.setAttribute("data-osm-source-state", "loading");
-    const bbox = exploreScope(context.destination).bbox;
+    const scope = exploreScope(context.destination);
+    const { bbox } = scope;
+    const mapPort = application.exploreLocations;
+    const ready = mapPort.loadPublishedLocations(refreshPins);
     const sourcePending = loadSource(context, locale, bbox, signal).then(
       (value) => value,
       () => null,
@@ -869,11 +878,32 @@ function installDiscoverPoiMarkers(
     const editorialResult = await load(context, locale, bbox, signal).catch(
       () => null,
     );
+    await ready;
     if (signal.aborted || !valid()) return;
-    catalog = editorialResult;
+    const index = publishedOsmIndex(mapPort.publishedPlaces(), scope);
+    hasPins = index.places.length > 0;
+    refreshPins = hasPins;
+    if (hasPins) {
+      // The legacy initial marker path also needs the one canonical representative.
+      initialLocations = uniqueExplorePlaceIdentities([
+        ...index.places,
+        ...initialDiscoverLocations,
+      ]);
+      if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
+    }
+    // Old editorial deep links remain informational. Lists use the Place once.
+    catalog =
+      editorialResult &&
+      Object.freeze({
+        ...editorialResult,
+        search: (q = "", category = "", filter = "") =>
+          editorialResult
+            .search(q, category, filter)
+            .filter((item) => !index.covers(item)),
+      });
     selectEditorial = homeNavigation.setEditorial(catalog);
     const verifiedSources = new Set(
-      (catalog?.search() ?? []).map((item) => item.sourceReference),
+      (editorialResult?.search() ?? []).map(osmEdition),
     );
     const publishChoices = () => {
       const currentGeneration = () => !signal.aborted && Boolean(valid());
@@ -896,6 +926,7 @@ function installDiscoverPoiMarkers(
           longitude: item.longitude,
           locale: item.locale,
           sourceReference: item.sourceReference,
+          osmVersion: item.osmVersion,
           approximate: !item.sourceReference.startsWith("osm:node:"),
           label: item.name,
           value: item.editorialKey,
@@ -904,32 +935,31 @@ function installDiscoverPoiMarkers(
             if (currentGeneration()) editorial(item.editorialKey);
           },
         })),
-        ...(sourceCatalog?.search() ?? [])
-          .filter((item) => !verifiedSources.has(item.sourceReference))
-          .map((item) => ({
-            destinationId: context.destination.id,
-            category: item.category,
-            currentGeneration,
-            name: item.name,
-            latitude: item.latitude,
-            longitude: item.longitude,
-            sourceReference: item.sourceReference,
-            positionKind: item.positionKind,
-            ...(item.facts ? { facts: item.facts } : {}),
-            approximate: item.positionKind === "approximate-center",
-            label: [
-              item.name,
-              warning,
-              ...(item.positionKind === "approximate-center"
-                ? [notice?.[2]]
-                : []),
-            ].join(" · "),
-            value: item.sourceKey,
-            action: "source" as const,
-            select: () => {
-              if (currentGeneration()) source(item.sourceKey);
-            },
-          })),
+        ...(sourceCatalog?.search() ?? []).map((item) => ({
+          destinationId: context.destination.id,
+          category: item.category,
+          currentGeneration,
+          name: item.name,
+          latitude: item.latitude,
+          longitude: item.longitude,
+          sourceReference: item.sourceReference,
+          osmVersion: item.osmVersion,
+          positionKind: item.positionKind,
+          ...(item.facts ? { facts: item.facts } : {}),
+          approximate: item.positionKind === "approximate-center",
+          label: [
+            item.name,
+            warning,
+            ...(item.positionKind === "approximate-center"
+              ? [notice?.[2]]
+              : []),
+          ].join(" · "),
+          value: item.sourceKey,
+          action: "source" as const,
+          select: () => {
+            if (currentGeneration()) source(item.sourceKey);
+          },
+        })),
       ];
       if (choices.length)
         application.exploreLocations.setDiscoveryOptions(choices);
@@ -948,17 +978,23 @@ function installDiscoverPoiMarkers(
     );
     const sourceResult = await sourcePending;
     if (signal.aborted || !valid()) return;
-    sourceCatalog = sourceResult;
-    selectSource = homeNavigation.setSourceReported(
-      sourceCatalog,
-      verifiedSources,
-    );
+    const shown = (
+      item: NonNullable<ReturnType<NonNullable<typeof sourceResult>["select"]>>,
+    ) => !index.covers(item) && !verifiedSources.has(osmEdition(item));
+    sourceCatalog =
+      sourceResult &&
+      Object.freeze({
+        ...sourceResult,
+        search: (q = "", category = "", filter = "") =>
+          sourceResult.search(q, category, filter).filter(shown),
+        select: (key: string) => {
+          const item = sourceResult.select(key);
+          return item && shown(item) ? item : null;
+        },
+      });
+    selectSource = homeNavigation.setSourceReported(sourceCatalog);
     if (sourceCatalog) publishChoices();
-    if (
-      sourceCatalog
-        ?.search()
-        .some((item) => !verifiedSources.has(item.sourceReference))
-    ) {
+    if (sourceCatalog?.search().length) {
       if (credit.parentNode !== mapContainer) mapContainer?.append(credit);
       rebuild();
     }

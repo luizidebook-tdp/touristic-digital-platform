@@ -644,8 +644,6 @@ export function installHomeDiscoverNavigation({
       status.textContent = statusText();
     };
     const list = document.createElement("ul");
-    manualPanel.append(heading, close, status, list);
-    manualPanel.hidden = false;
     if (editorialKey || sourceKey) {
       const key = editorialKey || sourceKey!;
       const catalog = editorialKey ? editorial : sourceReported;
@@ -658,10 +656,14 @@ export function installHomeDiscoverNavigation({
         !catalog?.render(detail, key, true)
       )
         return closeManual();
+      const title = detail.querySelector("h2");
+      if (!title) return closeManual();
+      title.id = heading.id;
       showingEditorial = !!editorialKey;
       showingSource = !!sourceKey;
       sourceReturnFocus = sourceFocus;
-      manualPanel.append(detail);
+      manualPanel.append(close, detail);
+      manualPanel.hidden = false;
       close.focus();
       if (
         panelIsCurrent() &&
@@ -672,6 +674,8 @@ export function installHomeDiscoverNavigation({
         )?.exploreLocations?.focusDiscoveryPoint?.(item, manualPanel);
       return;
     }
+    manualPanel.append(heading, close, status, list);
+    manualPanel.hidden = false;
     if (action === "promotions" || action === "cart") {
       const explore = getMorroDigitalApplication(document)?.exploreLocations;
       if (action === "promotions" && explore?.openCurrentOffers?.()) {
