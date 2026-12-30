@@ -1,5 +1,29 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-COMMERCE-OSM-B2-20261230-R2": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/commerce-osm-b2-20261230-r2",
+      "baseSha": "3826a8f041310079a2744bdb81405b8f1b52b743",
+      "paths": [
+        ".github/workflows/control-center-affiliates-browser-contract.yml",
+        ".github/workflows/control-center-browser-contract.yml",
+        ".github/workflows/control-center-content-contract.yml",
+        "apps/morro-digital-platform/tooling/admin-api.mjs",
+        "apps/morro-digital-platform/tooling/admin-api.test.mjs",
+        "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+        "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+        "dashboard/login.css",
+        "tooling/ci/workflow-coverage.json",
+        ".morro/changesets/MD-COMMERCE-OSM-B2-20261230-R2.json"
+      ],
+      "domains": ["auth", "business", "ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-30T11:32:57.000Z"
+    }
+  }
 }
