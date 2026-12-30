@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "writer": {
+    "writerId": "task-MD-COMMERCE-OSM-B2-20261230",
+    "executorIdentity": "CODEX-CLOUD",
+    "controllerIdentity": "CHATGPT-PRO-CONTROL",
+    "sessionId": "task-MD-COMMERCE-OSM-B2-20261230@commerceB1.23uR9n0r-work",
+    "jobId": null,
+    "commandIds": [],
+    "branch": "feat/commerce-osm-b2-20261230",
+    "headSha": "76839ac3bafe1eacbd6d7071fd9e958803d9e604",
+    "treeSha": "f2d982ec19c2f0dfbf1c6793a3101762d9fadc99"
+  },
+  "receipt": {
+    "writerId": "task-MD-COMMERCE-OSM-B2-20261230",
+    "requestedAt": "2026-12-30T09:09:18.235Z",
+    "acknowledgedAt": "2026-12-30T09:09:18.258Z",
+    "drainedAt": "2026-12-30T09:10:30.272Z",
+    "terminalState": "STOPPED",
+    "pendingCommands": 0,
+    "pendingChildren": 0
+  }
+}
