@@ -2688,7 +2688,18 @@ export function installExploreLocationsControl({
           }
         }
       }
-      if (focusSelection && selected)
+      // A retained singleton already in view at detail zoom owns its padding.
+      if (
+        focusSelection &&
+        selected &&
+        !(
+          cameraOnly &&
+          selectedInDataset &&
+          locations.length === 1 &&
+          (cameraMap?.getZoom?.() ?? 0) >= 16 &&
+          isExploreLocationVisible(document, selected, cameraMap)
+        )
+      )
         frameLocationsOnMap(
           document,
           [selected],

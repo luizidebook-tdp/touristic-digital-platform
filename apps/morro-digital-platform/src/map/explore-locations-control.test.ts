@@ -948,7 +948,7 @@ function actualPlaceDetailConsumer(
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
       let flowOptions=[],flowCallback,flowNotice;const renderFlow=(text,options,onSelect,content,status,statusText,notice)=>{flowNotice=notice;flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.dataset.onlyAction=options.length===1?(options[0]?.action??""):"";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
-      let mapFailures=0,retryMap,pendingSelectionRetry;const showMapFailure=retry=>{mapFailures++;retryMap=retry;};
+      let mapFailures=0,retryMap,pendingSelectionRetry,focusNextSelection=false;const showMapFailure=retry=>{mapFailures++;retryMap=retry;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
       const refreshCategoryPresentation=()=>{},restoreCategoryRail=()=>{};
@@ -5219,6 +5219,30 @@ describe("explicit details across actual runtime async boundaries", () => {
         ?.getAttribute("aria-label"),
     ).toBe("2 places");
   });
+  it.each([
+    { zoom: 16, y: 250, frames: 0 },
+    { zoom: 15, y: 250, frames: 1 },
+    { zoom: 16, y: 700, frames: 1 },
+  ])(
+    "keeps a visible singleton at detail zoom and restores its origin ($zoom, $y)",
+    async ({ zoom, y, frames }) => {
+      const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
+      const point = canonicalLocation("place-a");
+      c.search([point]);
+      await vi.waitFor(() => expect(c.getRenderedLocations()).toHaveLength(1));
+      c.setCamera(point.longitude, point.latitude - 0.0005, zoom);
+      c.setProjectedPoint(195, y);
+      const origin = c.camera();
+      const count = c.getFramingCalls().length;
+      await c.select(point);
+      expect(c.getFramingCalls()).toHaveLength(count + frames);
+      expect(c.camera().zoom).toBe(16);
+      if (!frames) expect(c.camera()).toEqual(origin);
+      c.back();
+      await vi.waitFor(() => expect(c.camera()).toEqual(origin));
+    },
+  );
+
   it("retains the visible search dataset when selecting one place", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>
       canonicalDetail(id),
