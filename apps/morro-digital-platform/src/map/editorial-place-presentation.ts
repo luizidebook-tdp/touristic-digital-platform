@@ -1,6 +1,7 @@
 import { editorialPlaceKey } from "@touristic/content/public-projection";
 import { calculateArrivalDistanceMeters } from "@touristic/navigation";
 import { normalizeSearchText } from "@touristic/search";
+import { getV1ExploreMarkerVisual } from "./explore-marker-element.js";
 import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 
 const credit = "© OpenStreetMap contributors · ODbL-1.0";
@@ -141,22 +142,20 @@ export function editorialPlaces(
       const item = select(key);
       if (!item) return false;
       const doc = root.ownerDocument;
-      const title = doc.createElement(detail ? "h2" : "a");
-      title.textContent = item.name;
-      if (!detail)
+      if (detail) renderMapDetail(root, item, item.locale, item.description);
+      else {
+        const title = doc.createElement("a");
+        title.textContent = item.name;
         title.setAttribute(
           "href",
           "?" + new URLSearchParams({ editorial: key }).toString(),
         );
-      root.append(title);
-      if (detail && item.description) {
-        const text = doc.createElement("p");
-        text.textContent = item.description;
-        root.append(text);
+        root.append(title);
       }
       const source = doc.createElement("a");
       source.href = copyright;
       source.textContent = item.creditText;
+      if (detail) source.style.fontSize = "var(--md-font-size-sm)";
       root.append(source);
       return true;
     },
@@ -396,6 +395,69 @@ export type SourceReportedOsmPoint = Readonly<{
   facts?: readonly string[];
 }>;
 
+const mapPosition: Labels = [
+  "Ponto no mapa",
+  "Map position",
+  "Punto en el mapa",
+  "נקודה במפה",
+];
+const noVerifiedOffers: Labels = [
+  "Serviços ainda não verificados. Sem ofertas publicadas nesta ficha.",
+  "Services have not been verified. No offers are published here.",
+  "Servicios aún sin verificar. No hay ofertas publicadas en esta ficha.",
+  "השירותים טרם אומתו. אין הצעות שפורסמו בכרטיס זה.",
+];
+
+// An editorial key or source reference identifies a map point, never a seller.
+// Only the published place consumer may render a catalog or commercial actions.
+function renderMapDetail(
+  root: HTMLElement,
+  item: NonNullable<ReturnType<typeof point>> | SourceReportedOsmPoint,
+  language: string,
+  summary: string,
+) {
+  const i = ({ pt: 0, en: 1, es: 2, he: 3 } as const)[sourceLanguage(language)];
+  const add = (tag: "p" | "h2" | "span", text: string) => {
+    const el = root.ownerDocument.createElement(tag);
+    el.textContent = text;
+    el.style.overflowWrap = "anywhere";
+    el.style.marginBlock = "var(--md-space-2)";
+    root.append(el);
+    return el;
+  };
+  const category = add("span", sourceCategories[item.category][i]);
+  category.className = "md-badge";
+  const { color } = getV1ExploreMarkerVisual(item.category);
+  category.style.backgroundColor = `color-mix(in srgb, ${color} 14%, transparent)`;
+  category.style.color = "var(--md-color-text-primary)";
+  const title = add("h2", item.name);
+  title.dir = "auto";
+  if (item.kind === "editorial") {
+    if (summary) add("p", summary).dir = "auto";
+  } else {
+    add("p", summary).style.fontSize = "var(--md-font-size-sm)";
+    const labels = factGroups
+      .filter(([, codes]) => codes.some((code) => item.facts?.includes(code)))
+      .map(([, , copy]) => copy[i]);
+    if (labels.length) add("p", reported[i] + ": " + labels.join(" · "));
+  }
+  const coordinates = [item.latitude, item.longitude]
+    .map((v) => v.toFixed(5))
+    .join(", ");
+  const position = add(
+    "p",
+    mapPosition[i] + " · \u2066" + coordinates + "\u2069",
+  );
+  position.style.color = "var(--md-color-text-secondary)";
+  position.style.fontSize = "var(--md-font-size-sm)";
+  const empty = add("p", noVerifiedOffers[i]);
+  empty.className = "md-card";
+  empty.style.padding = "var(--md-space-3)";
+  empty.style.background = "var(--md-color-surface-subtle)";
+  empty.style.boxShadow = "none";
+  empty.style.fontSize = "var(--md-font-size-sm)";
+}
+
 export function sourceReportedOsmPlaces(
   context: ResolvedPublicDestination | null,
   pages: readonly unknown[],
@@ -525,31 +587,20 @@ export function sourceReportedOsmPlaces(
       const doc = root.ownerDocument;
       const language = sourceLanguage(doc.documentElement?.lang || "pt");
       const [unverified, stale, approximate] = sourceCopy[language];
-      const title = doc.createElement(detail ? "h2" : "button");
-      if (!detail) title.setAttribute("type", "button");
-      title.textContent = item.name;
-      const notice = doc.createElement("p");
-      notice.textContent = `${unverified} · OSM · ${receivedAt.slice(0, 10)}${availability === "stale" ? ` · ${stale}` : ""}${item.positionKind === "approximate-center" ? ` · ${approximate}` : ""}`;
+      const info = `${unverified} · OSM · ${receivedAt.slice(0, 10)}${availability === "stale" ? ` · ${stale}` : ""}${item.positionKind === "approximate-center" ? ` · ${approximate}` : ""}`;
+      if (detail) renderMapDetail(root, item, language, info);
+      else {
+        const title = doc.createElement("button");
+        title.setAttribute("type", "button");
+        title.textContent = item.name;
+        const notice = doc.createElement("p");
+        notice.textContent = info;
+        root.append(title, notice);
+      }
       const source = doc.createElement("a");
       source.href = copyright;
       source.textContent = credit;
-      root.append(title, notice);
-      if (detail) {
-        const locale = ({ pt: 0, en: 1, es: 2, he: 3 } as const)[language];
-        const category = doc.createElement("p");
-        category.textContent = sourceCategories[item.category][locale];
-        root.append(category);
-        if (item.facts) {
-          const labels = factGroups
-            .filter(([, codes]) =>
-              codes.some((code) => item.facts?.includes(code)),
-            )
-            .map(([, , copy]) => copy[locale]);
-          const facts = doc.createElement("p");
-          facts.textContent = reported[locale] + ": " + labels.join(" · ");
-          root.append(facts);
-        }
-      }
+      if (detail) source.style.fontSize = "var(--md-font-size-sm)";
       root.append(source);
       return true;
     },

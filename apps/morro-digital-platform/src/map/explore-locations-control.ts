@@ -5583,10 +5583,10 @@ export function installExploreLocationsControl({
       !activePlaceDetail ||
       (activePlaceDetail.attraction &&
         !activePlaceDetail.attraction.current()) ||
-      (activePlaceDetail.shop &&
-        (value.startsWith("place-action:offers:") ||
-          value.startsWith("place-action:products:")) &&
-        !activePlaceDetail.shop()) ||
+      ((value.startsWith("place-action:offers:") ||
+        value.startsWith("place-action:products:")) &&
+        (ticketModules?.marketplace === false ||
+          (activePlaceDetail.shop && !activePlaceDetail.shop()))) ||
       activePlaceDetail.location !== activePlaceLocation ||
       activePlaceDetail.locale !== currentLocale() ||
       (value.startsWith("place-action:info:") &&
@@ -6503,6 +6503,13 @@ export function installExploreLocationsControl({
       if (railIsCurrent())
         renderPlaceActionsRail(placeActions, primaryAction, placeName, locale);
     };
+    // A stale catalog cannot grant a commercial action. Editorial menus remain readable.
+    if (railDetail && ticketModules?.marketplace === false) {
+      const visible = (value: string) =>
+        !/^place-action:(offers|products):/u.test(value);
+      if (primaryAction && !visible(primaryAction.value)) primaryAction = null;
+      placeActions = placeActions.filter((action) => visible(action.value));
+    }
     // A published session may still be consulted when checkout is disabled.
     // Keep the buy action out of both the DOM and the accepted rail tokens.
     if (
@@ -8973,6 +8980,38 @@ export function installExploreLocationsControl({
     admissionOwner = undefined;
     stayOwner?.cancel?.();
     stayOwner = undefined;
+    // A repeated destination can reject the new scope. Revoke only, before that check.
+    if (d.id === scope?.destinationId && d.modules?.marketplace === false) {
+      ticketModules = { ...ticketModules, marketplace: false };
+      discardStaleEstimate();
+      const detail = activePlaceDetail;
+      if (
+        detail?.commerce &&
+        activeStage === "detail" &&
+        ownsVisiblePresentation() &&
+        // A pending locale refresh clears the actions before replacing the cards.
+        (activePlaceActionValues.some((v) =>
+          /^place-action:(offers|products):/u.test(v),
+        ) ||
+          document
+            .getElementById(ASSISTANT_FLOW_MESSAGE_ID)
+            ?.querySelector(".md-place-catalog-card"))
+      ) {
+        sectionOrigins.delete(detail);
+        refreshSavedPlaceActions();
+        renderPlaceDetailMessage(
+          detail.location,
+          detail.categoryLabel,
+          detail.description,
+          undefined,
+          {
+            placeId: detail.placeId,
+            media: detail.media ?? null,
+            preserveSelectionContext: true,
+          },
+        );
+      }
+    }
     catalog.setPlaceDestination(d);
     if (d.modules?.map === true && d.timezone?.trim()) {
       try {

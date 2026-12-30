@@ -6826,6 +6826,154 @@ describe("published catalog actions on the selected place", () => {
       expect(c.readLocalEstimate()).toBeUndefined();
       expect(c.opened).toEqual([]);
     });
+    function expectNoCatalog(c: PlaceDetailConsumer, rail: number) {
+      const assertHidden = () => {
+        expect(c.overviewCards()).toEqual([]);
+        expect(c.catalogCards()).toEqual([]);
+        expect(control(c).copy).not.toContain("12,90");
+      };
+      assertHidden();
+      c.clickRail(action, rail);
+      c.click(action);
+      assertHidden();
+      expect(c.openCurrentOffers()).toBe(false);
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    }
+
+    it.each(["restaurants", "nightlife"] as const)(
+      "hides a single published %s price and both actions with marketplace off",
+      async (category) => {
+        const owner = {
+          ...destination,
+          id: "ilheus",
+          modules: { ...destination.modules, marketplace: false },
+        };
+        const d = fixture();
+        d.profile.destinationId = d.actions.destinationId = owner.id;
+        Object.assign(d.profile, { categoryId: category });
+        const products = "place-action:products:place-a";
+        const directions = "place-action:directions:place-a";
+        Object.assign(d.actions, {
+          primaryAction: {
+            ...d.actions.secondaryActions[0],
+            id: "products",
+            label: "Products",
+            value: products,
+          },
+        });
+        d.actions.secondaryActions.push({
+          id: "directions",
+          label: "Directions",
+          value: directions,
+          disabled: false,
+          availability: "available",
+        });
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => d,
+          undefined,
+          false,
+          true,
+          owner,
+        );
+        await c.select({ ...location, category, destinationId: owner.id });
+        const rail = c.rails.at(-1)!.map(({ value }) => value);
+        expect(rail).toContain(directions);
+        expect(rail).not.toContain(products);
+        expect(rail).not.toContain(action);
+        c.click(products);
+        expectNoCatalog(c, c.rails.length - 1);
+      },
+    );
+
+    it.each(["pending", "overview", "section"] as const)(
+      "revokes a canonical price and stale callbacks during %s without changing scope",
+      async (stage) => {
+        const pending = deferredDetail();
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => pending.promise,
+          undefined,
+          false,
+          true,
+          destination,
+        );
+        const selection = c.select(location);
+        expect(c.snapshot().detailRequests).toBe(1);
+        if (stage !== "pending") {
+          pending.resolve(fixture());
+          await selection;
+          expect(c.overviewCards()).toHaveLength(1);
+          if (stage === "section") {
+            c.clickRail(action);
+            expect(c.catalogCards()).toHaveLength(1);
+          }
+          expect(control(c).copy).toContain("12,90");
+        }
+        const rail = c.rails.length - 1;
+        const before = c.camera();
+        expect(() =>
+          c.setOwner({
+            ...destination,
+            modules: { ...destination.modules, marketplace: false },
+          }),
+        ).toThrow("EXPLORE_SCOPE_CHANGED");
+        expect(c.camera()).toEqual(before);
+        if (stage === "pending") {
+          pending.resolve(fixture());
+          await selection;
+          expect(c.camera().center).toEqual([
+            location.longitude,
+            location.latitude,
+          ]);
+        }
+        const selected = c.camera();
+        expectNoCatalog(c, rail);
+        expect(c.camera()).toEqual(selected);
+        expect(c.snapshot().detailRequests).toBe(1);
+      },
+    );
+
+    it.each(["resolve", "reject"] as const)(
+      "clears the price while a locale refresh is pending and after %s",
+      async (result) => {
+        const owner = { ...destination, id: "morro-de-sao-paulo" };
+        const detail = fixture();
+        detail.profile.destinationId = detail.actions.destinationId = owner.id;
+        const pending = deferredDetail();
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          (_, { locale }) => (locale === "pt" ? detail : pending.promise),
+          undefined,
+          false,
+          true,
+        );
+        c.setOwner(owner);
+        c.document.documentElement.dataset.destinationSource =
+          "destination-owner";
+        await c.select({
+          ...canonicalLocation("place-a"),
+          destinationId: owner.id,
+          category: location.category,
+        });
+        const rail = c.rails.length - 1;
+        c.clickRail(action);
+        expect(control(c).copy).toContain("12,90");
+        c.changeLocale("en");
+        expect(c.snapshot().detailRequests).toBe(2);
+        c.setOwner({
+          ...owner,
+          modules: { ...owner.modules, marketplace: false },
+        });
+        const visible = c.catalogCards();
+        if (result === "resolve") pending.resolve(detail);
+        else pending.reject(Error("offline"));
+        await settleDetailRefresh();
+        expect(visible).toEqual([]);
+        expectNoCatalog(c, rail);
+      },
+    );
     it("drops an open cart when marketplace authority is withdrawn", async () => {
       const owner = { ...destination, id: "morro-de-sao-paulo" };
       const d = fixture();
@@ -7202,7 +7350,32 @@ describe("published catalog actions on the selected place", () => {
         ).toBe(false);
       },
     );
-    it.each(["itacare", "morro-de-sao-paulo"])(
+    it.each(["restaurants", "nightlife"] as const)(
+      "marketplace off in a third destination hides %s commerce",
+      async (category) => {
+        const owner = {
+          ...destination,
+          id: "ilheus",
+          modules: { ...destination.modules, marketplace: false },
+        };
+        const d = fixture();
+        d.profile.destinationId = d.actions.destinationId = owner.id;
+        Object.assign(d.profile, { categoryId: category });
+        const c = actualPlaceDetailConsumer(
+          "pt",
+          () => d,
+          undefined,
+          false,
+          true,
+          owner,
+        );
+        await c.select({ ...location, category, destinationId: owner.id });
+        expect(c.openCurrentOffers()).toBe(false);
+        expect(catalogOverview(c).track).toBeNull();
+        expect(c.opened).toEqual([]);
+      },
+    );
+    it.each(["itacare", "morro-de-sao-paulo", "ilheus"])(
       "reviews only the current public offer in %s without booking",
       async (id) => {
         const morro = id === "morro-de-sao-paulo";
