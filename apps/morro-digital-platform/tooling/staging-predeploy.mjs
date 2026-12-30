@@ -45,6 +45,45 @@ async function connectReadOnly(url) {
   return mysql.createConnection(url);
 }
 
+async function verifyBusinessSchema(env, connect) {
+  try {
+    const raw = env.BUSINESS_DATABASE_URL;
+    const url = new URL(raw);
+    const password = decodeURIComponent(url.password);
+    if (
+      url.protocol !== "mysql:" ||
+      url.host !== env.STAGING_MYSQL_HOSTPORT ||
+      url.port !== "3306" ||
+      !password.trim() ||
+      password !== env.STAGING_BUSINESS_DATABASE_PASSWORD ||
+      url.username !== "morro_business" ||
+      url.pathname !== "/morro_business_staging" ||
+      raw !== url.href ||
+      raw.includes("?") ||
+      raw.includes("#")
+    )
+      throw new Error();
+    const db = await connect(raw);
+    try {
+      const [[identity]] = await db.query(
+        "SELECT DATABASE() AS db, CURRENT_USER() AS principal",
+      );
+      if (
+        identity.db !== "morro_business_staging" ||
+        identity.principal !== "morro_business@%"
+      )
+        throw new Error();
+      const { verifyOsmLinkSchema } =
+        await import("./place-platform-runtime.mjs");
+      await verifyOsmLinkSchema(db);
+    } finally {
+      await db.end();
+    }
+  } catch {
+    throw new Error("STAGING_BUSINESS_SCHEMA_UNVERIFIED");
+  }
+}
+
 async function verifyPaymentSchemas(env, connect) {
   try {
     const targets = Object.entries(requiredTables).map(([domain, tables]) => {
@@ -224,6 +263,7 @@ export async function runStagingPredeploy({
   environment = process.env,
   spawnImpl = spawn,
   connect = connectReadOnly,
+  preflightBusiness = verifyBusinessSchema,
 } = {}) {
   if (
     String(environment.RENDER_SERVICE_NAME ?? "").trim() !==
@@ -232,6 +272,7 @@ export async function runStagingPredeploy({
     throw new Error("STAGING_PREDEPLOY_SERVICE_DENIED");
   }
 
+  await preflightBusiness(environment, connect);
   const disabled = stagingPaymentsDisabled(environment);
   const completed = [];
   for (const step of STEPS) {

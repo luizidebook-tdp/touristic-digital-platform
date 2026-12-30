@@ -17,6 +17,7 @@ morro_business	business_destinations	destination+business
 morro_business	business_places	destination+business
 morro_business	business_place_legacy_mappings	destination+business
 morro_business	business_place_revision_history	global
+morro_business	business_place_osm_link_outcomes	destination+business
 morro_business	catalog_products	destination+business
 morro_business	catalog_offers	destination+business
 morro_business	catalog_menus	business

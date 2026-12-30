@@ -23,6 +23,7 @@ describe("staging predeploy", () => {
   it("runs auth, payments, commercial draft backfill and invariant verification in order", async () => {
     const calls = [];
     const result = await runStagingPredeploy({
+      preflightBusiness: async () => {},
       environment: {
         RENDER_SERVICE_NAME: "morro-digital-v2-staging",
       },
@@ -93,6 +94,7 @@ describe("staging predeploy", () => {
   it("fails closed outside canonical staging", async () => {
     await expect(
       runStagingPredeploy({
+        preflightBusiness: async () => {},
         environment: {
           RENDER_SERVICE_NAME: "morro-digital-v2",
         },
@@ -117,6 +119,7 @@ describe("staging predeploy", () => {
 
     await expect(
       runStagingPredeploy({
+        preflightBusiness: async () => {},
         environment: {
           RENDER_SERVICE_NAME: "morro-digital-v2-staging",
         },
@@ -210,6 +213,7 @@ describe("explicit staging payments shutdown", () => {
     const f = schemaFixture(),
       calls = [];
     const result = await runStagingPredeploy({
+      preflightBusiness: async () => {},
       environment: disabledEnvironment,
       spawnImpl: successfulSpawn(calls),
       connect: f.connect,
@@ -258,6 +262,7 @@ describe("explicit staging payments shutdown", () => {
     });
     await expect(
       runStagingPredeploy({
+        preflightBusiness: async () => {},
         environment: {
           ...disabledEnvironment,
           PAYMENTS_SUBSCRIPTIONS_ENABLED: "true",
@@ -280,6 +285,7 @@ describe("explicit staging payments shutdown", () => {
       const f = schemaFixture();
       await expect(
         runStagingPredeploy({
+          preflightBusiness: async () => {},
           environment: { ...disabledEnvironment, FINANCIAL_DATABASE_URL: url },
           spawnImpl: successfulSpawn([]),
           connect: f.connect,
@@ -321,6 +327,7 @@ describe("explicit staging payments shutdown", () => {
       const f = schemaFixture();
       await expect(
         runStagingPredeploy({
+          preflightBusiness: async () => {},
           environment: { ...disabledEnvironment, ...override },
           spawnImpl: successfulSpawn([]),
           connect: f.connect,
@@ -348,6 +355,7 @@ describe("explicit staging payments shutdown", () => {
       drift(f);
       await expect(
         runStagingPredeploy({
+          preflightBusiness: async () => {},
           environment: disabledEnvironment,
           spawnImpl: successfulSpawn(calls),
           connect: f.connect,

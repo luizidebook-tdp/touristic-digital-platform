@@ -66,11 +66,11 @@ export function productionTwinCertificateMatches(evidence, expected) {
     text(evidence?.image?.runId) === identity.imageRunId &&
     evidence?.image?.immutable === true &&
     evidence?.productionSample?.schemaCount === 13 &&
-    evidence?.productionSample?.totalTables === 97 &&
-    evidence?.productionSample?.businessTables === 15 &&
+    evidence?.productionSample?.totalTables === 98 &&
+    evidence?.productionSample?.businessTables === 16 &&
     evidence?.twin?.runtimePredeploy?.status === "pass" &&
     evidence?.twin?.runtimePredeploy?.domainCount === 13 &&
-    evidence?.twin?.runtimePredeploy?.totalTables === 97 &&
+    evidence?.twin?.runtimePredeploy?.totalTables === 98 &&
     evidence?.twin?.paymentsPredeploy?.status === "pass" &&
     evidence?.twin?.paymentsPredeploy?.checkoutMode === "test" &&
     evidence?.twin?.noEgress === true &&
