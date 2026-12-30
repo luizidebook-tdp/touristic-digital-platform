@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/minimatch-security-20261230-r1",
-      "baseSha": "9b3a1c298417b199ec378c48ab435f7d2ef3b02b",
+      "baseSha": "c81d3cd22403d0ff24344adcef00949ecedb1027",
       "paths": [
         "package.json",
         "pnpm-lock.yaml",
