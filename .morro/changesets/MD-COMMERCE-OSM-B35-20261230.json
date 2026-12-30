@@ -4,7 +4,7 @@
   "objective": "project-version-pinned-public-osm-identity-and-inspect-owner-authorized-place-links-in-control-center",
   "baseSha": "0203c07c8e45c66d5b41acdfcbca1e27ec428a6d",
   "branch": "feat/commerce-osm-b35-20261230",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
