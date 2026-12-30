@@ -757,6 +757,7 @@ export function installHomeDiscoverNavigation({
     }): Promise<void> => {
       if (!panelIsCurrent()) return;
       const operation = ++manualOperationSequence;
+      const origin = document.activeElement;
       const selectionIsCurrent = () =>
         panelIsCurrent() && operation === manualOperationSequence;
       if (
@@ -785,8 +786,31 @@ export function installHomeDiscoverNavigation({
         return;
       }
       if (!selectionIsCurrent()) return;
-      if (selected) closeManual();
-      else showStatus(() => copy[14]);
+      if (!selected) return showStatus(() => copy[14]);
+      const active = document.activeElement;
+      if (!active) return closeManual();
+      const inPanel = active.closest("#home-manual-panel");
+      if (inPanel && active !== origin) return;
+      closeManual();
+      if (
+        !place.placeId ||
+        active !== origin ||
+        (!inPanel && active !== document.body)
+      )
+        return;
+      const detail = document.getElementById(
+        "assistant-category-results-message",
+      );
+      if (detail?.dataset.placeId !== place.placeId) return;
+      const retry = detail.querySelector<HTMLButtonElement>(
+        ".md-place-detail-retry",
+      );
+      if (retry) return retry.focus();
+      const target =
+        detail.querySelector<HTMLElement>(".md-assistant-place-detail-title") ??
+        detail;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
     };
     const addRow = (place: {
       name: string;
@@ -1111,6 +1135,8 @@ export function installHomeDiscoverNavigation({
       const state = manualSearchState;
       if (!state || abort.signal.aborted || !panelIsCurrent()) return;
       const operation = ++manualOperationSequence;
+      const draft = input.value;
+      const filter = category.value;
       const pageIsCurrent = () =>
         !abort.signal.aborted &&
         panelIsCurrent() &&
@@ -1131,6 +1157,7 @@ export function installHomeDiscoverNavigation({
       const displayed = valid.slice(start, start + 20);
       previous.disabled = next.disabled = true;
       list.replaceChildren();
+      const beforeMap = document.activeElement;
       const explore = getMorroDigitalApplication(document)?.exploreLocations;
       // The map indexes only 20 results: install the current UI page before selection.
       let ready: boolean | undefined;
@@ -1214,7 +1241,18 @@ export function installHomeDiscoverNavigation({
       pager.hidden = valid.length <= 20;
       previous.disabled = state.page === 0;
       next.disabled = state.page === lastPage;
-      if (focusResult) list.querySelector<HTMLButtonElement>("button")?.focus();
+      if (
+        focusResult &&
+        document.activeElement === beforeMap &&
+        input.value === draft &&
+        category.value === filter
+      ) {
+        (
+          rows[0]?.button ??
+          editorialList.querySelector<HTMLElement>("a, button") ??
+          input
+        ).focus();
+      }
     };
     const changePage = (delta: number): void => {
       if (!panelIsCurrent() || !manualSearchState || !searchAbort) return;
@@ -1238,6 +1276,7 @@ export function installHomeDiscoverNavigation({
       refreshResultLabels = undefined;
       list.replaceChildren();
       pager.hidden = true;
+      const submittedFrom = document.activeElement;
       void searchPlaces(query, selectedCategory, abort.signal)
         .then(async (snapshot) => {
           if (abort.signal.aborted || !panelIsCurrent()) return;
@@ -1247,7 +1286,13 @@ export function installHomeDiscoverNavigation({
             snapshot,
             page: 0,
           };
-          await renderPage(0, abort);
+          await renderPage(
+            0,
+            abort,
+            document.activeElement === submittedFrom &&
+              input.value === query &&
+              category.value === selectedCategory,
+          );
         })
         .catch(() => {
           if (!abort.signal.aborted && panelIsCurrent())

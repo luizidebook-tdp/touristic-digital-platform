@@ -2776,6 +2776,13 @@ describe("restaurant inquiry from the published sheet", () => {
 });
 
 describe("canonical detail keyboard navigation", () => {
+  it("preserves focus on the current published heading when loading finishes", async () => {
+    const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
+    await c.select(canonicalLocation("place-a"));
+    const heading = c.document.activeElement as HTMLElement;
+    expect(heading.className).toBe("md-assistant-place-detail-title");
+    expect(heading.tabIndex).toBe(-1);
+  });
   it("moves focus off the marker while loading and respects subsequent navigation", async () => {
     const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
     const marker = c.document.createElement("button");
