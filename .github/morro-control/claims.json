@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/js-yaml-security-20261230-r1",
-      "baseSha": "743c0970680540ec760eeaeb5f041e6a6f0c7cf7",
+      "baseSha": "efe10a8b798d7114083e5c87d2b46b244c7d7f18",
       "paths": [
         "package.json",
         "pnpm-lock.yaml",
