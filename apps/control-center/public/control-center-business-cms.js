@@ -1717,6 +1717,330 @@ export async function renderBusinessCms(
   }
 }
 
+function osmOwner(session, operator) {
+  const actor = businessCreateActor(session);
+  return (
+    actor?.role === "PLATFORM_OWNER" &&
+    actor.id === operator &&
+    ["content.manage", "system.manage"].every((cap) =>
+      session.actor.capabilities.includes(cap),
+    )
+  );
+}
+
+function osmDocument(doc, destinationId, id, binding) {
+  // Preserve the exact Content tag. Only the link command uses a lower-case key.
+  const rawLocale = doc?.locale;
+  if (typeof rawLocale !== "string" || rawLocale.length > 40) return null;
+  let locale;
+  try {
+    const [canonical] = Intl.getCanonicalLocales(rawLocale);
+    locale = canonical.toLowerCase();
+    if (rawLocale !== canonical && rawLocale !== locale) return null;
+  } catch {
+    return null;
+  }
+  const positive = (n) => Number.isSafeInteger(n) && n > 0;
+  if (
+    !doc ||
+    doc.id !== id ||
+    doc.destinationId !== destinationId ||
+    doc.kind !== "place" ||
+    doc.status !== "published" ||
+    doc.archivedAt != null ||
+    typeof doc.publishedAt !== "string" ||
+    !(Date.parse(doc.publishedAt) <= Date.now()) ||
+    typeof id !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(id) ||
+    !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(locale) ||
+    typeof doc.sourceReference !== "string" ||
+    !/^osm:node:[1-9][0-9]{0,15}$/u.test(doc.sourceReference) ||
+    !positive(doc.version) ||
+    !positive(doc.fields?.osmVersion) ||
+    typeof doc.fields.title !== "string" ||
+    !doc.fields.title.trim() ||
+    (binding &&
+      (binding.documentId !== id ||
+        binding.sourceReference !== doc.sourceReference ||
+        binding.locale !== locale))
+  )
+    return null;
+  return {
+    documentId: id,
+    sourceReference: doc.sourceReference,
+    rawLocale,
+    locale,
+    editorialRevision: doc.version,
+    osmVersion: doc.fields.osmVersion,
+    title: doc.fields.title.trim(),
+  };
+}
+
+// This panel only uses the dedicated owner command. Legacy CMS mutations stay disabled.
+function mountOsmBinding(ctx, c, operator, path) {
+  const root = ctx.content.querySelector(
+    '[data-business-cms-panel="publication"]',
+  );
+  const allowed = () =>
+    ctx.isCurrent?.() === true &&
+    osmOwner(ctx.currentAdminSession?.(), operator);
+  if (!root || !allowed()) return;
+  const box = document.createElement("details"),
+    esc = ctx.escapeHtml;
+  box.className = "card section-card";
+  box.dataset.osmBinding = "";
+  box.innerHTML = `<summary class="secondary-button nav-root">Vínculo no mapa</summary>
+ <p class="module-row"><span>Empresa <strong>${esc(c.id)}</strong> · Unidade ${esc(c.placeId)} · ${esc(c.destinationId)}</span></p>
+ <p>O ponto do OpenStreetMap é uma referência geográfica. Vinculá-lo não cria empresa, oferta ou reserva.</p>
+ <p role="status" aria-live="polite"></p>
+ <div data-osm-state></div>
+ <form class="form-grid"><label>Confirme sua senha de proprietário<input size="1" type="password" autocomplete="current-password" required></label>
+ <button type="submit" class="secondary-button nav-root">Consultar vínculo</button></form>`;
+  root.append(box);
+  const find = (selector) => box.querySelector(selector);
+  const status = find('[role="status"]'),
+    body = find("[data-osm-state]"),
+    auth = find("form");
+  const current = () => box.isConnected && allowed();
+  const post = (route, value) =>
+    ctx.api(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    });
+  const read = async () => {
+    const r = await ctx.api(path, {
+      cache: "no-store",
+      headers: { "X-CC-OSM-Link": "inspect" },
+    });
+    const state = r?.osmLink;
+    if (
+      r?.businessId !== c.id ||
+      r.placeId !== c.placeId ||
+      r.destinationId !== c.destinationId ||
+      !Number.isSafeInteger(state?.linkRevision) ||
+      state.linkRevision < 0 ||
+      (state.linkRevision === 0
+        ? state.binding !== null
+        : typeof state.binding?.active !== "boolean")
+    )
+      throw Error("OSM_SCOPE");
+    return state;
+  };
+  const describe = (p) =>
+    `${esc(p.documentId)} · ${esc(p.rawLocale ?? p.locale)} · revisão ${esc(p.editorialRevision)}<br>${esc(p.sourceReference)} · v${esc(p.osmVersion)} · unidade r${esc(p.publishedRevision)} (${esc(p.publishedRevisionId)})`;
+  const reset = (e, submitted = false) => {
+    if (!current()) return;
+    status.textContent =
+      e.status === 409
+        ? "Revisão alterada. Consulte de novo antes de decidir."
+        : submitted
+          ? "Operação sem confirmação. Consulte o vínculo antes de qualquer nova ação."
+          : e.status === 503
+            ? "Consulta indisponível. Nenhuma alteração enviada."
+            : "Não foi possível validar o acesso ou a publicação. Consulte de novo.";
+    body.replaceChildren();
+    auth.hidden = false;
+  };
+  let busy = false;
+  const show = ({ linkRevision, binding, published, writable }, message) => {
+    status.textContent = message;
+    const category = {
+      restaurants: "Restaurante",
+      hotels: "Hospedagem",
+      beaches: "Praia",
+    }[published?.category];
+    const outdated =
+      binding?.active &&
+      (!published ||
+        binding.publishedRevision !== published.publishedRevision ||
+        binding.publishedRevisionId !== published.publishedRevisionId);
+    body.innerHTML = `<p><strong>${binding ? (binding.active ? (outdated ? "Vínculo fora da revisão publicada" : "Vinculado") : "Revogado") : "Sem vínculo"}</strong> · revisão ${linkRevision}</p>
+    ${binding ? `<p class="module-row"><span>${describe(binding)}</span></p>` : ""}
+    <p class="module-row"><span>${published ? `${esc(published.name)} · ${esc(category ?? "")} · unidade r${esc(published.publishedRevision)} (${esc(published.publishedRevisionId)})` : "Sem publicação elegível para vincular."}</span></p>`;
+    if (writable !== true || (!published && !binding?.active)) {
+      if (writable !== true)
+        status.textContent =
+          "Somente consulta. Gravação com auditoria indisponível.";
+      auth.hidden = false;
+      return;
+    }
+    body.insertAdjacentHTML(
+      "beforeend",
+      `
+    ${
+      published
+        ? `<form data-osm-check class="form-grid"><label>ID do documento publicado em Conteúdo<input size="1" required minlength="2" maxlength="160" pattern="[A-Za-z0-9][A-Za-z0-9:_\\-]{1,159}" value="${esc(binding?.documentId ?? "")}" ${binding ? "readonly" : ""}></label>
+    <button class="secondary-button nav-root">Conferir publicação</button></form>`
+        : ""
+    }
+    ${binding?.active ? '<button type="button" class="secondary-button nav-root" data-osm-revoke>Revisar revogação</button>' : ""}
+    <div data-osm-confirm></div>`,
+    );
+    const panel = find("[data-osm-confirm]");
+    const fetchDoc = async (id) =>
+      osmDocument(
+        (
+          await ctx.api("/content/" + encodeURIComponent(id), {
+            cache: "no-store",
+          })
+        ).data,
+        c.destinationId,
+        id,
+        binding,
+      );
+    function confirm(doc) {
+      const verify = !!doc;
+      const target = verify
+        ? {
+            ...doc,
+            publishedRevision: published.publishedRevision,
+            publishedRevisionId: published.publishedRevisionId,
+          }
+        : binding;
+      const label = verify
+        ? binding?.active
+          ? "Revalidar vínculo"
+          : "Vincular publicação"
+        : "Revogar vínculo";
+      panel.innerHTML = `<form class="module-list"><div class="module-row"><span><strong>${verify ? esc(doc.title) : "Remover a associação do mapa"}</strong><br>${describe(target)}</span></div>
+      <div class="form-grid"><label>Motivo<textarea cols="1" required minlength="8" maxlength="240" placeholder="Descreva o motivo em pelo menos 8 caracteres"></textarea></label></div>
+      <label class="module-row nav-root"><input type="checkbox" required><span>Conferi a unidade, o documento e a ação.</span></label>
+      <button class="primary-button nav-root">${label}</button></form>`;
+      panel.querySelector("form").onsubmit = async (event) => {
+        event.preventDefault();
+        if (busy || !current()) return;
+        const reason = panel
+          .querySelector("textarea")
+          .value.replace(/\s+/gu, " ")
+          .trim();
+        if (reason.length < 8) {
+          status.textContent = "Informe um motivo com pelo menos 8 caracteres.";
+          return;
+        }
+        busy = true;
+        let submitted = false;
+        try {
+          for (const control of body.querySelectorAll("button,input,textarea"))
+            control.disabled = true;
+          status.textContent = "Conferindo as revisões…";
+          const active = () => current() && event.target.isConnected;
+          const granted = await ctx.portalGrant(c);
+          if (!active()) return;
+          if (
+            granted?.operatorId !== operator ||
+            !granted.tabs.includes("publication")
+          )
+            throw Error("OSM_SCOPE");
+          if (
+            verify &&
+            JSON.stringify(await fetchDoc(doc.documentId)) !==
+              JSON.stringify(doc)
+          )
+            throw Object.assign(Error("STALE"), { status: 409 });
+          if (!active()) return;
+          const identity = ["documentId", "sourceReference", "locale"];
+          const pins = [
+            ...identity,
+            "publishedRevision",
+            "publishedRevisionId",
+            "osmVersion",
+            "editorialRevision",
+          ];
+          const fields = Object.fromEntries(
+            (verify ? pins : identity).map((k) => [k, target[k]]),
+          );
+          body.replaceChildren();
+          submitted = true;
+          const result = await post("/businesses/osm-link", {
+            mode: verify ? "verify" : "revoke",
+            businessId: c.id,
+            placeId: c.placeId,
+            destinationId: c.destinationId,
+            reason,
+            expectedRevision: linkRevision,
+            ...fields,
+          });
+          if (!current()) return;
+          const actual = await read();
+          if (!current()) return;
+          if (
+            result?.linkRevision !== actual.linkRevision ||
+            ![linkRevision, linkRevision + 1].includes(actual.linkRevision) ||
+            actual.binding?.active !== verify ||
+            !pins.every((k) => actual.binding[k] === target[k])
+          )
+            throw Error("OSM_READBACK");
+          show(
+            actual,
+            verify
+              ? "Vínculo conferido no servidor."
+              : "Revogação conferida no servidor.",
+          );
+        } catch (e) {
+          reset(e, submitted);
+        } finally {
+          busy = false;
+        }
+      };
+    }
+    const check = find("[data-osm-check]");
+    if (check) {
+      check.oninput = () => panel.replaceChildren();
+      check.onsubmit = async (event) => {
+        event.preventDefault();
+        if (busy || !current()) return;
+        busy = true;
+        panel.replaceChildren();
+        const input = check.querySelector("input"),
+          id = input.value;
+        try {
+          const doc = await fetchDoc(id);
+          if (!current() || input.value !== id) return;
+          status.textContent = doc
+            ? "Confira os dados antes de confirmar."
+            : "Documento sem publicação OSM compatível neste destino.";
+          if (doc) confirm(doc);
+        } catch {
+          if (current())
+            status.textContent =
+              "Publicação indisponível. Nenhuma alteração enviada.";
+        } finally {
+          busy = false;
+        }
+      };
+    }
+    const revoke = find("[data-osm-revoke]");
+    if (revoke)
+      revoke.onclick = () => {
+        if (!busy && current()) confirm(null);
+      };
+  };
+  auth.onsubmit = async (event) => {
+    event.preventDefault();
+    if (busy || !current()) return;
+    const input = auth.querySelector("input");
+    busy = true;
+    auth.hidden = true;
+    body.replaceChildren();
+    status.textContent = "Validando acesso…";
+    try {
+      const pending = post("/step-up", { password: input.value });
+      input.value = "";
+      await pending;
+      if (current()) {
+        const state = await read();
+        if (current()) show(state, "Consulta concluída.");
+      }
+    } catch (e) {
+      reset(e);
+    } finally {
+      input.value = "";
+      busy = false;
+    }
+  };
+}
+
 // Explicit place selection never uses global CMS or legacy fallback.
 async function renderScopedBusiness(ctx, businessId, contextual, suffix) {
   const c = {
@@ -1768,6 +2092,14 @@ async function renderScopedBusiness(ctx, businessId, contextual, suffix) {
   const showAction = (tab) => {
     if (ctx.isCurrent?.() === false) return;
     ctx.content.querySelector('[aria-label="Acesso ao painel"]')?.remove();
+    ctx.content.querySelector("[data-osm-binding]")?.remove();
+    if (tab === "publication" && after.tabs.includes(tab))
+      mountOsmBinding(
+        ctx,
+        c,
+        after.operatorId,
+        businessCmsContract.detail(businessId) + "?" + query.toString(),
+      );
     ctx.appendBusinessPortal?.({ ...contextual, tab }, detail);
   };
   bindTabs(ctx.content, showAction);

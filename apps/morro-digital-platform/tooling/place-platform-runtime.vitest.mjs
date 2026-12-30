@@ -1815,7 +1815,14 @@ describe("scoped OSM admin integration", () => {
       seen = new Map();
     const api = createAdminApi({
       platformOperations: { healthSnapshot: vi.fn(), emit: vi.fn() },
-      domainAdapters: { businesses },
+      domainAdapters: {
+        businesses:
+          scenario === "no-writer"
+            ? { ...businesses, changeOsmLink: undefined }
+            : scenario === "no-reader"
+              ? { ...businesses, listOsmLinkOutcomes: undefined }
+              : businesses,
+      },
       getEnvironmentValue: (k) => (k.endsWith("_SECRET") ? "x".repeat(64) : ""),
       authApi: {
         resolveSession: async () => actor,
@@ -1838,7 +1845,8 @@ describe("scoped OSM admin integration", () => {
         revokeUserSession: vi.fn(),
       },
       auditStore: {
-        durability: () => "mysql-append-only",
+        durability: () =>
+          scenario === "no-attempt" ? "memory" : "mysql-append-only",
         async append(entry) {
           entries.push(entry);
           if (
@@ -1872,6 +1880,7 @@ describe("scoped OSM admin integration", () => {
       body,
       key = "synthetic-" + ++i,
       target = "businesses/osm-link",
+      method = "POST",
     ) {
       const response = {
         headers: new Map(),
@@ -1885,8 +1894,9 @@ describe("scoped OSM admin integration", () => {
       const url = new URL("http://localhost/api/admin/v1/" + target);
       await api.handle(
         {
-          method: "POST",
+          method,
           headers: {
+            ...(method === "GET" ? { "x-cc-osm-link": "inspect" } : {}),
             cookie,
             "idempotency-key": key,
             "content-type": "application/json",
@@ -1902,10 +1912,30 @@ describe("scoped OSM admin integration", () => {
     }
     const step = await send({ password: "synthetic" }, undefined, "step-up");
     cookie = step.headers.get("set-cookie").split(";")[0];
-    return { entries, send };
+    if (scenario === "no-step") cookie = "";
+    if (scenario === "non-owner") actor.role = "PLATFORM_ADMIN";
+    return {
+      entries,
+      send,
+      inspect: (id = "ilheus", unit = "unit") =>
+        send(
+          null,
+          undefined,
+          "businesses/shop/cms?placeId=" + unit + "&destinationId=" + id,
+          "GET",
+        ),
+    };
   }
-  async function chain(destinationId, scenario = "ok") {
-    const selection = { ...base, destinationId };
+  async function chain(
+    destinationId,
+    scenario = "ok",
+    rawLocale = base.locale,
+  ) {
+    const selection = {
+      ...base,
+      destinationId,
+      locale: rawLocale.toLowerCase(),
+    };
     const {
       placeId,
       businessId,
@@ -1934,6 +1964,12 @@ describe("scoped OSM admin integration", () => {
       categoryId,
       location,
       visibility: "public",
+      name: "Public fixture",
+      slug: "fixture",
+      subcategoryIds: [],
+      amenities: [],
+      tags: [],
+      capabilities: { enabled: [] },
     };
     const revision = JSON.stringify({ ...place, placeId });
     const row = {
@@ -1942,6 +1978,9 @@ describe("scoped OSM admin integration", () => {
       destination_id: destinationId,
       publication_state: "published",
       editable_revision: 17,
+      editable_place_json: JSON.stringify(place),
+      osm_provider: null,
+      osm_reference: null,
       editable_revision_id: "unit:r17",
       editable_revision_json: revision,
       published_revision: 16,
@@ -1987,7 +2026,7 @@ describe("scoped OSM admin integration", () => {
     const binding = {
       documentId,
       destinationId,
-      locale,
+      locale: rawLocale,
       sourceReference,
       revision: 1,
       osmVersion,
@@ -2012,7 +2051,7 @@ describe("scoped OSM admin integration", () => {
       destination_id: destinationId,
       kind: "place",
       status: "published",
-      locale,
+      locale: rawLocale,
       source_reference: sourceReference,
       version: 1,
       fields_json: JSON.stringify({
@@ -2028,12 +2067,17 @@ describe("scoped OSM admin integration", () => {
       archived_at: null,
       scheduled_for: null,
     };
+    const reads = { editorial: 0, fences: 0, unavailable: false, siblings: [] };
     vi.doMock("@touristic/content-server", async (original) => ({
       ...(await original()),
       applyContentM156Schema: async () => {},
       createContentPool: () => ({
-        execute: async (_sql, params) =>
-          params[0] === destinationId && params[1] === locale ? [[doc]] : [[]],
+        execute: async (_sql, params) => {
+          reads.editorial++;
+          return params[0] === destinationId && params[1] === locale
+            ? [[doc]]
+            : [[]];
+        },
         end: async () => {},
       }),
     }));
@@ -2050,16 +2094,34 @@ describe("scoped OSM admin integration", () => {
     const release = vi.fn(),
       destroy = vi.fn();
     let writes = 0;
-    const { query, receipts, receipt: toReceipt } = outcomeFixture();
+    const {
+      query: originalQuery,
+      receipts,
+      receipt: toReceipt,
+    } = outcomeFixture();
+    const query = (sql, params) =>
+      scenario === "bad-outcome" && sql.includes("AS spec")
+        ? Promise.resolve([[]])
+        : originalQuery(sql, params);
     const pool = {
-      query,
+      query: async (sql) => {
+        if (sql.includes("AS link_ready") && reads.unavailable)
+          throw new Error("not available");
+        return query(sql);
+      },
       execute: async (sql, params) => {
+        if (sql.includes("FROM business_entities b INNER JOIN business_places"))
+          return [[structuredClone(row)]];
+        if (sql.includes("published_latitude BETWEEN"))
+          return [structuredClone([row, ...reads.siblings])];
         if (!sql.includes("JOIN business_entities b")) return [[]];
+        if (sql.includes("p.place_id IN")) reads.fences++;
         expect(sql.match(/\?/gu)).toHaveLength(params.length);
         const current = structuredClone(row);
         if (
           scenario === "revoked-on-read" &&
-          sql.includes("p.osm_link_revision = ?")
+          (sql.includes("p.osm_link_revision = ?") ||
+            sql.includes("p.place_id IN"))
         )
           current.osm_link_revision++;
         return [[current]];
@@ -2105,6 +2167,7 @@ describe("scoped OSM admin integration", () => {
     const resolveScopedDestination = async (id) =>
       id === destinationId ? destination : null;
     const placePlatformRuntime = createPlacePlatformRuntime({
+      osmLinkReader: contentRuntime.osmLinkReader,
       poolFactory: () => pool,
       getEnvironmentValue: (k) =>
         k === "BUSINESS_DATABASE_URL" ? "synthetic-only" : "",
@@ -2116,6 +2179,11 @@ describe("scoped OSM admin integration", () => {
       authApi: { withDelegatedSession() {} },
       placePlatformRuntime,
       contentRuntime,
+      portalReadAuthority: {
+        authorizeCmsPlaceRead: async () => true,
+        authorizeCmsPlaceTabs: async () =>
+          scenario === "no-tab" ? ["overview"] : ["publication"],
+      },
     });
     const reader = createOsmPlaceLinks({
       pool,
@@ -2139,6 +2207,30 @@ describe("scoped OSM admin integration", () => {
       ...(await client(businesses, scenario)),
       release,
       destroy,
+      reads,
+      async map() {
+        const response = {
+          headers: {},
+          setHeader(key, value) {
+            this.headers[key.toLowerCase()] = value;
+          },
+          end(body) {
+            this.body = body;
+          },
+        };
+        await placePlatformRuntime.handlePublic(
+          { method: "GET", headers: {} },
+          response,
+          new URL(
+            "http://localhost/api/places/v1/map?destinationId=" +
+              destinationId +
+              "&bbox=1,-1,3,2&zoom=13&locale=en-us",
+          ),
+          { destinationId },
+        );
+        expect(response.statusCode, response.body).toBe(200);
+        return { ...JSON.parse(response.body), headers: response.headers };
+      },
       selection,
       read,
       outcomes,
@@ -2148,27 +2240,236 @@ describe("scoped OSM admin integration", () => {
       writes: () => writes,
     };
   }
+  function revokePayload(selection) {
+    const body = { ...selection, mode: "revoke" };
+    for (const field of [
+      "publishedRevision",
+      "publishedRevisionId",
+      "osmVersion",
+      "editorialRevision",
+    ])
+      delete body[field];
+    return body;
+  }
   it("releases once on successful verify, unchanged, replay and revoke", async () => {
     const { send, selection, release, destroy } = await chain("itacare");
     const same = { ...selection, expectedRevision: 1 };
-    const {
-      editorialRevision,
-      osmVersion,
-      publishedRevision,
-      publishedRevisionId,
-      ...key
-    } = same;
     for (const [body, operation] of [
       [selection, "verify-1"],
       [same, "unchanged-1"],
       [same, "unchanged-1"],
-      [{ ...key, mode: "revoke" }, "revoke-1"],
+      [revokePayload(same), "revoke-1"],
     ]) {
       release.mockClear();
       expect((await send(body, operation)).statusCode).toBe(200);
       expect(release).toHaveBeenCalledOnce();
       expect(destroy).not.toHaveBeenCalled();
     }
+  });
+  it.each(["ilheus", "itacare", "morro-de-sao-paulo"])(
+    "B4 owner reads exact pins and tombstone, same-key replay never writes twice in %s",
+    async (id) => {
+      const { inspect, send, selection, row, writes } = await chain(id);
+      const read = async () => {
+        const r = await inspect(id);
+        expect(r.statusCode, r.body).toBe(200);
+        expect(r.headers.get("cache-control")).toContain("no-store");
+        expect(r.body).not.toMatch(
+          /rawSha|operation|reviewer|updatedBy|fileSha|editable|reason|secret/iu,
+        );
+        return JSON.parse(r.body).osmLink;
+      };
+      expect(await read()).toMatchObject({
+        writable: true,
+        linkRevision: 0,
+        binding: null,
+        published: {
+          publishedRevision: 16,
+          publishedRevisionId: "unit:r16",
+          category: "restaurants",
+        },
+      });
+      for (let i = 0; i < 2; i++)
+        expect((await send(selection, "verify-fixture")).statusCode).toBe(200);
+      expect(writes()).toBe(1);
+      row.publication_state = "review";
+      const { binding, published } = await read();
+      expect(published.publishedRevision).toBe(16);
+      expect(binding).toEqual({
+        active: true,
+        locale: selection.locale,
+        documentId: selection.documentId,
+        sourceReference: selection.sourceReference,
+        osmVersion: 7,
+        editorialRevision: 1,
+        publishedRevision: 16,
+        publishedRevisionId: "unit:r16",
+      });
+      expect((await send(selection, "stale-key")).statusCode).toBe(409);
+      row.publication_state = "suspended";
+      expect((await read()).published).toBeNull();
+      const revoke = revokePayload({ ...selection, expectedRevision: 1 });
+      expect((await send(revoke)).statusCode).toBe(200);
+      expect(await read()).toMatchObject({
+        linkRevision: 2,
+        binding: { ...binding, active: false },
+      });
+      expect(writes()).toBe(2);
+    },
+  );
+  it.each(["no-step", "non-owner", "no-tab"])(
+    "B4 denies %s",
+    async (scenario) => {
+      const { inspect, writes } = await chain("ilheus", scenario);
+      expect((await inspect()).statusCode).toBe(403);
+      expect(writes()).toBe(0);
+    },
+  );
+  it.each(["pt-BR", "en-US"])(
+    "B4 keeps the %s proof exact while storing the lower-case link",
+    async (rawLocale) => {
+      const { inspect, send, selection, doc, writes } = await chain(
+        "ilheus",
+        "ok",
+        rawLocale,
+      );
+      expect((await send(selection)).statusCode).toBe(200);
+      const { binding } = JSON.parse((await inspect()).body).osmLink;
+      expect(binding.locale).toBe(rawLocale.toLowerCase());
+      expect(doc.locale).toBe(rawLocale);
+      doc.locale = rawLocale.toLowerCase();
+      expect(
+        (await send({ ...selection, expectedRevision: 1 })).statusCode,
+      ).toBe(409);
+      expect(writes()).toBe(1);
+    },
+  );
+  it.each(["no-attempt", "no-reader", "writer-off"])(
+    "B4 remains read only with %s",
+    async (scenario) => {
+      const { inspect, send, selection, writes } = await chain(
+        "ilheus",
+        scenario,
+      );
+      const view = await inspect();
+      expect(view.statusCode).toBe(200);
+      expect(JSON.parse(view.body).osmLink.writable).toBe(false);
+      expect((await send(selection)).statusCode).toBe(503);
+      expect(writes()).toBe(0);
+    },
+  );
+  it("B4 denies missing Business outcome schema on the same pool", async () => {
+    const { inspect, send, selection, writes } = await chain(
+      "ilheus",
+      "bad-outcome",
+    );
+    expect((await inspect()).statusCode).toBe(503);
+    expect((await send(selection)).statusCode).toBe(503);
+    expect(writes()).toBe(0);
+  });
+  it("B4 never infers CAS zero for missing schema, malformed or foreign pins, or enables a missing writer", async () => {
+    const { inspect, writes, send, selection, row, reads } = await chain(
+      "ilheus",
+      "no-writer",
+    );
+    expect(JSON.parse((await inspect()).body).osmLink.writable).toBe(false);
+    expect((await send(selection)).statusCode).toBe(503);
+    expect((await inspect("itacare")).statusCode).toBe(409);
+    expect((await inspect("ilheus", "other")).statusCode).toBe(409);
+    reads.unavailable = true;
+    expect((await inspect()).statusCode).toBe(503);
+    reads.unavailable = false;
+    row.osm_link_revision = 1;
+    expect((await inspect()).statusCode).toBe(503);
+    expect(writes()).toBe(0);
+  });
+  it.each(["morro-de-sao-paulo", "itacare", "ilheus"])(
+    "B3 pins %s by the published snapshot even during review with marketplace off",
+    async (id) => {
+      const { send, selection, map, row, writes, reads } = await chain(id);
+      expect((await send(selection, "verify-map")).statusCode).toBe(200);
+      expect(reads.editorial).toBe(1); // The synthetic setup verifies the link first.
+      reads.editorial = 0;
+      const expected = {
+        destinationId: id,
+        provider: "openstreetmap",
+        sourceReference: selection.sourceReference,
+        osmVersion: 7,
+        publishedRevision: 16,
+        linkRevision: 1,
+        alias: "Synthetic only",
+      };
+      for (const state of ["published", "draft", "review"]) {
+        row.publication_state = state;
+        const page = await map();
+        expect(page.items[0]?.osmIdentity).toEqual(expected);
+        expect(page.headers["cache-control"]).toBe("no-store");
+        expect(JSON.stringify(page)).not.toMatch(
+          /fileSha256|rawSha256|verify-map|businessId|booking|payments|operation/u,
+        );
+      }
+      expect(reads).toMatchObject({ editorial: 3, fences: 3 });
+      for (const state of ["archived", "suspended"]) {
+        row.publication_state = state;
+        expect((await map()).items).toEqual([]);
+      }
+      expect(writes()).toBe(1);
+    },
+  );
+  it("B3 shares one locale read across the page and never links stale, foreign, unproven or absent records", async () => {
+    const { send, selection, map, row, writes, reads, doc } =
+      await chain("itacare");
+    expect((await send(selection, "verify-map")).statusCode).toBe(200);
+    expect(reads.editorial).toBe(1); // The synthetic setup verifies the link first.
+    reads.editorial = 0;
+    const saved = structuredClone(row);
+    const pin = JSON.parse(row.osm_link_proof);
+    const ref = "osm:node:900000000000003";
+    reads.siblings.push({
+      ...row,
+      place_id: "other",
+      osm_reference: ref,
+      osm_link_proof: JSON.stringify({ ...pin, sourceReference: ref }),
+      published_place_json: JSON.stringify({
+        ...JSON.parse(row.published_place_json),
+        id: "other",
+      }),
+    });
+    expect((await map()).items.map((i) => i.osmIdentity?.osmVersion)).toEqual([
+      7,
+      undefined,
+    ]);
+    expect(reads).toMatchObject({ editorial: 1, fences: 1 });
+    reads.siblings = [];
+    for (const change of [
+      { osm_provider: null, osm_reference: null, osm_link_proof: null },
+      { osm_link_proof: JSON.stringify({ ...pin, active: false }) },
+      { destination_id: "ilheus" },
+      { osm_link_proof: JSON.stringify({ ...pin, osmVersion: 8 }) },
+      { published_revision: 17 },
+    ]) {
+      Object.assign(row, saved, change);
+      expect((await map()).items.some((i) => i.osmIdentity)).toBe(false);
+    }
+    Object.assign(row, saved);
+    reads.unavailable = true;
+    expect((await map()).items[0].osmIdentity).toBeUndefined();
+    reads.unavailable = false;
+    doc.version++;
+    expect((await map()).items[0].osmIdentity).toBeUndefined();
+    expect(writes()).toBe(1);
+  });
+  it("B3 drops the pin on a concurrent revocation at the final read fence", async () => {
+    const { send, selection, map, reads, writes } = await chain(
+      "ilheus",
+      "revoked-on-read",
+    );
+    expect((await send(selection, "verify-map")).statusCode).toBe(200);
+    expect(reads.editorial).toBe(1); // The synthetic setup verifies the link first.
+    reads.editorial = 0;
+    expect((await map()).items[0].osmIdentity).toBeUndefined();
+    expect(reads.fences).toBe(1);
+    expect(writes()).toBe(1);
   });
   it("reports unknown once, then reads the same committed operation without another write", async () => {
     const { send, selection, outcomes, writes } = await chain(

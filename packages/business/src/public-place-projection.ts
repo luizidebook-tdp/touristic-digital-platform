@@ -126,7 +126,18 @@ export interface PublicPlacePresentationActions {
   readonly secondaryActions: readonly PublicPlaceAction[];
 }
 
+/** Public map identity only. Never grants merchant capabilities. */
+interface PublicOsmIdentity {
+  readonly destinationId: string;
+  readonly provider: "openstreetmap";
+  readonly sourceReference: string;
+  readonly osmVersion: number;
+  readonly publishedRevision: number;
+  readonly linkRevision: number;
+  readonly alias?: string;
+}
 export interface PublicPlacePublishedRecord {
+  readonly osmIdentity?: PublicOsmIdentity;
   readonly place: Place;
   /**
    * Exact public revision identifier owned by the publication authority.
@@ -248,6 +259,7 @@ export interface PublicPlaceMarkerPresentation {
 }
 
 export interface PublicPlaceMapItem {
+  readonly osmIdentity?: PublicOsmIdentity;
   readonly id: PlaceId;
   readonly name: string;
   readonly category: CategoryId;
@@ -763,8 +775,36 @@ export function createPublicPlaceReadModel(
         ) {
           continue;
         }
+        const pin = scope && record.osmIdentity;
+        const osmIdentity =
+          pin &&
+          pin.destinationId === scope.destinationId &&
+          pin.provider === "openstreetmap" &&
+          typeof pin.sourceReference === "string" &&
+          /^osm:node:[1-9][0-9]{0,15}$/u.test(pin.sourceReference) &&
+          ["beaches", "restaurants", "hotels"].includes(profile.categoryId) &&
+          pin.publishedRevision === record.publishedRevision &&
+          [pin.osmVersion, pin.linkRevision, pin.publishedRevision].every(
+            (v) => Number.isSafeInteger(v) && v > 0,
+          )
+            ? Object.freeze({
+                destinationId: pin.destinationId,
+                provider: pin.provider,
+                sourceReference: pin.sourceReference,
+                osmVersion: pin.osmVersion,
+                linkRevision: pin.linkRevision,
+                publishedRevision: pin.publishedRevision,
+                ...(typeof pin.alias === "string" &&
+                pin.alias.trim() &&
+                pin.alias.length <= 160
+                  ? { alias: pin.alias.trim() }
+                  : {}),
+              })
+            : null;
+        if (osmIdentity) revisionTokens.push(JSON.stringify(osmIdentity));
         items.push(
           Object.freeze({
+            ...(osmIdentity ? { osmIdentity } : {}),
             id: profile.id,
             name: profile.name,
             category: profile.categoryId,
@@ -782,23 +822,26 @@ export function createPublicPlaceReadModel(
         items: Object.freeze(items),
         nextCursor: page.nextCursor,
       });
+      const cache = publicPlaceCacheMetadata(
+        "map",
+        [
+          query.destinationId,
+          query.category ?? "*",
+          query.zoom,
+          query.bbox.west,
+          query.bbox.south,
+          query.bbox.east,
+          query.bbox.north,
+          query.cursor ?? "",
+          ...revisionTokens,
+        ].join("|"),
+        mapCacheSeconds,
+      );
       return Object.freeze({
         page: frozenPage,
-        cache: publicPlaceCacheMetadata(
-          "map",
-          [
-            query.destinationId,
-            query.category ?? "*",
-            query.zoom,
-            query.bbox.west,
-            query.bbox.south,
-            query.bbox.east,
-            query.bbox.north,
-            query.cursor ?? "",
-            ...revisionTokens,
-          ].join("|"),
-          mapCacheSeconds,
-        ),
+        cache: items.some((item) => item.osmIdentity)
+          ? Object.freeze({ ...cache, cacheControl: "no-store" })
+          : cache,
       });
     },
 

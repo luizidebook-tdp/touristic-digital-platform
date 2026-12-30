@@ -743,7 +743,14 @@ export function createBusinessAdminAdapter(
           ]
         : []),
     ]),
-    async handle({ request, response, requestUrl, actor, effectiveUser }) {
+    async handle({
+      request,
+      response,
+      requestUrl,
+      actor,
+      effectiveUser,
+      inspectOsmAccess,
+    }) {
       // Contextual writes require a separate owner-authorized mutation contract.
       // Never silently ignore explicit selection and fall back to the first Place.
       if (
@@ -939,6 +946,12 @@ export function createBusinessAdminAdapter(
           const selection = readCmsPlaceQuery(requestUrl);
           let detail;
           if (selection === null) {
+            if (inspectOsmAccess) {
+              sendJson(response, 403, {
+                error: "BUSINESS_CMS_PLACE_ACCESS_DENIED",
+              });
+              return;
+            }
             detail = await placePlatformRuntime.getCmsDetail(cmsDetail[1]);
           } else {
             const businessId = cmsDetail[1];
@@ -977,9 +990,16 @@ export function createBusinessAdminAdapter(
               return [...tabs].sort();
             };
             const tabs = await allowed();
+            const access =
+              inspectOsmAccess && tabs.includes("publication")
+                ? await inspectOsmAccess()
+                : null;
+            if (inspectOsmAccess && !access)
+              throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
             const raw = await placePlatformRuntime.getCmsDetail(
               businessId,
               selection,
+              ...(access ? [true] : []),
             );
             if (
               raw &&
@@ -988,10 +1008,20 @@ export function createBusinessAdminAdapter(
                 raw.destinationId !== selection.destinationId)
             )
               throw Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
-            detail = raw ? projectPlaceCms(raw, tabs) : null;
+            detail = raw && !access ? projectPlaceCms(raw, tabs) : null;
             const finalTabs = await allowed();
             if (JSON.stringify(finalTabs) !== JSON.stringify(tabs))
               throw Error("BUSINESS_CMS_PLACE_TAB_DENIED");
+            if (access) {
+              if ((await inspectOsmAccess()) !== access)
+                throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
+              if (!raw?.osmLink) throw Error("BUSINESS_CMS_PLACE_UNAVAILABLE");
+              detail = {
+                businessId,
+                ...selection,
+                osmLink: { ...raw.osmLink, writable: access === "write" },
+              };
+            }
           }
           if (!detail) {
             notFound(response, "BUSINESS_CMS_NOT_FOUND");

@@ -3214,6 +3214,47 @@ export function createAdminApi({
         }
 
         const adapterOutcome = await adapter.handle({
+          ...(namespace === "businesses" &&
+          request.method === "GET" &&
+          firstHeader(request.headers?.["x-cc-osm-link"]) === "inspect"
+            ? {
+                async inspectOsmAccess() {
+                  const live = await authApi.resolveSession(request);
+                  const now = Math.floor(Date.now() / 1000);
+                  const step = live && stepUpContext(request, live);
+                  if (
+                    supportSecret.length < 32 ||
+                    !personalOwner(actor) ||
+                    !personalOwner(live) ||
+                    ![
+                      "business.update",
+                      "system.manage",
+                      "content.manage",
+                    ].every(
+                      (cap) =>
+                        authorizeCapability(live, cap, { mutation: true })
+                          .allowed,
+                    ) ||
+                    !step?.stepUpId ||
+                    step.method !== "password" ||
+                    !Number.isSafeInteger(step.issuedAt) ||
+                    step.issuedAt > now ||
+                    !Number.isSafeInteger(step.expiresAt) ||
+                    step.expiresAt <= now ||
+                    step.expiresAt >
+                      Math.min(live.expiresAt, step.issuedAt + 600)
+                  )
+                    return null;
+                  return writesEnabled() &&
+                    auditStore.durability?.() === "mysql-append-only" &&
+                    typeof auditStore.append === "function" &&
+                    typeof adapter.listOsmLinkOutcomes === "function" &&
+                    typeof adapter.changeOsmLink === "function"
+                    ? "write"
+                    : "read";
+                },
+              }
+            : {}),
           ...(replayGuard.osmDraft &&
           !support &&
           !signedSupportSession(request, actor)

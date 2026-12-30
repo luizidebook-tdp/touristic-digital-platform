@@ -5,7 +5,7 @@ import {
   capabilitiesForRole,
   canonicalAuthRole,
 } from "@touristic/auth";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   publishedRecordFromGovernedRecord,
   canonicalPlaceCategories,
@@ -774,6 +774,91 @@ export async function applyOfflineOsmLinkSchema(pool) {
   await verifyOsmLinkSchema(pool);
 }
 
+// Scoped owner read. Never expose the operation digest, draft, actor or raw evidence.
+async function inspectOsmLink(pool, row) {
+  const unavailable = () => {
+    throw Error("BUSINESS_CMS_PLACE_UNAVAILABLE");
+  };
+  const positive = (n) => Number.isSafeInteger(n) && n > 0;
+  await verifyOsmLinkSchema(pool);
+  const linkRevision = row.osm_link_revision;
+  if (
+    !Number.isSafeInteger(linkRevision) ||
+    linkRevision < 0 ||
+    linkRevision > 0xffffffff
+  )
+    unavailable();
+  let binding = null;
+  if (linkRevision === 0) {
+    if (
+      row.osm_provider !== null ||
+      row.osm_reference !== null ||
+      row.osm_link_proof !== null
+    )
+      unavailable();
+  } else {
+    const pin = parseJson(row.osm_link_proof);
+    if (
+      !validOsmKey({
+        provider: row.osm_provider,
+        destinationId: row.destination_id,
+        sourceReference: row.osm_reference,
+      }) ||
+      pin?.businessId !== row.business_id ||
+      pin.placeId !== row.place_id ||
+      pin.destinationId !== row.destination_id ||
+      pin.sourceReference !== row.osm_reference ||
+      typeof pin.active !== "boolean" ||
+      typeof pin.locale !== "string" ||
+      pin.locale.length > 40 ||
+      !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(pin.locale) ||
+      typeof pin.documentId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(pin.documentId) ||
+      !positive(pin.revision) ||
+      !positive(pin.osmVersion) ||
+      !positive(pin.publishedRevision) ||
+      typeof pin.publishedRevisionId !== "string" ||
+      !/^[a-zA-Z0-9:_-]{1,220}$/u.test(pin.publishedRevisionId)
+    )
+      unavailable();
+    binding = {
+      active: pin.active,
+      documentId: pin.documentId,
+      locale: pin.locale,
+      sourceReference: pin.sourceReference,
+      osmVersion: pin.osmVersion,
+      editorialRevision: pin.revision,
+      publishedRevision: pin.publishedRevision,
+      publishedRevisionId: pin.publishedRevisionId,
+    };
+  }
+  const record = publicRecordFromRow(row);
+  const place = record?.place,
+    rev = revisionFromRow(row, true)?.data;
+  const published =
+    record &&
+    ["published", "draft", "review"].includes(row.publication_state) &&
+    positive(record.publishedRevision) &&
+    place.id === row.place_id &&
+    place.businessId === row.business_id &&
+    place.destinationId === row.destination_id &&
+    place.visibility === "public" &&
+    rev?.visibility === "public" &&
+    rev.placeId === place.id &&
+    rev.businessId === place.businessId &&
+    rev.destinationId === place.destinationId &&
+    rev.categoryId === place.categoryId &&
+    ["restaurants", "hotels", "beaches"].includes(place.categoryId)
+      ? {
+          name: place.name,
+          category: place.categoryId,
+          publishedRevision: record.publishedRevision,
+          publishedRevisionId: record.publishedRevisionId,
+        }
+      : null;
+  return { linkRevision, binding, published };
+}
+
 // Only server-owned ports may supply session, delegation, CSRF, step-up and audit.
 // No HTTP handler or request-supplied security flags.
 async function authorizeOsmLink(owner, change) {
@@ -835,7 +920,51 @@ export function createOsmPlaceLinks({
 }) {
   const scopeId =
     validatePublicPlaceDestinationScope(trustedScope).destinationId;
-  async function proof(input, row) {
+  async function readGroup(scope, locale, requested) {
+    const destinationId = scopeId;
+    const source = await resolveEditorialSource({ destinationId, locale });
+    if (!source) return new Map();
+    const { openEditorialEvidence } =
+      await import("./content-osm-evidence.mjs");
+    const reader = await openEditorialEvidence(
+      source.directory,
+      source.bindings,
+      scope,
+    );
+    const verify = reader?.forMap({
+      west: -180,
+      east: 180,
+      south: -90,
+      north: 90,
+    });
+    if (!verify) return new Map();
+    const proofs = new Map();
+    let complete;
+    // The repository validates duplicates across all states before pagination.
+    // versionOf receives the entire validated projection only when paginated.
+    const page = await content.listPublishedOsmPoints(
+      { destinationId, locale, limit: 100 },
+      (key, doc) => {
+        if (requested.get(key.sourceReference) !== key.revision) return null;
+        const value = verify(key, doc);
+        if (value) proofs.set(key.sourceReference, value);
+        return value;
+      },
+      Date.now(),
+      (items) => {
+        complete = items;
+        return createHash("sha256").update(JSON.stringify(items)).digest("hex");
+      },
+    );
+    if (!page || (page.nextCursor != null && !complete)) return new Map();
+    return new Map(
+      (complete ?? page.items).map((point) => [
+        point.sourceReference,
+        { point, verified: proofs.get(point.sourceReference) },
+      ]),
+    );
+  }
+  async function proof(input, row, batch) {
     const {
       destinationId,
       sourceReference,
@@ -877,7 +1006,7 @@ export function createOsmPlaceLinks({
       return null;
     const { isWithinV1SearchRegion } =
       await import("../../../packages/search/dist/index.js");
-    const scope = await resolveDestination(destinationId);
+    const scope = batch?.scope ?? (await resolveDestination(destinationId));
     const d = scope?.destination;
     if (
       scope?.source !== "destination-owner" ||
@@ -892,49 +1021,25 @@ export function createOsmPlaceLinks({
       )
     )
       return null;
-    const source = await resolveEditorialSource({ destinationId, locale });
-    if (!source) return null;
-    const { openEditorialEvidence } =
-      await import("./content-osm-evidence.mjs");
-    const reader = await openEditorialEvidence(
-      source.directory,
-      source.bindings,
-      scope,
-    );
-    const verify = reader?.forMap({
-      west: -180,
-      east: 180,
-      south: -90,
-      north: 90,
-    });
-    if (!verify) return null;
-    let verified = null;
-    // Preserve global duplicate detection. Only this exact key can enter the page.
-    const page = await content.listPublishedOsmPoints(
-      { destinationId, locale, limit: 1 },
-      (key, doc) => {
-        if (
-          key.sourceReference !== sourceReference ||
-          key.revision !== editorialRevision
-        )
-          return null;
-        verified = verify(key, doc);
-        return verified;
-      },
-      Date.now(),
-    );
-    const point = page?.items[0];
+    const group =
+      batch?.group ??
+      (await readGroup(
+        scope,
+        locale,
+        new Map([[sourceReference, editorialRevision]]),
+      ));
+    const { point, verified } = group.get(sourceReference) ?? {};
     if (
       !verified ||
       !point ||
-      page.nextCursor != null ||
       point.sourceReference !== sourceReference ||
       point.category !== place.categoryId ||
       point.osmVersion !== osmVersion ||
       point.revision !== editorialRevision ||
       point.destinationId !== destinationId ||
       point.locale !== locale ||
-      !isDeepStrictEqual(await resolveDestination(destinationId), scope)
+      (!batch &&
+        !isDeepStrictEqual(await resolveDestination(destinationId), scope))
     )
       return null;
     return Object.freeze({
@@ -948,6 +1053,108 @@ export function createOsmPlaceLinks({
   }
 
   return Object.freeze({
+    // Map page only. The server owns both the initial rows and the scope.
+    async resolvePage(rows) {
+      const groups = new Map(),
+        candidates = new Map(),
+        refs = new Set();
+      try {
+        for (const row of rows) {
+          const saved = parseJson(row.osm_link_proof);
+          if (
+            saved?.active !== true ||
+            row.destination_id !== scopeId ||
+            !Number.isSafeInteger(row.osm_link_revision) ||
+            row.osm_link_revision < 1 ||
+            row.osm_provider !== "openstreetmap" ||
+            row.osm_reference !== saved.sourceReference ||
+            !validOsmKey({
+              provider: row.osm_provider,
+              destinationId: scopeId,
+              sourceReference: row.osm_reference,
+            }) ||
+            typeof saved.locale !== "string" ||
+            saved.locale.length > 40 ||
+            !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(saved.locale)
+          )
+            continue;
+          if (refs.has(row.osm_reference)) return new Map();
+          refs.add(row.osm_reference);
+          if (!groups.has(saved.locale)) groups.set(saved.locale, new Map());
+          groups.get(saved.locale).set(row.osm_reference, { row, saved });
+        }
+        // Bound the request to the supported number of editorial languages.
+        if (!groups.size || groups.size > 4 || !(await linkSchemaReady(pool)))
+          return new Map();
+        const scope = await resolveDestination(scopeId);
+        if (
+          scope?.source !== "destination-owner" ||
+          scope.destination?.id !== scopeId ||
+          scope.destination.modules?.map !== true
+        )
+          return new Map();
+        for (const [locale, entries] of groups) {
+          const requested = new Map(
+            [...entries].map(([ref, { saved }]) => [ref, saved.revision]),
+          );
+          const group = await readGroup(scope, locale, requested);
+          for (const [sourceReference, { row, saved }] of entries) {
+            const pinned = { ...saved };
+            delete pinned.operation;
+            const verified = await proof(
+              {
+                destinationId: scopeId,
+                sourceReference,
+                locale,
+                osmVersion: pinned.osmVersion,
+                editorialRevision: pinned.revision,
+              },
+              row,
+              { scope, group },
+            );
+            if (!verified || !isDeepStrictEqual(verified, pinned)) continue;
+            const title = group.get(sourceReference)?.point?.fields?.title;
+            candidates.set(row.place_id, {
+              row,
+              identity: Object.freeze({
+                destinationId: scopeId,
+                provider: "openstreetmap",
+                sourceReference,
+                osmVersion: pinned.osmVersion,
+                publishedRevision: row.published_revision,
+                linkRevision: row.osm_link_revision,
+                ...(typeof title === "string" &&
+                title.trim() &&
+                title.length <= 160
+                  ? { alias: title.trim() }
+                  : {}),
+              }),
+            });
+          }
+        }
+        if (!candidates.size) return new Map();
+        const ids = [...candidates.keys()];
+        const [fresh] = await pool.execute(
+          businessLinkQuery +
+            " AND p.place_id IN (" +
+            ids.map(() => "?").join(",") +
+            ")",
+          [scopeId, ...ids],
+        );
+        if (!isDeepStrictEqual(await resolveDestination(scopeId), scope))
+          return new Map();
+        const links = new Map();
+        for (const row of fresh) {
+          const candidate = candidates.get(row.place_id);
+          if (candidate && isDeepStrictEqual(candidate.row, row))
+            links.set(row.place_id, candidate.identity);
+        }
+        return links;
+      } catch {
+        // An optional identity failure must not suppress an independent source.
+        return new Map();
+      }
+    },
     async resolve(input) {
       const key = Object.freeze({ ...input });
       if (!validOsmKey(key) || scopeId !== key.destinationId) return null;
@@ -1349,7 +1556,7 @@ function createGovernanceRepository(pool) {
   });
 }
 
-function createPublicRepository(pool) {
+function createPublicRepository(pool, links) {
   return Object.freeze({
     async listPublished({ destinationId, bbox, category, limit, cursor }) {
       const params = [
@@ -1384,7 +1591,16 @@ function createPublicRepository(pool) {
         params,
       );
       const sliced = rows.slice(0, limit);
-      const items = sliced.map(publicRecordFromRow).filter(Boolean);
+      const identities = await links?.resolvePage(sliced);
+      const items = sliced
+        .map((row) => {
+          const record = publicRecordFromRow(row);
+          const osmIdentity = identities?.get(row.place_id);
+          return record && osmIdentity
+            ? Object.freeze({ ...record, osmIdentity })
+            : record;
+        })
+        .filter(Boolean);
       return Object.freeze({
         items: Object.freeze(items),
         nextCursor:
@@ -1602,6 +1818,7 @@ export function createPlacePlatformRuntime({
   poolFactory = null,
   actionFactsProvider = null,
   resolveScopedDestination = null,
+  osmLinkReader = null,
 } = {}) {
   let pool = null;
   let mediaPool = null;
@@ -1702,7 +1919,21 @@ export function createPlacePlatformRuntime({
 
       readModel = (destination, scoped, reader) =>
         createPublicPlaceReadModel({
-          repository: createPublicRepository(pool),
+          repository: createPublicRepository(
+            pool,
+            scoped && destination?.modules?.map === true && osmLinkReader
+              ? createOsmPlaceLinks({
+                  trustedScope: { destinationId: destination.id },
+                  pool,
+                  content: osmLinkReader,
+                  resolveEditorialSource: osmLinkReader.resolveEditorialSource,
+                  resolveDestination: async (id) => ({
+                    source: "destination-owner",
+                    destination: await resolveScopedDestination(id),
+                  }),
+                })
+              : null,
+          ),
           media: createMediaPort(mediaPublicationSnapshots),
           ...createPublicCommercePorts(
             reader ? createCatalogRuntime(pool, reader) : catalogRuntime,
@@ -2590,7 +2821,9 @@ export function createPlacePlatformRuntime({
     }
   }
 
-  async function getCmsDetail(businessId, selection = null) {
+  async function getCmsDetail(businessId, selection = null, inspect = false) {
+    if (inspect && selection === null)
+      throw Error("BUSINESS_CMS_PLACE_ACCESS_DENIED");
     assertReady();
     if (selection !== null)
       validateContextualPlace(
@@ -2632,6 +2865,12 @@ export function createPlacePlatformRuntime({
     ) {
       throw new Error("BUSINESS_CMS_PLACE_IDENTITY_MISMATCH");
     }
+    if (inspect)
+      return {
+        businessId,
+        ...selection,
+        osmLink: await inspectOsmLink(pool, row),
+      };
     const governed = row.place_id ? governedRecordFromRow(row) : null;
     let media = {
       count: 0,
