@@ -676,6 +676,7 @@ placePlatformRuntime = createPlacePlatformRuntime({
   getEnvironmentValue,
   platformOperations,
   actionFactsProvider: ticketingApi,
+  osmLinkReader: contentAdminRuntime.osmLinkReader,
   async resolveScopedDestination(id) {
     const template =
       destinationPublicTemplates[id] ?? (await sharedDestinations.lookup(id));

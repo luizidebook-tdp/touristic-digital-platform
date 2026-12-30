@@ -2101,3 +2101,108 @@ describe("Control Center OSM snapshot review integration", async () => {
     });
   });
 });
+
+describe("B4 contextual geographic link", () => {
+  const run = (expr: string, params: Record<string, unknown>) =>
+    runInNewContext(
+      source.replace(/^export /gm, "") + "\n" + expr,
+      params,
+    ) as unknown;
+  it("accepts only the same active personal owner outside support", () => {
+    const actor = {
+      id: "owner",
+      status: "active",
+      canonicalRole: "PLATFORM_OWNER",
+      capabilities: [
+        "content.manage",
+        "business.read",
+        "business.update",
+        "system.manage",
+        "platform.read",
+      ],
+    };
+    const can = (session: unknown, operator = "owner") =>
+      run("osmOwner(session,operator)", { session, operator });
+    expect(can({ actor, support: null })).toBe(true);
+    expect(can({ actor, support: {} })).toBe(false);
+    expect(can({ actor, support: null }, "other")).toBe(false);
+    for (const change of [
+      { status: "inactive" },
+      { canonicalRole: "PLATFORM_ADMIN" },
+      { capabilities: ["business.read"] },
+    ])
+      expect(can({ actor: { ...actor, ...change }, support: null })).toBe(
+        false,
+      );
+  });
+  const publishedDoc = (destinationId: string, locale: string) => ({
+    kind: "place",
+    status: "published",
+    id: "doc-1",
+    destinationId,
+    sourceReference: "osm:node:123",
+    locale,
+    version: 11,
+    publishedAt: "2025-01-01T00:00:00Z",
+    fields: { title: "Sintético", osmVersion: 7 },
+  });
+  const pinned = (locale: string) => ({
+    documentId: "doc-1",
+    sourceReference: "osm:node:123",
+    locale,
+  });
+  it.each(["pt-BR", "en-US"])(
+    "B4 normalizes %s for the command, never the raw publication",
+    (locale) => {
+      const doc = publishedDoc("itacare", locale);
+      const check = (candidate: string, pin = locale.toLowerCase()) =>
+        run('osmDocument(doc,"itacare","doc-1",binding)', {
+          doc: { ...doc, locale: candidate },
+          binding: pinned(pin),
+        });
+      expect(check(locale)).toMatchObject({
+        locale: locale.toLowerCase(),
+        rawLocale: locale,
+      });
+      expect(check(locale, "es-es")).toBeNull();
+      for (const invalid of [
+        "pt_BR",
+        "EN-us",
+        "pt--BR",
+        "iw-IL",
+        "en-us-x",
+        "pt-4b",
+        "",
+      ])
+        expect(check(invalid, invalid.toLowerCase())).toBeNull();
+      expect(doc.locale).toBe(locale);
+    },
+  );
+  it("pins an exact published node and never proposes a draft, foreign source, or tombstone swap", () => {
+    for (const id of ["morro-de-sao-paulo", "itacare", "ilheus"]) {
+      const check = (changes = {}, binding: unknown = null) =>
+        run('osmDocument(doc,id,"doc-1",binding)', {
+          doc: { ...publishedDoc(id, "pt-br"), ...changes },
+          id,
+          binding,
+        });
+      expect(check()).toMatchObject({
+        documentId: "doc-1",
+        osmVersion: 7,
+        editorialRevision: 11,
+      });
+      for (const change of [
+        { destinationId: "other" },
+        { status: "review" },
+        { kind: "page" },
+        { id: "doc-2" },
+        { sourceReference: "osm:way:123" },
+        { archivedAt: "2026-01-01" },
+        { publishedAt: "2999-01-01" },
+        { fields: { title: "Sintético", osmVersion: "7" } },
+      ])
+        expect(check(change)).toBeNull();
+      expect(check({}, { ...pinned("en-us"), active: false })).toBeNull();
+    }
+  });
+});

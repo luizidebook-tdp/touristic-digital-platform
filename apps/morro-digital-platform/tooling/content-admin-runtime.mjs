@@ -515,9 +515,14 @@ export function createContentAdminRuntime({
           return null;
         return resolveEditorialSource(Object.freeze({ destinationId, locale }));
       },
-      async listPublishedOsmPoints(input, evidence, now) {
+      async listPublishedOsmPoints(input, evidence, now, versionOf) {
         if (!service || !repository) return null;
-        return repository.listPublishedOsmPoints(input, evidence, now);
+        return repository.listPublishedOsmPoints(
+          input,
+          evidence,
+          now,
+          versionOf,
+        );
       },
     }),
     adminList,
