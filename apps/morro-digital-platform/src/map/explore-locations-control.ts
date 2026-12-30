@@ -2464,6 +2464,8 @@ export function installExploreLocationsControl({
       );
   };
 
+  // Consumed synchronously at render entry. Retries carry their own captured intent.
+  let focusNextSelection = false;
   let pendingSelectionRetry: (() => boolean) | undefined;
   const renderLocationsOnMap = async (
     locations: readonly ExploreMapLocation[],
@@ -2477,8 +2479,9 @@ export function installExploreLocationsControl({
         : Object.freeze([{ kind: "category" as const, value: category }]),
     returnMarker?: typeof markerReturn,
     initialLeaflet = false,
-    focusSelection = false,
+    focusSelection = focusNextSelection,
   ): Promise<void> => {
+    focusNextSelection = false;
     // Detail selection owns its conversational publication. Map rendering and
     // provider recovery must not issue a competing selection turn.
     const publishContext = activeStage !== "detail";
@@ -6986,15 +6989,13 @@ export function installExploreLocationsControl({
         : Promise.resolve({ detail: null, failed: true });
 
     if (!refreshingLocale && !restoringDetail) {
+      focusNextSelection = reason === "selection";
       await renderLocationsOnMap(
         visibleLocations.length ? visibleLocations : [location],
         visibleLocations.length ? datasetCategory : category,
         false,
         visibleLocations.length > 0,
         datasetCriteria,
-        undefined,
-        false,
-        reason === "selection",
       );
     }
 
@@ -7912,7 +7913,7 @@ export function installExploreLocationsControl({
     activeStage = "filters";
     clearExploreRuntimeStatus();
     const { value, label } = activeCategory;
-    const allLocations = runtimeLocations(value);
+    const allLocations = runtimeLocations(activeCategory.value);
     const discovery = discoveryFor(value);
     const filters = getV1ExploreSubcategoryOptions(
       value,
@@ -7952,7 +7953,7 @@ export function installExploreLocationsControl({
         ?.focus({ preventScroll: true });
     }
     if (refresh) return emitStateChange();
-    void renderLocationsOnMap(allLocations, value);
+    void renderLocationsOnMap(allLocations, activeCategory.value);
     emitStateChange();
   }
 
