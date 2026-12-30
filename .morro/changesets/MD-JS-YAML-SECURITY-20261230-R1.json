@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-JS-YAML-SECURITY-20261230-R1",
   "objective": "fix-ghsa-2xrw-5p2q-h55j-with-js-yaml-4-3-3-and-preserve-workflow-coverage-and-audit",
-  "baseSha": "743c0970680540ec760eeaeb5f041e6a6f0c7cf7",
+  "baseSha": "efe10a8b798d7114083e5c87d2b46b244c7d7f18",
   "branch": "fix/js-yaml-security-20261230-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
