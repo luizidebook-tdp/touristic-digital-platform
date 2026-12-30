@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-OSM-B35-20261230",
   "objective": "project-version-pinned-public-osm-identity-and-inspect-owner-authorized-place-links-in-control-center",
-  "baseSha": "0203c07c8e45c66d5b41acdfcbca1e27ec428a6d",
-  "branch": "feat/commerce-osm-b35-20261230",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "c943bcd06a9edb5fb50acd771ea3a76b40462115",
+  "branch": "chore/retire-commerce-osm-b35-696",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
