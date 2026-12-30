@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/commerce-osm-b2-20261230-r2",
-      "baseSha": "3826a8f041310079a2744bdb81405b8f1b52b743",
+      "baseSha": "a863466ff86c4d09e0784437184e57644f802611",
       "paths": [
         ".github/workflows/control-center-affiliates-browser-contract.yml",
         ".github/workflows/control-center-browser-contract.yml",

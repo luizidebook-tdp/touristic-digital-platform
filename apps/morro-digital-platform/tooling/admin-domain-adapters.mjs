@@ -659,6 +659,7 @@ export function createBusinessAdminAdapter(
     authorizeCmsPlaceRead = async () => false,
     authorizeCmsPlaceTabs = async () => [],
     businessPortalOperations,
+    osmLinkReader,
   } = {},
 ) {
   if (!businessApi?.handle) {
@@ -715,6 +716,18 @@ export function createBusinessAdminAdapter(
 
   return Object.freeze({
     state: placePlatformRuntime ? "available" : "partial",
+    ...(placePlatformRuntime?.listOsmLinkOutcomes
+      ? {
+          listOsmLinkOutcomes: (limit) =>
+            placePlatformRuntime.listOsmLinkOutcomes(limit),
+        }
+      : {}),
+    ...(placePlatformRuntime?.changeOsmLink && osmLinkReader
+      ? {
+          changeOsmLink: (key, owner) =>
+            placePlatformRuntime.changeOsmLink(key, owner, osmLinkReader),
+        }
+      : {}),
     coverage: Object.freeze([
       "profile",
       ...(placePlatformRuntime
@@ -2119,7 +2132,11 @@ export function createAdminDomainAdapters({
             businessApi,
             authApi,
             placePlatformRuntime,
-            { ...portalReadAuthority, businessPortalOperations },
+            {
+              ...portalReadAuthority,
+              businessPortalOperations,
+              osmLinkReader: contentRuntime?.osmLinkReader,
+            },
           ),
         }
       : {}),
