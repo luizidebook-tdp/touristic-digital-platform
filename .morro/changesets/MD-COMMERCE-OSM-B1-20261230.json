@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-COMMERCE-OSM-B1-20261230",
+  "objective": "validate-destination-scoped-osm-place-link-identity-and-durable-outcome-schema-with-release-contracts",
+  "baseSha": "7fc257455b0e08e8dd7f486b841636143a561f2d",
+  "branch": "feat/commerce-osm-b1-20261230",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/production-mysql-backup-restore-proof.yml",
+      ".github/workflows/production-mysql-canonical-bootstrap.yml",
+      ".github/workflows/production-oci-promotion.yml",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+      "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
+      "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
+      "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
+      "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
+      "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
+      "tooling/quality/production-mysql-dr-contract.test.mjs",
+      "tooling/quality/production-twin-certification-contract.test.mjs",
+      "tooling/release/production-twin-certificate.mjs",
+      "tooling/release/production-twin-certification.sh",
+      "tooling/render/mysql-production-dr/canonical-manifest.tsv",
+      "tooling/render/mysql-production-dr/dr-proof.sh",
+      ".morro/changesets/MD-COMMERCE-OSM-B1-20261230.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": [
+      "business_places",
+      "business_entities",
+      "business_destinations",
+      "business_place_osm_link_outcomes"
+    ]
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "commerce-osm-schema-dr-and-twin-contracts",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/production-mysql-dr-contract.test.mjs",
+          "tooling/quality/production-twin-certification-contract.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
