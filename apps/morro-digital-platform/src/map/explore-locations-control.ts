@@ -1145,7 +1145,7 @@ function frameLocationsOnMap(
   document: Document,
   locations: readonly CameraPoint[],
   geospatialEngine: GeospatialEngine | undefined,
-  selected = false,
+  selected: boolean | "legacy-search" = false,
   map:
     | (MapboxGlMapLike & {
         fitDiscoverBounds?(
@@ -1189,8 +1189,8 @@ function frameLocationsOnMap(
       paddedMap.flyTo({
         center: [location.longitude, location.latitude],
         zoom: 16,
-        duration: selected ? 0 : 650,
-        ...(selected ? { retainPadding: false } : {}),
+        duration: selected === true ? 0 : 650,
+        ...(selected === true ? { retainPadding: false } : {}),
         essential: true,
         padding: padding ?? {
           top: 120,
@@ -2688,15 +2688,23 @@ export function installExploreLocationsControl({
           }
         }
       }
-      // A retained singleton already in view at detail zoom owns its padding.
+      // Local Morro search owns the singleton flight even before zoom settles.
+      // If occluded, keep the original persistent Mapbox padding for this flight.
+      const retainedSingleton =
+        cameraOnly && selectedInDataset && locations.length === 1;
+      const legacySearch =
+        retainedSingleton &&
+        category === "search" &&
+        !context() &&
+        !canonicalPlaceRuntimeAvailable() &&
+        selected &&
+        (!("source" in selected) || selected.source === "local");
       if (
         focusSelection &&
         selected &&
         !(
-          cameraOnly &&
-          selectedInDataset &&
-          locations.length === 1 &&
-          (cameraMap?.getZoom?.() ?? 0) >= 16 &&
+          retainedSingleton &&
+          (legacySearch || (cameraMap?.getZoom?.() ?? 0) >= 16) &&
           isExploreLocationVisible(document, selected, cameraMap)
         )
       )
@@ -2704,7 +2712,7 @@ export function installExploreLocationsControl({
           document,
           [selected],
           geospatialEngine,
-          true,
+          legacySearch ? "legacy-search" : true,
           cameraMap,
         );
       else if (!cameraOnly) {

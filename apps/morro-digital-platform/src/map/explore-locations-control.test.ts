@@ -5219,6 +5219,32 @@ describe("explicit details across actual runtime async boundaries", () => {
         ?.getAttribute("aria-label"),
     ).toBe("2 places");
   });
+  it("retains the visible legacy search singleton during an unfinished camera flight", async () => {
+    const c = actualPlaceDetailConsumer("pt", () => null);
+    const { name, category, latitude, longitude } = morroV1SearchCatalog.find(
+      (row) => row.name === "Primeira Praia",
+    )!;
+    const point: ExploreSearchResult = {
+      name,
+      category,
+      latitude,
+      longitude,
+      source: "local",
+    };
+    c.search([point]);
+    await vi.waitFor(() => expect(c.getFramingCalls()).toHaveLength(1));
+    c.setCamera(point.longitude, point.latitude - 0.0003, 15.867);
+    c.setProjectedPoint(195, 250);
+    const origin = c.camera();
+    await c.select(point);
+    expect(c.readState().stage).toBe("detail");
+    expect(c.getFramingCalls()).toHaveLength(1);
+    expect(c.camera()).toEqual(origin);
+    c.setCamera(point.longitude, point.latitude, 16);
+    c.back();
+    await vi.waitFor(() => expect(c.camera()).toEqual(origin));
+  });
+
   it.each([
     { zoom: 16, y: 250, frames: 0 },
     { zoom: 15, y: 250, frames: 1 },
