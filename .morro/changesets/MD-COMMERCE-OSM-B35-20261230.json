@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-COMMERCE-OSM-B35-20261230",
+  "objective": "project-version-pinned-public-osm-identity-and-inspect-owner-authorized-place-links-in-control-center",
+  "baseSha": "d877d8d940e0f46e8e31043bd6099a10e8fff403",
+  "branch": "feat/commerce-osm-b35-20261230",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "apps/control-center/public/control-center-business-cms.js",
+      "apps/morro-digital-platform/src/ux/control-center-business-cms-contract.test.ts",
+      "apps/morro-digital-platform/tooling/admin-api.mjs",
+      "apps/morro-digital-platform/tooling/admin-domain-adapters.mjs",
+      "apps/morro-digital-platform/tooling/content-admin-runtime.mjs",
+      "apps/morro-digital-platform/tooling/dev-server.mjs",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
+      "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
+      "packages/business/src/public-place-projection.ts",
+      ".morro/changesets/MD-COMMERCE-OSM-B35-20261230.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": [
+      "GET /api/places/v1/map",
+      "GET /api/admin/v1/businesses/:businessId/cms",
+      "GET /api/admin/v1/content/:id",
+      "POST /api/admin/v1/businesses/osm-link"
+    ]
+  },
+  "database": {
+    "tables": [
+      "business_places",
+      "business_entities",
+      "business_destinations",
+      "business_place_osm_link_outcomes",
+      "content_documents",
+      "auth_admin_mutation_replay_guard",
+      "control_center_audit_entries"
+    ]
+  },
+  "auth": {
+    "capabilities": ["business.read", "content.manage", "system.manage"]
+  },
+  "dependencies": ["MD-COMMERCE-OSM-B2-20261230-R2"],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "osm-public-projection-and-control-center-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/osm-source-overlay-runtime.test.mjs",
+          "tooling/ci/impact-analyzer.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
