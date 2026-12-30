@@ -1,5 +1,23 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-MINIMATCH-SECURITY-20261230-R1": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/minimatch-security-20261230-r1",
+      "baseSha": "9b3a1c298417b199ec378c48ab435f7d2ef3b02b",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "tooling/quality/dependency-security-remediation.test.mjs",
+        "tooling/quality/minimatch-cache-security-remediation.test.mjs",
+        ".morro/changesets/MD-MINIMATCH-SECURITY-20261230-R1.json"
+      ],
+      "domains": ["ci-release"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-30T05:54:05.605Z"
+    }
+  }
 }
