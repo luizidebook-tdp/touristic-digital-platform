@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-OSM-B2-20261230",
   "objective": "gate-owner-only-osm-place-links-and-audit-by-destination-with-default-off-writes-and-login-contrast",
-  "baseSha": "78525f22ca6f031d39148cb2b176b2ef8984b716",
+  "baseSha": "d3ae7735f38c524577c3f0b2066f0d4b14ce98da",
   "branch": "feat/commerce-osm-b2-20261230",
   "state": "IMPLEMENTING",
   "risk": "critical",
