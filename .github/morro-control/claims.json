@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "fix/mysql-ds2-renewal-20261230-r1",
-      "baseSha": "ba177efa7da5f23402a8d7115cca764d85874cb9",
+      "baseSha": "53d7df06283639fc5dc359e865eb518a6f0b2bea",
       "paths": [
         ".trivyignore.yaml",
         ".morro/changesets/MD-MYSQL-DS2-RENEWAL-20261230-R1.json"
