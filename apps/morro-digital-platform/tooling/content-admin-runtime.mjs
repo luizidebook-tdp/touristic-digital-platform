@@ -505,6 +505,21 @@ export function createContentAdminRuntime({
     stop,
     readinessCheck,
     editorialMap,
+    osmLinkReader: Object.freeze({
+      async resolveEditorialSource({ destinationId, locale }) {
+        if (
+          !service ||
+          !repository ||
+          typeof resolveEditorialSource !== "function"
+        )
+          return null;
+        return resolveEditorialSource(Object.freeze({ destinationId, locale }));
+      },
+      async listPublishedOsmPoints(input, evidence, now) {
+        if (!service || !repository) return null;
+        return repository.listPublishedOsmPoints(input, evidence, now);
+      },
+    }),
     adminList,
     adminRead,
     adminCreate,

@@ -80,6 +80,18 @@ jobs:
           set -euo pipefail
           PORT=4197
           DB_URL="mysql://root@127.0.0.1:3306/control_center_affiliates_browser"
+          export BUSINESS_DATABASE_URL="${DB_URL%/*}/cc_business_fixture"
+          DB_URL="$DB_URL" node --input-type=module <<'NODE'
+          import mysql from "mysql2/promise";
+          import { applyPlacePlatformSchema, applyOfflineOsmLinkSchema } from "./apps/morro-digital-platform/tooling/place-platform-runtime.mjs";
+          const db = await mysql.createConnection(process.env.DB_URL);
+          try {
+            await db.query("CREATE DATABASE cc_business_fixture CHARACTER SET utf8mb4");
+            await db.query("USE cc_business_fixture");
+            await applyPlacePlatformSchema(db);
+            await applyOfflineOsmLinkSchema(db);
+          } finally { await db.end(); }
+          NODE
           PASSWORD="control center affiliates browser fixture"
           AUTH_SECRET=$(printf 'a%.0s' {1..64})
           SUPPORT_SECRET=$(printf 'b%.0s' {1..64})
