@@ -1,3 +1,6 @@
+import { createExploreCameraReturn } from "./explore-map-viewport-v1.js";
+export { createExploreCameraReturn };
+type CameraPoint = Pick<ExploreMapLocation, "latitude" | "longitude">;
 import { createDetailSurfaceLifecycle } from "./detail-surface-lifecycle.js";
 import {
   exploreScope,
@@ -728,6 +731,10 @@ export type { DiscoveryMember } from "./explore-locations-v1-flow.js";
 
 export interface ExploreLocationsControl {
   getDiscoverySelection(): readonly DiscoveryOption[];
+  focusDiscoveryPoint(
+    point: CameraPoint & { destinationId: string },
+    panel: HTMLElement,
+  ): ((restore: boolean) => void) | undefined;
   getDiscoveryMembers(): readonly DiscoveryMember[];
   setDiscoveryOptions(options: readonly DiscoveryOption[]): void;
   prepareExternalTour(): Promise<ExternalTourMapPreparation | null>;
@@ -965,7 +972,7 @@ function removeAssistantFlowResults(document: Document): void {
 }
 
 function categoryBounds(
-  locations: readonly DiscoveryMember[],
+  locations: readonly CameraPoint[],
 ): [[number, number], [number, number]] | null {
   if (
     locations.length === 0 ||
@@ -1001,7 +1008,10 @@ function unifiedDockBottomPadding(document: Document, fallback = 260): number {
 }
 
 /** Center a selected point in the exposed map, not underneath an expanded dock. */
-export function selectedLocationMapPadding(document: Document): {
+export function selectedLocationMapPadding(
+  document: Document,
+  panel?: HTMLElement,
+): {
   top: number;
   bottom: number;
   left: number;
@@ -1015,9 +1025,9 @@ export function selectedLocationMapPadding(document: Document): {
   };
   const mapElement = document.getElementById("map");
   const map = mapElement?.getBoundingClientRect();
-  const dock = document
-    .getElementById("unified-assistant-dock")
-    ?.getBoundingClientRect();
+  const dock = (
+    panel ?? document.getElementById("unified-assistant-dock")
+  )?.getBoundingClientRect();
   if (
     !map ||
     !dock ||
@@ -1119,7 +1129,7 @@ export function selectedLocationMapPadding(document: Document): {
 }
 
 function categoryCenter(
-  locations: readonly ExploreMapLocation[],
+  locations: readonly CameraPoint[],
 ): { latitude: number; longitude: number } | null {
   if (locations.length === 0) return null;
   const latitude =
@@ -1133,14 +1143,33 @@ function categoryCenter(
 
 function frameLocationsOnMap(
   document: Document,
-  locations: readonly ExploreMapLocation[],
+  locations: readonly CameraPoint[],
   geospatialEngine: GeospatialEngine | undefined,
-  selected = false,
+  selected: boolean | "legacy-search" = false,
+  map:
+    | (MapboxGlMapLike & {
+        fitDiscoverBounds?(
+          bounds: NonNullable<ReturnType<typeof categoryBounds>>,
+          options: {
+            padding: ReturnType<typeof selectedLocationMapPadding>;
+            maxZoom: number;
+          },
+        ): boolean;
+      })
+    | undefined = currentMap(),
+  panel?: HTMLElement,
 ): void {
-  const map = currentMap();
   if (locations.length === 1) {
     const location = locations[0];
     if (!location) return;
+    const padding = selected
+      ? selectedLocationMapPadding(document, panel)
+      : undefined;
+    if (padding && map?.fitDiscoverBounds) {
+      const center: [number, number] = [location.longitude, location.latitude];
+      if (map.fitDiscoverBounds([center, center], { padding, maxZoom: 16 }))
+        return;
+    }
     if (map?.flyTo) {
       const paddedMap = map as typeof map & {
         flyTo(options: {
@@ -1148,6 +1177,7 @@ function frameLocationsOnMap(
           zoom?: number;
           duration?: number;
           essential?: boolean;
+          retainPadding?: boolean;
           padding?: {
             top: number;
             bottom: number;
@@ -1159,16 +1189,15 @@ function frameLocationsOnMap(
       paddedMap.flyTo({
         center: [location.longitude, location.latitude],
         zoom: 16,
-        duration: 650,
+        duration: selected === true ? 0 : 650,
+        ...(selected === true ? { retainPadding: false } : {}),
         essential: true,
-        padding: selected
-          ? selectedLocationMapPadding(document)
-          : {
-              top: 120,
-              bottom: unifiedDockBottomPadding(document),
-              left: 56,
-              right: 56,
-            },
+        padding: padding ?? {
+          top: 120,
+          bottom: unifiedDockBottomPadding(document),
+          left: 56,
+          right: 56,
+        },
       });
     } else if (map) {
       map.setCenter([location.longitude, location.latitude]);
@@ -1254,198 +1283,6 @@ function getCurrentPosition(
     } catch {
       resolve(null);
     }
-  });
-}
-
-type ExploreCameraPadding = Readonly<{
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-}>;
-
-type ExploreCameraMap = MapboxGlMapLike & {
-  getPadding?(): ExploreCameraPadding;
-  setPadding?(padding: ExploreCameraPadding): void;
-  getPitch?(): number;
-  getBearing?(): number;
-  stop?(): void;
-  jumpTo?(options: {
-    center: [number, number];
-    zoom: number;
-    pitch?: number;
-    bearing?: number;
-    padding?: ExploreCameraPadding;
-  }): void;
-};
-
-/** Keeps the pre-detail camera within one map, dataset and interaction owner. */
-export function createExploreCameraReturn({
-  document,
-  read,
-}: {
-  document: Document;
-  read: () => {
-    map: ExploreCameraMap | undefined;
-    dataset: number;
-    interaction: number;
-    detail: boolean;
-    blocked: boolean;
-    destroyed: boolean;
-  };
-}) {
-  let epoch = 0;
-  let closed = false;
-  let saved:
-    | {
-        map: ExploreCameraMap;
-        dataset: number;
-        camera: {
-          center: [number, number];
-          zoom: number;
-          pitch?: number;
-          bearing?: number;
-          padding?: ExploreCameraPadding;
-        };
-      }
-    | undefined;
-  const owner = (value: string): void => {
-    document
-      .getElementById("map")
-      ?.setAttribute("data-explore-camera-owner", value);
-  };
-  const invalidate = (next = "dataset"): void => {
-    epoch += 1;
-    saved = undefined;
-    if (!closed) owner(next);
-  };
-  const Observer = document.defaultView?.MutationObserver;
-  const observer = Observer
-    ? new Observer((records) => {
-        if (
-          ["navigation", "tour"].includes(
-            document.body?.dataset.mdMode ?? "",
-          ) ||
-          records.some((record) =>
-            ["navigation", "tour"].includes(record.oldValue ?? ""),
-          )
-        )
-          invalidate("external");
-      })
-    : null;
-  if (document.body)
-    observer?.observe(document.body, {
-      attributes: true,
-      attributeFilter: ["data-md-mode"],
-      attributeOldValue: true,
-    });
-  return Object.freeze({
-    invalidate,
-    generation: () => epoch,
-    select(alreadyDetail: boolean): void {
-      if (closed) return;
-      const state = read();
-      if (!alreadyDetail) {
-        invalidate("detail");
-        const map = state.map;
-        if (state.blocked || state.destroyed || !map) return;
-        try {
-          const center = map.getCenter?.();
-          const zoom = map.getZoom?.();
-          if (
-            !center ||
-            !Number.isFinite(center.lng) ||
-            !Number.isFinite(center.lat) ||
-            typeof zoom !== "number" ||
-            !Number.isFinite(zoom)
-          )
-            return;
-          const pitch = map.getPitch?.(),
-            bearing = map.getBearing?.();
-          if (
-            (pitch !== undefined && !Number.isFinite(pitch)) ||
-            (bearing !== undefined && !Number.isFinite(bearing))
-          )
-            return;
-          const padding = map.getPadding?.();
-          if (
-            padding &&
-            ![padding.top, padding.bottom, padding.left, padding.right].every(
-              (value) => Number.isFinite(value) && value >= 0,
-            )
-          )
-            return;
-          saved = {
-            map,
-            dataset: state.dataset,
-            camera: {
-              center: [center.lng, center.lat],
-              zoom,
-              ...(pitch === undefined ? {} : { pitch }),
-              ...(bearing === undefined ? {} : { bearing }),
-              ...(padding === undefined ? {} : { padding: { ...padding } }),
-            },
-          };
-        } catch {
-          // A provider that cannot report its camera cannot establish a snapshot.
-        }
-      }
-      owner("detail");
-    },
-    restore(work: Promise<void>): Promise<boolean> {
-      if (closed) return Promise.resolve(false);
-      owner("restore");
-      const expectedEpoch = epoch,
-        expected = saved,
-        interaction = read().interaction;
-      return work.then(
-        () => {
-          const state = read();
-          if (
-            closed ||
-            state.destroyed ||
-            state.blocked ||
-            state.detail ||
-            epoch !== expectedEpoch ||
-            !expected ||
-            saved !== expected ||
-            state.interaction !== interaction ||
-            state.map !== expected.map ||
-            state.dataset !== expected.dataset
-          )
-            return false;
-          try {
-            const map = expected.map;
-            if (!map.jumpTo && !map.flyTo && !map.setZoom) return false;
-            map.stop?.();
-            if (map.jumpTo) map.jumpTo(expected.camera);
-            else if (map.flyTo) map.flyTo({ ...expected.camera, duration: 0 });
-            else {
-              if (!map.setZoom) return false;
-              if (expected.camera.padding) {
-                if (!map.setPadding) return false;
-                map.setPadding(expected.camera.padding);
-              }
-              map.setCenter(expected.camera.center);
-              map.setZoom(expected.camera.zoom);
-            }
-            saved = undefined;
-            return true;
-          } catch {
-            return false;
-          }
-        },
-        () => false,
-      );
-    },
-    destroy(): void {
-      closed = true;
-      invalidate();
-      observer?.disconnect();
-      document
-        .getElementById("map")
-        ?.removeAttribute("data-explore-camera-owner");
-    },
   });
 }
 
@@ -2627,6 +2464,9 @@ export function installExploreLocationsControl({
       );
   };
 
+  // Consumed synchronously at render entry. Retries carry their own captured intent.
+  let focusNextSelection = false;
+  let pendingSelectionRetry: (() => boolean) | undefined;
   const renderLocationsOnMap = async (
     locations: readonly ExploreMapLocation[],
     category?: string,
@@ -2639,7 +2479,9 @@ export function installExploreLocationsControl({
         : Object.freeze([{ kind: "category" as const, value: category }]),
     returnMarker?: typeof markerReturn,
     initialLeaflet = false,
+    focusSelection = focusNextSelection,
   ): Promise<void> => {
+    focusNextSelection = false;
     // Detail selection owns its conversational publication. Map rendering and
     // provider recovery must not issue a competing selection turn.
     const publishContext = activeStage !== "detail";
@@ -2672,14 +2514,31 @@ export function installExploreLocationsControl({
       }
     };
 
-    const retryDatasetRender = (): void => {
+    pendingSelectionRetry = undefined;
+    const retryDatasetRender = (): boolean => {
+      if (
+        destroyed ||
+        generation !== interactionGeneration ||
+        cameraGeneration !== placeCamera.generation() ||
+        cameraMap !== (nativeMap ?? currentMap()) ||
+        requestedDataset !== datasetGeneration ||
+        (focusSelection &&
+          (pendingSelectionRetry !== retryDatasetRender ||
+            activeStage !== "detail" ||
+            activePlaceLocation !== selected))
+      )
+        return false;
       void renderLocationsOnMap(
         locations,
         category,
         openSelectedPopup,
         cameraOnly,
         criteria,
+        returnMarker,
+        initialLeaflet,
+        focusSelection,
       );
+      return true;
     };
 
     // A direct place selection can come from outside the active filter. Keep
@@ -2722,6 +2581,7 @@ export function installExploreLocationsControl({
         kind: "map-error",
         error: new Error(getV1ExploreUiCopy(currentLocale()).mapUnknown),
       });
+      if (focusSelection) pendingSelectionRetry = retryDatasetRender;
       showMapFailure(retryDatasetRender);
       if (publishContext) emitStateChange();
       return;
@@ -2828,17 +2688,40 @@ export function installExploreLocationsControl({
           }
         }
       }
-      if (!cameraOnly) {
+      // Local Morro search owns the singleton flight even before zoom settles.
+      // If occluded, keep the original persistent Mapbox padding for this flight.
+      const retainedSingleton =
+        cameraOnly && selectedInDataset && locations.length === 1;
+      const legacySearch =
+        retainedSingleton &&
+        category === "search" &&
+        !context() &&
+        !canonicalPlaceRuntimeAvailable() &&
+        selected &&
+        (!("source" in selected) || selected.source === "local");
+      if (
+        focusSelection &&
+        selected &&
+        !(
+          retainedSingleton &&
+          (legacySearch || (cameraMap?.getZoom?.() ?? 0) >= 16) &&
+          isExploreLocationVisible(document, selected, cameraMap)
+        )
+      )
+        frameLocationsOnMap(
+          document,
+          [selected],
+          geospatialEngine,
+          legacySearch ? "legacy-search" : true,
+          cameraMap,
+        );
+      else if (!cameraOnly) {
         if (
           !initialLeaflet ||
           document.body?.dataset.mdCameraRestored !== "true"
         )
           frameLocationsOnMap(document, locations, geospatialEngine);
-      } else if (
-        selected &&
-        !isExploreLocationVisible(document, selected, nativeMap ?? currentMap())
-      )
-        frameLocationsOnMap(document, [selected], geospatialEngine, true);
+      }
       if (
         !publishContext &&
         exploreRuntimeStatusDescriptor?.kind === "map-error" &&
@@ -2863,10 +2746,22 @@ export function installExploreLocationsControl({
         return;
       updateMapState(0, category, "error");
       try {
-        await replaceMarkersSerial([]);
+        const cleanup = replaceMarkersSerial([]);
+        requestedRender = renderGeneration;
+        await cleanup;
       } catch {
         // Preserve the first provider failure for diagnostics.
       }
+      if (
+        destroyed ||
+        generation !== interactionGeneration ||
+        requestedRender !== renderGeneration ||
+        cameraGeneration !== placeCamera.generation() ||
+        cameraMap !== (nativeMap ?? currentMap()) ||
+        requestedDataset !== datasetGeneration
+      )
+        return;
+      if (focusSelection) pendingSelectionRetry = retryDatasetRender;
       showMapFailure(retryDatasetRender);
       if (publishContext) emitStateChange();
       setExploreRuntimeStatus({ kind: "map-error", error });
@@ -5427,6 +5322,8 @@ export function installExploreLocationsControl({
     }
     message.className = "message assistant";
     message.dataset.messageType = "category-flow";
+    message.dataset.onlyAction =
+      options.length === 1 ? (options[0]?.action ?? "") : "";
     message.dataset.category = activeCategory?.value ?? "";
     if (notice) {
       content = document.createElement("span");
@@ -7111,6 +7008,7 @@ export function installExploreLocationsControl({
         : Promise.resolve({ detail: null, failed: true });
 
     if (!refreshingLocale && !restoringDetail) {
+      focusNextSelection = reason === "selection";
       await renderLocationsOnMap(
         visibleLocations.length ? visibleLocations : [location],
         visibleLocations.length ? datasetCategory : category,
@@ -8033,10 +7931,11 @@ export function installExploreLocationsControl({
     activePlace = undefined;
     activeStage = "filters";
     clearExploreRuntimeStatus();
+    const { value, label } = activeCategory;
     const allLocations = runtimeLocations(activeCategory.value);
-    const discovery = discoveryFor(activeCategory.value);
+    const discovery = discoveryFor(value);
     const filters = getV1ExploreSubcategoryOptions(
-      activeCategory.value,
+      value,
       currentLocale(),
       scope?.destinationId,
       allLocations,
@@ -8045,8 +7944,9 @@ export function installExploreLocationsControl({
 
     const first = renderFlow(
       getV1ExploreUiCopy(currentLocale()).filtersPrompt(
-        activeCategory.label,
+        label,
         allLocations.length + discovery.length,
+        filters.length === 1,
       ),
       filters,
       (option) => void applyFlowOption(option),
@@ -8054,7 +7954,7 @@ export function installExploreLocationsControl({
       undefined,
       undefined,
       filterNotice(
-        activeCategory.value,
+        value,
         currentLocale(),
         scope?.destinationId,
         allLocations,
@@ -9210,6 +9110,20 @@ export function installExploreLocationsControl({
     readLocalEstimate,
     getState: stateSnapshot,
     getDiscoverySelection,
+    focusDiscoveryPoint(
+      point: CameraPoint & { destinationId: string },
+      panel: HTMLElement,
+    ) {
+      if (
+        !scope ||
+        scope.destinationId !== point.destinationId ||
+        !categoryBounds([point])
+      )
+        return;
+      return placeCamera.overlay((map) =>
+        frameLocationsOnMap(document, [point], undefined, true, map, panel),
+      );
+    },
     getDiscoveryMembers,
     setDiscoveryOptions,
     loadPublishedLocations,
@@ -9233,12 +9147,19 @@ export function installExploreLocationsControl({
           .catch(() => undefined);
       }
       geospatialEngine = engine;
+      // Details have no list retry button. Consume only their own failed focus.
+      if (
+        activeStage === "detail" &&
+        engine?.initialized &&
+        pendingSelectionRetry?.()
+      )
+        return;
       if (visibleLocations.length > 0) {
         void renderLocationsOnMap(
           visibleLocations,
           datasetCategory,
           activeStage === "detail" && visibleLocations.length === 1,
-          false,
+          activeStage === "detail",
           datasetCriteria,
         );
         return;

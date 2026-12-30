@@ -173,28 +173,40 @@ describe("fetchMorroWeather", () => {
 
 describe("weather source isolation", () => {
   it.each([
-    ["itacare", "destination-owner", false],
-    ["ilheus", "destination-owner", false],
-    [null, "destination-owner", false],
-    ["morro-de-sao-paulo", "destination-owner", false],
-    ["morro-de-sao-paulo", "static-fallback", false],
-    ["morro-de-sao-paulo", "static-fallback", true],
+    ["itacare", "destination-owner", false, "baseline"],
+    ["ilheus", "destination-owner", false, "baseline"],
+    ["itacare", "static-fallback", false, "baseline"],
+    [null, "destination-owner", false, "baseline"],
+    ["morro-de-sao-paulo", "destination-owner", false, "baseline"],
+    ["morro-de-sao-paulo", "static-fallback", false, "baseline"],
+    ["morro-de-sao-paulo", "static-fallback", true, "baseline"],
+    ["itacare", "destination-owner", false, "state-only status"],
+    ["morro-de-sao-paulo", "destination-owner", false, "state-only late"],
+    ["morro-de-sao-paulo", "destination-owner", false, "state-only valid"],
   ] as const)(
-    "only renders a verified, current Morro reading (%s, %s, local=%s)",
-    async (id, source, localFallback) => {
+    "only renders a verified, current Morro reading (%s, %s, local=%s, %s)",
+    async (id, source, localFallback, scenario) => {
       class Widget {
         hidden = false;
         dataset: Record<string, string> = {};
         innerHTML = "";
-        setAttribute() {}
-        removeAttribute() {}
-        addEventListener() {}
+        textContent = "";
+        style = {};
+        attributes = new Map<string, string>();
+        setAttribute(key: string, value: string) {
+          this.attributes.set(key, value);
+        }
+        removeAttribute(key: string) {
+          this.attributes.delete(key);
+        }
+        addEventListener = vi.fn();
         removeEventListener() {}
         querySelector() {
           return null;
         }
         replaceChildren() {
           this.innerHTML = "";
+          this.textContent = "";
         }
       }
       const widget = new Widget();
@@ -211,7 +223,9 @@ describe("weather source isolation", () => {
       const snapshot = id
         ? ({
             source,
-            destination: localFallback ? morroDeSaoPauloDestination : { id },
+            destination: localFallback
+              ? morroDeSaoPauloDestination
+              : { id, modules: { map: true } },
           } as ResolvedPublicDestination)
         : null;
       let active = snapshot;
@@ -228,7 +242,25 @@ describe("weather source isolation", () => {
         }),
       );
       vi.stubGlobal("HTMLElement", Widget);
-      vi.stubGlobal("MutationObserver", undefined);
+      let stateChanged: (() => void) | undefined;
+      class Observer {
+        constructor(
+          private readonly notify: (records: MutationRecord[]) => void,
+        ) {}
+        observe(target: Node, options: MutationObserverInit) {
+          if (
+            target === document.documentElement &&
+            options.attributes &&
+            options.attributeFilter?.includes("data-destination-state")
+          )
+            stateChanged = () => this.notify([]);
+        }
+        disconnect() {}
+      }
+      vi.stubGlobal(
+        "MutationObserver",
+        scenario === "state-only status" ? Observer : undefined,
+      );
       let dispose: (() => void) | undefined;
       try {
         dispose = initializeWeatherWidget({
@@ -236,14 +268,41 @@ describe("weather source isolation", () => {
           currentDestination: () => active,
           fetch,
         });
-        if (id === "morro-de-sao-paulo" && !localFallback) {
+        if (scenario === "state-only status") {
+          expect(widget.textContent).toBe("Sem previsão");
+          document.documentElement.dataset.destinationState = "unavailable";
+          stateChanged?.();
+          expect(fetch).not.toHaveBeenCalled();
+          expect(widget.attributes.has("role")).toBe(false);
+        } else if (scenario === "state-only valid") {
+          await vi.waitFor(() =>
+            expect(widget.dataset.weatherState).toBe("ready"),
+          );
+          expect(widget.innerHTML).toContain("28°C");
+          expect(widget.hidden).toBe(false);
+          dispose();
+        } else if (id === "morro-de-sao-paulo" && !localFallback) {
           expect(fetch).toHaveBeenCalledTimes(1);
-          active = null;
+          if (scenario === "state-only late")
+            document.documentElement.dataset.destinationState = "unavailable";
+          else active = null;
           await vi.waitFor(() =>
             expect(widget.dataset.weatherState).toBe("unavailable"),
           );
-        } else expect(fetch).not.toHaveBeenCalled();
+        } else {
+          expect(fetch).not.toHaveBeenCalled();
+          if (id && source === "destination-owner") {
+            expect(widget.hidden).toBe(false);
+            expect(widget.dataset.weatherState).toBe("unavailable");
+            expect(widget.textContent).toBe("Sem previsão");
+            expect(widget.attributes.get("role")).toBe("status");
+            expect(widget.attributes.has("aria-expanded")).toBe(false);
+            expect(widget.addEventListener).not.toHaveBeenCalled();
+            dispose();
+          }
+        }
         expect(widget.hidden).toBe(true);
+        expect(widget.textContent).toBe("");
         expect(widget.innerHTML).toBe("");
       } finally {
         dispose?.();

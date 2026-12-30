@@ -528,6 +528,7 @@ export function installHomeDiscoverNavigation({
   let showingSource = false;
   let sourceReturnFocus: HTMLElement | null = null;
   let refreshEditorial: (() => void) | undefined;
+  let releaseCamera: ((restore: boolean) => void) | undefined;
   let showingEditorial = false;
   const closeManual = (restoreFocus = false): void => {
     releaseEstimate?.();
@@ -553,6 +554,8 @@ export function installHomeDiscoverNavigation({
     const restore = returnFromSearch;
     returnFromSearch = undefined;
     manualPanel.hidden = true;
+    releaseCamera?.(restoreFocus);
+    releaseCamera = undefined;
     if (manualAction === "promotions" || manualAction === "cart") {
       manualPanel.style.maxInlineSize = "";
       manualPanel.style.marginInline = "";
@@ -643,30 +646,30 @@ export function installHomeDiscoverNavigation({
     const list = document.createElement("ul");
     manualPanel.append(heading, close, status, list);
     manualPanel.hidden = false;
-    if (editorialKey) {
-      showingEditorial = true;
-      sourceReturnFocus = sourceFocus;
+    if (editorialKey || sourceKey) {
+      const key = editorialKey || sourceKey!;
+      const catalog = editorialKey ? editorial : sourceReported;
+      const item = catalog?.select(key);
       const detail = document.createElement("section");
-      if (!editorial?.render(detail, editorialKey, true)) return closeManual();
-      manualPanel.append(detail);
-      close.focus();
-      return;
-    }
-    if (sourceKey) {
-      const item = sourceReported?.select(sourceKey);
       if (
         !item ||
-        verifiedSources.has(item.sourceReference) ||
-        item.destinationId !== destination()
+        item.destinationId !== destination() ||
+        (sourceKey && verifiedSources.has(item.sourceReference)) ||
+        !catalog?.render(detail, key, true)
       )
         return closeManual();
-      showingSource = true;
+      showingEditorial = !!editorialKey;
+      showingSource = !!sourceKey;
       sourceReturnFocus = sourceFocus;
-      const detail = document.createElement("section");
-      if (!sourceReported?.render(detail, sourceKey, true))
-        return closeManual();
       manualPanel.append(detail);
       close.focus();
+      if (
+        panelIsCurrent() &&
+        document.documentElement.dataset.destinationState !== "unavailable"
+      )
+        releaseCamera = getMorroDigitalApplication(
+          document,
+        )?.exploreLocations?.focusDiscoveryPoint?.(item, manualPanel);
       return;
     }
     if (action === "promotions" || action === "cart") {

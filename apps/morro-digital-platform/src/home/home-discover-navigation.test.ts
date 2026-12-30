@@ -214,6 +214,8 @@ async function fixture(
       signal: AbortSignal,
     ) => Promise<{ source: string; results: typeof places }>
   >(async () => ({ source: "map", results: places }));
+  const release = vi.fn();
+  const focusDiscoveryPoint = vi.fn(() => release);
   const openCurrentOffers = vi.fn(() => false);
   const readLocalEstimate =
     vi.fn<() => { text: string; signal: AbortSignal } | undefined>();
@@ -260,6 +262,7 @@ async function fixture(
               exploreLocations: {
                 execute,
                 openCurrentOffers,
+                focusDiscoveryPoint,
                 readLocalEstimate,
               },
             }),
@@ -311,6 +314,8 @@ async function fixture(
     controller,
     execute,
     openCurrentOffers,
+    focusDiscoveryPoint,
+    release,
     readLocalEstimate,
     search,
     panel,
@@ -1072,7 +1077,9 @@ it("editorial discovery isolates marker, direct link and search across owners an
       "OpenStreetMap",
     );
     expect(f.execute).not.toHaveBeenCalled();
+    expect(f.focusDiscoveryPoint).toHaveBeenCalledOnce();
     f.close();
+    expect(f.release).toHaveBeenCalledWith(true);
     expect(refocus).toHaveBeenCalledOnce();
     f.open();
     await f.submit("teste", "");
@@ -1085,6 +1092,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
       "Teste <b>itacare",
     );
+    expect(f.focusDiscoveryPoint).toHaveBeenCalledTimes(2);
     const previous = await fetchPage();
     const late = deferred<Response>();
     let pendingSignal: AbortSignal | null | undefined;
@@ -1935,8 +1943,16 @@ it("lists source OSM separately and never selects a source duplicate of verified
         .querySelectorAll("h2")
         .some((x) => x.textContent === "Duplicate hotel"),
     ).toBe(false);
+    expect(f.focusDiscoveryPoint).not.toHaveBeenCalled();
+    const result = list.children[0]!.querySelector("button")!;
+    result.listeners.get("click")!({});
+    expect(f.focusDiscoveryPoint).toHaveBeenCalledOnce();
+    f.close();
+    result.listeners.get("click")!({});
+    expect(f.focusDiscoveryPoint).toHaveBeenCalledOnce();
     select("itacare:osm:node:93");
     await settle();
+    expect(f.focusDiscoveryPoint).toHaveBeenCalledTimes(2);
     expect(
       f
         .panel()
@@ -1950,6 +1966,7 @@ it("lists source OSM separately and never selects a source duplicate of verified
         .map((x) => x.href),
     ).toContain("https://www.openstreetmap.org/copyright");
     controller.setSourceReported(null);
+    expect(f.release).toHaveBeenCalledWith(false);
     expect(f.panel().hidden).toBe(true);
   } finally {
     abort.abort();

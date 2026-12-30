@@ -2376,14 +2376,21 @@ export function installBrowserAssistantRuntime(
 
   const syncExploreContextualMessage = (placeHint?: string): void => {
     const state = readExploreState();
-    const contextualState = resolveExploreContextualState(state);
-    const locationCount = resolveExploreLocationCount(state);
-    if (!contextualState) return;
-
     const canonicalMessage = options.document.getElementById(
       "assistant-category-results-message",
     );
     if (!(canonicalMessage instanceof HTMLElement)) return;
+    const emptyCategory =
+      state.stage === "filters" &&
+      canonicalMessage.dataset.messageType === "category-flow" &&
+      canonicalMessage.dataset.onlyAction === "back-menu"
+        ? canonicalMessage.textContent
+        : null;
+    const contextualState = emptyCategory
+      ? "no_results"
+      : resolveExploreContextualState(state);
+    const locationCount = resolveExploreLocationCount(state);
+    if (!contextualState) return;
 
     const language = normalizeAssistantContextualLanguage(
       options.document.documentElement.lang,
@@ -2410,23 +2417,38 @@ export function installBrowserAssistantRuntime(
     });
     if (!policy.present) return;
 
-    const rendered = composeConversationResponse({
-      messageKey: contextualState,
-      language,
-      draft,
-      previousState,
-      ...(category ? { category } : {}),
-      ...(place ? { place } : {}),
-      count: locationCount,
-    });
-    const voiceCopy = composeConversationVoice({
-      messageKey: contextualState,
-      language,
-      fallback: rendered.voiceCopy,
-      ...(category ? { category } : {}),
-      ...(place ? { place } : {}),
-      count: locationCount,
-    });
+    const exactMessage =
+      emptyCategory ||
+      (language === "pt" &&
+      contextualState === "results_found" &&
+      locationCount === 1
+        ? "Encontrei 1 opção. Quer ver os detalhes?"
+        : undefined);
+    const rendered = exactMessage
+      ? {
+          message: exactMessage,
+          voiceCopy: exactMessage,
+          cta: emptyCategory ? null : draft.cta,
+        }
+      : composeConversationResponse({
+          messageKey: contextualState,
+          language,
+          draft,
+          previousState,
+          ...(category ? { category } : {}),
+          ...(place ? { place } : {}),
+          count: locationCount,
+        });
+    const voiceCopy =
+      exactMessage ??
+      composeConversationVoice({
+        messageKey: contextualState,
+        language,
+        fallback: rendered.voiceCopy,
+        ...(category ? { category } : {}),
+        ...(place ? { place } : {}),
+        count: locationCount,
+      });
     const turn = conversation.transition({
       cause: contextualState,
       messageKey: contextualState,
@@ -2458,7 +2480,7 @@ export function installBrowserAssistantRuntime(
     const isPlainCategoryFlow =
       canonicalMessage.dataset.messageType === "category-flow" &&
       canonicalMessage.dataset.preserveContent !== "true";
-    if (isPlainCategoryFlow) {
+    if (emptyCategory || isPlainCategoryFlow) {
       canonicalMessage.textContent = rendered.message;
       return;
     }

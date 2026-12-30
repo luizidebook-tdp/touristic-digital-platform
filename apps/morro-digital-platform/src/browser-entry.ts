@@ -442,8 +442,9 @@ function installDiscoverPoiMarkers(
   const credit = document.createElement("a");
   credit.href = "https://www.openstreetmap.org/copyright";
   credit.textContent = "© OpenStreetMap";
+  // Loaded Leaflet panes paint at 1201 even when tile images pass pointer events through.
   credit.style.cssText =
-    "position:fixed;left:var(--md-shell-gutter,8px);bottom:calc(var(--md-safe-bottom,0px) + 2px);z-index:1101;background:white;color:black;font-size:12px;line-height:20px;padding:2px 4px;border-radius:3px;pointer-events:auto;";
+    "position:fixed;left:var(--md-shell-gutter,8px);bottom:calc(var(--md-safe-bottom,0px) + 2px);z-index:1202;background:white;color:black;font-size:12px;line-height:20px;padding:2px 4px;border-radius:3px;pointer-events:auto;";
   let restoreCreditMargin: (() => void) | undefined;
   const reserveCreditMargin = (reserve: boolean) => {
     if (!reserve) {
@@ -761,7 +762,13 @@ function installDiscoverPoiMarkers(
     reserveCreditMargin(
       activeDiscover && !!mapContainer && credit.parentNode === mapContainer,
     );
-    credit.hidden = !creditVisible;
+    // An empty category still displays the OSM basemap on the Leaflet fallback.
+    credit.hidden = !(
+      creditVisible ||
+      (activeDiscover &&
+        governed &&
+        mapContainer?.classList?.contains("leaflet-container"))
+    );
   };
 
   const onCameraChanged = (): void => {

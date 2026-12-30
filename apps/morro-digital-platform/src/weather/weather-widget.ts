@@ -233,21 +233,41 @@ export function initializeWeatherWidget({
   };
   // /api/weather has exactly one verified source. Never reuse it for other destinations.
   const snapshot = resolve();
+  const id = snapshot?.destination?.id;
+  const hasSource = id === "morro-de-sao-paulo";
   const current = () =>
     !!snapshot &&
+    !!id &&
     resolve() === snapshot &&
-    (snapshot.source === "destination-owner" ||
-      (snapshot.source === "static-fallback" &&
+    snapshot.destination?.id === id &&
+    ((snapshot.source === "destination-owner" &&
+      (hasSource || snapshot.destination.modules?.map === true)) ||
+      (hasSource &&
+        snapshot.source === "static-fallback" &&
         snapshot.destination !== morroDeSaoPauloDestination)) &&
-    snapshot.destination?.id === "morro-de-sao-paulo" &&
-    document.documentElement.dataset.destinationId ===
-      snapshot.destination.id &&
+    document.documentElement.dataset.destinationState !== "unavailable" &&
+    document.documentElement.dataset.destinationId === id &&
     document.documentElement.dataset.destinationSource === snapshot.source;
-  if (!current()) {
+  const clear = () => {
+    widget.hidden = true;
+    // The map shell's display:flex otherwise overrides the hidden attribute.
+    widget.style.display = "none";
     widget.replaceChildren();
     widget.dataset.weatherState = "unavailable";
+    for (const attr of [
+      "role",
+      "tabindex",
+      "aria-label",
+      "aria-expanded",
+      "aria-busy",
+    ])
+      widget.removeAttribute(attr);
+  };
+  if (!current()) {
+    clear();
     return () => undefined;
   }
+  widget.style.display = "";
   widget.hidden = false;
   let disposed = false;
   let requestInFlight = false;
@@ -260,6 +280,10 @@ export function initializeWeatherWidget({
   const updatePresentation = (): void => {
     const locale = currentLocale();
     const copy = getWeatherPresentationCopy(locale);
+    if (!hasSource) {
+      widget.textContent = copy.noForecast;
+      return;
+    }
     widget.setAttribute("aria-label", copy.widgetOpenLabel);
 
     if (latestReading && widget.dataset.weatherState === "ready") {
@@ -276,11 +300,6 @@ export function initializeWeatherWidget({
 
     activeModal?.updateLocale(locale);
   };
-
-  widget.setAttribute("role", "button");
-  widget.tabIndex = 0;
-  widget.setAttribute("aria-expanded", "false");
-  updatePresentation();
 
   const openForecast = (): void => {
     if (disposed || !latestReading) return;
@@ -304,8 +323,6 @@ export function initializeWeatherWidget({
     event.preventDefault();
     openForecast();
   };
-  widget.addEventListener("click", onWidgetClick);
-  widget.addEventListener("keydown", onWidgetKeyDown);
 
   const MutationObserverConstructor =
     document.defaultView?.MutationObserver ?? globalThis.MutationObserver;
@@ -329,7 +346,12 @@ export function initializeWeatherWidget({
   languageObserver?.observe(document.documentElement, {
     attributes: true,
     attributeOldValue: true,
-    attributeFilter: ["lang", "data-destination-id", "data-destination-source"],
+    attributeFilter: [
+      "lang",
+      "data-destination-id",
+      "data-destination-source",
+      "data-destination-state",
+    ],
   });
 
   const refresh = async (): Promise<void> => {
@@ -354,26 +376,45 @@ export function initializeWeatherWidget({
     }
   };
 
-  const intervalId = globalThis.setInterval(
-    () => void refresh(),
-    refreshIntervalMs,
-  );
-
+  const intervalId = hasSource
+    ? globalThis.setInterval(() => void refresh(), refreshIntervalMs)
+    : undefined;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     latestReading = undefined;
-    widget.hidden = true;
-    widget.replaceChildren();
-    widget.dataset.weatherState = "unavailable";
-    widget.removeAttribute("aria-busy");
     languageObserver?.disconnect();
     activeModal?.close();
     activeModal = undefined;
     widget.removeEventListener("click", onWidgetClick);
     widget.removeEventListener("keydown", onWidgetKeyDown);
-    globalThis.clearInterval(intervalId);
+    if (intervalId !== undefined) globalThis.clearInterval(intervalId);
+    widget.style.cursor = "";
+    widget.style.textAlign = "";
+    widget.style.lineHeight = "";
+    widget.style.fontSize = "";
+    widget.style.fontWeight = "";
+    clear();
   };
+
+  if (!hasSource) {
+    widget.dataset.weatherState = "unavailable";
+    widget.setAttribute("role", "status");
+    widget.style.cursor = "default";
+    widget.style.textAlign = "center";
+    widget.style.lineHeight = "var(--md-line-height-tight)";
+    widget.style.fontSize = "var(--md-font-size-xs)";
+    widget.style.fontWeight = "var(--md-font-weight-medium)";
+    updatePresentation();
+    return dispose;
+  }
+
+  widget.setAttribute("role", "button");
+  widget.tabIndex = 0;
+  widget.setAttribute("aria-expanded", "false");
+  widget.addEventListener("click", onWidgetClick);
+  widget.addEventListener("keydown", onWidgetKeyDown);
+  updatePresentation();
   void refresh();
   return dispose;
 }
