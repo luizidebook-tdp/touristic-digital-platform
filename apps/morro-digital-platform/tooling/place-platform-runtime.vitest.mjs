@@ -1,3 +1,10 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContentAdminRuntime } from "./content-admin-runtime.mjs";
+import { createAdminDomainAdapters } from "./admin-domain-adapters.mjs";
+import { createAdminApi } from "./admin-api.mjs";
 import { createCatalogRuntime } from "./catalog-platform-runtime.mjs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -1783,6 +1790,540 @@ describe("verified OSM place linkage", () => {
     );
     expect(stale.conn.execute).toHaveBeenCalledOnce();
   });
+});
+
+describe("scoped OSM admin integration", () => {
+  const base = {
+    destinationId: "ilheus",
+    placeId: "unit",
+    businessId: "shop",
+    documentId: "doc-1",
+    mode: "verify",
+    locale: "pt-br",
+    sourceReference: "osm:node:900000000000001",
+    expectedRevision: 0,
+    publishedRevision: 16,
+    publishedRevisionId: "unit:r16",
+    editorialRevision: 1,
+    osmVersion: 7,
+    reason: "Synthetic editorial review",
+  };
+
+  async function client(businesses, scenario) {
+    const { actor } = capabilityFixture();
+    const entries = [],
+      seen = new Map();
+    const api = createAdminApi({
+      platformOperations: { healthSnapshot: vi.fn(), emit: vi.fn() },
+      domainAdapters: { businesses },
+      getEnvironmentValue: (k) => (k.endsWith("_SECRET") ? "x".repeat(64) : ""),
+      authApi: {
+        resolveSession: async () => actor,
+        consumeAdminMutationAttempt: async () => true,
+        authorizeMutation: () => ({ allowed: true }),
+        reauthenticate: (_, password) => password === "synthetic",
+        async claimAdminMutationReplay(_, key, fingerprint) {
+          if (seen.has(key))
+            return seen.get(key) === fingerprint ? "replay" : "conflict";
+          seen.set(key, fingerprint);
+          return "claimed";
+        },
+        listConfiguredUsers: vi.fn(),
+        findConfiguredUser: vi.fn(),
+        listAdminUsers: vi.fn(),
+        findAdminUser: vi.fn(),
+        updateUserStatus: vi.fn(),
+        updateUserRole: vi.fn(),
+        listUserSessions: vi.fn(),
+        revokeUserSession: vi.fn(),
+      },
+      auditStore: {
+        durability: () => "mysql-append-only",
+        async append(entry) {
+          entries.push(entry);
+          if (
+            entry.result === "attempt" &&
+            entry.action === "control-center.places.osm-link"
+          ) {
+            if (scenario === "reject-attempt") throw new Error("unavailable");
+            if (scenario === "revoked") actor.expiresAt = 1;
+          }
+        },
+      },
+      osmLinkRuntime: {
+        argv: [
+          "node",
+          "/app/apps/morro-digital-platform/tooling/dev-server.mjs",
+        ],
+        env: {
+          RENDER: "true",
+          IS_PULL_REQUEST: "false",
+          RENDER_SERVICE_ID: "srv-da4hb6c9v7es7386ttt0",
+          RENDER_EXTERNAL_HOSTNAME: "morro-digital-v2-staging.onrender.com",
+          RENDER_SERVICE_TYPE: "web",
+          RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+          OSM_LINK_WRITES_ENABLED: scenario === "writer-off" ? "false" : "true",
+        },
+      },
+    });
+    let cookie = "",
+      i = 0;
+    async function send(
+      body,
+      key = "synthetic-" + ++i,
+      target = "businesses/osm-link",
+    ) {
+      const response = {
+        headers: new Map(),
+        setHeader(name, value) {
+          this.headers.set(name.toLowerCase(), value);
+        },
+        end(data) {
+          this.body = data;
+        },
+      };
+      const url = new URL("http://localhost/api/admin/v1/" + target);
+      await api.handle(
+        {
+          method: "POST",
+          headers: {
+            cookie,
+            "idempotency-key": key,
+            "content-type": "application/json",
+          },
+          async *[Symbol.asyncIterator]() {
+            yield JSON.stringify(body);
+          },
+        },
+        response,
+        url,
+      );
+      return response;
+    }
+    const step = await send({ password: "synthetic" }, undefined, "step-up");
+    cookie = step.headers.get("set-cookie").split(";")[0];
+    return { entries, send };
+  }
+  async function chain(destinationId, scenario = "ok") {
+    const selection = { ...base, destinationId };
+    const {
+      placeId,
+      businessId,
+      locale,
+      sourceReference,
+      documentId,
+      osmVersion,
+    } = selection;
+    const destination = {
+      id: destinationId,
+      center: { latitude: 1, longitude: 2 },
+      radiusMeters: 3000,
+      modules: {
+        map: true,
+        marketplace: false,
+        booking: false,
+        payments: false,
+      },
+    };
+    const location = { latitude: 1.001, longitude: 2.001 },
+      categoryId = "restaurants";
+    const place = {
+      id: placeId,
+      businessId,
+      destinationId,
+      categoryId,
+      location,
+      visibility: "public",
+    };
+    const revision = JSON.stringify({ ...place, placeId });
+    const row = {
+      place_id: placeId,
+      business_id: businessId,
+      destination_id: destinationId,
+      publication_state: "published",
+      editable_revision: 17,
+      editable_revision_id: "unit:r17",
+      editable_revision_json: revision,
+      published_revision: 16,
+      published_revision_id: "unit:r16",
+      published_place_json: JSON.stringify(place),
+      published_revision_json: revision,
+      osm_link_revision: 0,
+      osm_link_proof: null,
+      updated_at: new Date(),
+      updated_by: "fixture",
+    };
+    // The content reader and evidence verifier are real. The node and both pools are local fixtures.
+    const id = Number(sourceReference.split(":").pop());
+    const hash = (value) => createHash("sha256").update(value).digest("hex");
+    const rawSha256 = hash("synthetic fixture only");
+    const sample = {
+      status: 200,
+      rawSha256,
+      credit: "© OpenStreetMap contributors",
+      license: "ODbL-1.0",
+      attribution: "https://www.openstreetmap.org/copyright",
+      url: "https://api.openstreetmap.org/api/0.6/node/" + id + "/7.json",
+      node: {
+        type: "node",
+        id,
+        version: osmVersion,
+        timestamp: "2024-01-01T00:00:00Z",
+        lat: 1.001,
+        lon: 2.001,
+        tags: { name: "Synthetic only", amenity: "restaurant" },
+      },
+    };
+    const file = JSON.stringify(sample) + "\n",
+      directory = await mkdtemp(join(tmpdir(), "osm-test-"));
+    onTestFinished(async () => {
+      await unlink(join(directory, id + ".json"));
+      await rmdir(directory);
+      vi.doUnmock("@touristic/content-server");
+    });
+    await writeFile(join(directory, id + ".json"), file, { mode: 0o600 });
+    const publishedAt = "2025-01-02T00:00:00.000Z",
+      expectedUpdatedAt = "2025-01-01T00:00:00.000Z";
+    const binding = {
+      documentId,
+      destinationId,
+      locale,
+      sourceReference,
+      revision: 1,
+      osmVersion,
+      rawSha256,
+      fileSha256: hash(file),
+      expectedStatus: "draft",
+      expectedUpdatedAt,
+      publishedAt,
+    };
+    const receipt = {
+      ...binding,
+      ...location,
+      category: categoryId,
+      role: "representative",
+      reviewedStatus: "draft",
+      reviewedUpdatedAt: expectedUpdatedAt,
+      reviewerSubject: "synthetic",
+      reviewerRole: "PLATFORM_OWNER",
+    };
+    const doc = {
+      id: documentId,
+      destination_id: destinationId,
+      kind: "place",
+      status: "published",
+      locale,
+      source_reference: sourceReference,
+      version: 1,
+      fields_json: JSON.stringify({
+        title: "Synthetic only",
+        osmVersion,
+        osmLatitude: location.latitude,
+        osmLongitude: location.longitude,
+        osmGeoReceipt: JSON.stringify(receipt),
+      }),
+      created_at: new Date(expectedUpdatedAt),
+      updated_at: new Date(publishedAt),
+      published_at: new Date(publishedAt),
+      archived_at: null,
+      scheduled_for: null,
+    };
+    vi.doMock("@touristic/content-server", async (original) => ({
+      ...(await original()),
+      applyContentM156Schema: async () => {},
+      createContentPool: () => ({
+        execute: async (_sql, params) =>
+          params[0] === destinationId && params[1] === locale ? [[doc]] : [[]],
+        end: async () => {},
+      }),
+    }));
+    const contentRuntime = createContentAdminRuntime({
+      getEnvironmentValue: (k) =>
+        k === "CONTENT_DATABASE_URL" ? "synthetic-only" : "",
+      resolveEditorialSource: async (key) =>
+        key.destinationId === destinationId && key.locale === locale
+          ? { directory, bindings: [binding] }
+          : null,
+    });
+    expect(await contentRuntime.start()).toBe(true);
+    const outcomes = [];
+    const release = vi.fn(),
+      destroy = vi.fn();
+    let writes = 0;
+    const { query, receipts, receipt: toReceipt } = outcomeFixture();
+    const pool = {
+      query,
+      execute: async (sql, params) => {
+        if (!sql.includes("JOIN business_entities b")) return [[]];
+        expect(sql.match(/\?/gu)).toHaveLength(params.length);
+        const current = structuredClone(row);
+        if (
+          scenario === "revoked-on-read" &&
+          sql.includes("p.osm_link_revision = ?")
+        )
+          current.osm_link_revision++;
+        return [[current]];
+      },
+      getConnection: async () => {
+        let update, outcome;
+        return {
+          query,
+          beginTransaction: async () => {},
+          release,
+          destroy,
+          rollback: async () => {},
+          async execute(sql, params) {
+            expect(sql.match(/\?/gu)).toHaveLength(params.length);
+            if (sql.includes("FOR UPDATE")) {
+              expect(sql).toContain("CAST(p.business_id AS BINARY)");
+              return [[structuredClone(row)]];
+            }
+            if (sql.includes("INSERT INTO business_place_osm_link_outcomes")) {
+              outcome = toReceipt(params);
+              return [{ affectedRows: Number(scenario !== "reject-outcome") }];
+            }
+            if (!sql.includes("UPDATE business_places"))
+              throw new Error("unexpected write");
+            update = params;
+            return [{ affectedRows: 1 }];
+          },
+          async commit() {
+            if (update) {
+              writes++;
+              row.osm_link_revision++;
+              [row.osm_provider, row.osm_reference, row.osm_link_proof] =
+                update;
+            }
+            receipts.push(outcome);
+            outcomes.push(JSON.parse(outcome.entry_json));
+            if (update && scenario === "lost-ack")
+              throw new Error("synthetic lost acknowledgement");
+          },
+        };
+      },
+    };
+    const resolveScopedDestination = async (id) =>
+      id === destinationId ? destination : null;
+    const placePlatformRuntime = createPlacePlatformRuntime({
+      poolFactory: () => pool,
+      getEnvironmentValue: (k) =>
+        k === "BUSINESS_DATABASE_URL" ? "synthetic-only" : "",
+      resolveScopedDestination,
+    });
+    expect(await placePlatformRuntime.start()).toBe(true);
+    const { businesses } = createAdminDomainAdapters({
+      businessApi: { handle() {} },
+      authApi: { withDelegatedSession() {} },
+      placePlatformRuntime,
+      contentRuntime,
+    });
+    const reader = createOsmPlaceLinks({
+      pool,
+      trustedScope: { destinationId },
+      content: contentRuntime.osmLinkReader,
+      resolveEditorialSource:
+        contentRuntime.osmLinkReader.resolveEditorialSource,
+      resolveDestination: async () => ({
+        source: "destination-owner",
+        destination,
+      }),
+    });
+    const read = (delta = {}) =>
+      reader.resolve({
+        destinationId,
+        provider: "openstreetmap",
+        sourceReference,
+        ...delta,
+      });
+    return {
+      ...(await client(businesses, scenario)),
+      release,
+      destroy,
+      selection,
+      read,
+      outcomes,
+      row,
+      doc,
+      destination,
+      writes: () => writes,
+    };
+  }
+  it("releases once on successful verify, unchanged, replay and revoke", async () => {
+    const { send, selection, release, destroy } = await chain("itacare");
+    const same = { ...selection, expectedRevision: 1 };
+    const {
+      editorialRevision,
+      osmVersion,
+      publishedRevision,
+      publishedRevisionId,
+      ...key
+    } = same;
+    for (const [body, operation] of [
+      [selection, "verify-1"],
+      [same, "unchanged-1"],
+      [same, "unchanged-1"],
+      [{ ...key, mode: "revoke" }, "revoke-1"],
+    ]) {
+      release.mockClear();
+      expect((await send(body, operation)).statusCode).toBe(200);
+      expect(release).toHaveBeenCalledOnce();
+      expect(destroy).not.toHaveBeenCalled();
+    }
+  });
+  it("reports unknown once, then reads the same committed operation without another write", async () => {
+    const { send, selection, outcomes, writes } = await chain(
+      "itacare",
+      "lost-ack",
+    );
+    const first = await send(selection, "same-operation");
+    expect(first.statusCode).toBe(503);
+    expect(JSON.parse(first.body)).toEqual({
+      error: "OSM_LINK_COMMIT_UNKNOWN",
+    });
+    expect(JSON.parse((await send(selection, "same-operation")).body)).toEqual({
+      linkRevision: 1,
+    });
+    expect(outcomes.map((e) => e.result)).toEqual(["success"]);
+    expect(writes()).toBe(1);
+  });
+  it("fences a concurrent revocation and keeps contextual writes denied", async () => {
+    const { send, selection, read, writes } = await chain(
+      "ilheus",
+      "revoked-on-read",
+    );
+    expect((await send(selection)).statusCode).toBe(200);
+    expect(await read()).toBeNull();
+    const denied = await send(
+      selection,
+      undefined,
+      "businesses/shop/cms/profile?placeId=unit&destinationId=ilheus",
+    );
+    expect(denied.statusCode).toBe(403);
+    expect(JSON.parse(denied.body).error).toBe(
+      "BUSINESS_CMS_CONTEXTUAL_MUTATION_DENIED",
+    );
+    expect(writes()).toBe(1);
+  });
+  it.each(["morro-de-sao-paulo", "itacare", "ilheus"])(
+    "preserves the published map pin independently of commerce and locale in %s",
+    async (id) => {
+      const {
+        send,
+        selection,
+        read,
+        outcomes,
+        row,
+        destination,
+        writes,
+        entries,
+        doc,
+      } = await chain(id);
+      const result = await send(selection, "verify-1");
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.headers.get("cache-control")).toBe("no-store");
+      expect(JSON.parse(result.body)).toEqual({ linkRevision: 1 });
+      expect(JSON.parse((await send(selection, "verify-1")).body)).toEqual({
+        linkRevision: 1,
+      });
+      expect((await send(selection, "other-key")).statusCode).toBe(409);
+      expect(
+        JSON.parse((await send({ ...selection, expectedRevision: 1 })).body),
+      ).toEqual({ linkRevision: 1 });
+      expect(writes()).toBe(1);
+      expect(outcomes.map((e) => e.result)).toEqual(["success", "unchanged"]);
+      expect(outcomes[0]).toMatchObject({
+        actorUserId: "platform-owner",
+        entityId: "unit",
+        destinationId: id,
+        tenantId: "shop",
+        reason: base.reason,
+      });
+      expect(JSON.stringify([...outcomes, ...entries])).not.toMatch(
+        /fileSha256|rawSha256|md_control_step_up|verify-1/u,
+      );
+      const pin = { placeId: "unit", publishedRevision: 16, linkRevision: 1 };
+      expect(await read()).toEqual(pin);
+      for (const state of ["draft", "review"]) {
+        row.publication_state = state;
+        expect(
+          await read({
+            locale: "he-il",
+            editorialRevision: 999,
+            osmVersion: 999,
+          }),
+        ).toEqual(pin);
+      }
+      for (const state of ["suspended", "archived"]) {
+        row.publication_state = state;
+        expect(await read()).toBeNull();
+      }
+      row.publication_state = "published";
+      destination.modules.map = false;
+      expect(await read()).toBeNull();
+      destination.modules.map = true;
+      row.published_revision++;
+      expect(await read()).toBeNull();
+      row.published_revision--;
+      doc.version++;
+      expect(await read()).toBeNull();
+      const {
+        editorialRevision,
+        osmVersion,
+        publishedRevision,
+        publishedRevisionId,
+        ...key
+      } = selection;
+      const revoke = { ...key, mode: "revoke", expectedRevision: 1 };
+      expect((await send(revoke, "revoke-1")).statusCode).toBe(200);
+      expect((await send(revoke, "revoke-1")).statusCode).toBe(200);
+      expect(writes()).toBe(2);
+      expect(await read()).toBeNull();
+      expect(JSON.parse((await send(selection, "verify-1")).body)).toEqual({
+        linkRevision: 1,
+      });
+      expect(await read()).toBeNull();
+      expect(writes()).toBe(2);
+      expect(outcomes.map((e) => e.result)).toEqual([
+        "success",
+        "unchanged",
+        "success",
+      ]);
+    },
+  );
+  it("rejects foreign owner tuples and stale publication or editorial pins", async () => {
+    const { send, selection, writes, outcomes } = await chain("itacare");
+    for (const [delta, status] of [
+      [{ destinationId: "ilheus" }, 403],
+      [{ placeId: "other" }, 409],
+      [{ businessId: "other" }, 409],
+      [{ expectedRevision: 4 }, 409],
+      [{ publishedRevision: 15 }, 409],
+      [{ editorialRevision: 2 }, 409],
+      [{ osmVersion: 8 }, 409],
+      [{ documentId: "other" }, 409],
+    ]) {
+      expect((await send({ ...selection, ...delta })).statusCode).toBe(status);
+    }
+    expect(writes()).toBe(0);
+    expect(outcomes).toHaveLength(0);
+  });
+  it.each([
+    ["reject-attempt", 503],
+    ["reject-outcome", 503],
+    ["revoked", 403],
+  ])(
+    "leaves no link or committed success after %s",
+    async (scenario, status) => {
+      const { send, selection, writes, outcomes } = await chain(
+        "ilheus",
+        scenario,
+      );
+      const result = await send(selection, "attempt1");
+      expect(result.statusCode, result.body).toBe(status);
+      expect(writes()).toBe(0);
+      expect(outcomes).toHaveLength(0);
+    },
+  );
 });
 
 it("blocks all steps before mutations if the Business inventory cannot be proven", async () => {

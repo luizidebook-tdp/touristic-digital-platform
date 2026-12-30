@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { hashPassword } from "@touristic/auth-server";
 import { createAuthApi } from "./auth-api.mjs";
@@ -102,6 +102,8 @@ function fixture(session = platformOwner, options = {}) {
       return options.rawOwner?.(request) ?? null;
     },
     authorizeMutation() {
+      if (options.rejectOrigin)
+        return { allowed: false, reason: "cross_origin_request" };
       if (options.rejectContentCsrf)
         return { allowed: false, reason: "invalid_csrf" };
       return { allowed: true };
@@ -227,6 +229,7 @@ function fixture(session = platformOwner, options = {}) {
     api: createAdminApi({
       authApi,
       platformOperations,
+      osmLinkRuntime: options.osmLinkRuntime,
       getEnvironmentValue(key) {
         if (key === "NODE_ENV") {
           return options.production ? "production" : "development";
@@ -2347,7 +2350,10 @@ describe("Control Center generic domain mutation audit", () => {
       },
     };
     const { api } = fixture(platformOwner, {
-      domainAdapters: { content: contentAdapter },
+      domainAdapters: {
+        content: contentAdapter,
+        businesses: { listOsmLinkOutcomes: async () => [] },
+      },
     });
     const mutationResponse = responseRecorder();
 
@@ -2477,7 +2483,10 @@ async function realSupportFixture(durable = false) {
     },
     domainAdapters: {
       content: { handle: async () => ownerCalls.push("content") },
-      businesses: { handle: async () => ownerCalls.push("businesses") },
+      businesses: {
+        handle: async () => ownerCalls.push("businesses"),
+        listOsmLinkOutcomes: async () => [],
+      },
     },
   });
   async function call(
@@ -2930,4 +2939,295 @@ it("keeps owner access internal and audits only fixed guard denial projections",
     const response = await post(`/api/admin/v1/business-access/${suffix}`, {});
     expect(response.statusCode).toBe(404);
   }
+});
+
+describe("personal OSM link endpoint", () => {
+  const target = "businesses/osm-link";
+  const base = {
+    destinationId: "ilheus",
+    placeId: "unit",
+    businessId: "shop",
+    documentId: "doc-1",
+    mode: "verify",
+    locale: "pt-br",
+    sourceReference: "osm:node:900000000000001",
+    expectedRevision: 0,
+    publishedRevision: 16,
+    publishedRevisionId: "unit:r16",
+    editorialRevision: 1,
+    osmVersion: 7,
+    reason: "Synthetic editorial review",
+  };
+  const staging = () => ({
+    argv: ["node", "/app/apps/morro-digital-platform/tooling/dev-server.mjs"],
+    env: {
+      RENDER: "true",
+      IS_PULL_REQUEST: "false",
+      RENDER_SERVICE_ID: "srv-da4hb6c9v7es7386ttt0",
+      RENDER_EXTERNAL_HOSTNAME: "morro-digital-v2-staging.onrender.com",
+      RENDER_SERVICE_TYPE: "web",
+      RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+      OSM_LINK_WRITES_ENABLED: "true",
+    },
+  });
+  async function client(
+    businesses,
+    scenario = "ok",
+    osmLinkRuntime = staging(),
+  ) {
+    const decisions = new Map();
+    const actor = { ...platformOwner };
+    const options = {
+      osmLinkRuntime,
+      domainAdapters: {
+        businesses: {
+          ...businesses,
+          ...(scenario === "no-outcome"
+            ? {}
+            : { listOsmLinkOutcomes: async () => [] }),
+        },
+      },
+      auditStore: {
+        durability: () =>
+          scenario === "volatile"
+            ? "runtime-projection-only"
+            : "mysql-append-only",
+        append: vi.fn(),
+      },
+      claimAdminMutationReplay({ idempotencyKey, requestFingerprint }) {
+        if (decisions.has(idempotencyKey))
+          return decisions.get(idempotencyKey) === requestFingerprint
+            ? "replay"
+            : "conflict";
+        decisions.set(idempotencyKey, requestFingerprint);
+        return "claimed";
+      },
+    };
+    const { api } = fixture(actor, options);
+    let cookie = "";
+    async function send(
+      body,
+      idempotencyKey,
+      path = target,
+      method = "POST",
+      type = "application/json",
+    ) {
+      const route = "/api/admin/v1/" + path;
+      const response = responseRecorder();
+      await api.handle(
+        request(route, {
+          method,
+          body,
+          idempotencyKey,
+          headers: { "content-type": type, cookie },
+        }),
+        response,
+        new URL("http://localhost" + route),
+      );
+      return response;
+    }
+    if (scenario !== "no-step") {
+      const step = await send(
+        { password: "fixture-secret" },
+        undefined,
+        "step-up",
+      );
+      cookie = step.headers.get("set-cookie").split(";")[0];
+    }
+    if (scenario === "support") {
+      const support = await send(
+        { effectiveUserId: "business-owner", reason: base.reason },
+        undefined,
+        "support/session",
+      );
+      cookie += "; " + support.headers.get("set-cookie").split(";")[0];
+      options.orphanedSupport = true;
+    }
+    if (scenario === "admin") actor.role = "PLATFORM_ADMIN";
+    if (scenario === "expired") actor.expiresAt = 1;
+    options.rejectContentCsrf = scenario === "csrf";
+    options.rejectOrigin = scenario === "origin";
+    return { send, decisions };
+  }
+  it.each([
+    ["OSM_LINK_WRITES_ENABLED", undefined],
+    ["OSM_LINK_WRITES_ENABLED", "false"],
+    ["OSM_LINK_WRITES_ENABLED", " true "],
+    ["RENDER_SERVICE_NAME", "morro-digital-v2"],
+    ["RENDER_SERVICE_ID", "other"],
+    ["IS_PULL_REQUEST", "true"],
+  ])(
+    "keeps both OSM modes readback-only before claim for %s=%s",
+    async (key, value) => {
+      const scope = staging();
+      scope.env[key] = value;
+      const changeOsmLink = vi.fn(async (_, owner) => {
+        if (!owner.readbackOnly) return 2;
+        throw new Error("OSM_LINK_CONFLICT");
+      });
+      const { send, decisions } = await client({ changeOsmLink }, "ok", scope);
+      const revoke = { ...base, mode: "revoke" };
+      for (const field of [
+        "publishedRevision",
+        "publishedRevisionId",
+        "editorialRevision",
+        "osmVersion",
+      ])
+        delete revoke[field];
+      for (const body of [base, revoke]) {
+        const res = await send(body, "paused-operation");
+        expect(res.statusCode).toBe(503);
+        expect(JSON.parse(res.body)).toEqual({ error: "OSM_LINK_UNAVAILABLE" });
+      }
+      expect(decisions.has("paused-operation")).toBe(false);
+      expect(changeOsmLink).toHaveBeenCalledTimes(2);
+      for (const [, owner] of changeOsmLink.mock.calls)
+        expect(owner.readbackOnly).toBe(true);
+    },
+  );
+  it("recovers an uncertain outcome with the gate closed without a new claim or write", async () => {
+    const scope = staging();
+    const writes = vi.fn();
+    let operation;
+    const changeOsmLink = async (_, owner) => {
+      if (owner.readbackOnly) {
+        if (owner.operation !== operation) throw new Error("OSM_LINK_CONFLICT");
+        return 4;
+      }
+      writes();
+      operation = owner.operation;
+      throw new Error("OSM_LINK_COMMIT_UNKNOWN");
+    };
+    const { send, decisions } = await client({ changeOsmLink }, "ok", scope);
+    const key = "uncertain-link";
+    expect(JSON.parse((await send(base, key)).body).error).toBe(
+      "OSM_LINK_COMMIT_UNKNOWN",
+    );
+    expect(decisions.delete(key)).toBe(true);
+    scope.env.OSM_LINK_WRITES_ENABLED = "false";
+    const result = await send(base, key);
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ linkRevision: 4 });
+    expect((await send({ ...base, placeId: "foreign" }, key)).statusCode).toBe(
+      503,
+    );
+    expect(decisions.has(key)).toBe(false);
+    expect(writes).toHaveBeenCalledOnce();
+  });
+  it("rechecks the server gate on the final Business authorization before commit", async () => {
+    const scope = staging();
+    const commit = vi.fn();
+    const changeOsmLink = async (_, owner) => {
+      expect(owner.stepUpContext(owner.request, owner.actor)).toBeTruthy();
+      scope.env.OSM_LINK_WRITES_ENABLED = "false";
+      owner.stepUpContext(owner.request, owner.actor);
+      commit();
+      return 1;
+    };
+    const { send } = await client({ changeOsmLink }, "ok", scope);
+    expect((await send(base)).statusCode).toBe(503);
+    expect(commit).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["support", 403],
+    ["admin", 403],
+    ["expired", 403],
+    ["no-step", 403],
+    ["csrf", 403],
+    ["origin", 403],
+    ["volatile", 503],
+    ["no-outcome", 503],
+  ])("denies %s before any business access", async (scenario, status) => {
+    const changeOsmLink = vi.fn();
+    const { send } = await client({ changeOsmLink }, scenario);
+    expect((await send(base)).statusCode).toBe(status);
+    expect(changeOsmLink).not.toHaveBeenCalled();
+  });
+  it("refuses contextual fallback, invalid inputs, unclaimed or conflicting keys", async () => {
+    const changeOsmLink = vi.fn().mockResolvedValue(1);
+    const { send } = await client({ changeOsmLink });
+    for (const delta of [
+      { reason: " " },
+      { reason: "Bearer synthetic" },
+      { actor: platformOwner },
+      { owner: true },
+      { provider: "legacy" },
+      { sourceReference: "osm:way:42" },
+      { expectedRevision: -1 },
+      { placeId: "unit " },
+      { mode: "revoke" },
+      { publishedRevision: 0 },
+    ])
+      expect((await send({ ...base, ...delta })).statusCode).toBe(400);
+    expect((await send(base, null)).statusCode).toBe(400);
+    expect(
+      (await send(base, undefined, target + "?placeId=other")).statusCode,
+    ).toBe(400);
+    expect((await send(base, undefined, target, "GET")).statusCode).toBe(405);
+    expect(
+      (await send(base, undefined, target, "POST", "text/plain")).statusCode,
+    ).toBe(400);
+    expect(changeOsmLink).not.toHaveBeenCalled();
+    expect((await send(base, "same-key")).statusCode).toBe(200);
+    expect(
+      (await send({ ...base, destinationId: "itacare" }, "same-key"))
+        .statusCode,
+    ).toBe(409);
+    expect(changeOsmLink).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Business link audit union", () => {
+  async function list(role, local) {
+    const listOsmLinkOutcomes = vi.fn(local);
+    const { api } = fixture(
+      { ...platformOwner, role },
+      {
+        domainAdapters: local ? { businesses: { listOsmLinkOutcomes } } : {},
+        auditStore: {
+          durability: () => "mysql-append-only",
+          append: vi.fn(),
+          list: async () => [
+            { id: "9", timestamp: "2026-01-01T01:01:00+01:00" },
+            { id: "8", timestamp: "2025-12-31T23:00:00Z" },
+          ],
+        },
+      },
+    );
+    const path = "/api/admin/v1/audit?limit=2";
+    const response = responseRecorder();
+    await api.handle(
+      request(path),
+      response,
+      new URL("http://localhost" + path),
+    );
+    return { response, listOsmLinkOutcomes };
+  }
+  it("merges bounded UTC outcomes only with audit.read", async () => {
+    const local = async () => [
+      { id: "business:link", timestamp: "2026-01-01T00:02:00Z" },
+    ];
+    const { response, listOsmLinkOutcomes } = await list("AUDITOR", local);
+    expect(response.statusCode).toBe(200);
+    expect(listOsmLinkOutcomes).toHaveBeenCalledWith(2);
+    expect(JSON.parse(response.body).entries.map((e) => e.id)).toEqual([
+      "business:link",
+      "auth:9",
+    ]);
+    const denied = await list("BUSINESS_OWNER", local);
+    expect(denied.response.statusCode).toBe(403);
+    expect(denied.listOsmLinkOutcomes).not.toHaveBeenCalled();
+  });
+  it("does not list Auth alone without the Business reader", async () => {
+    expect((await list("AUDITOR", null)).response.statusCode).toBe(503);
+  });
+  it("does not silently show partial audit during Business outage", async () => {
+    const { response } = await list("PLATFORM_OWNER", async () => {
+      throw new Error("fixture");
+    });
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({
+      error: "ADMIN_AUDIT_UNAVAILABLE",
+    });
+  });
 });

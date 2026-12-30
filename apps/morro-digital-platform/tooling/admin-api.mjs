@@ -14,7 +14,19 @@ import {
 } from "@touristic/auth";
 import { parseCookies } from "@touristic/auth-server";
 
+import { isOsmSourceStaging } from "../../../tooling/render/osm-source-overlay-runtime.mjs";
+
+// Shared with the OSM access inspector. Only the server process is authoritative.
+export function osmLinkWritesEnabled({ env, argv } = process) {
+  return (
+    env.OSM_LINK_WRITES_ENABLED === "true" &&
+    env.RENDER_SERVICE_NAME === "morro-digital-v2-staging" &&
+    isOsmSourceStaging(env, argv[1])
+  );
+}
+
 const adminPrefix = "/api/admin/v1";
+const osmLinkPath = `${adminPrefix}/businesses/osm-link`;
 const supportCookieName = "md_control_support";
 const supportTtlSeconds = 30 * 60;
 const stepUpCookieName = "md_control_step_up";
@@ -334,6 +346,7 @@ export function createAdminApi({
   platformOperations,
   getEnvironmentValue = (key) => process.env[key] ?? "",
   domainAdapters = {},
+  osmLinkRuntime = process,
   resolveOsmDraftPlan,
   provisionOsmDraft,
   auditStore = createRuntimeAuditStore(),
@@ -359,6 +372,7 @@ export function createAdminApi({
     throw new Error("CONTROL_CENTER_OPERATIONS_BOUNDARY_REQUIRED");
   }
 
+  const writesEnabled = () => osmLinkWritesEnabled(osmLinkRuntime);
   const production = getEnvironmentValue("NODE_ENV") === "production";
   const supportSecret = String(
     getEnvironmentValue("CONTROL_CENTER_SUPPORT_SECRET") ||
@@ -553,6 +567,175 @@ export function createAdminApi({
     return { ...result, osmAuditComplete: true };
   }
 
+  async function handleOsmLink(request, response, actor, claim) {
+    const forbidden = async () => {
+      await audit(
+        request,
+        actor,
+        {
+          action: "control-center.places.osm-link",
+          result: "denied",
+          reason: "personal_owner_step_up_required",
+        },
+        null,
+        { omitRequestMetadata: true },
+      );
+      json(response, 403, { error: "OSM_LINK_FORBIDDEN" });
+    };
+    if (
+      !claim ||
+      !actor.subject ||
+      !actor.sessionId ||
+      actor.subject !== claim.subject ||
+      actor.sessionId !== claim.sessionId ||
+      canonicalAuthRole(actor.role) !== "PLATFORM_OWNER" ||
+      !["content.manage", "system.manage"].every(
+        (c) => authorizeCapability(actor, c, { mutation: true }).allowed,
+      ) ||
+      !Number.isSafeInteger(actor.expiresAt) ||
+      actor.expiresAt <= Math.floor(Date.now() / 1000) ||
+      supportSecret.length < 32 ||
+      signedSupportSession(request, actor) ||
+      !stepUpContext(request, actor)
+    )
+      return forbidden();
+
+    const body = claim.body;
+    const string = (value, pattern) =>
+      typeof value === "string" && pattern.test(value);
+    const unit = /^[a-z0-9][a-z0-9_-]{0,159}$/u;
+    const positive = (v) => Number.isSafeInteger(v) && v > 0;
+    const pins = [
+      "publishedRevision",
+      "publishedRevisionId",
+      "osmVersion",
+      "editorialRevision",
+    ];
+    const verify = body?.mode === "verify";
+    const allowed = [
+      "mode",
+      "reason",
+      "businessId",
+      "placeId",
+      "destinationId",
+      "locale",
+      "documentId",
+      "sourceReference",
+      "expectedRevision",
+      ...(verify ? pins : []),
+    ];
+    if (
+      !body ||
+      (!verify && body.mode !== "revoke") ||
+      Object.keys(body).some((k) => !allowed.includes(k)) ||
+      !allowed.every((k) => Object.hasOwn(body, k)) ||
+      typeof body.reason !== "string" ||
+      safeReason(body.reason) !== body.reason ||
+      /(?:authorization|bearer|cookie|password|senha|secret|token|api[_-]?key|https?:\/\/|[a-f0-9]{64})/iu.test(
+        body.reason,
+      ) ||
+      !string(body.placeId, unit) ||
+      !string(body.businessId, unit) ||
+      !string(body.destinationId, /^[a-z0-9]+(?:-[a-z0-9]+)*$/u) ||
+      body.destinationId.length > 120 ||
+      !string(body.sourceReference, /^osm:node:[1-9][0-9]{0,15}$/u) ||
+      !string(body.locale, /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u) ||
+      body.locale.length > 40 ||
+      !string(body.documentId, /^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u) ||
+      !Number.isSafeInteger(body.expectedRevision) ||
+      body.expectedRevision < 0 ||
+      body.expectedRevision >= 0xffffffff ||
+      (verify &&
+        (!positive(body.publishedRevision) ||
+          !positive(body.editorialRevision) ||
+          !positive(body.osmVersion) ||
+          !string(body.publishedRevisionId, /^[a-zA-Z0-9:_-]{1,220}$/u)))
+    )
+      return json(response, 400, { error: "OSM_LINK_INVALID" });
+    const { reason, ...key } = body;
+    const event = {
+      action: "control-center.places.osm-link",
+      entityType: "place",
+      entityId: key.placeId,
+      tenantId: key.businessId,
+      reason,
+    };
+    const record = (live, result, state) =>
+      audit(
+        request,
+        live,
+        { ...event, result, newState: state },
+        key.destinationId,
+        { omitRequestMetadata: true },
+      );
+    // Auth-only appendOn cannot join a Business transaction. Never fall back
+    // to the telemetry projection or a second, independently committed write.
+    const available = () =>
+      auditStore.durability?.() === "mysql-append-only" &&
+      typeof domainAdapters.businesses?.listOsmLinkOutcomes === "function";
+    if (
+      !available() ||
+      (!claim.readbackOnly && !writesEnabled()) ||
+      typeof domainAdapters.businesses?.changeOsmLink !== "function"
+    )
+      return json(response, 503, { error: "OSM_LINK_UNAVAILABLE" });
+    try {
+      const linkRevision = await domainAdapters.businesses.changeOsmLink(
+        Object.freeze({ ...key, provider: "openstreetmap" }),
+        Object.freeze({
+          request,
+          actor,
+          authApi,
+          auditStore,
+          // Business reauthorizes under the row lock and immediately before commit.
+          stepUpContext(req, live) {
+            if (!claim.readbackOnly && !writesEnabled())
+              throw new Error("OSM_LINK_UNAVAILABLE");
+            return stepUpContext(req, live);
+          },
+          reason,
+          operation: claim.operation,
+          readbackOnly: claim.readbackOnly,
+          delegated: (req, live) => signedSupportSession(req, live) !== null,
+          async audit(_req, live, entry) {
+            if (
+              claim.readbackOnly ||
+              !writesEnabled() ||
+              !available() ||
+              !(await record(live, "attempt", entry.newState))
+            )
+              throw new Error("OSM_LINK_AUDIT_UNAVAILABLE");
+            return true;
+          },
+        }),
+      );
+      return json(response, 200, { linkRevision });
+    } catch (error) {
+      const code =
+        claim.paused && error?.message === "OSM_LINK_CONFLICT"
+          ? "OSM_LINK_UNAVAILABLE"
+          : error?.message;
+      const status =
+        code === "OSM_LINK_FORBIDDEN"
+          ? 403
+          : code === "OSM_LINK_INVALID"
+            ? 400
+            : ["OSM_LINK_CONFLICT", "OSM_LINK_UNVERIFIED"].includes(code)
+              ? 409
+              : 503;
+      const unknown = code === "OSM_LINK_COMMIT_UNKNOWN";
+      const logged = await record(
+        actor,
+        unknown ? "unknown" : status === 503 ? "unavailable" : "denied",
+        { operation: claim.operation, expectedRevision: key.expectedRevision },
+      );
+      if (unknown) return json(response, 503, { error: code });
+      if (!logged || status === 503)
+        return json(response, 503, { error: "OSM_LINK_UNAVAILABLE" });
+      return json(response, status, { error: code });
+    }
+  }
+
   async function enforceAdminMutationRateLimit(request, response, requestUrl) {
     if (safeAdminMethods.has(request.method)) return true;
 
@@ -671,14 +854,18 @@ export function createAdminApi({
       requestUrl.pathname === `${adminPrefix}/content` &&
       Object.hasOwn(body ?? {}, "mode");
     const fingerprint = adminMutationFingerprint(request, requestUrl, body);
+    // During a freeze the same signed-in owner may still recover an exact
+    // receipt, even after the Auth replay TTL. Never claim a new key here.
+    const paused = requestUrl.pathname === osmLinkPath && !writesEnabled();
     let decision;
     try {
-      decision = await authApi.claimAdminMutationReplay(
-        actor.subject,
-        idempotencyKey,
-        fingerprint,
-        { ttlMs: adminMutationReplayTtlMs },
-      );
+      if (!paused)
+        decision = await authApi.claimAdminMutationReplay(
+          actor.subject,
+          idempotencyKey,
+          fingerprint,
+          { ttlMs: adminMutationReplayTtlMs },
+        );
     } catch (error) {
       await audit(request, actor, {
         action: "control-center.mutation.replay_guard",
@@ -694,6 +881,27 @@ export function createAdminApi({
       return Object.freeze({ allowed: false, request });
     }
 
+    if (
+      requestUrl.pathname === osmLinkPath &&
+      (paused || decision === "claimed" || decision === "replay")
+    ) {
+      return Object.freeze({
+        allowed: true,
+        request,
+        osmLink: Object.freeze({
+          body,
+          subject: actor.subject,
+          sessionId: actor.sessionId,
+          operation: createHash("sha256")
+            .update(
+              JSON.stringify([actor.subject, idempotencyKey, fingerprint]),
+            )
+            .digest("hex"),
+          paused,
+          readbackOnly: paused || decision === "replay",
+        }),
+      });
+    }
     if (decision === "claimed") {
       return Object.freeze({
         allowed: true,
@@ -2531,6 +2739,17 @@ export function createAdminApi({
         return;
       }
 
+      if (pathname === osmLinkPath) {
+        if (request.method !== "POST")
+          return json(response, 405, { error: "METHOD_NOT_ALLOWED" });
+        if (
+          requestUrl.search ||
+          !/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(
+            firstHeader(request.headers?.["content-type"]),
+          )
+        )
+          return json(response, 400, { error: "OSM_LINK_INVALID" });
+      }
       const replayGuard = await enforceAdminMutationReplayGuard(
         request,
         response,
@@ -2794,10 +3013,43 @@ export function createAdminApi({
       if (pathname === `${adminPrefix}/audit`) {
         const actor = await requireCapability(request, response, "audit.read");
         if (!actor) return;
-        json(response, 200, {
-          durability: auditStore.durability?.() ?? "runtime-projection-only",
-          entries: await auditStore.list(requestUrl.searchParams.get("limit")),
-        });
+        const limit = Math.max(
+          1,
+          Math.min(
+            250,
+            Math.floor(Number(requestUrl.searchParams.get("limit")) || 100),
+          ),
+        );
+        try {
+          const durability =
+            auditStore.durability?.() ?? "runtime-projection-only";
+          const reader = domainAdapters.businesses?.listOsmLinkOutcomes;
+          if (typeof reader !== "function")
+            throw new Error("ADMIN_AUDIT_UNAVAILABLE");
+          const [auth, local] = await Promise.all([
+            auditStore.list(limit),
+            reader(limit),
+          ]);
+          if (!Array.isArray(local)) throw new Error("ADMIN_AUDIT_UNAVAILABLE");
+          const entries = [
+            ...auth.map((entry, i) => ({
+              ...entry,
+              id: "auth:" + (entry.id ?? i),
+            })),
+            ...local,
+          ];
+          for (const entry of entries)
+            if (!Number.isFinite(Date.parse(entry.timestamp)))
+              throw new Error("ADMIN_AUDIT_UNAVAILABLE");
+          entries.sort(
+            (a, b) =>
+              Date.parse(b.timestamp) - Date.parse(a.timestamp) ||
+              b.id.localeCompare(a.id),
+          );
+          json(response, 200, { durability, entries: entries.slice(0, limit) });
+        } catch {
+          json(response, 503, { error: "ADMIN_AUDIT_UNAVAILABLE" });
+        }
         return;
       }
 
@@ -2886,6 +3138,8 @@ export function createAdminApi({
             return;
           }
         }
+        if (pathname === osmLinkPath)
+          return handleOsmLink(request, response, actor, replayGuard.osmLink);
         const support = supportContext(request, actor);
         if (mutation) {
           const attemptAudited = await audit(
