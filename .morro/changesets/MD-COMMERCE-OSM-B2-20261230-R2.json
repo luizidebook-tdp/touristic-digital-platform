@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-OSM-B2-20261230-R2",
   "objective": "gate-owner-only-osm-place-links-and-audit-by-destination-with-default-off-writes-and-login-contrast",
-  "baseSha": "a863466ff86c4d09e0784437184e57644f802611",
-  "branch": "feat/commerce-osm-b2-20261230-r2",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "a033aea7a78cc3cc08a2375b5edde6c7dd993e36",
+  "branch": "chore/retire-commerce-osm-b2-r2-693",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
