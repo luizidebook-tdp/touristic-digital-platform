@@ -580,17 +580,19 @@ export function getV1ExploreUiCopy(locale: AssistantLocale = "pt") {
       mapCategoryError: (reason: string) =>
         `Não foi possível exibir esta categoria: ${reason}`,
       categoryAria: (label: string, count: number) =>
-        `${label}, ${count} locais`,
-      filtersPrompt: (label: string, count: number) =>
-        `${label}: encontrei ${count} locais. Como você quer filtrar?`,
+        `${label}, ${count} ${count === 1 ? "local" : "locais"}`,
+      filtersPrompt: (label: string, count: number, empty = false) =>
+        empty
+          ? "Nenhum local disponível nesta categoria no catálogo. Volte para escolher outra categoria."
+          : `${label}: encontrei ${count} ${count === 1 ? "local" : "locais"}. Como você quer filtrar?`,
       allPrompt: (label: string, count: number) =>
-        `${label}: encontrei ${count} opções. Escolha um local para ver os detalhes.`,
+        `${label}: encontrei ${count} ${count === 1 ? "opção" : "opções"}. Escolha um local para ver os detalhes.`,
       nearbyPrompt: (label: string, count: number) =>
         `${label}: estes são os ${count} locais mais próximos de você.`,
       geoFallback: (label: string, count: number) =>
         `Não consegui obter sua localização. Mostrando ${count} opções de ${label}.`,
       filterFound: (label: string, count: number, filter: string) =>
-        `${label}: encontrei ${count} opção(ões) para ${filter}.`,
+        `${label}: encontrei ${count} ${count === 1 ? "opção" : "opções"} para ${filter}.`,
       filterFallback: (count: number, filter: string) =>
         `Não encontrei correspondência exata para ${filter}. Mostrando todos os ${count} locais.`,
       chooseOther: (label: string) =>
@@ -607,8 +609,10 @@ export function getV1ExploreUiCopy(locale: AssistantLocale = "pt") {
         `Unable to display this category: ${reason}`,
       categoryAria: (label: string, count: number) =>
         `${label}, ${count} places`,
-      filtersPrompt: (label: string, count: number) =>
-        `${label}: I found ${count} places. How would you like to filter them?`,
+      filtersPrompt: (label: string, count: number, empty = false) =>
+        empty
+          ? "No places are available in this catalog category. Go back to choose another category."
+          : `${label}: I found ${count} places. How would you like to filter them?`,
       allPrompt: (label: string, count: number) =>
         `${label}: I found ${count} options. Choose a place to see the details.`,
       nearbyPrompt: (label: string, count: number) =>
@@ -633,8 +637,10 @@ export function getV1ExploreUiCopy(locale: AssistantLocale = "pt") {
         `No fue posible mostrar esta categoría: ${reason}`,
       categoryAria: (label: string, count: number) =>
         `${label}, ${count} lugares`,
-      filtersPrompt: (label: string, count: number) =>
-        `${label}: encontré ${count} lugares. ¿Cómo quieres filtrarlos?`,
+      filtersPrompt: (label: string, count: number, empty = false) =>
+        empty
+          ? "No hay lugares disponibles en esta categoría del catálogo. Vuelve para elegir otra categoría."
+          : `${label}: encontré ${count} lugares. ¿Cómo quieres filtrarlos?`,
       allPrompt: (label: string, count: number) =>
         `${label}: encontré ${count} opciones. Elige un lugar para ver los detalles.`,
       nearbyPrompt: (label: string, count: number) =>
@@ -659,8 +665,10 @@ export function getV1ExploreUiCopy(locale: AssistantLocale = "pt") {
         `לא ניתן להציג קטגוריה זו: ${reason}`,
       categoryAria: (label: string, count: number) =>
         `${label}, ${count} מקומות`,
-      filtersPrompt: (label: string, count: number) =>
-        `${label}: מצאתי ${count} מקומות. איך תרצה לסנן?`,
+      filtersPrompt: (label: string, count: number, empty = false) =>
+        empty
+          ? "אין מקומות זמינים בקטגוריה זו בקטלוג. חזרו לבחירת קטגוריה אחרת."
+          : `${label}: מצאתי ${count} מקומות. איך תרצה לסנן?`,
       allPrompt: (label: string, count: number) =>
         `${label}: מצאתי ${count} אפשרויות. בחר מקום כדי לראות פרטים.`,
       nearbyPrompt: (label: string, count: number) =>

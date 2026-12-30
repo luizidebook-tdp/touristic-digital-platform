@@ -213,6 +213,8 @@ export function installExploreMapViewportV1({
         ))
     )
       return;
+    if (mapElement.dataset.exploreCameraOwner === "source-detail")
+      mapElement.dataset.exploreCameraOwner = "source-manual";
     manualGeneration = mapElement.dataset.exploreDatasetGeneration;
   };
   const gestures = ["wheel", "pointermove", "dblclick", "keydown"];
@@ -418,6 +420,244 @@ export function installExploreMapViewportV1({
       assistantObserver?.disconnect();
       dockObserver?.disconnect();
       document.defaultView?.removeEventListener("resize", scheduleReframe);
+    },
+  });
+}
+
+type ExploreCameraPadding = Readonly<{
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}>;
+
+type ExploreCameraMap = MapboxGlMapLike & {
+  getPadding?(): ExploreCameraPadding;
+  setPadding?(padding: ExploreCameraPadding): void;
+  getPitch?(): number;
+  getBearing?(): number;
+  stop?(): void;
+  jumpTo?(options: {
+    center: [number, number];
+    zoom: number;
+    pitch?: number;
+    bearing?: number;
+    padding?: ExploreCameraPadding;
+  }): void;
+};
+
+/** Keeps the pre-detail camera within one map, dataset and interaction owner. */
+export function createExploreCameraReturn({
+  document,
+  read,
+}: {
+  document: Document;
+  read: () => {
+    map: ExploreCameraMap | undefined;
+    dataset: number;
+    interaction: number;
+    detail: boolean;
+    blocked: boolean;
+    destroyed: boolean;
+  };
+}) {
+  let epoch = 0;
+  let closed = false;
+  let saved:
+    | {
+        map: ExploreCameraMap;
+        dataset: number;
+        camera: {
+          center: [number, number];
+          zoom: number;
+          pitch?: number;
+          bearing?: number;
+          padding?: ExploreCameraPadding;
+        };
+      }
+    | undefined;
+  const owner = (value: string): void => {
+    document
+      .getElementById("map")
+      ?.setAttribute("data-explore-camera-owner", value);
+  };
+  const invalidate = (next = "dataset"): void => {
+    epoch += 1;
+    saved = undefined;
+    if (!closed) owner(next);
+  };
+  const Observer = document.defaultView?.MutationObserver;
+  const observer = Observer
+    ? new Observer((records) => {
+        if (
+          ["navigation", "tour"].includes(
+            document.body?.dataset.mdMode ?? "",
+          ) ||
+          records.some((record) =>
+            ["navigation", "tour"].includes(record.oldValue ?? ""),
+          )
+        )
+          invalidate("external");
+      })
+    : null;
+  if (document.body)
+    observer?.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["data-md-mode"],
+      attributeOldValue: true,
+    });
+  const capture = (state: ReturnType<typeof read>): typeof saved => {
+    const map = state.map;
+    if (state.blocked || state.destroyed || !map) return;
+    try {
+      const center = map.getCenter?.();
+      const zoom = map.getZoom?.();
+      if (
+        !center ||
+        !Number.isFinite(center.lng) ||
+        !Number.isFinite(center.lat) ||
+        typeof zoom !== "number" ||
+        !Number.isFinite(zoom)
+      )
+        return;
+      const pitch = map.getPitch?.(),
+        bearing = map.getBearing?.();
+      if (
+        (pitch !== undefined && !Number.isFinite(pitch)) ||
+        (bearing !== undefined && !Number.isFinite(bearing))
+      )
+        return;
+      const padding = map.getPadding?.();
+      if (
+        padding &&
+        ![padding.top, padding.bottom, padding.left, padding.right].every(
+          (value) => Number.isFinite(value) && value >= 0,
+        )
+      )
+        return;
+      return {
+        map,
+        dataset: state.dataset,
+        camera: {
+          center: [center.lng, center.lat],
+          zoom,
+          ...(pitch === undefined ? {} : { pitch }),
+          ...(bearing === undefined ? {} : { bearing }),
+          ...(padding === undefined ? {} : { padding: { ...padding } }),
+        },
+      };
+    } catch {
+      // A provider that cannot report its camera cannot establish a snapshot.
+    }
+  };
+  const jump = (expected: NonNullable<typeof saved>) => {
+    try {
+      const map = expected.map;
+      if (!map.jumpTo && !map.flyTo && !map.setZoom) return false;
+      map.stop?.();
+      if (map.jumpTo) map.jumpTo(expected.camera);
+      else if (map.flyTo) map.flyTo({ ...expected.camera, duration: 0 });
+      else {
+        if (!map.setZoom) return false;
+        if (expected.camera.padding) {
+          if (!map.setPadding) return false;
+          map.setPadding(expected.camera.padding);
+        }
+        map.setCenter(expected.camera.center);
+        map.setZoom(expected.camera.zoom);
+      }
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return Object.freeze({
+    // A discovery sheet may cover a canonical detail. Keep its return independent.
+    overlay(frame: (map: ExploreCameraMap) => void) {
+      const state = read();
+      const snapshot = capture(state);
+      const { interaction, detail } = state;
+      const element = document.getElementById("map");
+      if (closed || !snapshot || !element) return;
+      const previous = element.dataset.exploreCameraOwner;
+      const token = ++epoch;
+      owner("source-detail");
+      const release = (restore: boolean) => {
+        if (closed || epoch !== token) return;
+        const current = read();
+        const active = element.dataset.exploreCameraOwner;
+        if (active !== "source-detail" && active !== "source-manual") return;
+        ++epoch;
+        owner(previous ?? "dataset");
+        if (
+          restore &&
+          active === "source-detail" &&
+          !current.blocked &&
+          !current.destroyed &&
+          current.map === snapshot.map &&
+          current.dataset === snapshot.dataset &&
+          current.interaction === interaction &&
+          current.detail === detail
+        )
+          jump(snapshot);
+      };
+      try {
+        snapshot.map.stop?.();
+        frame(snapshot.map);
+      } catch {
+        release(true);
+        return;
+      }
+      return release;
+    },
+    invalidate,
+    generation: () => epoch,
+    select(alreadyDetail: boolean): void {
+      if (closed) return;
+      const state = read();
+      if (!alreadyDetail) {
+        invalidate("detail");
+        saved = capture(state);
+      }
+      owner("detail");
+    },
+    restore(work: Promise<void>): Promise<boolean> {
+      if (closed) return Promise.resolve(false);
+      owner("restore");
+      const expectedEpoch = epoch,
+        expected = saved,
+        interaction = read().interaction;
+      return work.then(
+        () => {
+          const state = read();
+          if (
+            closed ||
+            state.destroyed ||
+            state.blocked ||
+            state.detail ||
+            epoch !== expectedEpoch ||
+            !expected ||
+            saved !== expected ||
+            state.interaction !== interaction ||
+            state.map !== expected.map ||
+            state.dataset !== expected.dataset
+          )
+            return false;
+          if (!jump(expected)) return false;
+          saved = undefined;
+          return true;
+        },
+        () => false,
+      );
+    },
+    destroy(): void {
+      closed = true;
+      invalidate();
+      observer?.disconnect();
+      document
+        .getElementById("map")
+        ?.removeAttribute("data-explore-camera-owner");
     },
   });
 }

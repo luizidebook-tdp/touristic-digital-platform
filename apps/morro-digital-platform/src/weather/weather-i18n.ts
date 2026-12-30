@@ -7,6 +7,7 @@ export type WeatherLocale = TourLocale;
 
 export interface WeatherPresentationCopy {
   readonly widgetOpenLabel: string;
+  readonly noForecast: string;
   readonly clickHere: string;
   readonly updateError: string;
   readonly forecastTitle: string;
@@ -36,6 +37,7 @@ export interface WeatherPresentationCopy {
 const COPY: Readonly<Record<WeatherLocale, WeatherPresentationCopy>> = {
   "pt-BR": {
     widgetOpenLabel: "Abrir previsão do tempo",
+    noForecast: "Sem previsão",
     clickHere: "Clique aqui",
     updateError: "Não foi possível atualizar o clima.",
     forecastTitle: "Previsão do tempo",
@@ -63,6 +65,7 @@ const COPY: Readonly<Record<WeatherLocale, WeatherPresentationCopy>> = {
   },
   en: {
     widgetOpenLabel: "Open weather forecast",
+    noForecast: "No forecast",
     clickHere: "Click here",
     updateError: "Could not update the weather.",
     forecastTitle: "Weather forecast",
@@ -90,6 +93,7 @@ const COPY: Readonly<Record<WeatherLocale, WeatherPresentationCopy>> = {
   },
   es: {
     widgetOpenLabel: "Abrir previsión del tiempo",
+    noForecast: "Sin previsión",
     clickHere: "Haga clic aquí",
     updateError: "No se pudo actualizar el clima.",
     forecastTitle: "Previsión del tiempo",
@@ -117,6 +121,7 @@ const COPY: Readonly<Record<WeatherLocale, WeatherPresentationCopy>> = {
   },
   he: {
     widgetOpenLabel: "פתח תחזית מזג האוויר",
+    noForecast: "אין תחזית",
     clickHere: "לחץ כאן",
     updateError: "לא ניתן היה לעדכן את מזג האוויר.",
     forecastTitle: "תחזית מזג האוויר",

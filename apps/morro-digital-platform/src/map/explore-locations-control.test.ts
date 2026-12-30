@@ -939,7 +939,7 @@ function actualPlaceDetailConsumer(
       const frameLocationsOnMap=(_document,locations)=>{framedLocations=locations;framingCalls.push(locations);if(locations[0])camera={...camera,center:[locations[0].longitude,locations[0].latitude],zoom:16};},clearTourPresentation=()=>{},resetCategoryTriggerState=()=>{},showMainMenu=()=>{},clearExploreRuntimeStatus=()=>{};
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
-      let flowOptions=[],flowCallback,flowNotice;const renderFlow=(text,options,onSelect,content,status,statusText,notice)=>{flowNotice=notice;flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
+      let flowOptions=[],flowCallback,flowNotice;const renderFlow=(text,options,onSelect,content,status,statusText,notice)=>{flowNotice=notice;flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.dataset.onlyAction=options.length===1?(options[0]?.action??""):"";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
       let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
@@ -3034,6 +3034,72 @@ describe("canonical command lookup causality", () => {
       writes: 2,
     });
   });
+  it.each(["pt", "en", "es", "he"] as const)(
+    "reports an empty governed category only while Back is the sole choice (%s)",
+    (locale) => {
+      const owner = {
+        id: "itacare",
+        center: { latitude: -14.28, longitude: -38.99 },
+        radiusMeters: 3000,
+        modules: { map: true },
+      };
+      const c = actualPlaceDetailConsumer(
+        locale,
+        () => null,
+        undefined,
+        true,
+        true,
+        owner,
+      );
+      expect(c.openCategory("nightlife")).toBe(true);
+      const message = () =>
+        c.document.getElementById("assistant-category-results-message")!;
+      expect(c.flow().map((o) => o.value)).toEqual(["voltar_menu"]);
+      expect(
+        c.document.activeElement?.getAttribute("data-value") ??
+          (c.document.activeElement as HTMLElement)?.dataset.value,
+      ).toBe("voltar_menu");
+      expect(c.presenter().contextualState).toBe("no_results");
+      expect(c.presenter().contextualCta).toBeUndefined();
+      expect(c.presenter().contextualVoiceCopy).toBe(message().textContent);
+      expect(message().textContent).toContain(
+        { pt: "no catálogo", en: "catalog", es: "catálogo", he: "בקטלוג" }[
+          locale
+        ],
+      );
+      c.setDiscoveryOptions([
+        {
+          category: "nightlife",
+          destinationId: owner.id,
+          ...owner.center,
+          name: "Ponto",
+          sourceReference: "osm:node:901",
+          approximate: false,
+          positionKind: "node",
+          label: "Ponto",
+          value: "itacare:osm:node:901",
+          action: "source",
+          select: vi.fn(),
+        },
+      ]);
+      expect(c.presenter().contextualState).toBe("category_selected");
+      expect(c.flow().map((o) => o.value)).toEqual([
+        "proximo",
+        "ver todos",
+        "voltar_menu",
+      ]);
+      if (locale === "pt") {
+        expect(getV1ExploreUiCopy(locale).filtersPrompt("Lojas", 1)).toContain(
+          "1 local.",
+        );
+        expect(
+          getV1ExploreUiCopy(locale).filterFound("Lojas", 1, "Roupas"),
+        ).toContain("1 opção para");
+      }
+      c.setDiscoveryOptions([]);
+      expect(c.presenter().contextualState).toBe("no_results");
+    },
+  );
   it("keeps the category count, source-only selection and back navigation aligned when discovery arrives late", async () => {
     const owner = {
       id: "itacare",
@@ -4481,6 +4547,11 @@ describe("camera return ownership", () => {
     let changed: MutationCallback = () => {};
     const attributes = new Map<string, string>();
     const element = {
+      dataset: {
+        get exploreCameraOwner() {
+          return attributes.get("data-explore-camera-owner");
+        },
+      },
       setAttribute: (key: string, value: string) => attributes.set(key, value),
       removeAttribute: (key: string) => attributes.delete(key),
     };
@@ -4512,6 +4583,47 @@ describe("camera return ownership", () => {
         changed([{ oldValue } as MutationRecord], {} as MutationObserver),
     };
   }
+  it("restores nested discovery once without consuming the underlying place camera", async () => {
+    const f = cameraFixture();
+    f.camera.select(false);
+    f.state.detail = true;
+    f.map.getZoom = () => 15;
+    const frame = vi.fn();
+    const release = f.camera.overlay(frame)!;
+    expect(frame).toHaveBeenCalledOnce();
+    release(true);
+    release(true);
+    expect(f.jumpTo).toHaveBeenCalledOnce();
+    expect(f.jumpTo).toHaveBeenCalledWith(
+      expect.objectContaining({ zoom: 15 }),
+    );
+    f.state.detail = false;
+    expect(await f.camera.restore(Promise.resolve())).toBe(true);
+    expect(f.jumpTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zoom: 13 }),
+    );
+  });
+  it.each([
+    "blocked",
+    "dataset",
+    "interaction",
+    "gesture",
+    "replace",
+    "cancel",
+  ])("drops discovery return after %s", (change) => {
+    const f = cameraFixture();
+    const release = f.camera.overlay(vi.fn())!;
+    if (change === "blocked") f.state.blocked = true;
+    if (change === "dataset") f.state.dataset++;
+    if (change === "interaction") f.state.interaction++;
+    if (change === "gesture")
+      f.document
+        .getElementById("map")!
+        .setAttribute("data-explore-camera-owner", "source-manual");
+    if (change === "replace") f.camera.select(false);
+    release(change !== "cancel");
+    expect(f.jumpTo).not.toHaveBeenCalled();
+  });
   it("restores the original provider padding together with center and zoom", async () => {
     const f = cameraFixture();
     const padding = { top: 120, bottom: 260, left: 56, right: 56 };
@@ -5066,7 +5178,9 @@ describe("explicit details across actual runtime async boundaries", () => {
     expect(consumer.readState().placeId).toBe("place-a");
     expect(consumer.getRenderedLocations()).toHaveLength(2);
     expect(consumer.getSelectedMarkerIds()).toEqual(["0"]);
-    expect(consumer.getFramedLocations()).toEqual([]);
+    expect(consumer.getFramingCalls()).toEqual([[first]]);
+    await consumer.select(second);
+    expect(consumer.getFramingCalls()).toEqual([[first], [second]]);
   });
 
   it("temporarily shows an out-of-filter selection without replacing search results or conflating same names", async () => {
