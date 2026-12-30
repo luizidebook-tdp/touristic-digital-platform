@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-MINIMATCH-SECURITY-20261230-R1",
   "objective": "fix-ghsa-p9q2-3w37-w9wr-with-minimatch-11-0-25-and-verify-fail-closed-glob-limit",
-  "baseSha": "c81d3cd22403d0ff24344adcef00949ecedb1027",
-  "branch": "fix/minimatch-security-20261230-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "84701aea35aebb5a20410008a59357c3699de57a",
+  "branch": "chore/retire-minimatch-security-682",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
