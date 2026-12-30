@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-OSM-B1-20261230",
   "objective": "validate-destination-scoped-osm-place-link-identity-and-durable-outcome-schema-with-release-contracts",
-  "baseSha": "41d88992f0b60209fbe336a989d98ac66f59741d",
-  "branch": "feat/commerce-osm-b1-20261230",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "b2c936916a3ef577535a566fe118f406239bb464",
+  "branch": "chore/retire-commerce-osm-b1-687",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
