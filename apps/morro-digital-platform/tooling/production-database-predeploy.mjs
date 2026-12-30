@@ -54,6 +54,7 @@ export const canonicalProductionDomains = Object.freeze([
       "business_places",
       "business_place_legacy_mappings",
       "business_place_revision_history",
+      "business_place_osm_link_outcomes",
       "catalog_products",
       "catalog_offers",
       "catalog_menus",
@@ -217,6 +218,7 @@ export const canonicalProductionScopePolicy = Object.freeze({
     business_places: "destination+business",
     business_place_legacy_mappings: "destination+business",
     business_place_revision_history: "global",
+    business_place_osm_link_outcomes: "destination+business",
     catalog_products: "destination+business",
     catalog_offers: "destination+business",
     catalog_menus: "business",
@@ -475,6 +477,7 @@ async function applyDomainSchema(domain, pool, dependencies) {
       break;
     case "business":
       await dependencies.businessPlaces.applyPlacePlatformSchema(pool);
+      await dependencies.businessPlaces.applyOfflineOsmLinkSchema(pool);
       await dependencies.businessCatalog.applyCatalogSchema(pool);
       await dependencies.businessMedia.applyMediaPublicationSnapshotSchema(
         pool,

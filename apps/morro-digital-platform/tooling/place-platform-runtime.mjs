@@ -1,6 +1,13 @@
 import { shouldApplyRuntimeSchema } from "./database-schema-mode.mjs";
+import { isDeepStrictEqual } from "node:util";
+import {
+  authorizeCapability,
+  capabilitiesForRole,
+  canonicalAuthRole,
+} from "@touristic/auth";
 import { randomUUID } from "node:crypto";
 import {
+  publishedRecordFromGovernedRecord,
   canonicalPlaceCategories,
   createPublicPlaceReadModel,
   normalizeBusinessProfile,
@@ -467,6 +474,729 @@ export async function applyPlacePlatformSchema(pool) {
   `);
 }
 
+// Offline expansion only. Never executed by startup, predeploy or public reads.
+// The old application keeps using its named columns. Revocation retains the key.
+export const osmPlaceLinkExpansion = `ALTER TABLE business_places
+  ADD COLUMN osm_provider VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  ADD COLUMN osm_reference VARCHAR(25) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  ADD COLUMN osm_link_revision INT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN osm_link_proof JSON NULL,
+  ADD UNIQUE KEY uq_place_osm_source (destination_id, osm_provider, osm_reference),
+  ADD CONSTRAINT ck_place_osm_identity CHECK (
+    (osm_link_revision = 0 AND osm_provider IS NULL AND osm_reference IS NULL AND osm_link_proof IS NULL)
+    OR (osm_link_revision > 0 AND osm_provider IS NOT NULL
+      AND CAST(osm_provider AS BINARY) = CAST('openstreetmap' AS BINARY)
+      AND osm_reference IS NOT NULL AND osm_link_proof IS NOT NULL
+      AND (CAST(osm_link_proof->>'$.destinationId' AS BINARY) <=> CAST(destination_id AS BINARY))
+      AND (CAST(osm_link_proof->>'$.businessId' AS BINARY) <=> CAST(business_id AS BINARY))
+      AND (CAST(osm_link_proof->>'$.placeId' AS BINARY) <=> CAST(place_id AS BINARY))
+      AND (CAST(osm_link_proof->>'$.sourceReference' AS BINARY) <=> CAST(osm_reference AS BINARY)))
+  )`;
+
+// Offline only, in the same Business database as business_places. No runtime DDL.
+// One definition drives DDL and strict metadata validation, including collations.
+const outcomeColumns = {
+  operation_sha256: "char(64) ascii_bin",
+  destination_id: "varchar(120) utf8mb4_bin",
+  business_id: "varchar(160) utf8mb4_bin",
+  place_id: "varchar(160) utf8mb4_bin",
+  actor_subject: "varchar(191) utf8mb4_bin",
+  actor_role: "varchar(80) utf8mb4_bin",
+  reason: "varchar(240) utf8mb4_bin",
+  mode: "enum('verify','revoke') ascii_bin",
+  expected_revision: "int unsigned",
+  committed_revision: "int unsigned",
+  editorial_revision: "bigint unsigned",
+  osm_version: "bigint unsigned",
+  occurred_at: "datetime(3)",
+  result: "enum('success','unchanged') ascii_bin",
+  entry_json: "json",
+};
+export const osmLinkOutcomeExpansion = `CREATE TABLE business_place_osm_link_outcomes (
+${Object.entries(outcomeColumns)
+  .map(
+    ([name, type]) =>
+      name +
+      " " +
+      type.replace(
+        / (ascii|utf8mb4)_bin$/u,
+        " CHARACTER SET $1 COLLATE $1_bin",
+      ) +
+      " NOT NULL",
+  )
+  .join(",\n")},
+PRIMARY KEY (operation_sha256),
+KEY idx_osm_outcome_time (occurred_at,operation_sha256)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`;
+
+async function requireOutcomeSchema(connection) {
+  const [columns] =
+    await connection.query(`SELECT c.COLUMN_NAME AS name, CONCAT_WS(' ',c.COLUMN_TYPE,c.COLLATION_NAME) AS spec
+    FROM information_schema.COLUMNS c JOIN information_schema.TABLES t USING(TABLE_SCHEMA,TABLE_NAME)
+    WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME='business_place_osm_link_outcomes'
+    AND t.ENGINE='InnoDB' AND t.TABLE_COLLATION='utf8mb4_bin'
+    AND (SELECT COUNT(*) FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=c.TABLE_NAME)=3
+    AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=c.TABLE_NAME AND
+      (INDEX_TYPE<>'BTREE' OR IS_VISIBLE<>'YES' OR COLLATION<>'A' OR COLUMN_NAME IS NULL OR SUB_PART IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=c.TABLE_NAME AND CONSTRAINT_TYPE<>'PRIMARY KEY')
+    AND c.IS_NULLABLE='NO' AND c.EXTRA='' AND c.COLUMN_DEFAULT IS NULL
+    AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME=c.TABLE_NAME)=${Object.keys(outcomeColumns).length}
+    AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=c.TABLE_NAME AND NON_UNIQUE=0)='operation_sha256'
+    AND EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME=c.TABLE_NAME AND INDEX_NAME='PRIMARY' AND COLUMN_NAME='operation_sha256' AND SUB_PART IS NULL)
+    AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=c.TABLE_NAME AND INDEX_NAME='idx_osm_outcome_time'
+         AND SUB_PART IS NULL AND IS_VISIBLE='YES')='occurred_at,operation_sha256'`);
+  if (
+    !isDeepStrictEqual(
+      Object.fromEntries(columns.map((c) => [c.name, c.spec])),
+      outcomeColumns,
+    )
+  )
+    throw new Error("OSM_LINK_SCHEMA_UNAVAILABLE");
+}
+
+// V1 stores the capabilities at the time of the decision. They never authorize replay.
+function outcomeEntry(state, actor, reason, timestamp, actorCapabilities) {
+  const {
+    destinationId,
+    businessId,
+    placeId,
+    expectedRevision,
+    revision,
+    operation,
+    mode,
+    result,
+    documentId,
+    locale,
+    sourceReference,
+    editorialRevision,
+    osmVersion,
+    publishedRevision,
+    publishedRevisionId,
+  } = state;
+  const match = (s, re) => typeof s === "string" && re.test(s);
+  const positive = (v) => Number.isSafeInteger(v) && v > 0;
+  if (
+    !match(operation, /^[a-f0-9]{64}$/u) ||
+    !validOsmKey({
+      provider: "openstreetmap",
+      destinationId,
+      sourceReference,
+    }) ||
+    ![businessId, placeId].every((s) => match(s, PLACE_ID)) ||
+    !Array.isArray(actorCapabilities) ||
+    !actorCapabilities.length ||
+    actorCapabilities.length > 128 ||
+    new Set(actorCapabilities).size !== actorCapabilities.length ||
+    !actorCapabilities.every((c) => match(c, /^[a-z][a-z0-9_.-]{0,95}$/u)) ||
+    !match(actor.subject, /^[^\s\p{Cc}]{1,191}$/u) ||
+    canonicalAuthRole(actor.role) !== "PLATFORM_OWNER" ||
+    !match(reason, /^[^\p{Cc}]{8,240}$/u) ||
+    reason.trim() !== reason ||
+    !["verify", "revoke"].includes(mode) ||
+    !["success", "unchanged"].includes(result) ||
+    !Number.isSafeInteger(expectedRevision) ||
+    expectedRevision < 0 ||
+    expectedRevision >= 0xffffffff ||
+    !positive(revision) ||
+    revision !== expectedRevision + Number(result === "success") ||
+    !match(documentId, /^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u) ||
+    !match(locale, /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u) ||
+    locale.length > 40 ||
+    ![editorialRevision, osmVersion, publishedRevision].every(positive) ||
+    !match(publishedRevisionId, /^[a-zA-Z0-9:_-]{1,220}$/u) ||
+    iso(timestamp) !== timestamp
+  )
+    throw new Error("OSM_LINK_AUDIT_UNAVAILABLE");
+  return {
+    actorUserId: actor.subject,
+    actorRole: actor.role,
+    actorCapabilities,
+    effectiveUserId: null,
+    destinationId,
+    tenantId: businessId,
+    action: "control-center.places.osm-link",
+    entityType: "place",
+    entityId: placeId,
+    reason,
+    previousState: null,
+    newState: {
+      mode,
+      destinationId,
+      businessId,
+      placeId,
+      sourceReference,
+      expectedRevision,
+      documentId,
+      locale,
+      editorialRevision,
+      osmVersion,
+      publishedRevision,
+      publishedRevisionId,
+      operation,
+      revision,
+      result,
+    },
+    correlationId: null,
+    causationId: null,
+    requestId: null,
+    timestamp,
+    result,
+  };
+}
+const outcomeSelect = `SELECT *, CONCAT(LEFT(DATE_FORMAT(occurred_at,'%Y-%m-%dT%H:%i:%s.%f'),23),'Z') AS utc
+ FROM business_place_osm_link_outcomes`;
+function readOutcome(row) {
+  const entry = parseJson(row.entry_json);
+  const expected = outcomeEntry(
+    {
+      ...entry?.newState,
+      operation: row.operation_sha256,
+      destinationId: row.destination_id,
+      businessId: row.business_id,
+      placeId: row.place_id,
+      mode: row.mode,
+      result: row.result,
+      expectedRevision: row.expected_revision,
+      revision: row.committed_revision,
+      editorialRevision: Number(row.editorial_revision),
+      osmVersion: Number(row.osm_version),
+    },
+    { subject: row.actor_subject, role: row.actor_role },
+    row.reason,
+    row.utc,
+    entry?.actorCapabilities,
+  );
+  if (!isDeepStrictEqual(expected, entry))
+    throw new Error("OSM_LINK_AUDIT_UNAVAILABLE");
+  return { id: "business:" + row.operation_sha256, ...expected };
+}
+
+async function insertOutcome(conn, actor, reason, state) {
+  const entry = outcomeEntry(
+    state,
+    actor,
+    reason,
+    new Date().toISOString(),
+    capabilitiesForRole(actor.role),
+  );
+  const [insert] = await conn.execute(
+    `INSERT INTO business_place_osm_link_outcomes
+ (operation_sha256,destination_id,business_id,place_id,actor_subject,actor_role,reason,mode,
+ expected_revision,committed_revision,editorial_revision,osm_version,occurred_at,result,entry_json)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      state.operation,
+      state.destinationId,
+      state.businessId,
+      state.placeId,
+      actor.subject,
+      actor.role,
+      reason,
+      state.mode,
+      state.expectedRevision,
+      state.revision,
+      state.editorialRevision,
+      state.osmVersion,
+      entry.timestamp.slice(0, 23).replace("T", " "),
+      state.result,
+      JSON.stringify(entry),
+    ],
+  );
+  if (insert.affectedRows !== 1) throw new Error("OSM_LINK_AUDIT_UNAVAILABLE");
+}
+
+const validOsmKey = ({ provider, destinationId, sourceReference }) =>
+  provider === "openstreetmap" &&
+  typeof destinationId === "string" &&
+  destinationId.length <= 120 &&
+  /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(destinationId) &&
+  typeof sourceReference === "string" &&
+  /^osm:node:[1-9][0-9]{0,15}$/u.test(sourceReference);
+const businessLinkQuery = `SELECT p.* FROM business_places p
+ JOIN business_entities b ON b.id = p.business_id AND CAST(b.id AS BINARY)=CAST(p.business_id AS BINARY)
+ JOIN business_destinations d ON d.business_id = p.business_id AND d.destination_id = p.destination_id
+   AND CAST(d.business_id AS BINARY)=CAST(p.business_id AS BINARY)
+   AND CAST(d.destination_id AS BINARY)=CAST(p.destination_id AS BINARY)
+ WHERE CAST(p.destination_id AS BINARY) = CAST(? AS BINARY)`;
+
+// Probe only the selected Business database. No runtime expansion or fallback DDL.
+async function linkSchemaReady(connection) {
+  const [rows] = await connection.query(`SELECT
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='business_places'
+      AND EXTRA='' AND (COLUMN_NAME='osm_link_revision' OR COLUMN_DEFAULT IS NULL)
+      AND ((COLUMN_NAME='osm_provider' AND COLUMN_TYPE='varchar(16)' AND COLLATION_NAME='ascii_bin' AND IS_NULLABLE='YES')
+        OR (COLUMN_NAME='osm_reference' AND COLUMN_TYPE='varchar(25)' AND COLLATION_NAME='ascii_bin' AND IS_NULLABLE='YES')
+        OR (COLUMN_NAME='osm_link_revision' AND COLUMN_TYPE='int unsigned' AND COLUMN_DEFAULT='0' AND IS_NULLABLE='NO')
+        OR (COLUMN_NAME='osm_link_proof' AND DATA_TYPE='json' AND IS_NULLABLE='YES'))) = 4
+    AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+      FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME='business_places' AND INDEX_NAME='uq_place_osm_source'
+      AND NON_UNIQUE=0 AND IS_VISIBLE='YES' AND INDEX_TYPE='BTREE' AND COLLATION='A')='destination_id,osm_provider,osm_reference'
+    AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME='business_places' AND INDEX_NAME='uq_place_osm_source'
+      AND (SUB_PART IS NOT NULL OR COLUMN_NAME IS NULL OR COLLATION<>'A'))
+    AND EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS t
+      JOIN information_schema.CHECK_CONSTRAINTS k USING(CONSTRAINT_SCHEMA,CONSTRAINT_NAME)
+      WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME='business_places'
+      AND t.CONSTRAINT_NAME='ck_place_osm_identity' AND t.CONSTRAINT_TYPE='CHECK' AND t.ENFORCED='YES'
+      AND SHA2(CAST(k.CHECK_CLAUSE AS BINARY),256)='7194b23a8d25ff1a64a5b0c9e740aebcfe695528685bc33eceed4b458d9d5574')
+    AND EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME='business_places' AND ENGINE='InnoDB') AS link_ready`);
+  return rows.length === 1 && rows[0].link_ready === 1;
+}
+
+// CHECK digest above is the MySQL 8.4.11 utf8mb4 metadata of osmPlaceLinkExpansion.
+export async function verifyOsmLinkSchema(pool) {
+  if (!(await linkSchemaReady(pool)))
+    throw new Error("OSM_LINK_SCHEMA_UNAVAILABLE");
+  await requireOutcomeSchema(pool);
+}
+
+// Explicit offline bootstrap only. Never repair partial state or discard receipts.
+export async function applyOfflineOsmLinkSchema(pool) {
+  const [[state]] = await pool.query(`SELECT
+    EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME='business_places' AND COLUMN_NAME IN ('osm_provider','osm_reference','osm_link_revision','osm_link_proof'))
+    OR EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+      AND TABLE_NAME='business_place_osm_link_outcomes') AS installed`);
+  if (state.installed === 0) {
+    await pool.query(osmPlaceLinkExpansion);
+    await pool.query(osmLinkOutcomeExpansion);
+  }
+  await verifyOsmLinkSchema(pool);
+}
+
+// Only server-owned ports may supply session, delegation, CSRF, step-up and audit.
+// No HTTP handler or request-supplied security flags.
+async function authorizeOsmLink(owner, change) {
+  const { authApi, request, actor } = owner;
+  const live = await authApi.resolveSession(request);
+  const now = Math.floor(Date.now() / 1000);
+  const step = live && owner.stepUpContext(request, live);
+  if (
+    !live?.subject ||
+    !live.sessionId ||
+    actor?.subject !== live.subject ||
+    actor.sessionId !== live.sessionId ||
+    actor.role !== live.role ||
+    !Number.isSafeInteger(live.expiresAt) ||
+    live.expiresAt <= now ||
+    typeof owner.reason !== "string" ||
+    owner.reason.trim().length < 8 ||
+    owner.reason.length > 240 ||
+    typeof owner.operation !== "string" ||
+    !/^[0-9a-f]{64}$/u.test(owner.operation) ||
+    canonicalAuthRole(live.role) !== "PLATFORM_OWNER" ||
+    !["system.manage", "business.update", "content.manage"].every(
+      (capability) =>
+        authorizeCapability(live, capability, { mutation: true }).allowed,
+    ) ||
+    owner.delegated(request, live) !== false ||
+    authApi.authorizeMutation(request, live)?.allowed !== true ||
+    !step?.stepUpId ||
+    step.method !== "password" ||
+    !Number.isSafeInteger(step.issuedAt) ||
+    step.issuedAt > now ||
+    !Number.isSafeInteger(step.expiresAt) ||
+    step.expiresAt <= now ||
+    step.expiresAt > Math.min(live.expiresAt, step.issuedAt + 600) ||
+    owner.auditStore?.durability() !== "mysql-append-only" ||
+    (change &&
+      (await owner.audit(request, live, {
+        action: "control-center.places.osm-link.authorized",
+        result: "attempt",
+        entityType: "place",
+        entityId: change.placeId,
+        reason: owner.reason,
+        newState: change,
+      })) !== true) ||
+    step.expiresAt <= Math.floor(Date.now() / 1000)
+  )
+    throw new Error("OSM_LINK_FORBIDDEN");
+  return live;
+}
+
+// A private, request-scoped repository. No writes from a source or public read.
+export function createOsmPlaceLinks({
+  trustedScope,
+  pool,
+  content,
+  resolveDestination,
+  resolveEditorialSource,
+  owner,
+}) {
+  const scopeId =
+    validatePublicPlaceDestinationScope(trustedScope).destinationId;
+  async function proof(input, row) {
+    const {
+      destinationId,
+      sourceReference,
+      locale,
+      osmVersion,
+      editorialRevision,
+    } = input;
+    if (
+      !row ||
+      !["published", "draft", "review"].includes(row.publication_state) ||
+      row.destination_id !== destinationId ||
+      typeof locale !== "string" ||
+      !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u.test(locale) ||
+      locale.length > 40 ||
+      !Number.isSafeInteger(osmVersion) ||
+      !Number.isSafeInteger(editorialRevision)
+    )
+      return null;
+    const place = placeFromRow(row, true);
+    const record = publishedRecordFromGovernedRecord(
+      governedRecordFromRow(row),
+      place,
+    );
+    const revision = revisionFromRow(row, true)?.data;
+    if (
+      !record ||
+      place.id !== row.place_id ||
+      place.businessId !== row.business_id ||
+      place.destinationId !== destinationId ||
+      place.visibility !== "public" ||
+      revision?.visibility !== "public" ||
+      revision.placeId !== place.id ||
+      revision.businessId !== place.businessId ||
+      revision.destinationId !== destinationId ||
+      revision.categoryId !== place.categoryId ||
+      !Number.isFinite(place.location?.latitude) ||
+      !Number.isFinite(place.location?.longitude)
+    )
+      return null;
+    const { isWithinV1SearchRegion } =
+      await import("../../../packages/search/dist/index.js");
+    const scope = await resolveDestination(destinationId);
+    const d = scope?.destination;
+    if (
+      scope?.source !== "destination-owner" ||
+      d?.id !== destinationId ||
+      d.modules?.map !== true ||
+      !isWithinV1SearchRegion(
+        place.location.latitude,
+        place.location.longitude,
+        d.center?.latitude,
+        d.center?.longitude,
+        d.radiusMeters,
+      )
+    )
+      return null;
+    const source = await resolveEditorialSource({ destinationId, locale });
+    if (!source) return null;
+    const { openEditorialEvidence } =
+      await import("./content-osm-evidence.mjs");
+    const reader = await openEditorialEvidence(
+      source.directory,
+      source.bindings,
+      scope,
+    );
+    const verify = reader?.forMap({
+      west: -180,
+      east: 180,
+      south: -90,
+      north: 90,
+    });
+    if (!verify) return null;
+    let verified = null;
+    // Preserve global duplicate detection. Only this exact key can enter the page.
+    const page = await content.listPublishedOsmPoints(
+      { destinationId, locale, limit: 1 },
+      (key, doc) => {
+        if (
+          key.sourceReference !== sourceReference ||
+          key.revision !== editorialRevision
+        )
+          return null;
+        verified = verify(key, doc);
+        return verified;
+      },
+      Date.now(),
+    );
+    const point = page?.items[0];
+    if (
+      !verified ||
+      !point ||
+      page.nextCursor != null ||
+      point.sourceReference !== sourceReference ||
+      point.category !== place.categoryId ||
+      point.osmVersion !== osmVersion ||
+      point.revision !== editorialRevision ||
+      point.destinationId !== destinationId ||
+      point.locale !== locale ||
+      !isDeepStrictEqual(await resolveDestination(destinationId), scope)
+    )
+      return null;
+    return Object.freeze({
+      ...verified,
+      placeId: place.id,
+      businessId: place.businessId,
+      publishedRevision: record.publishedRevision,
+      publishedRevisionId: record.publishedRevisionId,
+      active: true,
+    });
+  }
+
+  return Object.freeze({
+    async resolve(input) {
+      const key = Object.freeze({ ...input });
+      if (!validOsmKey(key) || scopeId !== key.destinationId) return null;
+      if (!(await linkSchemaReady(pool))) return null;
+      const [rows] = await pool.execute(
+        businessLinkQuery +
+          " AND p.destination_id=? AND p.osm_provider=? AND p.osm_reference=? AND CAST(p.osm_provider AS BINARY) = CAST(? AS BINARY) AND CAST(p.osm_reference AS BINARY) = CAST(? AS BINARY) LIMIT 2",
+        [
+          key.destinationId,
+          key.destinationId,
+          key.provider,
+          key.sourceReference,
+          key.provider,
+          key.sourceReference,
+        ],
+      );
+      const row = rows[0];
+      const saved = parseJson(row?.osm_link_proof);
+      if (
+        rows.length !== 1 ||
+        saved?.active !== true ||
+        row.osm_provider !== key.provider ||
+        row.osm_reference !== key.sourceReference ||
+        !Number.isSafeInteger(row.osm_link_revision) ||
+        row.osm_link_revision < 1 ||
+        saved.sourceReference !== key.sourceReference
+      )
+        return null;
+      // Locale belongs to the reviewed source. A viewer cannot supply or change the pin.
+      const { operation, ...pinned } = saved;
+      const verified = await proof(
+        {
+          destinationId: key.destinationId,
+          sourceReference: key.sourceReference,
+          locale: pinned.locale,
+          editorialRevision: pinned.revision,
+          osmVersion: pinned.osmVersion,
+        },
+        row,
+      );
+      if (!verified || !isDeepStrictEqual(verified, pinned)) return null;
+      // Fence a revocation or republication during evidence I/O.
+      const [fresh] = await pool.execute(
+        businessLinkQuery +
+          " AND p.place_id=? AND CAST(p.place_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.business_id AS BINARY) = CAST(? AS BINARY) AND p.osm_link_revision = ? AND p.published_revision = ? AND CAST(p.published_revision_id AS BINARY) = CAST(? AS BINARY) AND p.publication_state IN ('published','draft','review')",
+        [
+          key.destinationId,
+          row.place_id,
+          row.place_id,
+          row.business_id,
+          row.osm_link_revision,
+          row.published_revision,
+          row.published_revision_id,
+        ],
+      );
+      if (fresh.length !== 1 || !isDeepStrictEqual(fresh[0], row)) return null;
+      return Object.freeze({
+        placeId: row.place_id,
+        publishedRevision: row.published_revision,
+        linkRevision: row.osm_link_revision,
+      });
+    },
+    async change(input) {
+      if (!owner) throw new Error("OSM_LINK_FORBIDDEN");
+      const key = Object.freeze({ ...input });
+      const {
+        destinationId,
+        businessId,
+        placeId,
+        sourceReference,
+        expectedRevision,
+        mode,
+      } = key;
+      if (
+        !validOsmKey(key) ||
+        destinationId !== scopeId ||
+        ![placeId, businessId].every(
+          (v) => typeof v === "string" && PLACE_ID.test(v),
+        ) ||
+        !["verify", "revoke"].includes(mode) ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 0 ||
+        expectedRevision >= 0xffffffff
+      )
+        throw new Error("OSM_LINK_INVALID");
+      const conn = await pool.getConnection();
+      let uncertain = false;
+      try {
+        await conn.beginTransaction();
+        const [rows] = await conn.execute(
+          businessLinkQuery +
+            " AND p.place_id = ? AND CAST(p.place_id AS BINARY) = CAST(? AS BINARY) AND CAST(p.business_id AS BINARY) = CAST(? AS BINARY) FOR UPDATE",
+          [destinationId, placeId, placeId, businessId],
+        );
+        const row = rows[0];
+        if (!(await linkSchemaReady(conn)))
+          throw new Error("OSM_LINK_SCHEMA_UNAVAILABLE");
+        const previous = { ...parseJson(row?.osm_link_proof) };
+        delete previous.operation;
+        if (
+          rows.length !== 1 ||
+          row.destination_id !== destinationId ||
+          row.place_id !== placeId ||
+          row.business_id !== businessId ||
+          (row.osm_link_revision !== 0 &&
+            (row.osm_reference !== sourceReference ||
+              row.osm_provider !== key.provider ||
+              previous.destinationId !== destinationId ||
+              previous.businessId !== businessId ||
+              previous.placeId !== placeId ||
+              previous.sourceReference !== sourceReference ||
+              previous.locale !== key.locale ||
+              previous.documentId !== key.documentId))
+        )
+          throw new Error("OSM_LINK_CONFLICT");
+        const actor = await authorizeOsmLink(owner);
+        // The row lock serializes same-place contenders. Read the immutable
+        // receipt before CAS, even after a later operation or replay TTL expiry.
+        const [records] = await conn.query(
+          outcomeSelect + " WHERE operation_sha256=?",
+          [owner.operation],
+        );
+        await requireOutcomeSchema(conn);
+        if (records.length) {
+          const entry = readOutcome(records[0]);
+          const state = entry.newState;
+          if (
+            records.length !== 1 ||
+            state.operation !== owner.operation ||
+            entry.actorUserId !== actor.subject ||
+            entry.actorRole !== actor.role ||
+            entry.reason !== owner.reason ||
+            state.revision > row.osm_link_revision ||
+            ![
+              "mode",
+              "destinationId",
+              "businessId",
+              "placeId",
+              "expectedRevision",
+              "sourceReference",
+              "locale",
+              "documentId",
+              ...(mode === "verify"
+                ? [
+                    "publishedRevision",
+                    "publishedRevisionId",
+                    "osmVersion",
+                    "editorialRevision",
+                  ]
+                : []),
+            ].every((k) => state[k] === key[k])
+          )
+            throw new Error("OSM_LINK_CONFLICT");
+          await authorizeOsmLink(owner);
+          await conn.rollback();
+          return state.revision;
+        }
+        if (owner.readbackOnly || row.osm_link_revision !== expectedRevision)
+          throw new Error("OSM_LINK_CONFLICT");
+        const next =
+          mode === "verify"
+            ? await proof(key, row)
+            : row.osm_link_revision > 0
+              ? { ...previous, active: false }
+              : null;
+        if (
+          !next ||
+          next.documentId !== key.documentId ||
+          (mode === "verify" &&
+            (next.publishedRevision !== key.publishedRevision ||
+              next.publishedRevisionId !== key.publishedRevisionId ||
+              next.revision !== key.editorialRevision ||
+              next.osmVersion !== key.osmVersion))
+        )
+          throw new Error("OSM_LINK_UNVERIFIED");
+        const noChange = isDeepStrictEqual(next, previous);
+        const change = Object.freeze({
+          mode,
+          destinationId,
+          businessId,
+          placeId,
+          sourceReference,
+          expectedRevision,
+          documentId: next.documentId,
+          locale: next.locale,
+          editorialRevision: next.revision,
+          osmVersion: next.osmVersion,
+          publishedRevision: next.publishedRevision,
+          publishedRevisionId: next.publishedRevisionId,
+          operation: owner.operation,
+        });
+        await authorizeOsmLink(owner, change);
+        const live = await authorizeOsmLink(owner);
+        const revision = noChange
+          ? row.osm_link_revision
+          : expectedRevision + 1;
+        if (!noChange) {
+          const [result] = await conn.execute(
+            `UPDATE business_places
+          SET osm_provider=COALESCE(osm_provider,?),osm_reference=COALESCE(osm_reference,?),
+              osm_link_revision=osm_link_revision+1,osm_link_proof=?
+          WHERE place_id=? AND CAST(destination_id AS BINARY)=CAST(? AS BINARY)
+            AND CAST(business_id AS BINARY)=CAST(? AS BINARY) AND CAST(place_id AS BINARY)=CAST(? AS BINARY)
+            AND osm_link_revision=? AND (osm_reference IS NULL OR CAST(osm_reference AS BINARY)=CAST(? AS BINARY))`,
+            [
+              key.provider,
+              sourceReference,
+              JSON.stringify({ ...next, operation: owner.operation }),
+              placeId,
+              destinationId,
+              businessId,
+              placeId,
+              expectedRevision,
+              sourceReference,
+            ],
+          );
+          if (result.affectedRows !== 1) throw new Error("OSM_LINK_CONFLICT");
+        }
+        await insertOutcome(conn, live, owner.reason, {
+          ...change,
+          revision,
+          result: noChange ? "unchanged" : "success",
+        });
+        await authorizeOsmLink(owner);
+        uncertain = true;
+        await conn.commit();
+        uncertain = false;
+        return revision;
+      } catch (error) {
+        if (uncertain) {
+          conn.destroy();
+          throw new Error("OSM_LINK_COMMIT_UNKNOWN");
+        }
+        try {
+          await conn.rollback();
+        } catch {
+          uncertain = true;
+          conn.destroy();
+          throw new Error("OSM_LINK_UNAVAILABLE");
+        }
+        if (error.code === "ER_DUP_ENTRY") throw new Error("OSM_LINK_CONFLICT");
+        throw error;
+      } finally {
+        if (!uncertain) conn.release();
+      }
+    },
+  });
+}
+
 function createGovernanceRepository(pool) {
   async function getRow(placeId, connection = pool) {
     const [rows] = await connection.execute(
@@ -886,6 +1616,11 @@ export function createPlacePlatformRuntime({
   let ready = false;
   let reason = "PLACE_PLATFORM_NOT_STARTED";
 
+  const requireLinks =
+    !shouldApplyRuntimeSchema() ||
+    ["morro-digital-v2-staging", "morro-digital-v2"].includes(
+      getEnvironmentValue("RENDER_SERVICE_NAME"),
+    );
   async function start() {
     const databaseUrl = String(
       getEnvironmentValue("BUSINESS_DATABASE_URL") || "",
@@ -909,6 +1644,7 @@ export function createPlacePlatformRuntime({
         ),
         errorPrefix: "BUSINESS_DATABASE",
       });
+      if (requireLinks) await verifyOsmLinkSchema(pool);
       if (shouldApplyRuntimeSchema()) {
         await applyPlacePlatformSchema(pool);
         await applyCatalogSchema(pool);
@@ -999,7 +1735,7 @@ export function createPlacePlatformRuntime({
   function readinessCheck() {
     return {
       status: ready ? "pass" : "fail",
-      critical: false,
+      critical: requireLinks,
       detail: reason,
     };
   }
@@ -2382,6 +3118,36 @@ export function createPlacePlatformRuntime({
     readinessCheck,
     handlePublic,
     quotePublishedAdmissionCart,
+    async listOsmLinkOutcomes(limit) {
+      assertReady();
+      if (!Number.isInteger(limit) || limit < 1 || limit > 250)
+        throw new Error("OSM_LINK_INVALID");
+      await requireOutcomeSchema(pool);
+      const [rows] = await pool.query(
+        outcomeSelect +
+          " ORDER BY occurred_at DESC,operation_sha256 DESC LIMIT ?",
+        [limit],
+      );
+      return rows.map(readOutcome);
+    },
+    async changeOsmLink(input, owner, content) {
+      assertReady();
+      const id = input.destinationId;
+      const destination = await resolveScopedDestination?.(id);
+      if (!destination || destination.id !== id)
+        throw new Error("OSM_LINK_FORBIDDEN");
+      return createOsmPlaceLinks({
+        pool,
+        owner,
+        content,
+        trustedScope: { destinationId: destination.id },
+        resolveDestination: async (key) => ({
+          source: "destination-owner",
+          destination: await resolveScopedDestination(key),
+        }),
+        resolveEditorialSource: content.resolveEditorialSource,
+      }).change(input);
+    },
     handleMedia,
     listCms,
     getLegacyBusinessProfile,

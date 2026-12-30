@@ -49,7 +49,10 @@ function dependencies(events) {
       },
     },
     content: { applyContentM156Schema: mark("content") },
-    businessPlaces: { applyPlacePlatformSchema: mark("business-place") },
+    businessPlaces: {
+      applyPlacePlatformSchema: mark("business-place"),
+      applyOfflineOsmLinkSchema: mark("business-osm"),
+    },
     businessCatalog: { applyCatalogSchema: mark("business-catalog") },
     businessMedia: {
       applyMediaPublicationSnapshotSchema: mark("business-media"),
@@ -284,7 +287,7 @@ test("canonical map covers thirteen bounded domains with materialized tables", (
   assert.equal(
     canonicalProductionDomains.find((domain) => domain.name === "business")
       .expectedTables.length,
-    15,
+    16,
   );
   assert.ok(
     canonicalProductionDomains
@@ -318,6 +321,7 @@ test("runs every canonical applier, validates structure, seeds once, and closes 
   );
   for (const expected of [
     "business-place",
+    "business-osm",
     "business-catalog",
     "business-media",
     "content-legacy-markers",

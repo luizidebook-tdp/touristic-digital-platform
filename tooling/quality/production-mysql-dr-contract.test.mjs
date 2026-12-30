@@ -141,13 +141,13 @@ test("DR canonical manifest exactly matches production bootstrap authority", () 
     }
   }
 
-  assert.equal(actual.length, 97);
+  assert.equal(actual.length, 98);
   assert.equal(new Set(actual.map(([schema]) => schema)).size, 13);
   assert.equal(
     new Set(actual.map(([schema, table]) => `${schema}.${table}`)).size,
-    97,
+    98,
   );
-  assert.equal(expected.length, 97);
+  assert.equal(expected.length, 98);
   assert.equal(new Set(expected.map(([schema]) => schema)).size, 13);
   assert.deepEqual(actual, expected);
 });
@@ -180,7 +180,7 @@ test("DR executor is syntactically valid and fails closed around production", ()
     "HANDLED_FAILURE_EXIT=86",
     "UNHANDLED_COMMAND_FAILURE",
     '"stage":"%s"',
-    '[[ "$business_tables" == 15 && "$financial_tables" == 14 ]] || fail "DOMAIN_TABLE_COUNT_INVALID"',
+    '[[ "$business_tables" == 16 && "$financial_tables" == 14 ]] || fail "DOMAIN_TABLE_COUNT_INVALID"',
   ]) {
     assert.ok(
       source.includes(required),
@@ -477,6 +477,21 @@ test("DR workflow never delegates GitHub credentials or deletes the source servi
       "node --test tooling/quality/production-mysql-dr-contract.test.mjs",
     ),
   );
+});
+
+test("Business link CHECK is pinned on source and restore", () => {
+  const script = readFileSync(
+    new URL("../render/mysql-production-dr/dr-proof.sh", import.meta.url),
+    "utf8",
+  );
+  for (const expected of [
+    "verify_business_check source_mysql BUSINESS morro_business",
+    "verify_business_check restore_mysql",
+    "t.CONSTRAINT_NAME='ck_place_osm_identity'",
+    "t.ENFORCED='YES'",
+    "7194b23a8d25ff1a64a5b0c9e740aebcfe695528685bc33eceed4b458d9d5574",
+  ])
+    assert.ok(script.includes(expected));
 });
 
 test("Auth metadata is checked in server order before and after backup and on restore", () => {

@@ -4,6 +4,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { projectPublicDestination } from "./destination-public-projection.mjs";
 import {
   createActionPort,
+  createOsmPlaceLinks,
+  osmLinkOutcomeExpansion,
   createPlacePlatformRuntime,
   createPublicCommercePorts,
 } from "./place-platform-runtime.mjs";
@@ -1451,4 +1453,362 @@ it("keeps published menu actions independent of marketplace and inventory", asyn
     }
     expect(inventory).toBe(0);
   }
+});
+
+function outcomeFixture() {
+  const columns = osmLinkOutcomeExpansion
+    .split("\n")
+    .filter((line) => line.includes(" NOT NULL"))
+    .map((line) => {
+      const [name, ...type] = line
+        .replace(/ NOT NULL,?$/u, "")
+        .replace(/ CHARACTER SET [a-z0-9]+ COLLATE /u, " ")
+        .split(" ");
+      return { name, spec: type.join(" ") };
+    });
+  const receipts = [];
+  return {
+    receipts,
+    columns,
+    async query(sql, params) {
+      if (sql.includes("AS link_ready")) return [[{ link_ready: 1 }]];
+      if (sql.includes("AS spec")) return [columns];
+      if (sql.includes("FROM business_place_osm_link_outcomes"))
+        return [receipts.filter((row) => row.operation_sha256 === params[0])];
+      return [[{ column_name: "profile_json" }]];
+    },
+    receipt(params) {
+      expect(params).toHaveLength(columns.length);
+      return {
+        ...Object.fromEntries(columns.map(({ name }, i) => [name, params[i]])),
+        utc: params[12].replace(" ", "T") + "Z",
+      };
+    },
+  };
+}
+describe("verified OSM place linkage", () => {
+  const trustedScope = { destinationId: "ilheus" };
+  const key = {
+    ...trustedScope,
+    provider: "openstreetmap",
+    sourceReference: "osm:node:900000000000001",
+    locale: "pt-br",
+    documentId: "fixture-doc",
+    editorialRevision: 2,
+    osmVersion: 5,
+  };
+  const request = {
+    ...key,
+    businessId: "shop",
+    placeId: "unit",
+    expectedRevision: 3,
+    mode: "revoke",
+  };
+  it("never promotes an external location field, body role or legacy mapping to authority", async () => {
+    const pool = {
+      query: async () => [[{ link_ready: 1 }]],
+      execute: vi.fn().mockResolvedValue([[]]),
+      getConnection: vi.fn(),
+    };
+    const port = createOsmPlaceLinks({ pool, trustedScope });
+    expect(
+      await port.resolve({
+        ...key,
+        externalProvider: "openstreetmap",
+        externalPlaceId: key.sourceReference,
+      }),
+    ).toBeNull();
+    expect(pool.execute.mock.calls[0][0]).not.toMatch(
+      /legacy|externalProvider/u,
+    );
+    await expect(
+      port.change({ ...request, role: "PLATFORM_OWNER", stepUp: "confirmed" }),
+    ).rejects.toThrow("OSM_LINK_FORBIDDEN");
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+  it.each([
+    { destinationId: "itacare" },
+    { provider: "legacy" },
+    { sourceReference: "osm:way:1" },
+    { sourceReference: "osm:node:012" },
+  ])("rejects invalid source scope before SQL %o", async (delta) => {
+    const pool = { execute: vi.fn(), getConnection: vi.fn() };
+    const port = createOsmPlaceLinks({ pool, trustedScope, owner: {} });
+    expect(await port.resolve({ ...key, ...delta })).toBeNull();
+    await expect(port.change({ ...request, ...delta })).rejects.toThrow(
+      "OSM_LINK_INVALID",
+    );
+    expect(pool.execute).not.toHaveBeenCalled();
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+  function revokeFixture() {
+    const { actor } = capabilityFixture();
+    const step = {
+      stepUpId: "fixture",
+      issuedAt: actor.issuedAt,
+      expiresAt: actor.issuedAt + 600,
+      method: "password",
+    };
+    const owner = {
+      actor,
+      request: {},
+      authApi: {
+        resolveSession: async () => actor,
+        authorizeMutation: () => ({ allowed: true }),
+      },
+      delegated: () => false,
+      stepUpContext: () => step,
+      auditStore: { durability: () => "mysql-append-only" },
+      audit: vi.fn().mockResolvedValue(true),
+
+      operation: "a".repeat(64),
+      reason: "Synthetic verification",
+    };
+    const row = {
+      place_id: request.placeId,
+      business_id: request.businessId,
+      destination_id: request.destinationId,
+      osm_link_revision: 3,
+      osm_provider: key.provider,
+      osm_reference: key.sourceReference,
+      osm_link_proof: {
+        ...key,
+        placeId: request.placeId,
+        businessId: request.businessId,
+        active: true,
+        revision: 2,
+        publishedRevision: 1,
+        publishedRevisionId: "unit:r1",
+      },
+    };
+    const outcomes = outcomeFixture();
+    const conn = {
+      query: outcomes.query,
+      outcomes,
+      insert: vi.fn().mockResolvedValue([{ affectedRows: 1 }]),
+      beginTransaction: vi.fn(),
+      execute: vi.fn().mockImplementation(async (sql, params) => {
+        if (sql.includes("FOR UPDATE")) return [[row]];
+        if (sql.includes("INSERT INTO business_place_osm_link_outcomes"))
+          return conn.insert(params);
+        expect(sql).toContain("UPDATE business_places");
+        return [{ affectedRows: 1 }];
+      }),
+      rollback: vi.fn(),
+      commit: vi.fn(),
+      release: vi.fn(),
+    };
+    return {
+      owner,
+      row,
+      conn,
+      port: createOsmPlaceLinks({
+        trustedScope,
+        owner,
+        pool: { getConnection: async () => conn },
+      }),
+    };
+  }
+  it.each([
+    { expectedRevision: 2 },
+    { documentId: "other" },
+    { locale: "en-us" },
+    { sourceReference: "osm:node:1" },
+  ])("rolls back stale CAS or changed immutable source %o", async (delta) => {
+    const { port, conn } = revokeFixture();
+    await expect(port.change({ ...request, ...delta })).rejects.toThrow(
+      "OSM_LINK_CONFLICT",
+    );
+    expect(conn.execute).toHaveBeenCalledTimes(1);
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+  it.each(["session", "delegation", "csrf", "step", "audit"])(
+    "fails closed on %s even for revocation",
+    async (cause) => {
+      const { port, conn, owner } = revokeFixture();
+      if (cause === "session") owner.authApi.resolveSession = async () => null;
+      if (cause === "delegation") owner.delegated = () => true;
+      if (cause === "csrf")
+        owner.authApi.authorizeMutation = () => ({ allowed: false });
+      if (cause === "step") owner.stepUpContext = () => null;
+      if (cause === "audit") owner.audit.mockResolvedValue(false);
+      await expect(port.change(request)).rejects.toThrow("OSM_LINK_FORBIDDEN");
+      expect(conn.execute).toHaveBeenCalledTimes(1);
+      expect(conn.rollback).toHaveBeenCalledTimes(1);
+      expect(conn.commit).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["place_id", "business_id", "destination_id"])(
+    "rejects a padded row %s on revoke",
+    async (field) => {
+      const { row, conn, port } = revokeFixture();
+      row[field] += " ";
+      await expect(port.change(request)).rejects.toThrow("OSM_LINK_CONFLICT");
+      expect(conn.rollback).toHaveBeenCalledOnce();
+      expect(conn.commit).not.toHaveBeenCalled();
+    },
+  );
+  it("rolls back a failed transactional outcome", async () => {
+    const { port, conn } = revokeFixture();
+    conn.insert.mockResolvedValue([{ affectedRows: 0 }]);
+    await expect(port.change(request)).rejects.toThrow(
+      "OSM_LINK_AUDIT_UNAVAILABLE",
+    );
+    expect(conn.rollback).toHaveBeenCalledOnce();
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+  it("refuses to mutate without a mandatory reason", async () => {
+    const { port, owner, conn } = revokeFixture();
+    owner.reason = "";
+    await expect(port.change(request)).rejects.toThrow("OSM_LINK_FORBIDDEN");
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+  it("revokes even after source withdrawal and keeps an immutable tombstone", async () => {
+    const { port, conn, owner } = revokeFixture();
+    expect(await port.change(request)).toBe(4);
+    expect(owner.audit).toHaveBeenCalledOnce();
+    const [sql, params] = conn.execute.mock.calls[1];
+    expect(sql).toContain("osm_link_revision=osm_link_revision+1");
+    expect(JSON.parse(params[2])).toMatchObject({ ...key, active: false });
+    expect(conn.commit).toHaveBeenCalledOnce();
+  });
+  it("rejects missing schema on write, and falls back without a map identity", async () => {
+    const { port, conn } = revokeFixture();
+    conn.query = async () => [[{ link_ready: 0 }]];
+    await expect(port.change(request)).rejects.toThrow(
+      "OSM_LINK_SCHEMA_UNAVAILABLE",
+    );
+    expect(conn.commit).not.toHaveBeenCalled();
+    const reader = createOsmPlaceLinks({
+      trustedScope,
+      pool: { query: conn.query },
+    });
+    expect(await reader.resolve(key)).toBeNull();
+  });
+  it("reauthorizes after the attempt and before committing the outcome", async () => {
+    const { owner, port, conn } = revokeFixture();
+    conn.insert.mockImplementation(async () => {
+      owner.actor.expiresAt = 1;
+      return [{ affectedRows: 1 }];
+    });
+    await expect(port.change(request)).rejects.toThrow("OSM_LINK_FORBIDDEN");
+    expect(conn.rollback).toHaveBeenCalledOnce();
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+  it("does not retry a commit whose response was lost", async () => {
+    const { port, conn } = revokeFixture();
+    conn.commit.mockRejectedValue(new Error("lost"));
+    conn.destroy = vi.fn();
+    await expect(port.change(request)).rejects.toThrow(
+      "OSM_LINK_COMMIT_UNKNOWN",
+    );
+    expect(conn.destroy).toHaveBeenCalledOnce();
+    expect(conn.rollback).not.toHaveBeenCalled();
+    expect(conn.release).not.toHaveBeenCalled();
+  });
+  it("reads bounded historical capabilities independently of current owner policy", async () => {
+    const { port, conn, owner, row } = revokeFixture();
+    expect(await port.change(request)).toBe(4);
+    const receipt = conn.outcomes.receipt(conn.insert.mock.calls[0][0]);
+    conn.outcomes.receipts.push(receipt);
+    owner.readbackOnly = true;
+    row.osm_link_revision = 4;
+    const entry = JSON.parse(receipt.entry_json);
+    const store = (actorCapabilities) => {
+      receipt.entry_json = JSON.stringify({ ...entry, actorCapabilities });
+    };
+    store(["audit.read", "former.manage"]);
+    expect(await port.change(request)).toBe(4);
+    for (const invalid of [
+      null,
+      [],
+      ["x".repeat(97)],
+      ["audit.read", "audit.read"],
+      ["bad value"],
+      [false],
+      Array(129).fill("a.b"),
+    ]) {
+      store(invalid);
+      await expect(port.change(request)).rejects.toThrow(
+        "OSM_LINK_AUDIT_UNAVAILABLE",
+      );
+    }
+    expect(conn.commit).toHaveBeenCalledOnce();
+  });
+  it("reads back an exact committed operation only and never replays stale writes", async () => {
+    const { port, conn, owner, row } = revokeFixture();
+    expect(await port.change(request)).toBe(4);
+    const receipt = conn.outcomes.receipt(conn.insert.mock.calls[0][0]);
+    conn.outcomes.receipts.push(receipt);
+    conn.execute.mockClear();
+    owner.readbackOnly = true;
+    row.osm_link_revision = 5;
+    expect(await port.change(request)).toBe(4);
+    expect(conn.execute).toHaveBeenCalledOnce();
+    expect(conn.insert).toHaveBeenCalledOnce();
+    expect(conn.commit).toHaveBeenCalledOnce();
+    for (const delta of [
+      { reason: "Different reason" },
+      { actor_subject: "other" },
+      { place_id: "other" },
+      { destination_id: "other" },
+      { business_id: "other" },
+      { operation_sha256: "b".repeat(64) },
+    ]) {
+      conn.outcomes.receipts[0] = { ...receipt, ...delta };
+      await expect(port.change(request)).rejects.toThrow(
+        /OSM_LINK_(AUDIT_UNAVAILABLE|CONFLICT)/u,
+      );
+    }
+    conn.outcomes.receipts[0] = receipt;
+    const entry = JSON.parse(receipt.entry_json);
+    receipt.entry_json = JSON.stringify({
+      ...entry,
+      requestId: "not permitted",
+    });
+    await expect(port.change(request)).rejects.toThrow(
+      "OSM_LINK_AUDIT_UNAVAILABLE",
+    );
+    receipt.entry_json = JSON.stringify(entry);
+    owner.actor.subject = "other";
+    await expect(port.change(request)).rejects.toThrow("OSM_LINK_CONFLICT");
+    owner.actor.expiresAt = 1;
+    await expect(port.change(request)).rejects.toThrow("OSM_LINK_FORBIDDEN");
+    expect(conn.insert).toHaveBeenCalledOnce();
+    const stale = revokeFixture();
+    stale.owner.readbackOnly = true;
+    await expect(stale.port.change(request)).rejects.toThrow(
+      "OSM_LINK_CONFLICT",
+    );
+    expect(stale.conn.execute).toHaveBeenCalledOnce();
+  });
+});
+
+it("blocks all steps before mutations if the Business inventory cannot be proven", async () => {
+  const { runStagingPredeploy } = await import("./staging-predeploy.mjs");
+  const spawnImpl = vi.fn();
+  for (const principal of ["other@%", "morro_business@%"]) {
+    const end = vi.fn();
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([[{ db: "morro_business_staging", principal }]])
+      .mockResolvedValue([[{ link_ready: 0 }]]);
+    await expect(
+      runStagingPredeploy({
+        environment: {
+          RENDER_SERVICE_NAME: "morro-digital-v2-staging",
+          STAGING_MYSQL_HOSTPORT: "mysql.invalid:3306",
+          STAGING_BUSINESS_DATABASE_PASSWORD: "fixture",
+          BUSINESS_DATABASE_URL:
+            "mysql://morro_business:fixture@mysql.invalid:3306/morro_business_staging",
+        },
+        connect: async () => ({ query, end }),
+        spawnImpl,
+      }),
+    ).rejects.toThrow("STAGING_BUSINESS_SCHEMA_UNVERIFIED");
+    expect(end).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledTimes(principal === "other@%" ? 1 : 2);
+  }
+  expect(spawnImpl).not.toHaveBeenCalled();
 });

@@ -51,13 +51,13 @@ function evidence(overrides = {}) {
       runId: identity.imageRunId,
       immutable: true,
     },
-    productionSample: { schemaCount: 13, totalTables: 97, businessTables: 15 },
+    productionSample: { schemaCount: 13, totalTables: 98, businessTables: 16 },
     twin: {
       noEgress: true,
       runtimeProbe: "docker-exec-loopback",
       syntheticReleaseIdentity: true,
       healthyReadiness: true,
-      runtimePredeploy: { status: "pass", domainCount: 13, totalTables: 97 },
+      runtimePredeploy: { status: "pass", domainCount: 13, totalTables: 98 },
       paymentsPredeploy: { status: "pass", checkoutMode: "test" },
     },
     persistence: {
@@ -110,6 +110,9 @@ test("rejects certificates that weaken isolation or safety boundaries", () => {
     },
     (value) => {
       value.productionSample.businessTables = 14;
+    },
+    (value) => {
+      value.productionSample.businessTables = 15;
     },
     (value) => {
       value.twin.noEgress = false;

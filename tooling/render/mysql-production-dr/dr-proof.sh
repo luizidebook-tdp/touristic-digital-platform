@@ -9,7 +9,7 @@ CONTRACT_VERSION=1
 MANIFEST="/opt/morro-dr/canonical-manifest.tsv"
 SOURCE_HOST="${SOURCE_MYSQL_HOST:-morro-digital-v2-production-mysql}"
 SOURCE_PORT="${SOURCE_MYSQL_PORT:-3306}"
-EXPECTED_TABLES=97
+EXPECTED_TABLES=98
 EXPECTED_SCHEMAS=13
 WORK_ROOT="${DR_WORK_ROOT:-/tmp/morro-production-mysql-dr}"
 RESTORE_PORT=3307
@@ -131,7 +131,7 @@ run_restore_readback() {
     .status == "pass" and
     .schemaOwners == 13 and
     .crossDomainDenied == 156 and
-    .totalTables == 97
+    .totalTables == 98
   ' >/dev/null || fail "RESTORE_LEAST_PRIVILEGE_READBACK_FAILED"
 }
 
@@ -181,8 +181,19 @@ capture_auth_metadata() {
   printf '%s  %s\n' '37bd445c0dd1984f7a8c9b43cd2cd61ba30f3cd7349168b31025a388f29493c8' "$file" | sha256sum -c --status - || fail "AUTH_INDEXES_INVALID"
 }
 
+verify_business_check() {
+  local digest
+  digest="$("$@" "SELECT SHA2(CAST(k.CHECK_CLAUSE AS BINARY),256)
+    FROM information_schema.TABLE_CONSTRAINTS t
+    JOIN information_schema.CHECK_CONSTRAINTS k USING(CONSTRAINT_SCHEMA,CONSTRAINT_NAME)
+    WHERE t.TABLE_SCHEMA='morro_business' AND t.TABLE_NAME='business_places'
+      AND t.CONSTRAINT_NAME='ck_place_osm_identity' AND t.CONSTRAINT_TYPE='CHECK' AND t.ENFORCED='YES';")" || fail "BUSINESS_CHECK_QUERY_FAILED"
+  [[ "$digest" == "7194b23a8d25ff1a64a5b0c9e740aebcfe695528685bc33eceed4b458d9d5574" ]] || fail "BUSINESS_CHECK_INVALID"
+}
+
 capture_source_metadata() {
   local suffix="$1"
+  verify_business_check source_mysql BUSINESS morro_business
   capture_auth_metadata source "-$suffix" source_mysql AUTH morro_auth
   local columns="$WORK_ROOT/source-columns-${suffix}.tsv"
   local indexes="$WORK_ROOT/source-indexes-${suffix}.tsv"
@@ -253,6 +264,7 @@ capture_source_counts() {
 }
 
 capture_restore_metadata() {
+  verify_business_check restore_mysql
   capture_auth_metadata restore "" restore_mysql
   restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION,HEX(COLUMN_NAME),HEX(COLUMN_TYPE),IS_NULLABLE,COALESCE(HEX(COLUMN_DEFAULT),'NULL'),HEX(EXTRA),COALESCE(HEX(GENERATION_EXPRESSION),''),COALESCE(HEX(COLLATION_NAME),'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION;" >"$WORK_ROOT/restore-columns.tsv"
   restore_mysql "SELECT TABLE_SCHEMA,TABLE_NAME,HEX(INDEX_NAME),NON_UNIQUE,SEQ_IN_INDEX,COALESCE(HEX(COLUMN_NAME),''),COALESCE(COLLATION,''),COALESCE(SUB_PART,0),NULLABLE,INDEX_TYPE,IS_VISIBLE,COALESCE(HEX(EXPRESSION),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA LIKE 'morro\\_%' ESCAPE '\\\\' ORDER BY TABLE_SCHEMA,TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;" >"$WORK_ROOT/restore-indexes.tsv"
@@ -458,7 +470,7 @@ cmp -s "$source_counts" "$restore_counts" || fail "RESTORE_ROW_COUNT_MISMATCH"
 
 business_tables="$(awk -F '\t' '$1=="morro_business" {n++} END {print n+0}' "$expected_tables")"
 financial_tables="$(awk -F '\t' '$1=="morro_financial" {n++} END {print n+0}' "$expected_tables")"
-[[ "$business_tables" == 15 && "$financial_tables" == 14 ]] || fail "DOMAIN_TABLE_COUNT_INVALID"
+[[ "$business_tables" == 16 && "$financial_tables" == 14 ]] || fail "DOMAIN_TABLE_COUNT_INVALID"
 
 validation_completed_epoch="$(date +%s)"
 validation_completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -514,9 +526,9 @@ jq -nc \
   '{
     contract:$contract,contractVersion:$contractVersion,status:"pass",
     toolSha:$toolSha,sourceSha:$sourceSha,
-    source:{service:"morro-digital-v2-production-mysql",schemaCount:13,totalTables:97,stableDuringBackup:true,allCanonicalTablesInnoDb:true,routines:0,events:0,canonicalDestinationCount:1},
+    source:{service:"morro-digital-v2-production-mysql",schemaCount:13,totalTables:98,stableDuringBackup:true,allCanonicalTablesInnoDb:true,routines:0,events:0,canonicalDestinationCount:1},
     backup:{format:"mysqldump-logical",consistency:"least-privilege single-transaction per schema plus pre/post checksum and metadata stability",startedAt:$backupStartedAt,completedAt:$backupCompletedAt,durationSeconds:$backupDurationSeconds,plaintextBytes:$plainBytes,plaintextSha256:$plainSha256,encryption:"gzip+AES-256-CBC/PBKDF2-SHA256/200000",encryptionKeyId:$encryptionKeyId,encryptedBytes:$encryptedBytes,encryptedSha256:$encryptedSha256,payloadChunks:$payloadChunks},
-    restore:{target:"ephemeral-render-one-off-job-local-mysql-8.4",persistentDisk:false,startedAt:$restoreStartedAt,importCompletedAt:$restoreCompletedAt,validationCompletedAt:$validationCompletedAt,restoreDurationSeconds:$restoreDurationSeconds,observedRtoSeconds:$observedRtoSeconds,schemaCount:13,totalTables:97,businessTables:15,financialTables:14,canonicalDestinationCount:1,rowCountsMatch:true,checksumsMatch:true,columnsMatch:true,primaryKeysMatch:true,indexesMatch:true,foreignKeysMatch:true,triggersMatch:true,leastPrivilegeReadback:true,schemaOwners:$restoreSchemaOwners,crossDomainDenied:$restoreCrossDomainDenied,primaryKeyEntries:$primaryKeyEntries,foreignKeyEntries:$foreignKeyEntries,indexEntries:$indexEntries,triggerEntries:$triggerEntries},
-    scopePolicy:{verified:true,manifestSha256:$manifestSha256,canonicalRows:97},
+    restore:{target:"ephemeral-render-one-off-job-local-mysql-8.4",persistentDisk:false,startedAt:$restoreStartedAt,importCompletedAt:$restoreCompletedAt,validationCompletedAt:$validationCompletedAt,restoreDurationSeconds:$restoreDurationSeconds,observedRtoSeconds:$observedRtoSeconds,schemaCount:13,totalTables:98,businessTables:16,financialTables:14,canonicalDestinationCount:1,rowCountsMatch:true,checksumsMatch:true,columnsMatch:true,primaryKeysMatch:true,indexesMatch:true,foreignKeysMatch:true,triggersMatch:true,leastPrivilegeReadback:true,schemaOwners:$restoreSchemaOwners,crossDomainDenied:$restoreCrossDomainDenied,primaryKeyEntries:$primaryKeyEntries,foreignKeyEntries:$foreignKeyEntries,indexEntries:$indexEntries,triggerEntries:$triggerEntries},
+    scopePolicy:{verified:true,manifestSha256:$manifestSha256,canonicalRows:98},
     rpo:{productionMeasured:false,reason:"PRE_CUTOVER_SOURCE_STABLE_DURING_BACKUP"}
   }'
