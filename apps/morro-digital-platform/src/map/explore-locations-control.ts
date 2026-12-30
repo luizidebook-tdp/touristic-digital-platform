@@ -2464,6 +2464,7 @@ export function installExploreLocationsControl({
       );
   };
 
+  let pendingSelectionRetry: (() => boolean) | undefined;
   const renderLocationsOnMap = async (
     locations: readonly ExploreMapLocation[],
     category?: string,
@@ -2510,14 +2511,31 @@ export function installExploreLocationsControl({
       }
     };
 
-    const retryDatasetRender = (): void => {
+    pendingSelectionRetry = undefined;
+    const retryDatasetRender = (): boolean => {
+      if (
+        destroyed ||
+        generation !== interactionGeneration ||
+        cameraGeneration !== placeCamera.generation() ||
+        cameraMap !== (nativeMap ?? currentMap()) ||
+        requestedDataset !== datasetGeneration ||
+        (focusSelection &&
+          (pendingSelectionRetry !== retryDatasetRender ||
+            activeStage !== "detail" ||
+            activePlaceLocation !== selected))
+      )
+        return false;
       void renderLocationsOnMap(
         locations,
         category,
         openSelectedPopup,
         cameraOnly,
         criteria,
+        returnMarker,
+        initialLeaflet,
+        focusSelection,
       );
+      return true;
     };
 
     // A direct place selection can come from outside the active filter. Keep
@@ -2560,6 +2578,7 @@ export function installExploreLocationsControl({
         kind: "map-error",
         error: new Error(getV1ExploreUiCopy(currentLocale()).mapUnknown),
       });
+      if (focusSelection) pendingSelectionRetry = retryDatasetRender;
       showMapFailure(retryDatasetRender);
       if (publishContext) emitStateChange();
       return;
@@ -2705,10 +2724,22 @@ export function installExploreLocationsControl({
         return;
       updateMapState(0, category, "error");
       try {
-        await replaceMarkersSerial([]);
+        const cleanup = replaceMarkersSerial([]);
+        requestedRender = renderGeneration;
+        await cleanup;
       } catch {
         // Preserve the first provider failure for diagnostics.
       }
+      if (
+        destroyed ||
+        generation !== interactionGeneration ||
+        requestedRender !== renderGeneration ||
+        cameraGeneration !== placeCamera.generation() ||
+        cameraMap !== (nativeMap ?? currentMap()) ||
+        requestedDataset !== datasetGeneration
+      )
+        return;
+      if (focusSelection) pendingSelectionRetry = retryDatasetRender;
       showMapFailure(retryDatasetRender);
       if (publishContext) emitStateChange();
       setExploreRuntimeStatus({ kind: "map-error", error });
@@ -9096,12 +9127,19 @@ export function installExploreLocationsControl({
           .catch(() => undefined);
       }
       geospatialEngine = engine;
+      // Details have no list retry button. Consume only their own failed focus.
+      if (
+        activeStage === "detail" &&
+        engine?.initialized &&
+        pendingSelectionRetry?.()
+      )
+        return;
       if (visibleLocations.length > 0) {
         void renderLocationsOnMap(
           visibleLocations,
           datasetCategory,
           activeStage === "detail" && visibleLocations.length === 1,
-          false,
+          activeStage === "detail",
           datasetCriteria,
         );
         return;

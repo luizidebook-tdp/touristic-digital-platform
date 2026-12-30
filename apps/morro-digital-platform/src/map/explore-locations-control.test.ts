@@ -570,6 +570,8 @@ interface PlaceDetailConsumer {
   getRuntimeStatus(): { kind: string } | undefined;
   setMapInitialized(value: boolean): void;
   failMarkers(): void;
+  readRetry(): () => void;
+  recoverEngine(): void;
   mapFailureCount(): number;
   holdMarkers(): () => void;
   holdCatalog(): (rows: ExploreSearchResult[]) => void;
@@ -701,7 +703,13 @@ function actualPlaceDetailConsumer(
   ]);
   const declarations: string[] = [];
   const functions: string[] = [];
+  let setEngine = "";
   const visit = (node: ts.Node): void => {
+    if (
+      ts.isMethodDeclaration(node) &&
+      node.name.getText(ast) === "setGeospatialEngine"
+    )
+      setEngine = node.getText(ast);
     if (ts.isVariableDeclaration(node) && names.has(node.name.getText(ast))) {
       const keyword = [
         "placeRailOffset",
@@ -932,7 +940,7 @@ function actualPlaceDetailConsumer(
       let placeReturnLocations=[],placeReturnCriteria=[],placeReturnMessage="",placeReturnIsSearch=false;
       let markerQueue=Promise.resolve(),markerProviderReady=Promise.resolve();
       let renderedLocations=[],framedLocations=[],framingCalls=[];
-      const geospatialEngine={initialized:true,replaceMarkers:(markers)=>{renderedLocations=markers;mapMarkerElements=markers.map(marker=>{const el=new HTMLElement();el.dataset.markerId=marker.id;el.dataset.canonicalPlaceId=marker.placeId;return el;});mapCalls+=1;return markerProviderReady;}};
+      let geospatialEngine={initialized:true,replaceMarkers:(markers)=>{renderedLocations=markers;mapMarkerElements=markers.map(marker=>{const el=new HTMLElement();el.dataset.markerId=marker.id;el.dataset.canonicalPlaceId=marker.placeId;return el;});mapCalls+=1;return markerProviderReady;}};
       const markerRegistry=new Map();
       const clearDatasetGeometry=()=>{},publishDatasetGeometry=()=>{},syncLocationCounts=()=>{};
       const groupedMarkers=(locations,registry)=>{registry.clear();return locations.map((location,index)=>{const id=String(index);registry.set(id,[location]);return {...location,id};});};
@@ -940,7 +948,7 @@ function actualPlaceDetailConsumer(
       const discoveryClusterLabel=(count)=>String(count)+" places";
       // Keep other menu boundaries thin; model the group source consumed by the single-message controller.
       let flowOptions=[],flowCallback,flowNotice;const renderFlow=(text,options,onSelect,content,status,statusText,notice)=>{flowNotice=notice;flowOptions=options;flowCallback=onSelect;let message=elements.get(ASSISTANT_FLOW_MESSAGE_ID);if(!message){message=new HTMLElement();message.id=ASSISTANT_FLOW_MESSAGE_ID;area.appendChild(message);}message.dataset.messageType="category-flow";message.dataset.onlyAction=options.length===1?(options[0]?.action??""):"";message.children=[];message.textContent=text;if(activeMarkerMembers){elements.get(ASSISTANT_FLOW_RESULTS_ID)?.remove();const results=new HTMLElement();results.id=ASSISTANT_FLOW_RESULTS_ID;results.setAttribute("aria-label",text);area.appendChild(results);}if(activeStage==="filters"){if(contextualRail.contains(document.activeElement))document.activeElement=null;for(const child of contextualRail.children)child.isConnected=false;contextualRail.replaceChildren(...options.map(option=>{const button=new HTMLButtonElement();button.dataset.value=option.value;button.dataset.contextRailOption="true";return button;}));return contextualRail.children[0]??null;}return null;};
-      let mapFailures=0;const showMapFailure=()=>{mapFailures++;};
+      let mapFailures=0,retryMap,pendingSelectionRetry;const showMapFailure=retry=>{mapFailures++;retryMap=retry;};
       const emitStateChange=()=>{if(contextualEvents)publishExploreState();};
       const shareActivePlace=()=>{events.push({type:"share-observed",detail:{}});},tourTicketingUrl=()=>null,startImmersiveTour=()=>{},loadHybridGlobalMarkers=()=>{};
       const refreshCategoryPresentation=()=>{},restoreCategoryRail=()=>{};
@@ -963,6 +971,8 @@ function actualPlaceDetailConsumer(
         setLocations:(locations,initial)=>{if(initial)initialLocations=locations;else{visibleLocations=locations;datasetCategory="search";}},getLocations:()=>visibleLocations,getRenderedLocations:()=>renderedLocations,getFramedLocations:()=>framedLocations,getSelectedMarkerIds:()=>mapMarkerElements.filter(el=>el.dataset.selected==="true").map(el=>el.dataset.markerId),
         listenerCount:type=>listeners.get(type)?.size??0,
         getRuntimeStatus:()=>exploreRuntimeStatusDescriptor,
+        readRetry:()=>retryMap,
+        recoverEngine:()=>{markerProviderReady=Promise.resolve();geospatialEngine.initialized=true;({${setEngine}}).setGeospatialEngine(geospatialEngine);},
         setMapInitialized:value=>{geospatialEngine.initialized=value;},failMarkers:()=>{markerProviderReady=Promise.reject(new Error("provider unavailable"));},mapFailureCount:()=>mapFailures,
         holdMarkers:()=>{let release;markerProviderReady=new Promise(resolve=>{release=resolve;});return ()=>{markerProviderReady=Promise.resolve();release();};},
         gpsError:mode=>{document.defaultView.navigator.geolocation=mode==="unavailable"?undefined:{getCurrentPosition(_ok,fail){if(mode==="throw")throw Error();fail();}};},
@@ -4699,6 +4709,49 @@ describe("explicit details across actual runtime async boundaries", () => {
       expect(c.getRuntimeStatus()?.kind).toBe("map-error");
       expect(c.presenter().placeDetailVisual).toBe("true");
       expect(c.messages.at(-1)?.description).toBe("Full place details");
+    },
+  );
+  it.each(["replace", "uninitialized"])(
+    "recovers explicit focus once after %s failure",
+    async (failure) => {
+      const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
+      const first = canonicalLocation("place-a"),
+        second = canonicalLocation("place-b");
+      c.setLocations([first, second]);
+      if (failure === "replace") c.failMarkers();
+      else c.setMapInitialized(false);
+      await c.select(second);
+      expect(c.getFramingCalls()).toEqual([]);
+      const retry = c.readRetry();
+      c.recoverEngine();
+      await vi.waitFor(() => expect(c.getFramingCalls()).toEqual([[second]]));
+      retry();
+      await settleDetailRefresh();
+      expect(c.getFramingCalls()).toEqual([[second]]);
+      expect(c.camera().zoom).toBe(16);
+    },
+  );
+  it.each(["close", "new selection"])(
+    "drops a failed selection retry after %s",
+    async (change) => {
+      const c = actualPlaceDetailConsumer("pt", (id) => canonicalDetail(id));
+      const first = canonicalLocation("place-a"),
+        second = canonicalLocation("place-b");
+      c.setLocations([first, second]);
+      c.setMapInitialized(false);
+      await c.select(first);
+      const retry = c.readRetry();
+      c.setMapInitialized(true);
+      if (change === "close") c.back();
+      else await c.select(second);
+      await settleDetailRefresh();
+      const frames = c.getFramingCalls().length,
+        camera = c.camera();
+      retry();
+      await settleDetailRefresh();
+      expect(c.getFramingCalls()).toHaveLength(frames);
+      expect(c.camera()).toEqual(camera);
+      expect(c.getRenderedLocations()).toHaveLength(2);
     },
   );
   it("owns native filter admission before an older reply completes", async () => {
