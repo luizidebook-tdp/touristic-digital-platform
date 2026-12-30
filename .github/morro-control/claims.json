@@ -1,21 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-JS-YAML-SECURITY-20261230-R1": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "fix/js-yaml-security-20261230-r1",
-      "baseSha": "efe10a8b798d7114083e5c87d2b46b244c7d7f18",
-      "paths": [
-        "package.json",
-        "pnpm-lock.yaml",
-        ".morro/changesets/MD-JS-YAML-SECURITY-20261230-R1.json"
-      ],
-      "domains": ["ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-31T00:55:05.000Z"
-    }
-  }
+  "claims": {}
 }
