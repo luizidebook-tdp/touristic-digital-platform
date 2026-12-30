@@ -27,6 +27,7 @@ import {
   type PublicPlaceCommerceProjection,
   type PublicPlaceMediaProjection,
   type PublicPlaceMediaImage,
+  type PublicPlaceMapItem,
 } from "@touristic/business";
 import { photosCopy } from "../assistant/assistant-domain-copy.js";
 import {
@@ -562,6 +563,7 @@ export function createPlaceDetailMedia(
 }
 
 export interface ExploreSearchResult {
+  readonly osmIdentity?: PublicPlaceMapItem["osmIdentity"];
   readonly name: string;
   readonly category: string;
   readonly latitude: number;
@@ -750,7 +752,8 @@ export interface ExploreLocationsControl {
   refreshSavedPlaceActions?(): void;
   close(): void;
   setPlaceDestination(d: Parameters<typeof exploreScope>[0]): void;
-  loadPublishedLocations(): Promise<void>;
+  loadPublishedLocations(refresh?: boolean): Promise<void>;
+  publishedPlaces(): readonly ExploreSearchResult[];
   categories(locale: AssistantLocale): readonly ExploreLocationsCategory[];
   setGeospatialEngine(
     engine: GeospatialEngine | undefined,
@@ -1391,10 +1394,11 @@ export function installExploreLocationsControl({
     }
   };
   let publishedLocations: readonly ExploreSearchResult[] = Object.freeze([]);
-  let publishedPlacesRequest: Promise<void> | undefined;
+  let mapLoad: Promise<void> | undefined;
   let catalogCommandGeneration = 0;
-  const loadPublishedLocations = (): Promise<void> => {
-    if (publishedPlacesRequest) return publishedPlacesRequest;
+  const loadPublishedLocations = (refresh = false): Promise<void> => {
+    if (mapLoad && (!refresh || !publishedLocations.length)) return mapLoad;
+    publishedLocations = Object.freeze([]);
     const browserFetch = document.defaultView?.fetch?.bind(
       document.defaultView,
     );
@@ -1402,22 +1406,19 @@ export function installExploreLocationsControl({
       showCount("Indisponível");
       return Promise.resolve();
     }
-    const requestedScope = scope;
-    publishedPlacesRequest = loadExplorePublishedPlaces(
+    const loadScope = scope;
+    mapLoad = loadExplorePublishedPlaces(
       createPublicPlaceMapClient(browserFetch, context()),
       undefined,
       scope,
     )
-      .then((locations) => {
-        if (
-          scope !== requestedScope ||
-          (context() && !activeDestinationContext())
-        ) {
-          publishedPlacesRequest = undefined;
+      .then((rows) => {
+        if (scope !== loadScope || (context() && !activeDestinationContext())) {
+          mapLoad = undefined;
           return;
         }
         if (!destroyed) {
-          publishedLocations = locations;
+          publishedLocations = rows;
           if (context()) {
             showCount(String(runtimeLocations().length));
             refreshCategoryPresentation();
@@ -1426,10 +1427,10 @@ export function installExploreLocationsControl({
         }
       })
       .catch(() => {
-        publishedPlacesRequest = undefined;
-        if (scope === requestedScope) showCount("Indisponível");
+        mapLoad = undefined;
+        if (scope === loadScope) showCount("Indisponível");
       });
-    return publishedPlacesRequest;
+    return mapLoad;
   };
   const runtimeLocations = (
     category?: string,
@@ -8066,11 +8067,11 @@ export function installExploreLocationsControl({
     const generation = interactionGeneration;
     const conversation = getAssistantConversationOrchestrator(document);
     const sequence = conversation.observability().asyncSequence;
-    const previousPublishedLocations = publishedLocations;
+    const priorRows = publishedLocations;
     void loadPublishedLocations().then(() => {
       if (
         !destroyed &&
-        previousPublishedLocations !== publishedLocations &&
+        priorRows !== publishedLocations &&
         conversation.isCurrentSequence(sequence) &&
         generation === interactionGeneration &&
         activeStage === "filters" &&
@@ -9176,6 +9177,7 @@ export function installExploreLocationsControl({
     getDiscoveryMembers,
     setDiscoveryOptions,
     loadPublishedLocations,
+    publishedPlaces: () => publishedLocations,
     refreshSavedPlaceActions: () => refreshSavedPlaceActions(),
     close: () => backToMenu(),
     categories: (locale: AssistantLocale) =>

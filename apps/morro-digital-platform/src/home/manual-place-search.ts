@@ -13,6 +13,7 @@ import {
   morroScope,
   exploreScope,
   mergeExplorePlaceCatalog,
+  publishedOsmFields,
   uniqueExplorePlaceIdentities,
 } from "../map/explore-canonical-identity.js";
 import { getShellPresentationCopy } from "../runtime/shell-v1-i18n.js";
@@ -160,6 +161,7 @@ export function createManualPlaceSearch(
             latitude: item.lat,
             longitude: item.lng,
             placeId: item.id,
+            ...publishedOsmFields(item, destinationId),
             ...(!morro ? { destinationId } : {}),
             source: "canonical",
           });

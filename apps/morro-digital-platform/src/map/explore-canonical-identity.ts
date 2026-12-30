@@ -9,6 +9,7 @@ import type {
   ExploreMapLocation,
   ExploreSearchResult,
 } from "./explore-locations-control.js";
+import type { PublicPlaceMapItem } from "@touristic/business";
 import type { PublicPlaceMapClient } from "./public-place-map-client-v2.js";
 
 export const EXPLORE_DESTINATION_ID = "morro-de-sao-paulo";
@@ -193,6 +194,89 @@ export function mergeExplorePlaceCatalog(
   return Object.freeze(result);
 }
 
+/** Only the published map port may supply identity. Source labels are not keys. */
+export function publishedOsmFields(
+  item: PublicPlaceMapItem,
+  destinationId: string,
+) {
+  const pin = item.osmIdentity;
+  if (
+    !pin ||
+    pin.destinationId !== destinationId ||
+    ("destinationId" in item && item.destinationId !== destinationId) ||
+    pin.provider !== "openstreetmap" ||
+    typeof pin.sourceReference !== "string" ||
+    !/^osm:node:[1-9][0-9]{0,15}$/u.test(pin.sourceReference) ||
+    !/^[a-z0-9][a-z0-9_-]{0,159}$/u.test(item.id) ||
+    !["beaches", "hotels", "restaurants"].includes(item.category) ||
+    ![pin.linkRevision, pin.publishedRevision, pin.osmVersion].every(
+      (n) => Number.isSafeInteger(n) && n > 0,
+    )
+  )
+    return {};
+  const alias =
+    typeof pin.alias === "string" && pin.alias.length <= 160
+      ? pin.alias.trim()
+      : "";
+  return {
+    osmIdentity: Object.freeze({
+      destinationId,
+      provider: pin.provider,
+      sourceReference: pin.sourceReference,
+      osmVersion: pin.osmVersion,
+      linkRevision: pin.linkRevision,
+      publishedRevision: pin.publishedRevision,
+    }),
+    ...(alias ? { aliases: Object.freeze([alias]) } : {}),
+  };
+}
+
+type Edition = {
+  provider?: string;
+  destinationId: string;
+  sourceReference: string;
+  osmVersion?: number;
+};
+export function osmEdition(point: Edition) {
+  return JSON.stringify([
+    point.destinationId,
+    point.provider === undefined ? "openstreetmap" : point.provider,
+    point.sourceReference,
+    point.osmVersion,
+  ]);
+}
+
+// Both inputs are OSM catalogs. Never collapse another version, a different
+// destination or two competing published places into a commercial identity.
+export function publishedOsmIndex(
+  rows: readonly ExploreSearchResult[],
+  scope: Scope,
+) {
+  const pins = new Map<string, ExploreSearchResult | null>();
+  for (const row of rows) {
+    const pin = row.osmIdentity;
+    if (
+      row.source !== "canonical" ||
+      !row.placeId ||
+      row.destinationId !== scope.destinationId ||
+      !inScope(row, scope) ||
+      !pin ||
+      pin.provider !== "openstreetmap" ||
+      pin.destinationId !== scope.destinationId
+    )
+      continue;
+    pins.set(pin.sourceReference, pins.has(pin.sourceReference) ? null : row);
+  }
+  const places = [...pins.values()].filter((row) => row !== null);
+  return {
+    places,
+    covers(point: Edition) {
+      const pin = pins.get(point.sourceReference)?.osmIdentity;
+      return !!pin && osmEdition(pin) === osmEdition(point);
+    },
+  };
+}
+
 /** Install only a complete snapshot; cursor cycles and limits never become data. */
 export async function loadExplorePublishedPlaces(
   client: PublicPlaceMapClient,
@@ -224,6 +308,12 @@ export async function loadExplorePublishedPlaces(
             item.destinationId !== scope.destinationId))
       )
         throw new Error("EXPLORE_ROW_OUT_OF_SCOPE");
+      // A cursor must not cross two generations of the same linked Place.
+      if (
+        rows.has(item.id) &&
+        (rows.get(item.id)?.osmIdentity || item.osmIdentity)
+      )
+        throw new Error("EXPLORE_CATALOG_PIN_CONFLICT");
       rows.set(
         item.id,
         Object.freeze({
@@ -234,6 +324,7 @@ export async function loadExplorePublishedPlaces(
           source: "canonical",
           placeId: item.id,
           destinationId: scope.destinationId,
+          ...publishedOsmFields(item, scope.destinationId),
         }),
       );
     }

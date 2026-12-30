@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { scopedDiscovery } from "./explore-locations-v1-flow.js";
 import {
   getExploreLocationsForCategory,
   legacyPage,
@@ -9,6 +10,8 @@ import { morroV1SearchCatalog } from "@touristic/search";
 import { legacyPlaceIdentityProjection } from "./explore-legacy-identity-projection.js";
 import {
   exploreScope,
+  publishedOsmIndex,
+  osmEdition,
   inScope,
   morroScope,
   loadExplorePublishedPlaces,
@@ -430,6 +433,117 @@ describe("complete published discovery snapshot", () => {
         scope,
       ),
     ).rejects.toThrow("EXPLORE_ROW_OUT_OF_SCOPE");
+  });
+  const pinned = (destinationId: string) => ({
+    provider: "openstreetmap",
+    sourceReference: "osm:node:9123",
+    destinationId,
+    osmVersion: 4,
+    linkRevision: 1,
+    publishedRevision: 10,
+    alias: "Approved title",
+  });
+  it.each([morroScope.destinationId, "ilheus", "itacare"])(
+    "B3 keeps one exact published member and the editorial alias in %s",
+    async (destinationId) => {
+      const scope = { ...morroScope, destinationId };
+      const pin = pinned(destinationId);
+      const unit = { ...mapItem("unit"), osmIdentity: pin };
+      const rows = await loadExplorePublishedPlaces(
+        client([{ items: [unit], nextCursor: null }]),
+        undefined,
+        scope,
+      );
+      const index = publishedOsmIndex(rows, scope);
+      const newer = { ...pin, osmVersion: 5 };
+      expect(index.covers(pin)).toBe(true);
+      expect(index.covers(newer)).toBe(false);
+      expect(index.covers({ ...pin, provider: "other" })).toBe(false);
+      expect(index.covers({ ...pin, sourceReference: "osm:node:9124" })).toBe(
+        false,
+      );
+      expect(index.covers({ ...pin, destinationId: "foreign" })).toBe(false);
+      expect(index.places[0]?.aliases).toEqual(["Approved title"]);
+      const catalog = mergeExplorePlaceCatalog(rows, [], undefined, scope);
+      expect(catalog).toHaveLength(1);
+      expect(catalog[0]).toMatchObject({
+        placeId: "unit",
+        latitude: unit.lat,
+        longitude: unit.lng,
+      });
+      expect(catalog[0]).not.toHaveProperty("businessId");
+      const marker = {
+        destinationId,
+        name: "Duplicate name",
+        label: "Duplicate name",
+        category: unit.category,
+        latitude: unit.lat,
+        longitude: unit.lng,
+        approximate: false,
+        sourceReference: pin.sourceReference,
+        osmVersion: 4,
+        select() {},
+      };
+      const editorial = {
+        ...marker,
+        action: "editorial" as const,
+        locale: "en-us",
+        value: "editorial",
+      };
+      const source = {
+        ...marker,
+        action: "source" as const,
+        positionKind: "node" as const,
+        value: "source",
+      };
+      const changed = { ...source, osmVersion: 5 };
+      expect(osmEdition(source)).not.toBe(osmEdition(changed));
+      expect(scopedDiscovery([source, editorial], scope)).toEqual([editorial]);
+      expect(scopedDiscovery([changed, editorial], scope)).toEqual([
+        changed,
+        editorial,
+      ]);
+      expect(
+        scopedDiscovery(
+          [changed, editorial].filter((p) => !index.covers(p)),
+          scope,
+        ),
+      ).toEqual([changed]);
+    },
+  );
+  it("B3 keeps information separate for conflicting, missing, revoked or malformed pin data", async () => {
+    const scope = { ...morroScope, destinationId: "itacare" };
+    const pin = pinned("itacare");
+    const page = async (items: unknown[]) =>
+      loadExplorePublishedPlaces(
+        client([{ items, nextCursor: null }]),
+        undefined,
+        scope,
+      );
+    const items = await page(
+      ["one", "two"].map((id) => ({ ...mapItem(id), osmIdentity: pin })),
+    );
+    expect(publishedOsmIndex(items, scope).covers(pin)).toBe(false);
+    expect(publishedOsmIndex(items.slice(1), morroScope).covers(pin)).toBe(
+      false,
+    );
+    for (const osmIdentity of [
+      null,
+      { ...pin, provider: "other" },
+      { ...pin, sourceReference: "osm:way:9123" },
+      { ...pin, osmVersion: 0 },
+      { ...pin, linkRevision: 0 },
+      { ...pin, publishedRevision: 0 },
+      { ...pin, destinationId: "ilheus" },
+    ]) {
+      const rows = await page([{ ...mapItem("unit"), osmIdentity }]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).not.toHaveProperty("aliases");
+      expect(publishedOsmIndex(rows, scope).places).toHaveLength(0);
+    }
+    await expect(
+      page([{ ...mapItem("unit"), osmIdentity: pin }, mapItem("unit")]),
+    ).rejects.toThrow("PIN_CONFLICT");
   });
   it("loads later pages by canonical ID", async () => {
     const rows = await loadExplorePublishedPlaces(

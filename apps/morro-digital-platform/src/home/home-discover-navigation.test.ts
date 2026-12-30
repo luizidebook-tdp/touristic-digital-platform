@@ -12,7 +12,12 @@ import {
   readPublicPlaceShareId,
 } from "../map/explore-locations-control.js";
 import { discoveryMatches } from "../map/explore-locations-v1-flow.js";
-import { exploreScope } from "../map/explore-canonical-identity.js";
+import {
+  exploreScope,
+  osmEdition,
+  publishedOsmIndex,
+  uniqueExplorePlaceIdentities,
+} from "../map/explore-canonical-identity.js";
 import type { HomeDiscoverNavigationController } from "./home-discover-navigation.js";
 import { manualSearchResultLabel } from "./manual-place-search.js";
 
@@ -985,6 +990,24 @@ describe("Local itinerary", () => {
   });
 });
 
+const discoveryRuntime = {
+  osmEdition,
+  publishedOsmIndex,
+  uniqueExplorePlaceIdentities,
+};
+const emptyPublishedPort = {
+  loadPublishedLocations: () => Promise.resolve(),
+  publishedPlaces: () => [],
+  createInitialDiscoveryMarkers: (markers: readonly unknown[]) => markers,
+};
+
+function expectPanelTitle(panel: ElementFixture, title: string) {
+  const headings = panel.querySelectorAll("h2");
+  expect(headings.map((node) => node.textContent)).toEqual([title]);
+  expect(headings[0]?.id).toBe("home-manual-title");
+  expect(panel.getAttribute("aria-labelledby")).toBe("home-manual-title");
+}
+
 it("editorial discovery isolates marker, direct link and search across owners and locales", async () => {
   const f = await fixture();
   const root = f.document.documentElement;
@@ -1081,6 +1104,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
         AbortController,
         application: {
           exploreLocations: {
+            ...emptyPublishedPort,
             setDiscoveryOptions: (items: readonly DiscoveryOption[]) => {
               choices = items;
             },
@@ -1104,7 +1128,8 @@ it("editorial discovery isolates marker, direct link and search across owners an
         },
         mapContainer,
         activeDiscoverPoiMarkers: [],
-        discoverInitialMarkers: () => [],
+        ...discoveryRuntime,
+        initialDiscoverLocations: [],
         createV1ExploreMarkerElement,
         createEditorialMapLoader: () => createEditorialMapLoader(fetchPage),
         createSourceReportedOsmLoader: () => async () => {
@@ -1145,6 +1170,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     marker.listeners.get("click")!(event);
     expect(event.stopPropagation).toHaveBeenCalledOnce();
     expect(f.panel().querySelector("img")).toBeNull();
+    expectPanelTitle(f.panel(), "Teste <b>itacare");
     expect(f.panel().querySelector("a")?.textContent).toContain(
       "OpenStreetMap",
     );
@@ -1154,6 +1180,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     expect(f.release).toHaveBeenCalledWith(true);
     expect(refocus).toHaveBeenCalledOnce();
     f.open();
+    expectPanelTitle(f.panel(), "Buscar lugares");
     await f.submit("teste", "");
     expect(f.field("p").textContent).toBe("OpenStreetMap · 1");
     const link = f.field("a");
@@ -1161,6 +1188,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
       "?" + new URLSearchParams({ editorial: key("itacare") }).toString(),
     );
     link.listeners.get("click")!(event);
+    expectPanelTitle(f.panel(), "Teste <b>itacare");
     expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
       "Teste <b>itacare",
     );
@@ -1186,6 +1214,7 @@ it("editorial discovery isolates marker, direct link and search across owners an
     await settle();
     expect(state()).toBe("ready");
     expect([...mounted]).toEqual([currentMarker]);
+    expectPanelTitle(f.panel(), "Teste <b>morro-de-sao-paulo");
     expect(f.panel().querySelectorAll("h2").at(-1)?.textContent).toBe(
       "Teste <b>morro-de-sao-paulo",
     );
@@ -1409,6 +1438,8 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
   ].map((item) => ({
     ...item,
     ...point,
+    destinationId,
+    osmVersion: 1,
     creditText: "© OpenStreetMap contributors · ODbL-1.0",
   }));
   let sync = () => {};
@@ -1431,6 +1462,8 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
   const sourceItems = [
     {
       ...point,
+      destinationId,
+      osmVersion: 1,
       positionKind: "node",
       sourceKey: "itacare:osm:node:91",
       sourceReference: "osm:node:91",
@@ -1439,6 +1472,8 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
     },
     {
       ...point,
+      destinationId,
+      osmVersion: 1,
       positionKind: "node",
       sourceKey: "itacare:osm:node:93",
       sourceReference: "osm:node:93",
@@ -1448,6 +1483,8 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
   ];
   const sourceCatalog = {
     availability: "stale",
+    select: (key: string) =>
+      sourceItems.find((item) => item.sourceKey === key) ?? null,
     notice: () => ["Dados não verificados", "desatualizado"],
     search: (query = "", category = "") =>
       sourceItems.filter(
@@ -1495,6 +1532,7 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
       AbortController,
       application: {
         exploreLocations: {
+          ...emptyPublishedPort,
           getDiscoverySelection: () =>
             discoveryMatches(
               choices,
@@ -1511,11 +1549,12 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
       },
       homeNavigation: {
         setEditorial: (current: typeof catalog | null) => (key: string) => {
-          if (current === catalog) selected.push(key);
+          if (current?.search().some((item) => item.editorialKey === key))
+            selected.push(key);
         },
         setSourceReported:
           (current: typeof sourceCatalog | null) => (key: string) => {
-            if (current === sourceCatalog) sourceSelected.push(key);
+            if (current?.select(key)) sourceSelected.push(key);
           },
       },
       MutationObserver: class {
@@ -1537,7 +1576,8 @@ async function exerciseDiscovery(initialLeaflet: boolean) {
       },
       mapContainer,
       activeDiscoverPoiMarkers: [],
-      discoverInitialMarkers: () => [
+      ...discoveryRuntime,
+      initialDiscoverLocations: [
         { id: "legacy", label: "Legacy", position: point },
       ],
       createV1ExploreMarkerElement: (model: { id: string }) => {
@@ -2018,6 +2058,7 @@ it("lists source OSM separately and never selects a source duplicate of verified
     expect(f.focusDiscoveryPoint).not.toHaveBeenCalled();
     const result = list.children[0]!.querySelector("button")!;
     result.listeners.get("click")!({});
+    expectPanelTitle(f.panel(), "New shop");
     expect(f.focusDiscoveryPoint).toHaveBeenCalledOnce();
     f.close();
     result.listeners.get("click")!({});
@@ -2037,9 +2078,13 @@ it("lists source OSM separately and never selects a source duplicate of verified
         .querySelectorAll("a")
         .map((x) => x.href),
     ).toContain("https://www.openstreetmap.org/copyright");
+    f.locale("en");
+    expectPanelTitle(f.panel(), "New shop");
     controller.setSourceReported(null);
     expect(f.release).toHaveBeenCalledWith(false);
     expect(f.panel().hidden).toBe(true);
+    f.open();
+    expectPanelTitle(f.panel(), "Find places");
   } finally {
     abort.abort();
     controller.destroy();

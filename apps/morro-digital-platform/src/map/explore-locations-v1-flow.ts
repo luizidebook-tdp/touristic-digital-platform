@@ -1,5 +1,5 @@
 import type { ExploreMapLocation } from "./explore-locations-control.js";
-import type { Scope } from "./explore-canonical-identity.js";
+import { osmEdition, type Scope } from "./explore-canonical-identity.js";
 import type { AssistantLocale } from "@touristic/assistant";
 
 import {
@@ -597,6 +597,7 @@ export type DiscoveryOption = Readonly<
     longitude: number;
     approximate: boolean;
     sourceReference: string;
+    osmVersion?: number;
     currentGeneration?(): boolean;
     select(): void;
   } & (
@@ -627,13 +628,13 @@ export function scopedDiscovery(
       item.longitude <= e,
   );
   const verified = new Set(
-    rows.filter((r) => r.action === "editorial").map((r) => r.sourceReference),
+    rows.filter((r) => r.action === "editorial").map(osmEdition),
   );
   const seen = new Set<string>();
   return rows.filter((item) => {
     if (
       seen.has(item.value) ||
-      (item.action === "source" && verified.has(item.sourceReference))
+      (item.action === "source" && verified.has(osmEdition(item)))
     )
       return false;
     seen.add(item.value);
