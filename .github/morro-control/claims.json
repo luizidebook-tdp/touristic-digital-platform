@@ -1,35 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-COMMERCE-OSM-B1-20261230": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/commerce-osm-b1-20261230",
-      "baseSha": "41d88992f0b60209fbe336a989d98ac66f59741d",
-      "paths": [
-        ".github/workflows/production-mysql-backup-restore-proof.yml",
-        ".github/workflows/production-mysql-canonical-bootstrap.yml",
-        ".github/workflows/production-oci-promotion.yml",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.mjs",
-        "apps/morro-digital-platform/tooling/place-platform-runtime.vitest.mjs",
-        "apps/morro-digital-platform/tooling/production-database-predeploy.mjs",
-        "apps/morro-digital-platform/tooling/production-database-predeploy.test.mjs",
-        "apps/morro-digital-platform/tooling/production-runtime-database-predeploy.test.mjs",
-        "apps/morro-digital-platform/tooling/staging-predeploy.mjs",
-        "apps/morro-digital-platform/tooling/staging-predeploy.test.mjs",
-        "tooling/quality/production-mysql-dr-contract.test.mjs",
-        "tooling/quality/production-twin-certification-contract.test.mjs",
-        "tooling/release/production-twin-certificate.mjs",
-        "tooling/release/production-twin-certification.sh",
-        "tooling/render/mysql-production-dr/canonical-manifest.tsv",
-        "tooling/render/mysql-production-dr/dr-proof.sh",
-        ".morro/changesets/MD-COMMERCE-OSM-B1-20261230.json"
-      ],
-      "domains": ["business", "ci-release"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-30T09:49:09.000Z"
-    }
-  }
+  "claims": {}
 }
