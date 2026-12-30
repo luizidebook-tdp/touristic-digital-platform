@@ -5277,6 +5277,10 @@ export function installExploreLocationsControl({
     // The shell anchors a new rich detail once and preserves subsequent reading.
     if (!visual) area.scrollTop = area.scrollHeight;
     requestAssistantOpen(document);
+    if (visual?.placeId && document.activeElement === message) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
     if (visual) observeCatalogTrack(message);
   };
 
@@ -6873,14 +6877,16 @@ export function installExploreLocationsControl({
       presentationLocation.name,
       locale,
     );
-    if (!refreshingLocale) {
-      if (firstPlaceAction) firstPlaceAction.focus();
-      else if (canonicalPlaceId && selectionMessage) {
-        // Published actions arrive asynchronously. Move focus before the map
-        // redraws the marker, without stealing it when the response arrives.
+    // Manual search owns focus until it closes.
+    if (
+      !refreshingLocale &&
+      (!canonicalPlaceId ||
+        document.getElementById("home-manual-panel")?.hidden !== false)
+    ) {
+      if (canonicalPlaceId && selectionMessage) {
         selectionMessage.tabIndex = -1;
         selectionMessage.focus({ preventScroll: true });
-      }
+      } else firstPlaceAction?.focus();
     }
 
     const publishSelection = (): void => {
@@ -7656,7 +7662,11 @@ export function installExploreLocationsControl({
       focused !== focusBeforeRefresh &&
       focused !== document.body &&
       focused.isConnected;
-    focusPlaceList(first, returnId, !preserveFocus);
+    if (
+      first?.ownerDocument?.getElementById("home-manual-panel")?.hidden !==
+      false
+    )
+      focusPlaceList(first, returnId, !preserveFocus);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),

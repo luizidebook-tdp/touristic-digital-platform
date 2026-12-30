@@ -588,6 +588,78 @@ describe("Home search return context", () => {
     f.controller.destroy();
   });
 
+  it("focuses the visible search result, the paged row or the empty input", async () => {
+    const f = await fixture();
+    f.open();
+    const focus = vi.spyOn(ElementFixture.prototype, "focus");
+    try {
+      await f.submit();
+      expect(focus.mock.contexts.at(-1)).toBe(f.rows()[0]);
+      f.panel().querySelector('[data-manual-page="next"]')!.onclick!();
+      await settle();
+      expect(focus.mock.contexts.at(-1)).toBe(f.rows()[0]);
+      f.search.mockResolvedValueOnce({ source: "map", results: [] });
+      await f.submit("Unknown");
+      expect(focus.mock.contexts.at(-1)).toBe(f.field("input"));
+    } finally {
+      focus.mockRestore();
+      f.controller.destroy();
+    }
+  });
+  it("ignores a superseded response and preserves navigation during a delayed map refresh", async () => {
+    const f = await fixture();
+    f.open();
+    const pending = deferred<{ source: string; results: typeof places }>();
+    f.search.mockImplementationOnce(() => pending.promise);
+    await f.submit("Old");
+    const page = deferred<boolean>();
+    f.execute.mockImplementationOnce(() => page.promise);
+    await f.submit("New");
+    const focus = vi.spyOn(ElementFixture.prototype, "focus");
+    try {
+      Object.assign(f.document, { activeElement: f.field("select") });
+      page.resolve(true);
+      await settle();
+      pending.resolve({ source: "map", results: [] });
+      await settle();
+      expect(f.rows()).toHaveLength(20);
+      expect(focus).not.toHaveBeenCalled();
+    } finally {
+      focus.mockRestore();
+      f.controller.destroy();
+    }
+  });
+  it.each(["result", "input", "profile"])(
+    "hands off focus after selection only while still on the result (%s)",
+    async (target) => {
+      const f = await fixture();
+      const place = { ...places[0]!, placeId: "place-a" };
+      f.open();
+      f.search.mockResolvedValueOnce({ source: "canonical", results: [place] });
+      await f.submit();
+      const row = f.rows()[0]!;
+      f.document.activeElement = row;
+      const detail = f.document.createElement("div");
+      detail.id = "assistant-category-results-message";
+      detail.dataset.placeId = place.placeId;
+      f.document.body.append(detail);
+      const focus = vi.spyOn(detail, "focus");
+      const response = deferred<boolean>();
+      f.execute.mockImplementationOnce(() => response.promise);
+      row.onclick!();
+      expect(focus).not.toHaveBeenCalled();
+      if (target === "input") f.document.activeElement = f.field("input");
+      if (target === "profile")
+        f.document.activeElement = f.document.getElementById(
+          "home-profile-button",
+        );
+      response.resolve(true);
+      await settle();
+      expect(f.panel().hidden).toBe(target !== "input");
+      expect(focus).toHaveBeenCalledTimes(target === "result" ? 1 : 0);
+      f.controller.destroy();
+    },
+  );
   it("returns focus to Profile when closing manual search", async () => {
     const f = await fixture();
     const profile = f.document.getElementById("home-profile-button")!;
