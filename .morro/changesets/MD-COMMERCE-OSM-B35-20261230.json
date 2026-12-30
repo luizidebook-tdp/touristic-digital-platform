@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-COMMERCE-OSM-B35-20261230",
   "objective": "project-version-pinned-public-osm-identity-and-inspect-owner-authorized-place-links-in-control-center",
-  "baseSha": "d877d8d940e0f46e8e31043bd6099a10e8fff403",
+  "baseSha": "0203c07c8e45c66d5b41acdfcbca1e27ec428a6d",
   "branch": "feat/commerce-osm-b35-20261230",
   "state": "IMPLEMENTING",
   "risk": "critical",
