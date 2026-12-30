@@ -28,12 +28,12 @@ test("source-map-js remediation is fixed, locked and owned", () => {
 });
 
 test("all locked minimatch consumers use the patched release", () => {
-  assert.equal(packageJson.pnpm?.overrides?.minimatch, "11.0.3");
+  assert.equal(packageJson.pnpm?.overrides?.minimatch, "11.0.25");
   const versions = [...lockfile.matchAll(/^  minimatch@([^:]+):/gmu)].map(
     ([, version]) => version,
   );
   assert.ok(versions.length > 0, "the lockfile must contain minimatch");
-  assert.deepEqual([...new Set(versions)], ["11.0.3"]);
+  assert.deepEqual([...new Set(versions)], ["11.0.25"]);
 });
 
 test("glob preprocessing bounds the advisory's amplification pattern", () => {
@@ -46,11 +46,14 @@ test("glob preprocessing bounds the advisory's amplification pattern", () => {
     const assert = require("node:assert/strict");
     const { Minimatch } = require(${JSON.stringify(minimatchPath)});
     const pattern = Array(30).fill("**/../a/b").join("/");
-    const matcher = new Minimatch(pattern, {
-      optimizationLevel: 2,
-      braceExpandMax: 64,
-    });
-    assert.equal(matcher.set.length, 64);
+    assert.throws(
+      () => new Minimatch(pattern, {
+        optimizationLevel: 2,
+        braceExpandMax: 64,
+      }),
+      (error) => error instanceof RangeError &&
+        error.message === "optimizationLevel 2: too many patterns from '**/..'",
+    );
     const small = new Minimatch("**/../a/b/**/../c/d", {
       optimizationLevel: 2,
     });

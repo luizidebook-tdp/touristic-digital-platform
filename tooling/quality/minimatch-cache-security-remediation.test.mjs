@@ -10,17 +10,17 @@ const eslintRequire = createRequire(require.resolve("eslint"));
 const { minimatch } = eslintRequire("minimatch");
 
 test("all minimatch consumers use the patched version", () => {
-  assert.equal(pkg.pnpm.overrides.minimatch, "11.0.10");
+  assert.equal(pkg.pnpm.overrides.minimatch, "11.0.25");
   const versions = [...lock.matchAll(/^  minimatch@([^:]+):/gmu)].map(
     ([, version]) => version,
   );
   assert.ok(versions.length > 0);
-  assert.deepEqual([...new Set(versions)], ["11.0.10"]);
+  assert.deepEqual([...new Set(versions)], ["11.0.25"]);
   const references = [...lock.matchAll(/^\s+minimatch:\s+([^\s]+)$/gmu)].map(
     ([, version]) => version,
   );
   assert.ok(references.length > 0);
-  assert.deepEqual([...new Set(references)], ["11.0.10"]);
+  assert.deepEqual([...new Set(references)], ["11.0.25"]);
 });
 
 test("untrusted option keys cannot change unrelated default matcher behavior", () => {
