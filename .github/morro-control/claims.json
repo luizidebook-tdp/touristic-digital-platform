@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/commerce-osm-b1-20261230",
-      "baseSha": "7fc257455b0e08e8dd7f486b841636143a561f2d",
+      "baseSha": "41d88992f0b60209fbe336a989d98ac66f59741d",
       "paths": [
         ".github/workflows/production-mysql-backup-restore-proof.yml",
         ".github/workflows/production-mysql-canonical-bootstrap.yml",
