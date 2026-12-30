@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-MINIMATCH-SECURITY-20261230-R1",
+  "objective": "fix-ghsa-p9q2-3w37-w9wr-with-minimatch-11-0-25-and-verify-fail-closed-glob-limit",
+  "baseSha": "9b3a1c298417b199ec378c48ab435f7d2ef3b02b",
+  "branch": "fix/minimatch-security-20261230-r1",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "package.json",
+      "pnpm-lock.yaml",
+      "tooling/quality/dependency-security-remediation.test.mjs",
+      "tooling/quality/minimatch-cache-security-remediation.test.mjs",
+      ".morro/changesets/MD-MINIMATCH-SECURITY-20261230-R1.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "minimatch-security-regressions",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/quality/dependency-security-remediation.test.mjs",
+          "tooling/quality/minimatch-cache-security-remediation.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
