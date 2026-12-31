@@ -12,8 +12,13 @@ const manualRootSubmenus = {
     unavailable: [],
   },
   Destino: {
-    links: ["Resumo do destino", "Informações", "Empresas · diretório global"],
-    unavailable: ["Locais e conteúdo", "Configurações"],
+    links: [
+      "Resumo do destino",
+      "Informações",
+      "Locais e conteúdo",
+      "Empresas · diretório global",
+    ],
+    unavailable: ["Configurações"],
   },
   CRM: {
     links: ["Funil de vendas"],
@@ -98,6 +103,179 @@ async function login(page) {
     .locator("#main-nav [data-shell-key], #main-nav [aria-expanded]")
     .first()
     .waitFor({ timeout: 10000 });
+}
+
+// Enter through the shell with a synthetic registry, library and OSM collection.
+async function inspectDestinationContent(page, evidence) {
+  const ids = ["morro-de-sao-paulo", "itacare", "ilheus"];
+  const destinations = [...ids, "suspenso"].map((id) => ({
+    id,
+    status: ids.includes(id) ? "active" : "suspended",
+    branding: { name: id },
+  }));
+  const reads = [],
+    unexpected = [];
+  let foreign = false;
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (request.method() !== "GET") {
+      unexpected.push(request.method());
+      return route.abort();
+    }
+    if (pathname === "/api/admin/v1/destinations")
+      return route.fulfill({ json: { destinations } });
+    const id = searchParams.get("destinationId");
+    if (pathname.startsWith("/api/admin/v1/content")) {
+      if (
+        pathname !== "/api/admin/v1/content" ||
+        !ids.includes(id) ||
+        searchParams.get("limit") !== "100"
+      ) {
+        unexpected.push("unscoped editorial read");
+        return route.abort();
+      }
+      reads.push(id);
+      return route.fulfill({
+        json: {
+          data: [
+            {
+              destinationId: foreign ? ids[0] : id,
+              id: "doc-" + id,
+              kind: "place",
+              status: "published",
+              locale: "pt-BR",
+              sourceReference: "osm:node:42",
+              fields: {
+                title: foreign ? "FOREIGN" : "Editorial " + id,
+                osmVersion: 3,
+              },
+            },
+          ],
+        },
+      });
+    }
+    if (pathname.startsWith("/d/")) {
+      if (
+        !ids.includes(id) ||
+        pathname !== "/d/" + id + "/api/places/v1/map" ||
+        searchParams.get("projection") !== "osm-source"
+      ) {
+        unexpected.push("wrong source scope");
+        return route.abort();
+      }
+      reads.push("source:" + id);
+      return route.fulfill({
+        json: {
+          destinationId: id,
+          collectionVersion: "a".repeat(64),
+          availability: "fresh",
+          nextCursor: null,
+          source: {
+            provider: "openstreetmap",
+            license: "ODbL-1.0",
+            attribution: "© OpenStreetMap contributors",
+            attributionUrl: "https://www.openstreetmap.org/copyright",
+            receivedAt: "2026-12-29T08:00:00.000Z",
+            sourceReportedSnapshotAt: "2026-12-28T08:00:00.000Z",
+          },
+          items: [
+            {
+              kind: "osm-source-reported",
+              sourceReference: "osm:node:42",
+              osmVersion: 3,
+              title: "Fonte " + id,
+              category: "restaurants",
+              latitude: -14,
+              longitude: -39,
+              positionKind: "node",
+            },
+          ],
+        },
+      });
+    }
+    return route.fallback();
+  });
+  // Discard the previous overview document so the selector reads this fixture.
+  await page.goto("about:blank");
+  await page.goto(origin + "/apps/control-center/public/index.html#overview");
+  const nav = page.locator("#main-nav");
+  const selector = page.locator("#destination-selector");
+  const action = nav.locator('[data-shell-key="destination-content"]');
+  const panel = page.locator("#content");
+  const open = async (id) => {
+    if (new URL(page.url()).hash !== "#overview")
+      page.once("dialog", (dialog) => dialog.accept());
+    await selector.selectOption(id);
+    await page.waitForURL((url) => url.hash === "#overview");
+    const menu = page.locator("#menu-button");
+    if (
+      (await menu.isVisible()) &&
+      (await menu.getAttribute("aria-expanded")) === "false"
+    )
+      await menu.click();
+    const root = nav.getByRole("button", { name: "Destino", exact: true });
+    if ((await root.getAttribute("aria-expanded")) !== "true")
+      await root.click();
+    if ((await action.getAttribute("href")) !== "#content?destinationId=" + id)
+      throw Error("Missing scoped content link: " + id);
+    await action.click();
+  };
+  for (const id of ids) {
+    await page.setViewportSize(
+      id === "itacare"
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+    );
+    await open(id);
+    await panel.getByText("Editorial " + id, { exact: true }).waitFor();
+    const source = panel.locator("#osm-source-panel");
+    await source.getByText("Fonte " + id, { exact: true }).waitFor();
+    if (
+      (await action.getAttribute("aria-current")) !== "page" ||
+      (await page.locator("#global-scope").getAttribute("aria-pressed")) !==
+        "false" ||
+      (await panel.locator("form").count()) ||
+      (await panel.innerText()).includes("Visão global")
+    )
+      throw Error("Incorrect content scope or exposed editor");
+    await source.getByRole("link", { name: /Publicada.*Abrir ficha/ }).click();
+    await panel.getByRole("heading", { name: "Prévia editorial" }).waitFor();
+    if (
+      !(await panel.innerText()).includes("Editorial " + id) ||
+      (await panel.locator("form").count())
+    )
+      throw Error("Detail lost destination or enabled editing");
+    await panel.getByRole("link", { name: /Voltar para Conteúdo/ }).click();
+    await source.getByText("Fonte " + id, { exact: true }).waitFor();
+  }
+  foreign = true;
+  await open("itacare");
+  await panel
+    .getByText("Conteúdo indisponível para este destino.", { exact: true })
+    .waitFor();
+  if ((await panel.innerText()).includes("FOREIGN"))
+    throw Error("Foreign document rendered");
+  page.once("dialog", (dialog) => dialog.accept());
+  await selector.selectOption("suspenso");
+  await page.waitForURL((url) => url.hash === "#overview");
+  if (
+    !(await action.isDisabled()) ||
+    !(await nav
+      .locator('[data-shell-key="destination-settings"]')
+      .isDisabled()) ||
+    unexpected.length ||
+    reads.join() !==
+      [
+        ...ids.flatMap((id) => [id, "source:" + id, id, id, "source:" + id]),
+        "itacare",
+      ].join()
+  )
+    throw Error(
+      "Destination read contract failed: " +
+        JSON.stringify({ reads, unexpected }),
+    );
+  evidence.destinationContent = { reads, unexpected };
 }
 
 async function inspectNavigation(page, evidence) {
@@ -657,6 +835,7 @@ async function inspectNavigation(page, evidence) {
       throw new Error("User Menu visual panel did not open");
     }
 
+    await inspectDestinationContent(page, evidence);
     if (pageErrors.length) {
       throw new Error(`Browser page errors: ${JSON.stringify(pageErrors)}`);
     }

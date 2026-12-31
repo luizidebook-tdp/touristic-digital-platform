@@ -88,8 +88,9 @@ const groups = [
       {
         key: "destination-content",
         label: "Locais e conteúdo",
+        view: "content",
+        scope: "destination",
         icon: "building",
-        disabled: true,
       },
       {
         key: "businesses",
@@ -296,6 +297,7 @@ const groups = [
 
 const allItems = groups.flatMap((group) => group.items);
 let readableDestinations = new Set();
+let activeContentDestinations = new Set();
 let destinationLoadState = "loading";
 let pendingOverviewSection = null;
 
@@ -348,6 +350,13 @@ function selectedItem() {
   const route = routeFromHash();
   const stored = globalThis.sessionStorage.getItem(selectedNavKey);
   const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
+  if (route === "content") {
+    const { query } = parseControlCenterHash(globalThis.location.hash);
+    return scope === "destination" &&
+      query === "destinationId=" + encodeURIComponent(readDestinationContext())
+      ? allItems.find((item) => item.key === "destination-content")
+      : null;
+  }
   if (route === "destinations") {
     const { detail } = parseControlCenterHash(globalThis.location.hash);
     return scope === "destination" &&
@@ -373,6 +382,10 @@ function navHref(item) {
   if (item.scope === "destination") {
     const id = readDestinationContext();
     if (!readableDestinations.has(id)) return null;
+    if (item.key === "destination-content")
+      return activeContentDestinations.has(id)
+        ? "#content?destinationId=" + encodeURIComponent(id)
+        : null;
     if (item.detail) return "#destinations:" + encodeURIComponent(id);
   }
   return "#" + item.view;
@@ -595,6 +608,7 @@ function renderDestinationOptions(readable) {
 async function hydrateDestinationSelector() {
   if (!destinationSelector) return;
   readableDestinations = new Set();
+  activeContentDestinations = new Set();
   destinationLoadState = "loading";
   renderDestinationOptions([]);
   refreshDestinationLinks();
@@ -614,6 +628,10 @@ async function hydrateDestinationSelector() {
     readableDestinations = new Set(
       readable.map((destination) => destination.id),
     );
+    if (readableDestinations.size === readable.length)
+      activeContentDestinations = new Set(
+        readable.filter((d) => d.status === "active").map((d) => d.id),
+      );
     destinationLoadState = readable.length ? "ready" : "unavailable";
     renderDestinationOptions(readable);
 
@@ -774,7 +792,10 @@ nav?.addEventListener(
     pendingOverviewSection = item.section || null;
     syncActive();
     if (!button.hasAttribute("data-view")) {
-      if (globalThis.location.hash === target && item.view === "overview") {
+      if (
+        globalThis.location.hash === target &&
+        (item.view === "overview" || item.key === "destination-content")
+      ) {
         announceScope(item.scope || "global");
       } else globalThis.location.hash = target;
     }

@@ -150,8 +150,10 @@ describe("Control Center UX V1 shell contract", () => {
   });
 
   it("does not map unimplemented scoped modules to global endpoints", () => {
+    expect(
+      navigation.allItems.find((item) => item.key === "destination-content"),
+    ).toMatchObject({ view: "content", scope: "destination" });
     for (const key of [
-      "destination-content",
       "destination-settings",
       "crm-contacts",
       "crm-proposals",
@@ -349,7 +351,7 @@ describe("Destination context hydration", () => {
       const announcements: unknown[] = [];
       let linkRefreshes = 0;
       const hydrate = runInNewContext(
-        'const destinationScopeKey = "scope"; const destinationContextKey = "destination"; const selectedNavKey = "nav"; let readableDestinations = new Set(); let destinationLoadState = "loading"; let pendingOverviewSection = null;\n' +
+        'const destinationScopeKey = "scope"; const destinationContextKey = "destination"; const selectedNavKey = "nav"; let readableDestinations = new Set(); let activeContentDestinations = new Set(); let destinationLoadState = "loading"; let pendingOverviewSection = null;\n' +
           source +
           "\n({ hydrateDestinationSelector, selectDestinationContext });",
         {
@@ -818,6 +820,141 @@ describe("Control Center async generation isolation", () => {
     await current;
     expect(h.content.innerHTML).toContain("CURRENT FAILURE");
     expect(h.content.busy).toBe("false");
+  });
+});
+
+describe("Read-only editorial shortcut", () => {
+  const source = [
+    "contentCreateScope",
+    "sameContentCreateScope",
+    "contentCreateRegistry",
+    "readDestinationContent",
+  ]
+    .map((name) => sourceFunction(dispatcher, name))
+    .join("\n");
+  const scoped = "/content?destinationId=itacare&limit=100";
+  const doc = { id: "local-1", destinationId: "itacare", kind: "place" };
+  const registry = { id: "itacare", status: "active" };
+  const fallback = "/content?destinationId=itacare&kind=place&limit=250";
+  const full = Array.from({ length: 100 }, (_, i) => ({
+    ...doc,
+    id: "other-" + i,
+  }));
+
+  async function read(mode: string, detail?: string) {
+    const calls: string[] = [];
+    let id = "itacare",
+      current = true;
+    const session = {
+      actor: { id: "owner", status: mode === "blocked" ? "blocked" : "active" },
+      support: mode === "support",
+    };
+    const hash =
+      "#content" +
+      (detail ? ":" + detail : "") +
+      "?destinationId=" +
+      (mode === "foreign route" ? "ilheus" : "itacare");
+    const result: unknown = await runInNewContext(
+      source + "\nreadDestinationContent(detail, isCurrent)",
+      {
+        state: { adminSession: session },
+        actorHasCapability: (cap: string) =>
+          cap === "content.read" && mode !== "denied",
+        location: { hash },
+        detail,
+        isCurrent: () => current,
+        sessionStorage: {
+          getItem: (key: string) =>
+            key.endsWith("_scope_v1")
+              ? mode === "global"
+                ? "global"
+                : "destination"
+              : id,
+        },
+        api: async (path: string, init: Record<string, unknown>) => {
+          calls.push(path);
+          expect(init).toEqual({ cache: "no-store" });
+          if (path === "/destinations") {
+            if (mode === "changed during registry") id = "ilheus";
+            if (mode === "revoked") return { destinations: [] };
+            if (mode === "duplicate")
+              return { destinations: [registry, registry] };
+            return {
+              destinations: [
+                mode === "suspended"
+                  ? { ...registry, status: "suspended" }
+                  : registry,
+              ],
+            };
+          }
+          if (path === fallback)
+            return {
+              data: [
+                mode === "wrong place"
+                  ? { ...doc, destinationId: "ilheus" }
+                  : doc,
+              ],
+            };
+          expect(path).toBe(scoped);
+          if (mode === "changed during response") id = "ilheus";
+          if (mode === "superseded") current = false;
+          if (mode === "actor changed") session.actor.id = "other";
+          if (mode === "foreign row")
+            return {
+              data: [doc, { ...doc, id: "other", destinationId: "ilheus" }],
+            };
+          if (mode === "duplicate row") return { data: [doc, doc] };
+          if (mode === "invalid") return {};
+          return {
+            data: mode === "full" || mode === "wrong place" ? full : [doc],
+          };
+        },
+      },
+    );
+    return { calls, result };
+  }
+
+  it.each(["global", "foreign route", "denied", "support", "blocked"])(
+    "rejects %s before reads",
+    async (reason) => {
+      expect(await read(reason)).toEqual({ calls: [], result: null });
+    },
+  );
+  it.each(["suspended", "revoked", "duplicate", "changed during registry"])(
+    "withholds the library for %s",
+    async (reason) => {
+      expect(await read(reason)).toEqual({
+        calls: ["/destinations"],
+        result: null,
+      });
+    },
+  );
+  it.each([
+    "changed during response",
+    "superseded",
+    "actor changed",
+    "foreign row",
+    "duplicate row",
+    "invalid",
+  ])("discards %s", async (reason) => {
+    expect(await read(reason)).toEqual({
+      calls: ["/destinations", scoped],
+      result: null,
+    });
+  });
+  it("never falls back to global detail and checks the larger OSM page", async () => {
+    expect(await read("ok", "missing")).toEqual({
+      calls: ["/destinations", scoped],
+      result: null,
+    });
+    expect(await read("full", doc.id)).toMatchObject({
+      calls: ["/destinations", scoped, fallback],
+      result: { documentData: doc },
+    });
+    expect(await read("wrong place", doc.id)).toEqual({
+      calls: ["/destinations", scoped, fallback],
+      result: null,
+    });
   });
 });
 
