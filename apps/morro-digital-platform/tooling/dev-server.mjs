@@ -1,3 +1,4 @@
+import { createJsonFileGovernanceStateStore } from "./provider-governance.mjs";
 import { createServerPaymentsPolicy } from "./payments-api.mjs";
 import { createReadStream } from "node:fs";
 import { readFile, stat, lstat, realpath } from "node:fs/promises";
@@ -37,6 +38,8 @@ import { parsePublicDestinationTemplates } from "./destination-public-templates.
 import { resolvePublicDestinationPage } from "./destination-page-resolver.mjs";
 import {
   publicDestinationApiHostGate,
+  serveWalkingDirections,
+  walkingPolicy,
   resolveTrustedPlaceDestinationScope,
 } from "./destination-api-host-gate.mjs";
 import {
@@ -203,6 +206,8 @@ async function loadLocalEnvironment() {
 }
 
 const localEnvironment = await loadLocalEnvironment();
+const { createWalkingAdapter } =
+  await import("../../../tooling/geospatial/routing-ors-server.mjs");
 const portalAuth = await import("@touristic/auth");
 const getEnvironmentValue = createDatabaseEnvironmentResolver({
   processEnvironment: process.env,
@@ -891,6 +896,45 @@ async function legacyMorroAvailable(host) {
   );
 }
 
+// This existing server identity check binds the exact staging host, service,
+// process entry and non-preview runtime. OSM feature flags grant no routing.
+const walkingAdapter = createWalkingAdapter({
+  staging: osmSourceStage === true,
+  env: process.env,
+  createStore: createJsonFileGovernanceStateStore,
+});
+async function readWalkingOwner(template) {
+  if (destinationRuntime.state !== "configured") return null;
+  const result = await destinationRuntime.service.read(template.id);
+  if (result?.status !== "found") return null;
+  const owner = projectPublicDestination(result.data, template);
+  return owner ? { ...owner, version: result.data.version } : null;
+}
+
+async function publicWalkingRevision(template, destination) {
+  try {
+    if (
+      destination === template ||
+      !walkingPolicy(walkingAdapter, destination.id)
+    )
+      return {};
+    const owner = await readWalkingOwner(template);
+    if (
+      owner?.modules.map &&
+      owner.modules.navigation &&
+      Number.isSafeInteger(owner.version) &&
+      owner.version > 0 &&
+      owner.center.longitude === destination.center.longitude &&
+      owner.center.latitude === destination.center.latitude &&
+      owner.radiusMeters === destination.radiusMeters
+    )
+      return { routingRevision: owner.version };
+  } catch {
+    /* A routing outage cannot hide the map. */
+  }
+  return {};
+}
+
 async function servePublicDestination(request, response, requestUrl, route) {
   const scope = resolvePublicDestinationRequest({
     host: request.headers.host,
@@ -927,7 +971,10 @@ async function servePublicDestination(request, response, requestUrl, route) {
   response.statusCode = 200;
   response.end(
     JSON.stringify({
-      destination,
+      destination: {
+        ...destination,
+        ...(await publicWalkingRevision(trustedTemplate, destination)),
+      },
       source:
         destination === trustedTemplate
           ? "static-fallback"
@@ -1126,6 +1173,24 @@ const server = createServer(async (request, response) => {
     }
     if (!platformOperations.isAcceptingTraffic()) {
       serviceDraining(response);
+      return;
+    }
+    if (
+      /^(?:\/d\/[^/]+)?\/api\/routing\/directions\/?$/u.test(
+        requestUrl.pathname,
+      )
+    ) {
+      await serveWalkingDirections(request, response, {
+        adapter: walkingAdapter,
+        readOwner: readWalkingOwner,
+        // Reuse only the trusted public context lookup for shared hosts.
+        resolveRoute: (rawHost, pathname) =>
+          sharedDestinations.route(
+            rawHost,
+            new URL(pathname, requestUrl.origin),
+            "GET",
+          ),
+      });
       return;
     }
     const route = await sharedDestinations.route(

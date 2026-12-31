@@ -6,7 +6,7 @@
       "owner": "CHATGPT-PRO-CONTROL",
       "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
       "branch": "feat/navigation-walking-r3-20261231",
-      "baseSha": "4760808d5a927020f8736a59d7c453a7ca69f9b1",
+      "baseSha": "964a44761d83d8cef02e437a6393254490267142",
       "paths": [
         "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
         "apps/morro-digital-platform/src/home/home-discover-navigation.test.ts",
