@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-NAVIGATION-WALKING-UI-20261231-R1",
+  "objective": "destination-scoped-walking-navigation-ui-r3-and-four-browser-fixtures-no-provider-activation",
+  "baseSha": "fabe4eef599babbab79b50b7e1e8592c74c73b6e",
+  "branch": "feat/navigation-walking-ui-20261231-r1",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      ".github/workflows/navigation-accessibility-baseline.yml",
+      ".github/workflows/navigation-end-main-menu-v1-parity.yml",
+      ".github/workflows/navigation-turn-by-turn-parity.yml",
+      ".github/workflows/navigation-visual-baseline.yml",
+      "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
+      "apps/morro-digital-platform/src/home/home-discover-navigation.test.ts",
+      "apps/morro-digital-platform/src/home/home-discover-navigation.ts",
+      "apps/morro-digital-platform/src/map/leaflet-fallback.test.ts",
+      "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.test.ts",
+      "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.ts",
+      ".morro/changesets/MD-NAVIGATION-WALKING-UI-20261231-R1.json"
+    ],
+    "contracts": []
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": []
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "navigation-routing-and-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/ci/journey-audit-browser-routing.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
