@@ -1364,7 +1364,7 @@ describe("OSM source-only Control Center", () => {
   const checks=[];
   const check=(label,pass)=>checks.push({label,pass:Boolean(pass)});
   const scope={scope:"destination",destinationId:"itacare"};
-  const destinations=[{id:"itacare",status:"active"},{id:"morro",status:"active"}];
+  const destinations=["itacare","morro","ilheus"].map(id=>({id,status:"active"}));
   const stateActor={id:"owner",status:"active",capabilities:["content.read"]};
   actorHasCapability=cap=>state.adminSession?.actor?.capabilities.includes(cap)===true;
   contentCreateScope=()=>currentScope;
@@ -1380,9 +1380,16 @@ describe("OSM source-only Control Center", () => {
     currentScope=options.scope??scope;
     state.adminSession={actor:{...stateActor,capabilities:options.denied?[]:["content.read"]},support:options.support?{}:null};
     let calls=[]; let released;
+    const reads=[];
+    api=async(path,init)=>{
+      reads.push([path,init]);
+      if(options.switchAfterRead)currentScope={scope:"destination",destinationId:"morro"};
+      if(options.readError)throw Error("unavailable");
+      return {data:options.docs??[]};
+    };
     fetch=async(url,init)=>{calls.push([url,init]); if(options.delay&&calls.length===1)await new Promise(r=>released=r);return answers.shift();};
     auth.captureAuthGuard=()=>()=>{if(options.expired)throw Error("expired");};
-    const pending=bindOsmSourcePanel(panel,currentScope,destinations,()=>!options.staleRender);
+    const pending=bindOsmSourcePanel(panel,currentScope,destinations,()=>!options.staleRender,options.library??[]);
     if(options.delay){
       if(options.abort)cancelOsmSourceRequest();
       else currentScope={scope:"destination",destinationId:"morro"};
@@ -1391,7 +1398,8 @@ describe("OSM source-only Control Center", () => {
     await pending;
     const initial={status:nodes.status.textContent,html:nodes.rows.innerHTML,next:nodes.next.disabled};
     if(options.next&&!nodes.next.disabled)await nodes.next.handler();
-    return {initial,nodes,calls};
+    if(options.reload)await nodes.restart.handler();
+    return {initial,nodes,calls,reads};
   }
   let r=await scenario([response(first),response(last)],{next:true});
   let u=new URL(r.calls[0][0],"https://fixture.invalid");
@@ -1413,9 +1421,54 @@ describe("OSM source-only Control Center", () => {
   }
   r=await scenario([response(first)],{delay:true});check("scope changes while in flight forbid display",r.nodes.rows.innerHTML==="");
   r=await scenario([response(first)],{delay:true,abort:true});check("navigation aborts in-flight read",r.calls[0][1].signal.aborted&&r.nodes.rows.innerHTML==="");
+  const pt={id:"rais-fixture",kind:"place",destinationId:"itacare",sourceReference:"osm:node:1",locale:"pt-BR",fields:{osmVersion:2},status:"published"};
+  const point={...item(1),facts:["cuisine=seafood","cuisine=seafood","contact=private","tourism=hotel","wheelchair=yes","wheelchair=no"]};
+  const fresh={...first,factsVersion:"facts-v1",items:[point],nextCursor:null};
+  r=await scenario([response(fresh)],{library:[pt]});
+  check("existing editorial without another request",r.initial.html.includes('href="#content:rais-fixture"')&&r.initial.html.includes("Publicada")&&!r.initial.html.includes("Para triagem")&&r.reads.length===0);
+  check("same allowlisted facts as map",r.initial.html.split("Frutos do mar").length===2&&!/contact|private|Hotel|cadeira de rodas|<img/.test(r.initial.html));
+  for(const id of ["itacare","ilheus","morro"]){
+    const local={...fresh,destinationId:id};
+    r=await scenario([response(local),response(local)],{scope:{scope:"destination",destinationId:id},library:[{...pt,destinationId:"foreign"}],reload:true});
+    check("idempotent destination "+id,r.initial.html.includes("Para triagem")&&!r.initial.html.includes("rais-fixture")&&r.initial.html===r.nodes.rows.innerHTML&&r.reads.length===1);
+    const [path,init]=r.reads[0]??[];
+    check("exact scoped refresh "+id,path==="/content?destinationId="+id+"&kind=place&limit=250"&&init?.cache==="no-store"&&!init?.body&&(init?.method??"GET")==="GET");
+  }
+  r=await scenario([response(fresh)],{library:[{...pt,id:"content:local"}]});
+  check("no broken nested route",r.initial.html.includes("Publicada · content:local")&&!r.initial.html.includes("href="));
+  r=await scenario([response({...fresh,factsVersion:"unknown"})]);
+  check("no facts without version",!r.initial.html.includes("Frutos do mar"));
+  r=await scenario([response(fresh)],{library:Array(100).fill(pt),docs:[pt]});
+  check("recover scoped result after global truncation",r.reads.length===1&&r.initial.html.includes("Publicada"));
+  for(const [doc,label] of [
+    [{...pt,status:"archived"},"Arquivada"],
+    [{...pt,status:"draft"},"Rascunho"],
+    [{...pt,locale:"en-US"},"outro idioma"],
+    [{...pt,locale:"pt BR"},"Conferir identidade"],
+    [{...pt,fields:{osmVersion:1}},"Revisar versão"],
+    [{...pt,fields:{osmProvider:"other",osmVersion:2}},"Conferir identidade"],
+  ]){
+    r=await scenario([response(fresh)],{library:[doc]});
+    check("reference already occupied "+label,r.initial.html.includes(label)&&!r.initial.html.includes("Para triagem")&&(!["Revisar versão","outro idioma","Conferir identidade"].includes(label)||!r.initial.html.includes("href=")));
+  }
+  r=await scenario([response(fresh)],{library:[pt,{...pt,id:"also",locale:"pt_br"}]});
+  check("ambiguous locale",r.initial.html.includes("Conferir identidade")&&!r.initial.html.includes("href="));
+  for(const options of [{docs:Array(250).fill(pt)},{docs:[{...pt,destinationId:"foreign"}]},{readError:true},{docs:[{...pt,sourceReference:null}]}]){
+    r=await scenario([response(fresh)],{...options,library:Array(100).fill(pt)});
+    check("incomplete comparison stays informational",r.reads.length===1&&r.initial.html.includes("Comparação indisponível")&&!r.initial.html.includes("href=")&&!r.initial.html.includes("Para triagem"));
+  }
+  r=await scenario([response(fresh)],{library:Array(100).fill(pt),docs:[pt],switchAfterRead:true});
+  check("discard stale editorial read",!r.initial.html);
+  r=await scenario([response(first),response({...last,items:[item(1)]})],{next:true});
+  check("no duplicate across pages",!r.nodes.rows.innerHTML&&r.nodes.status.textContent.includes("confirmar"));
+  for (const data of [{...fresh,availability:"stale"},{...fresh,items:[{...point,sourceReference:"osm:way:1",positionKind:"approximate-center"}]},{...fresh,items:[{...point,category:"shops"}]}]){
+    r=await scenario([response(data)]);
+    check("non-importable sources",r.initial.html.includes("Somente consulta")&&!r.initial.html.includes("Para triagem"));
+  }
   return checks;
 })()`,
       {
+        api: null,
         URL,
         URLSearchParams,
         AbortController,

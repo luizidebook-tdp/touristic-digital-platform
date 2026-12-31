@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-OSM-TRIAGE-20261231",
   "objective": "review-destination-osm-source-facts-against-existing-editorial-records-without-mutations",
-  "baseSha": "58e14649644788fa92f170cf4c34acad6671e971",
+  "baseSha": "07586965d35433330036ef8595b4d4374e404669",
   "branch": "feat/cc-osm-triage-20261231",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {

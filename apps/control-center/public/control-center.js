@@ -4027,7 +4027,155 @@ function validOsmSourcePage(page, id) {
   );
 }
 
-function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
+// Match the map's facts-v1 allowlist. Never display arbitrary provider tags.
+const osmFactLabels = [
+  ["*", "wheelchair=yes", "Acesso para cadeira de rodas"],
+  ["*", "wheelchair=limited", "Acesso limitado para cadeira de rodas"],
+  ["*", "wheelchair=no", "Sem acesso para cadeira de rodas"],
+  ["restaurants", "cuisine=pizza", "Pizza"],
+  ["restaurants", "cuisine=seafood", "Frutos do mar"],
+  ["restaurants", "diet:vegetarian=yes", "Opções vegetarianas"],
+  ["restaurants", "diet:vegetarian=only", "Apenas opções vegetarianas"],
+  ["restaurants", "diet:vegetarian=no", "Sem opções vegetarianas"],
+  ["beaches attractions", "sport=surfing", "Surfe"],
+  ["beaches attractions", "sport=scuba_diving", "Mergulho autônomo"],
+  ["shops", "shop=clothes", "Loja de roupas"],
+  ["shops", "shop=supermarket", "Supermercado"],
+  [
+    "attractions",
+    "historic=castle historic=fort historic=monument historic=memorial historic=ruins",
+    "Local histórico",
+  ],
+  ["nightlife", "amenity=nightclub", "Casa noturna"],
+  ["hotels", "tourism=hotel", "Hotel"],
+  ["hotels", "tourism=hostel", "Hostel"],
+  ["hotels", "tourism=guest_house", "Casa de hóspedes"],
+  ["hotels", "tourism=motel", "Motel"],
+  ["hotels", "internet_access=wlan", "Wi-Fi"],
+  ["hotels", "internet_access=yes", "Acesso à internet"],
+  ["hotels", "internet_access=no", "Sem acesso à internet"],
+  ["hotels", "swimming_pool=yes", "Piscina"],
+  ["hotels", "swimming_pool=no", "Sem piscina"],
+];
+
+function osmFactSummary({ category, facts }, version) {
+  if (version !== "facts-v1" || !Array.isArray(facts) || facts.length > 32)
+    return "";
+  const labels = new Set();
+  const keys = new Map();
+  for (const [categories, codes, label] of osmFactLabels) {
+    if (categories !== "*" && !categories.split(" ").includes(category))
+      continue;
+    for (const code of codes.split(" ")) {
+      if (!facts.includes(code)) continue;
+      const key = code.split("=")[0];
+      if (key === "cuisine" || key === "sport") labels.add(label);
+      else keys.set(key, keys.has(key) ? null : label);
+    }
+  }
+  for (const label of keys.values()) if (label) labels.add(label);
+  return labels.size
+    ? "<br><small>" + escapeHtml([...labels].join(" · ")) + "</small>"
+    : "";
+}
+
+// An advisory index, never a publication proof or permission to create a draft.
+async function osmEditorialIndex(id, library, signal) {
+  // A full page may be truncated. Reuse the initial read only if complete.
+  const places =
+    Array.isArray(library) && library.length < 100
+      ? library.filter((d) => d?.kind === "place" && d.destinationId === id)
+      : (
+          await api(
+            "/content?destinationId=" +
+              encodeURIComponent(id) +
+              "&kind=place&limit=250",
+            { cache: "no-store", signal },
+          )
+        ).data;
+  if (!Array.isArray(places) || places.length >= 250) return null;
+  const byRef = new Map();
+  for (const doc of places) {
+    const ref = doc?.sourceReference;
+    if (
+      doc?.kind !== "place" ||
+      doc.destinationId !== id ||
+      typeof ref !== "string" ||
+      !ref.trim()
+    )
+      return null;
+    if (!/^osm\s*:/iu.test(ref.trim())) continue;
+    if (!/^osm:(node|way|relation):[1-9][0-9]{0,15}$/u.test(ref)) return null;
+    const group = byRef.get(ref) ?? [];
+    group.push(doc);
+    byRef.set(ref, group);
+  }
+  return byRef;
+}
+
+function osmEditorialStatus(p, index, availability) {
+  if (!index) return "Comparação indisponível";
+  const existing = index.get(p.sourceReference);
+  if (!existing) {
+    return availability === "fresh" &&
+      p.positionKind === "node" &&
+      ["beaches", "restaurants", "hotels"].includes(p.category)
+      ? "Para triagem"
+      : "Somente consulta";
+  }
+  const unclear = "Conferir identidade";
+  const matches = existing.filter(
+    (d) =>
+      typeof d.locale === "string" &&
+      d.locale.toLowerCase().replaceAll("_", "-") === "pt-br",
+  );
+  if (
+    existing.some(
+      (d) =>
+        typeof d.locale !== "string" ||
+        d.locale.length > 40 ||
+        !/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/iu.test(d.locale),
+    )
+  )
+    return unclear;
+  if (!matches.length) return "Ficha em outro idioma";
+  const [doc] = matches;
+  const fields = doc.fields;
+  const statuses = {
+    draft: "Rascunho",
+    preview: "Prévia",
+    scheduled: "Agendada",
+    published: "Publicada",
+    archived: "Arquivada",
+  };
+  const [, type, objectId] = p.sourceReference.split(":");
+  if (
+    matches.length !== 1 ||
+    typeof doc.id !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(doc.id) ||
+    typeof doc.status !== "string" ||
+    !Object.hasOwn(statuses, doc.status) ||
+    !fields ||
+    (fields.osmProvider !== undefined &&
+      fields.osmProvider !== "openstreetmap") ||
+    (fields.osmType !== undefined && fields.osmType !== type) ||
+    (fields.osmObjectId !== undefined && fields.osmObjectId !== objectId)
+  )
+    return unclear;
+  if (fields.osmVersion !== p.osmVersion) return "Revisar versão da fonte";
+  // The CC detail route has one segment and does not decode nested colons.
+  if (doc.id.includes(":"))
+    return statuses[doc.status] + " · " + escapeHtml(doc.id);
+  return (
+    '<a href="#content:' +
+    encodeURIComponent(doc.id) +
+    '">' +
+    statuses[doc.status] +
+    " · Abrir ficha</a>"
+  );
+}
+
+function bindOsmSourcePanel(panel, scope, destinations, isCurrent, library) {
   if (!panel) return;
   cancelOsmSourceRequest();
   const status = panel.querySelector('[role="status"]');
@@ -4074,6 +4222,8 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
   let version = null;
   let cursor = null;
   let pageNumber = 0;
+  const seen = new Set();
+  let editorial = null;
   const clear = () => {
     rows.replaceChildren();
     table.hidden = true;
@@ -4132,6 +4282,7 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
       if (!live()) return;
       if (
         !validOsmSourcePage(page, id) ||
+        page.items.some((p) => seen.has(p.sourceReference)) ||
         (requestCursor &&
           (page.collectionVersion !== version ||
             page.nextCursor === requestCursor)) ||
@@ -4139,6 +4290,15 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
         (pageNumber === 19 && page.nextCursor !== null)
       )
         throw Error("OSM_SOURCE_RESPONSE_INVALID");
+      if (!requestCursor && page.items.length) {
+        editorial = await osmEditorialIndex(
+          id,
+          library,
+          controller.signal,
+        ).catch(() => null);
+        if (!live()) return;
+      }
+      for (const p of page.items) seen.add(p.sourceReference);
       version = page.collectionVersion;
       cursor = page.nextCursor;
       pageNumber++;
@@ -4146,7 +4306,7 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
       rows.innerHTML = page.items
         .map(
           (p) =>
-            `<tr><td><strong>${escapeHtml(p.title)}</strong><br><small>${escapeHtml(p.sourceReference)} · v${escapeHtml(p.osmVersion)}</small></td><td>${escapeHtml(osmSourceCategories[p.category])}</td><td>${escapeHtml(p.latitude)}, ${escapeHtml(p.longitude)}<br><small>${p.positionKind === "node" ? "Ponto informado" : "Centro aproximado"}</small></td></tr>`,
+            `<tr><td><strong>${escapeHtml(p.title)}</strong><br><small>${escapeHtml(p.sourceReference)} · v${escapeHtml(p.osmVersion)}</small></td><td>${escapeHtml(osmSourceCategories[p.category])}${osmFactSummary(p, page.factsVersion)}</td><td>${escapeHtml(p.latitude)}, ${escapeHtml(p.longitude)}<br><small>${p.positionKind === "node" ? "Ponto informado" : "Centro aproximado"}</small></td><td>${osmEditorialStatus(p, editorial, page.availability)}</td></tr>`,
         )
         .join("");
       table.hidden = page.items.length === 0;
@@ -4174,6 +4334,9 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent) {
     if (cursor && !next.disabled) return load(cursor);
   });
   restart.addEventListener("click", () => {
+    seen.clear();
+    library = null;
+    editorial = null;
     version = null;
     cursor = null;
     pageNumber = 0;
@@ -4417,11 +4580,11 @@ async function renderContent(contentId) {
         actorHasCapability("content.read")
           ? `<section id="osm-source-panel" class="card section-card" aria-labelledby="osm-source-title">
             <div class="section-title"><h2 id="osm-source-title">Locais informados pelo OpenStreetMap</h2></div>
-            <p>Somente consulta. Dados da fonte, não são fichas editoriais ou comerciais verificadas.</p>
+            <p>Somente consulta. Dados da fonte não verificados. A triagem compara fichas em português, sem criar empresas, ofertas ou rascunhos.</p>
             <p data-osm-source></p>
             <p><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · ODbL 1.0</p>
             <p role="status" aria-live="polite">Carregando…</p>
-            <div class="table-wrap" tabindex="0" hidden><table><caption>Locais OSM deste destino</caption><thead><tr><th scope="col">Local informado</th><th scope="col">Categoria</th><th scope="col">Posição informada</th></tr></thead><tbody></tbody></table></div>
+            <div class="table-wrap" tabindex="0" hidden><table><caption>Locais OSM deste destino</caption><thead><tr><th scope="col">Local informado</th><th scope="col">Categoria</th><th scope="col">Posição informada</th><th scope="col">Ficha editorial (pt-BR)</th></tr></thead><tbody></tbody></table></div>
             <div class="section-title"><button type="button" class="secondary-button" data-osm-restart disabled>Atualizar consulta</button><button type="button" class="secondary-button" data-osm-next disabled>Próxima página</button></div>
           </section>`
           : ""
@@ -4432,6 +4595,7 @@ async function renderContent(contentId) {
       creationScope,
       destinations,
       isCurrentCreation,
+      data.data,
     );
     if (canDraftOsm)
       bindOsmDraft(
