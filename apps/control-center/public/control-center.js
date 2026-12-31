@@ -4113,7 +4113,7 @@ async function osmEditorialIndex(id, library, signal) {
   return byRef;
 }
 
-function osmEditorialStatus(p, index, availability) {
+function osmEditorialStatus(p, index, availability, suffix = "") {
   if (!index) return "Comparação indisponível";
   const existing = index.get(p.sourceReference);
   if (!existing) {
@@ -4169,13 +4169,21 @@ function osmEditorialStatus(p, index, availability) {
   return (
     '<a href="#content:' +
     encodeURIComponent(doc.id) +
+    suffix +
     '">' +
     statuses[doc.status] +
     " · Abrir ficha</a>"
   );
 }
 
-function bindOsmSourcePanel(panel, scope, destinations, isCurrent, library) {
+function bindOsmSourcePanel(
+  panel,
+  scope,
+  destinations,
+  isCurrent,
+  library,
+  suffix = "",
+) {
   if (!panel) return;
   cancelOsmSourceRequest();
   const status = panel.querySelector('[role="status"]');
@@ -4306,7 +4314,7 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent, library) {
       rows.innerHTML = page.items
         .map(
           (p) =>
-            `<tr><td><strong>${escapeHtml(p.title)}</strong><br><small>${escapeHtml(p.sourceReference)} · v${escapeHtml(p.osmVersion)}</small></td><td>${escapeHtml(osmSourceCategories[p.category])}${osmFactSummary(p, page.factsVersion)}</td><td>${escapeHtml(p.latitude)}, ${escapeHtml(p.longitude)}<br><small>${p.positionKind === "node" ? "Ponto informado" : "Centro aproximado"}</small></td><td>${osmEditorialStatus(p, editorial, page.availability)}</td></tr>`,
+            `<tr><td><strong>${escapeHtml(p.title)}</strong><br><small>${escapeHtml(p.sourceReference)} · v${escapeHtml(p.osmVersion)}</small></td><td>${escapeHtml(osmSourceCategories[p.category])}${osmFactSummary(p, page.factsVersion)}</td><td>${escapeHtml(p.latitude)}, ${escapeHtml(p.longitude)}<br><small>${p.positionKind === "node" ? "Ponto informado" : "Centro aproximado"}</small></td><td>${osmEditorialStatus(p, editorial, page.availability, suffix)}</td></tr>`,
         )
         .join("");
       table.hidden = page.items.length === 0;
@@ -4345,9 +4353,89 @@ function bindOsmSourcePanel(panel, scope, destinations, isCurrent, library) {
   return load();
 }
 
+// The destination shortcut is a separate, read-only entry into the editor's
+// existing library. Never fall back to the global list or an unscoped ID lookup.
+async function readDestinationContent(contentId, isCurrent) {
+  const scope = contentCreateScope();
+  const id = scope?.destinationId;
+  const hash = globalThis.location.hash;
+  const suffix = "?destinationId=" + encodeURIComponent(id);
+  const actorId = state.adminSession?.actor?.id;
+  const current = () =>
+    isCurrent() &&
+    globalThis.location.hash === hash &&
+    sameContentCreateScope(scope, contentCreateScope()) &&
+    state.adminSession?.actor?.id === actorId &&
+    state.adminSession.actor.status === "active" &&
+    !state.adminSession.support &&
+    actorHasCapability("content.read");
+  if (
+    !id ||
+    typeof actorId !== "string" ||
+    !actorId ||
+    !current() ||
+    hash !== "#content" + (contentId ? ":" + contentId : "") + suffix
+  )
+    return null;
+  const registry = contentCreateRegistry(
+    await api("/destinations", { cache: "no-store" }),
+  );
+  const destination = registry?.find(
+    (d) => d.id === id && d.status === "active",
+  );
+  if (!destination || !current()) return null;
+  const path = "/content" + suffix;
+  const { data } = await api(path + "&limit=100", { cache: "no-store" });
+  const valid = (rows, limit) =>
+    Array.isArray(rows) &&
+    rows.length <= limit &&
+    rows.every(
+      (d) =>
+        d?.destinationId === id &&
+        typeof d.id === "string" &&
+        /^[A-Za-z0-9][A-Za-z0-9:_-]{1,159}$/u.test(d.id),
+    ) &&
+    new Set(rows.map((d) => d.id)).size === rows.length;
+  if (!current() || !valid(data, 100)) return null;
+  let documentData;
+  if (contentId) {
+    const matches = (d) => encodeURIComponent(d.id) === contentId;
+    documentData = data.find(matches);
+    // A link in the OSM comparison can come from its larger, places-only page.
+    if (!documentData && data.length === 100) {
+      const { data: places } = await api(path + "&kind=place&limit=250", {
+        cache: "no-store",
+      });
+      if (
+        !current() ||
+        !valid(places, 250) ||
+        !places.every((d) => d.kind === "place")
+      )
+        return null;
+      documentData = places.find(matches);
+    }
+    if (!documentData) return null;
+  }
+  return { destination, data, documentData, suffix, current };
+}
+
 async function renderContent(contentId) {
   const isCurrent = captureRenderGuard();
-  const canManage = actorHasCapability("content.manage");
+  let scoped;
+  if (globalThis.location.hash.includes("?")) {
+    pendingContentCreatePreset = null;
+    scoped = await readDestinationContent(contentId, isCurrent).catch(
+      () => null,
+    );
+    if (!isCurrent()) return;
+    if (!scoped?.current()) {
+      content.innerHTML =
+        '<section class="card empty" role="status">Conteúdo indisponível para este destino.</section>';
+      return;
+    }
+  }
+  const suffix = scoped?.suffix ?? "";
+  const canManage = !scoped && actorHasCapability("content.manage");
 
   if (!contentId) {
     const creationHash = globalThis.location.hash;
@@ -4357,18 +4445,20 @@ async function renderContent(contentId) {
     const creator = contentCreateActor(state.adminSession);
     const requestedPreset = pendingContentCreatePreset;
     pendingContentCreatePreset = null;
-    const [data, destinationPayload] = await Promise.all([
-      api("/content?limit=100"),
-      api("/destinations", { cache: "no-store" }).catch((error) => {
-        if (
-          error?.name === "AbortError" ||
-          error?.status === 401 ||
-          error?.message === "AUTH_REQUIRED"
-        )
-          throw error;
-        return null;
-      }),
-    ]);
+    const [data, destinationPayload] = scoped
+      ? [{ data: scoped.data }, { destinations: [scoped.destination] }]
+      : await Promise.all([
+          api("/content?limit=100"),
+          api("/destinations", { cache: "no-store" }).catch((error) => {
+            if (
+              error?.name === "AbortError" ||
+              error?.status === 401 ||
+              error?.message === "AUTH_REQUIRED"
+            )
+              throw error;
+            return null;
+          }),
+        ]);
     if (!isCurrentCreation()) return;
     const documents = data.data ?? [];
     const destinations = contentCreateRegistry(destinationPayload) ?? [];
@@ -4438,12 +4528,12 @@ async function renderContent(contentId) {
         osmDraftDestination(item, creationScope),
       );
     content.innerHTML = `
-      <div class="grid two-col">
+      <div class="grid${scoped ? "" : " two-col"}">
         <section class="card section-card">
           <div class="section-title">
             <div>
               <h2>Biblioteca editorial</h2>
-              <small style="color:var(--muted)">Visão global · Conteúdos em preparação, revisão e publicação.</small>
+              <small style="color:var(--muted)">${scoped ? escapeHtml(scoped.destination.branding?.name || scoped.destination.id) + " · Somente consulta" : "Visão global"} · Conteúdos em preparação, revisão e publicação.</small>
             </div>
             <span class="badge">${documents.length} item(ns)</span>
           </div>
@@ -4458,7 +4548,7 @@ async function renderContent(contentId) {
                     .map(
                       (document) => `<tr>
                         <td>
-                          <a href="#content:${encodeURIComponent(document.id)}">
+                          <a href="#content:${encodeURIComponent(document.id)}${suffix}">
                             <strong>${escapeHtml(contentField(document, "title") || "Conteúdo sem título")}</strong>
                           </a>
                         </td>
@@ -4469,14 +4559,19 @@ async function renderContent(contentId) {
                       </tr>`,
                     )
                     .join("") ||
-                  '<tr><td colspan="5"><div class="empty-surface" data-empty-state="empty"><h2>Nenhum conteúdo cadastrado</h2><p>Crie o primeiro rascunho para iniciar o fluxo editorial.</p></div></td></tr>'
+                  (scoped
+                    ? '<tr><td colspan="5">Nenhum conteúdo neste destino.</td></tr>'
+                    : '<tr><td colspan="5"><div class="empty-surface" data-empty-state="empty"><h2>Nenhum conteúdo cadastrado</h2><p>Crie o primeiro rascunho para iniciar o fluxo editorial.</p></div></td></tr>')
                 }
               </tbody>
             </table>
           </div>
         </section>
 
-        <section class="card section-card">
+        ${
+          scoped
+            ? ""
+            : `<section class="card section-card">
           <div class="section-title">
             <div>
               <h2>Criar conteúdo</h2>
@@ -4574,7 +4669,8 @@ async function renderContent(contentId) {
             </form></details>`
               : ""
           }
-        </section>
+        </section>`
+        }
       </div>
       ${
         actorHasCapability("content.read")
@@ -4594,9 +4690,11 @@ async function renderContent(contentId) {
       document.querySelector("#osm-source-panel"),
       creationScope,
       destinations,
-      isCurrentCreation,
+      scoped?.current ?? isCurrentCreation,
       data.data,
+      suffix,
     );
+    if (scoped) return;
     if (canDraftOsm)
       bindOsmDraft(
         document.querySelector("#osm-draft-form"),
@@ -4861,10 +4959,12 @@ async function renderContent(contentId) {
   const reviewHash = globalThis.location.hash;
   const currentReview = () =>
     isCurrent() && globalThis.location.hash === reviewHash;
-  const [data, libraryPayload] = await Promise.all([
-    api(`/content/${encodeURIComponent(contentId)}`),
-    api("/content?limit=100").catch(() => null),
-  ]);
+  const [data, libraryPayload] = scoped
+    ? [{ data: scoped.documentData }, null]
+    : await Promise.all([
+        api(`/content/${encodeURIComponent(contentId)}`),
+        api("/content?limit=100").catch(() => null),
+      ]);
   if (!isCurrent()) return;
   const documentData = data.data;
   const snapshot = osmSnapshot(documentData);
@@ -5065,8 +5165,9 @@ async function renderContent(contentId) {
     }
 
     ${allowReview ? osmReviewMarkup(documentData) : ""}
-    <div style="margin-top:16px"><a href="#content">← Voltar para Conteúdo</a></div>`;
+    <div style="margin-top:16px"><a href="#content${suffix}">← Voltar para Conteúdo</a></div>`;
 
+  if (scoped) return;
   if (allowReview)
     bindOsmReview(
       document.querySelector("#osm-review-form"),
