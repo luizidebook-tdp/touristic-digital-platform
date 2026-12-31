@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-NAVIGATION-WALKING-UI-20261231-R1",
   "objective": "destination-scoped-walking-navigation-ui-r3-and-four-browser-fixtures-no-provider-activation",
-  "baseSha": "fabe4eef599babbab79b50b7e1e8592c74c73b6e",
+  "baseSha": "d09d4ccd2afb2a1d06b34b62d9e20db6b662e035",
   "branch": "feat/navigation-walking-ui-20261231-r1",
   "state": "IMPLEMENTING",
   "risk": "critical",
