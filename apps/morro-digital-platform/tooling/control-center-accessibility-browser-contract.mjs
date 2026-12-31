@@ -473,6 +473,7 @@ async function proveBusinessNavigation(page) {
     });
   });
   const base = `${origin}/apps/control-center/public/index.html`;
+  const header = page.locator("#destination-selector");
   const ready = async (filters = {}) => {
     const keys = [
       "query",
@@ -505,11 +506,21 @@ async function proveBusinessNavigation(page) {
       true,
       "rendered filters must match the URL without unsafe-eval",
     );
+    const entry = filters.destinationId
+      ? '[data-shell-key="destination-businesses"]'
+      : '[data-view="businesses"]';
     assert.equal(
-      await page
-        .locator('#main-nav [data-view="businesses"][aria-current="page"]')
-        .count(),
+      await page.locator('#main-nav [aria-current="page"]').count(),
       1,
+    );
+    assert.equal(
+      await page.locator(`#main-nav ${entry}[aria-current="page"]`).count(),
+      1,
+    );
+    assert.equal(await header.inputValue(), filters.destinationId ?? "");
+    assert.equal(
+      await page.locator("#global-scope").getAttribute("aria-pressed"),
+      String(!filters.destinationId),
     );
     for (const [key, value] of Object.entries(filters))
       assert.equal(requests.at(-1)[key], value);
@@ -531,7 +542,25 @@ async function proveBusinessNavigation(page) {
     );
   };
   try {
-    await page.goto(`${base}#businesses`);
+    await page.goto(`${base}#overview`);
+    // A hash-only transition can retain the previous scenario's registry.
+    await page.reload();
+    await header.selectOption("itacare");
+    const openDirectory = async (key) => {
+      const menu = page.locator("#menu-button");
+      if (
+        (await menu.isVisible()) &&
+        (await menu.getAttribute("aria-expanded")) !== "true"
+      )
+        await menu.click();
+      await clickNavigationItem(
+        page.locator(`#main-nav [data-shell-key="${key}"]`),
+      );
+    };
+    await openDirectory("destination-businesses");
+    await ready({ destinationId: "itacare" });
+    assert.deepEqual(requests, [{ destinationId: "itacare" }]);
+    await openDirectory("businesses");
     await ready();
     assert.equal(
       await page
@@ -559,22 +588,35 @@ async function proveBusinessNavigation(page) {
     for (const filters of cases) {
       const form = page.locator("#business-cms-filter-form");
       await form.locator('[name="query"]').fill(filters.query ?? "");
-      for (const key of [
-        "categoryId",
-        "destinationId",
-        "publicationState",
-        "locationStatus",
-      ])
+      for (const key of ["categoryId", "publicationState", "locationStatus"])
         await form.locator(`[name="${key}"]`).selectOption(filters[key] ?? "");
+      const destination = form.locator('[name="destinationId"]');
+      const before = requests.length;
       const response = page.waitForResponse(
         (r) => listRoute.test(r.url()) && r.request().method() === "GET",
       );
-      await form.getByRole("button", { name: "Aplicar filtros" }).click();
+      const next = filters.destinationId ?? "";
+      if ((await destination.inputValue()) !== next)
+        await destination.selectOption(next);
+      else await form.getByRole("button", { name: "Aplicar filtros" }).click();
       await response;
       await ready(filters);
+      assert.equal(requests.length, before + 1);
+      if (next === "suspenso")
+        assert.equal(
+          await form.locator("[data-business-cms-new]").isDisabled(),
+          true,
+        );
       assert.equal(new URL(page.url()).hash.split("?")[0], "#businesses");
     }
     const combined = cases.at(-1);
+    await header.selectOption("itacare");
+    await ready({ ...combined, destinationId: "itacare" });
+    await page
+      .getByText("Nenhuma empresa encontrada.", { exact: true })
+      .waitFor();
+    await header.selectOption("morro");
+    await ready(combined);
     await page.reload();
     await ready(combined);
     await page.goto(`${base}#businesses?query=Sambass`);
@@ -587,6 +629,71 @@ async function proveBusinessNavigation(page) {
     await ready();
     assert.equal(new URL(page.url()).hash, "#businesses");
 
+    // Delay A through A → B → A. The same URL must not revive the first result.
+    let stale;
+    await page.route(
+      listRoute,
+      (route) => {
+        stale = route;
+      },
+      { times: 1 },
+    );
+    const first = page.waitForRequest(listRoute);
+    await header.selectOption("itacare");
+    const old = await first;
+    assert.equal(
+      new URL(old.url()).searchParams.get("destinationId"),
+      "itacare",
+    );
+    await page.locator('#content[aria-busy="true"]').waitFor();
+    assert.equal(await page.locator("#content tbody tr").count(), 0);
+    await header.selectOption("morro");
+    await ready({ destinationId: "morro" });
+    await header.selectOption("itacare");
+    await ready({ destinationId: "itacare" });
+    assert.equal(
+      new URL(page.url()).hash,
+      "#businesses" + new URL(old.url()).search,
+    );
+    const finished = page.waitForResponse((r) => r.request() === old);
+    await stale.fulfill({
+      json: {
+        filters: { destinationId: "itacare" },
+        businesses: [{ ...records[1], name: "STALE" }],
+      },
+    });
+    await (await finished).finished();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    await ready({ destinationId: "itacare" });
+    await page.route(
+      listRoute,
+      (route) =>
+        route.fulfill({
+          json: {
+            filters: { destinationId: "ilheus" },
+            businesses: [records[1]],
+          },
+        }),
+      { times: 1 },
+    );
+    await header.selectOption("ilheus");
+    await page
+      .getByText("BUSINESS_DIRECTORY_SCOPE_MISMATCH", { exact: true })
+      .waitFor();
+    assert.equal(await page.locator("#content tbody tr").count(), 0);
+    await page.goto(`${base}#businesses`);
+    await ready();
+    const filterPosts = posts;
+    assert.equal(
+      filterPosts,
+      0,
+      "Destination changes must only read the directory",
+    );
     const invoker = page.getByRole("button", { name: /Nova empresa/u });
     const dialog = page.locator("#business-cms-wizard");
     const form = page.locator("#business-cms-create-form");
@@ -604,6 +711,24 @@ async function proveBusinessNavigation(page) {
         });
         if (state !== "empty")
           await form.locator('[name="name"]').fill("Empresa cancelada");
+        if (state === "partial" && label === "Cancelar") {
+          // Simulate a context change while the modal owns an unsaved form.
+          const before = page.url();
+          const confirmation = page.waitForEvent("dialog");
+          page.once("dialog", (prompt) => prompt.dismiss());
+          await header.evaluate((node) => {
+            node.value = "itacare";
+            node.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+          assert.equal((await confirmation).type(), "confirm");
+          assert.equal(page.url(), before);
+          assert.equal(await header.inputValue(), "");
+          assert.equal(
+            await form.locator('[name="name"]').inputValue(),
+            "Empresa cancelada",
+          );
+          assert.equal(await dialog.isVisible(), true);
+        }
         if (state === "valid" || state === "invalid") {
           await form.locator('[name="categoryId"]').selectOption("restaurants");
           await form.locator('[name="destinationId"]').selectOption("morro");
@@ -677,6 +802,10 @@ async function proveBusinessNavigation(page) {
       scope: "authenticated browser with isolated CMS responses",
       violations: [],
       filters: "PASS",
+      destinationEntry: "PASS",
+      autoDestination: "PASS",
+      lateAndForeignResponses: "PASS",
+      filterPosts,
       history: "PASS",
       cancellationCases: 8,
       cancellationPosts: 0,

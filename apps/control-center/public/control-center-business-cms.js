@@ -986,15 +986,21 @@ function bindList(root, ctx, model) {
       .closest('a[href^="#businesses:"]')
       ?.getAttribute("href");
   });
-  root
-    .querySelector("#business-cms-filter-form")
-    ?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const params = new URLSearchParams(new FormData(event.currentTarget));
-      globalThis.location.hash = `businesses?${params.toString()}`;
-    });
-
   const dialog = root.querySelector("#business-cms-wizard");
+  const filters = root.querySelector("#business-cms-filter-form");
+  filters?.addEventListener("change", (event) => {
+    if (event.target.name === "destinationId") filters.requestSubmit();
+  });
+  filters?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (ctx.isCurrent?.() === false || dialog?.open) return;
+    const params = new URLSearchParams(new FormData(filters));
+    const target = `#businesses?${params.toString()}`;
+    if (globalThis.location.hash === target) return;
+    table?.remove();
+    globalThis.location.hash = target;
+  });
+
   const creation = model.creationContext;
   const currentCreation = () =>
     Boolean(
