@@ -1,5 +1,29 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-NAVIGATION-WALKING-UI-20261231-R1": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "feat/navigation-walking-ui-20261231-r1",
+      "baseSha": "fabe4eef599babbab79b50b7e1e8592c74c73b6e",
+      "paths": [
+        ".github/workflows/navigation-accessibility-baseline.yml",
+        ".github/workflows/navigation-end-main-menu-v1-parity.yml",
+        ".github/workflows/navigation-turn-by-turn-parity.yml",
+        ".github/workflows/navigation-visual-baseline.yml",
+        "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
+        "apps/morro-digital-platform/src/home/home-discover-navigation.test.ts",
+        "apps/morro-digital-platform/src/home/home-discover-navigation.ts",
+        "apps/morro-digital-platform/src/map/leaflet-fallback.test.ts",
+        "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.test.ts",
+        "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.ts",
+        ".morro/changesets/MD-NAVIGATION-WALKING-UI-20261231-R1.json"
+      ],
+      "domains": ["ci-release", "map"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-31T04:37:01.000Z"
+    }
+  }
 }
