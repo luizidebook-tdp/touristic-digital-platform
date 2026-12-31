@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { morroDeSaoPauloDestination } from "../config/destination.js";
+import {
+  presentNavigationRoute,
+  clearNavigationRoute,
+} from "../navigation/navigation-route-presentation.js";
 import { createLeafletCompatibilitySdk } from "../development/leaflet-compatibility-sdk.js";
 
 function fixture() {
@@ -29,6 +33,12 @@ function fixture() {
   };
   const tiles = { addTo: vi.fn().mockReturnThis() };
   const leaflet = {
+    geoJSON: vi.fn((data: unknown, options: object) => ({
+      data,
+      options,
+      addTo: vi.fn().mockReturnThis(),
+      remove: vi.fn(),
+    })),
     map: vi.fn(() => nativeMap),
     tileLayer: vi.fn(() => tiles),
     marker: vi.fn(),
@@ -395,4 +405,37 @@ it("fits the governed home in the visible map above the assistant for both provi
   mapRect.width = 0;
   expect(fit(map, itacare)).toBe(false);
   expect(nativeMap.fitBounds).toHaveBeenCalledTimes(3);
+});
+
+it("draws only the current walking line on Leaflet without intercepting marker taps", () => {
+  const { map, nativeMap, leaflet } = fixture();
+  const geometry = {
+    type: "LineString",
+    coordinates: [
+      [-38.99, -14.28],
+      [-38.989, -14.281],
+    ],
+  };
+  const route = { features: [{ geometry }] };
+  expect(presentNavigationRoute(map, route)).toBe(true);
+  expect(leaflet.geoJSON.mock.calls.map(([g]) => g)).toEqual([
+    geometry,
+    geometry,
+  ]);
+  const lines = leaflet.geoJSON.mock.results.map(
+    (entry) => entry.value as ReturnType<typeof leaflet.geoJSON>,
+  );
+  expect(lines[1]!.addTo).toHaveBeenCalledWith(nativeMap);
+  expect(leaflet.geoJSON.mock.calls[1]?.[1]).toMatchObject({
+    interactive: false,
+    style: { color: "#1689ff", weight: 5.5 },
+  });
+  expect(presentNavigationRoute(map, route)).toBe(true);
+  for (const line of lines) expect(line.remove).toHaveBeenCalledOnce();
+  clearNavigationRoute(map);
+  expect(map.getSource?.("navigation-route-source")).toBeUndefined();
+  expect(map.getLayer?.("navigation-route-outline")).toBeUndefined();
+  expect(map.fitBounds).toBeUndefined();
+  expect(nativeMap.fitBounds).not.toHaveBeenCalled();
+  expect(() => map.addSource?.("tour-route-source", { data: route })).toThrow();
 });

@@ -1,9 +1,10 @@
 import {
-  createMapboxDirectionsRoutingProvider,
   type MapboxGlMapLike,
   type MapboxGlModuleLike,
 } from "@touristic/geospatial";
 import {
+  createSameOriginRoutingProvider,
+  requestRoute,
   getRecalculationThresholdMeters,
   type NavigationPhase,
   type NavigationRuntimeSnapshot,
@@ -59,12 +60,6 @@ import {
   type NavigationSpeech,
 } from "./navigation-speech.js";
 
-interface NavigationRuntimeEnvironmentGlobal {
-  readonly __MORRO_RUNTIME_ENV__?: {
-    readonly VITE_MAPBOX_ACCESS_TOKEN?: string;
-  };
-}
-
 export interface BrowserNavigationRuntimeInstallOptions {
   readonly currentAssistantDestination?: () => ResolvedPublicDestination | null;
   readonly currentDestination?: NavigationDomLifecycleOptions["currentDestination"];
@@ -100,15 +95,60 @@ function destinationLabel(context: NavigationSessionEventContext): string {
   return `${context.destination.latitude.toFixed(6)},${context.destination.longitude.toFixed(6)}`;
 }
 
-function resolveRoutingFallbackProvider(
-  override: RoutingProvider | null | undefined,
-): RoutingProvider | null {
-  if (override !== undefined) return override;
-  const token = (
-    globalThis as typeof globalThis & NavigationRuntimeEnvironmentGlobal
-  ).__MORRO_RUNTIME_ENV__?.VITE_MAPBOX_ACCESS_TOKEN?.trim();
-  if (!token) return null;
-  return createMapboxDirectionsRoutingProvider({ token });
+// The same scoped provider handles initial and recalculated walking routes.
+// A map display key never grants permission for a paid fallback.
+function walkingContext(options: BrowserNavigationRuntimeInstallOptions) {
+  const current = options.currentDestination?.();
+  const page = options.document.documentElement?.dataset;
+  const path = options.document.defaultView?.location?.pathname;
+  if (
+    !isValidDestination(current) ||
+    !current.modules.map ||
+    !current.modules.navigation ||
+    !("routingRevision" in current) ||
+    typeof current.routingRevision !== "number" ||
+    !Number.isSafeInteger(current.routingRevision) ||
+    current.routingRevision <= 0 ||
+    page?.destinationSource !== "destination-owner" ||
+    page.destinationId !== current.id ||
+    page.destinationState === "unavailable" ||
+    !(
+      path === "/" ||
+      path === "/d/" + current.id ||
+      path === "/d/" + current.id + "/"
+    )
+  )
+    return null;
+  const id = current.id;
+  const revision = String(current.routingRevision);
+  const endpoint = (path === "/" ? "" : "/d/" + id) + "/api/routing/directions";
+  const active = () =>
+    page.directionsOwner === id &&
+    options.currentDestination?.() === current &&
+    page.destinationSource === "destination-owner" &&
+    page.destinationId === id &&
+    page.destinationState !== "unavailable" &&
+    options.document.defaultView?.location?.pathname === path;
+  const primaryProvider = createSameOriginRoutingProvider({
+    endpoint,
+    fetchImpl: (url, init) => {
+      if (!active())
+        throw new DOMException("Destination changed", "AbortError");
+      return fetch(url, {
+        ...init,
+        mode: "same-origin",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: {
+          ...init.headers,
+          "X-Destination-Id": id,
+          "X-Routing-Revision": revision,
+          "X-Routing-Consent": "walking-gps-v1",
+        },
+      });
+    },
+  });
+  return { id, primaryProvider, active };
 }
 
 function navigationFailureMessage(error: unknown): {
@@ -116,6 +156,8 @@ function navigationFailureMessage(error: unknown): {
   readonly tone: "warning" | "danger";
 } {
   const code = error instanceof Error ? error.message : String(error);
+  if (code === "ROUTING_UNAVAILABLE")
+    return { message: "Rotas indisponíveis neste destino.", tone: "warning" };
   if (code.includes("PERMISSION_DENIED")) {
     return {
       message: "GPS indisponível. Permita o acesso à localização.",
@@ -181,9 +223,9 @@ export function installBrowserNavigationRuntime(
         })
       : null;
   const eventTarget = options.document.defaultView;
-  const routingFallbackProvider = resolveRoutingFallbackProvider(
-    options.routingFallbackProvider,
-  );
+  const walking = walkingContext(options);
+  const page = options.document.documentElement?.dataset;
+  if (page && walking) page.directionsOwner = walking.id;
 
   let hasActiveRoute = false;
   let arrivedSessionId: number | null = null;
@@ -246,11 +288,34 @@ export function installBrowserNavigationRuntime(
     });
   }
 
-  const bootstrap = createBootstrap({
+  let destroyed = false;
+  const engine: NavigationSessionBootstrap = createBootstrap({
     map: options.map,
     sdk: options.sdk,
     language: speech.language(),
-    routingFallbackProvider,
+    routingFallbackProvider: options.routingFallbackProvider ?? null,
+    ...(walking
+      ? {
+          requestRouteImpl: async (
+            input: Parameters<typeof requestRoute>[0],
+          ) => {
+            const session = engine.getActiveSessionId();
+            if (session === null || !walking.active())
+              throw new DOMException("No active walking session", "AbortError");
+            const result = await requestRoute({
+              ...input,
+              primaryProvider: walking.primaryProvider,
+              allowFallback: false,
+            });
+            if (engine.getActiveSessionId() !== session || !walking.active())
+              throw new DOMException("Destination changed", "AbortError");
+            return result;
+          },
+        }
+      : {
+          resolveStartCoordinate: () =>
+            Promise.reject(new Error("ROUTING_UNAVAILABLE")),
+        }),
     onLocation: (location, context) => {
       hasActiveRoute = true;
       latestLocation = location;
@@ -349,6 +414,29 @@ export function installBrowserNavigationRuntime(
     },
     onAutoEnd: () => lifecycle?.stop("arrived"),
   });
+  // This is the only entry to the GPS bootstrap, including a cached fix.
+  // Consent covers recalculations until this session stops. Never persist it.
+  const bootstrap: NavigationSessionBootstrap = walking
+    ? {
+        ...engine,
+        async start(...args: Parameters<NavigationSessionBootstrap["start"]>) {
+          if (destroyed || !walking.active())
+            throw new Error("ROUTING_UNAVAILABLE");
+          const notice = {
+            pt: "Permitir o uso do GPS e o envio da sua localização precisa e do destino pelo nosso servidor à HeiGIT (openrouteservice) para calcular e recalcular esta rota a pé até encerrar a navegação?",
+            en: "Allow GPS and let our server send your precise location and destination to HeiGIT (openrouteservice) to calculate and recalculate this walking route until navigation ends?",
+            es: "¿Permites usar el GPS y enviar tu ubicación precisa y el destino a través de nuestro servidor a HeiGIT (openrouteservice) para calcular y recalcular esta ruta a pie hasta finalizar la navegación?",
+            he: "האם לאפשר שימוש ב-GPS ושליחת המיקום המדויק והיעד שלך דרך השרת שלנו אל HeiGIT (openrouteservice) לצורך חישוב ועדכון מסלול ההליכה הזה עד סיום הניווט?",
+          }[speech.language()];
+          if (!notice || eventTarget?.confirm?.(notice) !== true)
+            throw new Error("WALKING_DECLINED");
+          if (destroyed || !walking.active())
+            throw new Error("ROUTING_UNAVAILABLE");
+          args[2]?.();
+          return engine.start(...args);
+        },
+      }
+    : engine;
   lifecycle = createLifecycle({
     currentDestination: options.currentDestination ?? (() => null),
     document: options.document,
@@ -360,6 +448,8 @@ export function installBrowserNavigationRuntime(
     document: options.document,
     lifecycle: activeLifecycle,
     onError(error) {
+      if (error instanceof Error && error.message === "WALKING_DECLINED")
+        return;
       const failure = navigationFailureMessage(error);
       guidanceUi.status?.(failure.message, failure.tone);
     },
@@ -401,8 +491,6 @@ export function installBrowserNavigationRuntime(
   const assistantFeedback = assistantEnabled
     ? installAssistantFeedback(options.document)
     : null;
-  let destroyed = false;
-
   return Object.freeze({
     bootstrap,
     lifecycle: activeLifecycle,
@@ -415,6 +503,8 @@ export function installBrowserNavigationRuntime(
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      if (page && walking && page.directionsOwner === walking.id)
+        delete page.directionsOwner;
       eventTarget?.removeEventListener(
         "navigationStarted",
         onNavigationStarted,

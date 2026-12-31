@@ -1,5 +1,11 @@
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createJsonFileGovernanceStateStore } from "./provider-governance.mjs";
+import { createWalkingAdapter } from "../../../tooling/geospatial/routing-ors-server.mjs";
 import { resolvePublicDestination } from "./destination-public-projection.mjs";
 const { describe, it } =
   process.env.VITEST === "true"
@@ -7,6 +13,7 @@ const { describe, it } =
     : await import("node:test");
 import {
   publicDestinationApiHostGate,
+  serveWalkingDirections,
   resolveTrustedPlaceDestinationScope,
 } from "./destination-api-host-gate.mjs";
 const hosts = {
@@ -268,4 +275,348 @@ it("binds scoped Place capabilities to the active server owner only", async () =
     assert.equal(await read({ ...owner, status: "inactive" }), null);
     assert.equal(await read(null), null);
   }
+});
+
+describe("scoped walking proxy", () => {
+  const host = "staging.example.test";
+  const coordinates = [
+    [-38.99, -14.28],
+    [-38.989, -14.28],
+  ];
+  const body = {
+    coordinates,
+    instructions: true,
+    profile: "foot-walking",
+    language: "pt",
+  };
+  const owner = {
+    id: "itacare",
+    version: 8,
+    center: { latitude: -14.28, longitude: -38.99 },
+    radiusMeters: 3000,
+    modules: { map: true, navigation: true },
+  };
+  const raw = {
+    type: "FeatureCollection",
+    metadata: { ignored: true },
+    features: [
+      {
+        geometry: { type: "LineString", coordinates },
+        properties: {
+          summary: { distance: 110, duration: 90 },
+          segments: [
+            {
+              steps: [
+                {
+                  way_points: [0, 1],
+                  instruction: "Continue",
+                  distance: 110,
+                  duration: 90,
+                  type: 11,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  async function run({
+    url = "/d/itacare/api/routing/directions",
+    method = "POST",
+    headers = {},
+    payload = body,
+    adapter,
+    enabled = true,
+    approved = true,
+    cap = 2,
+    allowed = true,
+    after = owner,
+    result = raw,
+    first = owner,
+  } = {}) {
+    const bytes = Buffer.from(JSON.stringify(payload));
+    const request = Object.assign(Readable.from([bytes]), {
+      url,
+      method,
+      headers: {
+        origin: "https://" + host,
+        host,
+        "x-destination-id": first.id,
+        "x-routing-revision": "8",
+        "x-routing-consent": "walking-gps-v1",
+        "content-type": "application/json",
+        "content-length": String(bytes.length),
+        ...headers,
+      },
+    });
+    const reply = { calls: 0, reads: 0, debits: 0 };
+    const response = Object.assign(new EventEmitter(), {
+      setHeader: (k, v) => {
+        reply[k] = v;
+      },
+      end(json) {
+        reply.status = this.statusCode;
+        reply.body = JSON.parse(json);
+      },
+    });
+    await serveWalkingDirections(request, response, {
+      resolveRoute: async () => ({ hosts, templates: { [first.id]: first } }),
+      readOwner: async () => (++reply.reads === 1 ? first : after),
+      adapter:
+        adapter ??
+        (enabled
+          ? {
+              policyFor: (destinationId) => ({
+                destinationId,
+                provider: "openrouteservice",
+                approved,
+                perMinute: cap,
+                perDay: 10,
+                maxMeters: 1000,
+              }),
+              request: (data, context) => {
+                reply.debits++;
+                if (!allowed) return null;
+                reply.calls++;
+                reply.payload = data;
+                reply.id = context.policy.destinationId;
+                if (result instanceof Error) throw result;
+                return result;
+              },
+            }
+          : null),
+    });
+    assert.equal(reply["Cache-Control"], "private, no-store");
+    return reply;
+  }
+  it("resolves the actual host owner and only returns the walking geometry and instructions", async () => {
+    const reply = await run();
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.payload, body);
+    assert.equal(reply.id, owner.id);
+    assert.equal(reply.calls, 1);
+    assert.equal(reply.debits, 1);
+    assert.equal(reply.body.metadata, undefined);
+    assert.deepEqual(reply.body.features[0].geometry.coordinates, coordinates);
+    const root = { ...owner, id: "morro-de-sao-paulo" };
+    assert.equal(
+      (await run({ url: "/api/routing/directions", first: root, after: root }))
+        .status,
+      200,
+    );
+    assert.equal((await run({ url: "/api/routing/directions" })).status, 403);
+  });
+  it("rejects unapproved, cross-destination, stale or invalid requests before upstream", async () => {
+    for (const [input, status] of [
+      [{ enabled: false }, 503],
+      [{ approved: false }, 503],
+      [{ cap: 0 }, 503],
+      [{ allowed: false }, 429],
+      [{ url: "/d/itacare/api/routing/directions?destinationId=itacare" }, 403],
+      [{ headers: { "x-destination-id": "morro-de-sao-paulo" } }, 403],
+      [{ headers: { origin: "https://other.example.test" } }, 403],
+      [{ headers: { "content-length": "9999" } }, 413],
+      [{ headers: { "x-routing-revision": "7" } }, 403],
+      [{ headers: { "x-routing-consent": undefined } }, 403],
+      [{ headers: { "x-routing-consent": "true" } }, 403],
+      [{ first: { ...owner, modules: { map: true, navigation: false } } }, 403],
+      [{ payload: { ...body, coordinates: [coordinates[0], [0, 0]] } }, 422],
+      [{ payload: { ...body, coordinates: [coordinates[0], ["0", 0]] } }, 400],
+      [{ payload: { ...body, profile: "driving-car" } }, 400],
+      [{ payload: { ...body, destinationId: "itacare" } }, 400],
+    ]) {
+      const reply = await run(input);
+      assert.equal(reply.status, status);
+      assert.equal(reply.calls, 0);
+    }
+  });
+  it("drops late results and invalid upstream geometry without exposing errors or retrying", async () => {
+    for (const [input, status] of [
+      [{ after: { ...owner, version: 9 } }, 403],
+      [{ result: new Error("unexpected upstream body") }, 503],
+      [{ result: {} }, 502],
+      [
+        {
+          result: {
+            ...raw,
+            features: [
+              {
+                ...raw.features[0],
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [0, 0],
+                    [1, 1],
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        502,
+      ],
+    ]) {
+      const reply = await run(input);
+      assert.equal(reply.status, status);
+      assert.equal(reply.calls, 1);
+      assert.deepEqual(reply.body, { error: "ROUTING_UNAVAILABLE" });
+    }
+  });
+
+  it("debits the same rolling quota before the ORS call, across destinations, restart and concurrent slots", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "walking-"));
+    const path = join(directory, "usage.json");
+    let time = 100000000,
+      calls = 0;
+    const limits = {
+      destinations: ["itacare", "morro-de-sao-paulo"],
+      globalMinute: 2,
+      globalDay: 3,
+      perMinute: 1,
+      perDay: 2,
+      maxMeters: 1000,
+    };
+    const env = {
+      ORS_WALKING_ENABLED: "1",
+      ORS_PERSONAL_GPS_PROXY_PERMITTED: "true",
+      ORS_FREE_ONLY_CONFIRMED: "true",
+      ORS_SHARED_VOLUME_CONFIRMED: "true",
+      ORS_RUNTIME_REPLICAS: "1",
+      ORS_API_KEY: "fixture-only",
+      ORS_WALKING_POLICY: JSON.stringify(limits),
+    };
+    const read = () => JSON.parse(readFileSync(path, "utf8"));
+    let next = () => Response.json(raw);
+    const requests = [];
+    const options = {
+      staging: true,
+      env,
+      directory,
+      createStore: createJsonFileGovernanceStateStore,
+      now: () => time,
+      fetchImpl: async (endpoint, init) => {
+        calls++;
+        requests.push({
+          endpoint,
+          body: JSON.parse(init.body),
+          redirect: init.redirect,
+          cache: init.cache,
+          signal: init.signal,
+          debited: read().usage.length,
+          header: init.headers.Authorization === env.ORS_API_KEY,
+        });
+        return next();
+      },
+    };
+    const create = () => createWalkingAdapter(options);
+    try {
+      assert.equal(create(), null);
+      writeFileSync(path, JSON.stringify({ version: 1, usage: [] }), {
+        mode: 0o600,
+      });
+      for (const field of Object.keys(env))
+        assert.equal(
+          createWalkingAdapter({ ...options, env: { ...env, [field]: "" } }),
+          null,
+        );
+      assert.equal(createWalkingAdapter({ ...options, staging: false }), null);
+      assert.equal(
+        createWalkingAdapter({
+          ...options,
+          env: {
+            ...env,
+            ORS_WALKING_POLICY: JSON.stringify({ ...limits, globalDay: 101 }),
+          },
+        }),
+        null,
+      );
+      assert.equal(
+        createWalkingAdapter({ ...options, fetchImpl: undefined }),
+        null,
+      );
+      const adapter = create();
+      assert.ok(adapter);
+      assert.equal(adapter.policyFor("ilheus"), undefined);
+      const issued = adapter.policyFor("itacare");
+      for (const value of [undefined, false, true, "1", "false", "true "]) {
+        const changed = { ...env, ORS_PERSONAL_GPS_PROXY_PERMITTED: value };
+        assert.equal(createWalkingAdapter({ ...options, env: changed }), null);
+      }
+      env.ORS_PERSONAL_GPS_PROXY_PERMITTED = "false";
+      assert.equal(adapter.policyFor("itacare"), undefined);
+      assert.equal((await run({ adapter })).status, 503);
+      await assert.rejects(
+        adapter.request(body, {
+          policy: issued,
+          signal: new AbortController().signal,
+        }),
+        /ROUTING_UNAVAILABLE/,
+      );
+      assert.deepEqual(read().usage, []);
+      assert.equal(calls, 0);
+      env.ORS_PERSONAL_GPS_PROXY_PERMITTED = "true";
+      const root = { ...owner, id: "morro-de-sao-paulo" };
+      const morro = () =>
+        run({
+          adapter: create(),
+          url: "/api/routing/directions",
+          first: root,
+          after: root,
+        });
+      let during;
+      next = async () => {
+        during = await morro();
+        return Response.json(raw);
+      };
+      assert.equal((await run({ adapter })).status, 200);
+      assert.equal(during.status, 429);
+      assert.equal(calls, 1);
+      const { signal, ...execution } = requests[0];
+      assert.equal(signal.aborted, false);
+      assert.deepEqual(execution, {
+        endpoint:
+          "https://api.heigit.org/openrouteservice/v2/directions/foot-walking/geojson",
+        body: { coordinates, language: "pt", instructions: true },
+        redirect: "error",
+        cache: "no-store",
+        debited: 1,
+        header: true,
+      });
+      assert.equal((await run({ adapter: create() })).status, 429);
+      next = () => Response.json(raw);
+      assert.equal((await morro()).status, 200);
+      time += 60001;
+      next = () => new Response("upstream", { status: 429 });
+      assert.equal((await run({ adapter })).status, 503);
+      assert.equal((await morro()).status, 429);
+      assert.equal(calls, 3);
+      assert.deepEqual(read(), {
+        version: 1,
+        usage: [
+          [100000000, "itacare"],
+          [100000000, root.id],
+          [100060001, "itacare"],
+        ],
+      });
+      time += 86400001;
+      next = () =>
+        new Response("x".repeat(524289), {
+          headers: { "content-type": "application/json" },
+        });
+      assert.equal((await run({ adapter })).status, 503);
+      assert.equal(read().usage.length, 1);
+      assert.equal((await run({ adapter })).status, 429);
+      time += 60001;
+      next = () => Response.json(null);
+      assert.equal((await run({ adapter })).status, 503);
+      assert.equal(calls, 5);
+      time += 60001;
+      writeFileSync(path, "{}");
+      assert.equal((await run({ adapter })).status, 503);
+      assert.equal(calls, 5);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
