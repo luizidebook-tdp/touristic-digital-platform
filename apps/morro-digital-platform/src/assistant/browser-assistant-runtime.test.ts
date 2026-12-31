@@ -36,6 +36,12 @@ import {
   getAssistantConversationOrchestrator,
   type ConversationTurn,
 } from "./assistant-conversation-orchestrator.js";
+import { publishedMapAnswer } from "./assistant-published-destination-adapter.js";
+import {
+  discoveryMatches,
+  scopedDiscovery,
+  type DiscoveryOption,
+} from "../map/explore-locations-v1-flow.js";
 import { describe, expect, it, vi } from "vitest";
 
 function runtimeClosure(name: string): string {
@@ -594,6 +600,13 @@ function pendingAssistantFixture(
   retainFlow = false,
   fallback?: AssistantDialogIntentHandler,
   focus?: { uniquePlace: () => Promise<unknown>; execute: () => unknown },
+  catalog?: {
+    id: string;
+    fetch: typeof globalThis.fetch;
+    choices: readonly DiscoveryOption[];
+    loading?: boolean;
+    afterProjection?: () => void;
+  },
 ) {
   const pending = deferredTurn();
   const handler = vi.fn<AssistantDialogIntentHandler>(() => pending.promise);
@@ -631,6 +644,10 @@ function pendingAssistantFixture(
             ? retainedMessage
             : null,
     getElementById: () => ({
+      dataset: {
+        osmSourceState: catalog?.loading ? "loading" : "ready",
+        editorialState: "ready",
+      },
       textContent: "Selected place A",
       isConnected: true,
       hidden: false,
@@ -655,18 +672,70 @@ function pendingAssistantFixture(
     place: "Praia A",
     category: "beaches",
   });
-  const scoped = { destination: { id: "itacare" } };
+  const scoped = {
+    source: "destination-owner" as const,
+    destination: {
+      id: catalog?.id ?? "itacare",
+      name: "Destino QA",
+      countryCode: "BR",
+      timezone: "America/Bahia",
+      currency: "BRL",
+      center: { latitude: -14.27, longitude: -38.99 },
+      radiusMeters: 3000,
+      modules: { assistant: true, map: true, navigation: true },
+    },
+  };
+  let query = "";
+  if (catalog)
+    execute.mockImplementation(async (...args: unknown[]) => {
+      const command = args[0] as { query: string };
+      query = command.query;
+      conversation.transition({
+        cause: "results_found",
+        messageKey: "results_found",
+        renderedText: "Lista do mapa",
+        source: "explore",
+      });
+      if (catalog.afterProjection) queueMicrotask(catalog.afterProjection);
+      return true;
+    });
   const dependencies = {
     activeMorroDestination,
     managerOptions: {
-      currentDestination: focus ? () => scoped : currentDestination,
+      currentDestination: focus || catalog ? () => scoped : currentDestination,
     },
     createPublishedAssistantLookup: () => ({ ...focus, current: () => true }),
     executeAssistantV1ResidualCommand: focus?.execute,
     navigationActive: false,
     document,
     conversation,
-    options: { document, explore: { execute, getState: exploreState } },
+    options: {
+      document,
+      explore: {
+        execute,
+        getState: exploreState,
+        ...(catalog
+          ? {
+              getDiscoveryMembers: () =>
+                discoveryMatches(
+                  scopedDiscovery(catalog.choices, {
+                    destinationId: catalog.id,
+                    bbox: [-39, -14.3, -38.97, -14.25],
+                  }),
+                  catalog.id,
+                  [{ kind: "search", value: query }],
+                ),
+            }
+          : {}),
+      },
+    },
+    publishedMapAnswer,
+    createDomainHandlers: (isCurrent: () => boolean) =>
+      createAssistantBrowserDomainHandlers({
+        currentDestination: () => scoped,
+        ...(catalog ? { fetch: catalog.fetch } : {}),
+        isCurrent,
+      }),
     getAssistantConversationOrchestrator,
     createAssistantDialogController,
     getAssistantMainMenu,
@@ -2822,5 +2891,127 @@ describe("governed local assistant runtime scope", () => {
     expect(f.resolveDestination).not.toHaveBeenCalled();
     expect(f.start).not.toHaveBeenCalled();
     expect(f.llm).not.toHaveBeenCalled();
+  });
+});
+
+describe("governed map answer", () => {
+  const point = (
+    id: string,
+    ref: string,
+    source: boolean,
+  ): DiscoveryOption => ({
+    name: "Raisis",
+    destinationId: id,
+    category: "hotels",
+    latitude: -14.27,
+    longitude: -38.99,
+    sourceReference: ref,
+    osmVersion: 3,
+    currentGeneration: () => true,
+    select: vi.fn(),
+    approximate: false,
+    value: (source ? "source:" : "editorial:") + ref,
+    label: source ? "Raisis · Dados não verificados" : "Raisis",
+    ...(source
+      ? { action: "source", positionKind: "node" }
+      : { action: "editorial", locale: "pt-br" }),
+  });
+  const empty = async () =>
+    new Response(JSON.stringify({ items: [], nextCursor: null }));
+  it.each(["itacare", "ilheus-ba"])(
+    "uses the actual %s selection exactly once across list, reply, voice and history",
+    async (id) => {
+      const choices = [
+        point(id, "osm:node:1", false),
+        point(id, "osm:node:1", true),
+        point(id, "osm:node:2", true),
+        point("other", "osm:node:3", true),
+        { ...point(id, "osm:node:4", true), currentGeneration: () => false },
+      ];
+      const fetch = vi.fn(empty);
+      const f = pendingAssistantFixture(
+        undefined,
+        false,
+        undefined,
+        undefined,
+        { id, fetch, choices },
+      );
+      const reply = await f.process("Raisis");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining("/d/" + id + "/api/places/v1/map?"),
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(f.execute).toHaveBeenCalledTimes(1);
+      expect(reply.metadata).toMatchObject({
+        state: "resolved",
+        count: 2,
+        results: [
+          { source: "editorial", sourceReference: "osm:node:1" },
+          { source: "source", sourceReference: "osm:node:2" },
+        ],
+      });
+      expect(reply.text).toContain("Raisis");
+      expect(reply.text).toContain("OpenStreetMap");
+      expect(reply.text).toContain("Dados não verificados");
+      expect(reply.text).not.toMatch(/Não encontrei|[R][$]|reserva|WhatsApp/i);
+      expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(reply.text, "pt");
+      expect(
+        f.messages.filter((m) => m.sender === "assistant").map((m) => m.html),
+      ).toEqual([reply.text]);
+      expect(f.context.getContext().history.map((h) => h.response)).toEqual([
+        reply.text,
+      ]);
+      expect(f.conversation.recentTurns().at(-1)?.renderedText).toBe(
+        reply.text,
+      );
+      for (const item of choices) expect(item.select).not.toHaveBeenCalled();
+    },
+  );
+  it("does not speak or save a replaced local result", async () => {
+    const wait = deferredTurn();
+    const f = pendingAssistantFixture(undefined, false, undefined, undefined, {
+      id: "itacare",
+      fetch: async () => {
+        await wait.promise;
+        return empty();
+      },
+      choices: [point("itacare", "osm:node:1", true)],
+    });
+    const pending = f.process("Raisis");
+    await settleTurn();
+    f.document.documentElement.lang = "en";
+    wait.resolve({ text: "done" });
+    expect((await pending).metadata?.state).toBe("superseded");
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.context.getContext().history).toEqual([]);
+    expect(f.voice.speak).not.toHaveBeenCalled();
+  });
+  it("drops a search replaced during projection before committing any answer", async () => {
+    const f = pendingAssistantFixture(undefined, false, undefined, undefined, {
+      id: "itacare",
+      fetch: empty,
+      choices: [point("itacare", "osm:node:1", true)],
+      afterProjection: () => {
+        f.conversation.issueSequence();
+      },
+    });
+    const response = await f.process("Raisis");
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(response.metadata?.state).toBe("superseded");
+    expect(f.context.getContext().history).toEqual([]);
+    expect(f.voice.speak).not.toHaveBeenCalled();
+  });
+  it("distinguishes still-loading discovery from a verified empty result", async () => {
+    const f = pendingAssistantFixture(undefined, false, undefined, undefined, {
+      id: "itacare",
+      fetch: empty,
+      choices: [],
+      loading: true,
+    });
+    const response = await f.process("Raisis");
+    expect(response.metadata?.state).toBe("loading");
+    expect(response.text).not.toContain("Não encontrei");
+    expect(f.voice.speak).toHaveBeenCalledExactlyOnceWith(response.text, "pt");
   });
 });

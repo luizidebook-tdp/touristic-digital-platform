@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ResolvedPublicDestination } from "../runtime/public-destination.js";
 import {
   createPublishedAssistantLookup,
+  publishedMapAnswer,
   photosForPublishedAssistantPlace,
   searchPublishedAssistantPlaces,
 } from "./assistant-published-destination-adapter.js";
@@ -256,5 +257,153 @@ describe("published assistant data for a governed non-Morro destination", () => 
     });
     expect(createPublishedAssistantLookup(f.options)).toBeNull();
     expect(f.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("published map answer scope", () => {
+  const canonical = {
+    destinationId: "itacare",
+    placeId: "qa-a",
+    source: "canonical",
+    name: "Raisis",
+    category: "hotels",
+    latitude: -14.27,
+    longitude: -38.99,
+  } as const;
+  const editorial = {
+    destinationId: "itacare",
+    action: "editorial",
+    locale: "pt-br",
+    sourceReference: "osm:node:1",
+    osmVersion: 2,
+    latitude: -14.27,
+    longitude: -38.99,
+    name: "Raisis",
+    label: "Raisis",
+    value: "local",
+    category: "hotels",
+    currentGeneration: () => true,
+    approximate: false,
+    select: vi.fn(),
+  } as const;
+  const source = {
+    ...editorial,
+    action: "source",
+    positionKind: "node",
+    value: "raw",
+    osmVersion: 3,
+    label: "Raisis · Dados não verificados · desatualizado",
+  } as const;
+  const response = {
+    text: "Raisis",
+    metadata: {
+      query: "Raisis",
+      language: "pt",
+      source: "canonical",
+      count: 1,
+    },
+  };
+  it("projects only the public description of the ordered members without callbacks or inferred services", () => {
+    const reply = publishedMapAnswer(
+      response,
+      [canonical],
+      [canonical, editorial, source],
+      "itacare",
+      "pt",
+      false,
+    );
+    expect(reply?.metadata).toMatchObject({
+      count: 3,
+      results: [
+        { placeId: "qa-a" },
+        { source: "editorial", locale: "pt-br", osmVersion: 2 },
+        { source: "source", osmVersion: 3 },
+      ],
+    });
+    expect(reply?.text).toContain("desatualizado");
+    expect(reply?.text).toContain("Pousadas");
+    expect(reply?.metadata?.results).toEqual([
+      {
+        name: "Raisis",
+        category: "hotels",
+        destinationId: "itacare",
+        source: "canonical",
+        placeId: "qa-a",
+      },
+      {
+        name: "Raisis",
+        category: "hotels",
+        destinationId: "itacare",
+        source: "editorial",
+        locale: "pt-br",
+        sourceReference: "osm:node:1",
+        osmVersion: 2,
+      },
+      {
+        name: "Raisis",
+        category: "hotels",
+        destinationId: "itacare",
+        source: "source",
+        sourceReference: "osm:node:1",
+        osmVersion: 3,
+      },
+    ]);
+  });
+  it.each([
+    { destinationId: "other" },
+    { locale: "en-us" },
+    { currentGeneration: () => false },
+    { sourceReference: "" },
+    { osmVersion: 0 },
+  ])("drops expired or mismatched metadata %o", (change) => {
+    expect(
+      publishedMapAnswer(
+        response,
+        [canonical],
+        [canonical, { ...editorial, ...change }],
+        "itacare",
+        "pt",
+        false,
+      ),
+    ).toBeNull();
+  });
+  it("keeps canonical and empty responses and refuses a changed identity or language", () => {
+    expect(
+      publishedMapAnswer(
+        response,
+        [canonical],
+        [canonical],
+        "itacare",
+        "pt",
+        false,
+      ),
+    ).toBe(response);
+    const empty = {
+      text: "empty",
+      metadata: { query: "Local", language: "pt", count: 0 },
+    };
+    expect(publishedMapAnswer(empty, [], [], "itacare", "pt", false)).toBe(
+      empty,
+    );
+    expect(
+      publishedMapAnswer(
+        response,
+        [canonical],
+        [{ ...canonical, placeId: "qa-b" }],
+        "itacare",
+        "pt",
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      publishedMapAnswer(
+        response,
+        [canonical],
+        [canonical],
+        "itacare",
+        "en",
+        false,
+      ),
+    ).toBeNull();
   });
 });
