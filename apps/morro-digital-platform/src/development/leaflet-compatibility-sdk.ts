@@ -1,8 +1,3 @@
-import {
-  NAVIGATION_ROUTE_LAYER,
-  NAVIGATION_ROUTE_OUTLINE,
-  NAVIGATION_ROUTE_SOURCE,
-} from "../navigation/navigation-route-presentation.js";
 import type {
   MapboxGlMapLike,
   MapboxGlMarkerLike,
@@ -41,11 +36,7 @@ interface LeafletMarkerLike extends LeafletLayerLike {
   remove(): void;
 }
 
-interface RouteLayer extends LeafletLayerLike {
-  remove(): void;
-}
 interface LeafletNamespaceLike {
-  geoJSON?(geometry: unknown, options: object): RouteLayer;
   map(container: string, options?: object): LeafletMapLike;
   tileLayer(url: string, options?: object): LeafletLayerLike;
   marker(position: [number, number], options?: object): LeafletMarkerLike;
@@ -219,64 +210,6 @@ export function createLeafletCompatibilitySdk(
       });
     }
 
-    // Only the two navigation lines are supported. No generic fitBounds
-    // or tour layers. Leaflet GeoJSON accepts the original [lng,lat] pairs.
-    #route: unknown;
-    #lines = new Map<string, RouteLayer>();
-    addSource(id: string, input: unknown): void {
-      const data = (
-        input as { data?: { features?: { geometry?: { type?: string } }[] } }
-      )?.data;
-      const geometry = data?.features?.[0]?.geometry;
-      if (
-        id !== NAVIGATION_ROUTE_SOURCE ||
-        geometry?.type !== "LineString" ||
-        !leaflet.geoJSON
-      )
-        throw new Error("INVALID_NAVIGATION_LINE");
-      this.#route = geometry;
-    }
-    getSource(id: string) {
-      return id === NAVIGATION_ROUTE_SOURCE ? this.#route : undefined;
-    }
-    addLayer(input: unknown): void {
-      const { id, source, paint } = input as {
-        id: string;
-        source: string;
-        paint: Record<string, unknown>;
-      };
-      if (
-        !leaflet.geoJSON ||
-        !this.getSource(source) ||
-        ![NAVIGATION_ROUTE_OUTLINE, NAVIGATION_ROUTE_LAYER].includes(id)
-      )
-        throw new Error("INVALID_NAVIGATION_LAYER");
-      const line = leaflet.geoJSON(this.#route, {
-        interactive: false,
-        style: {
-          color: paint["line-color"],
-          weight: paint["line-width"],
-          opacity: paint["line-opacity"],
-          interactive: false,
-        },
-      });
-      this.removeLayer(id);
-      this.#lines.set(id, line);
-      line.addTo(this.nativeMap);
-    }
-    getLayer(id: string) {
-      return this.#lines.get(id);
-    }
-    removeLayer(id: string): void {
-      this.#lines.get(id)?.remove();
-      this.#lines.delete(id);
-    }
-    removeSource(id: string): void {
-      if (id !== NAVIGATION_ROUTE_SOURCE) return;
-      for (const key of this.#lines.keys()) this.removeLayer(key);
-      this.#route = undefined;
-    }
-
     // Navigation keeps one guidance engine across providers. Leaflet cannot
     // reproduce Mapbox pitch/bearing, so it degrades to animated center/zoom
     // while preserving route progress, instructions, speech and lifecycle.
@@ -294,7 +227,6 @@ export function createLeafletCompatibilitySdk(
     }
 
     remove(): void {
-      this.removeSource(NAVIGATION_ROUTE_SOURCE);
       this.nativeMap.remove();
     }
   }

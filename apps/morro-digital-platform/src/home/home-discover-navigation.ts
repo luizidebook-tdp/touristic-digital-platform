@@ -664,46 +664,6 @@ export function installHomeDiscoverNavigation({
       showingSource = !!sourceKey;
       sourceReturnFocus = sourceFocus;
       manualPanel.append(close, detail);
-      const canRoute = () =>
-        document.documentElement.dataset.directionsOwner ===
-          item.destinationId &&
-        document.documentElement.dataset.destinationSource ===
-          "destination-owner" &&
-        document.documentElement.dataset.destinationState !== "unavailable" &&
-        item.destinationId === destination() &&
-        catalog?.select(key) === item &&
-        (editorialKey
-          ? editorial === catalog
-          : sourceReported === catalog &&
-            sourceReported?.availability === "fresh" &&
-            !verifiedSources.has(item.sourceReference));
-      if (canRoute()) {
-        const button = document.createElement("button");
-        button.type = "button";
-        const label = () => {
-          button.textContent = {
-            pt: "Como chegar a pé",
-            en: "Walking directions",
-            es: "Cómo llegar a pie",
-            he: "הוראות הליכה",
-          }[normalizeLocale(document.documentElement.lang)];
-        };
-        label();
-        const refresh = refreshManualLocale;
-        refreshManualLocale = () => {
-          refresh();
-          label();
-        };
-        button.onclick = () => {
-          if (!panelIsCurrent() || !canRoute()) return;
-          closeManual();
-          dispatch(document, "morro:navigation-requested", {
-            destination: { latitude: item.latitude, longitude: item.longitude },
-            source: "discovery-point",
-          });
-        };
-        manualPanel.append(button);
-      }
       manualPanel.hidden = false;
       close.focus();
       if (

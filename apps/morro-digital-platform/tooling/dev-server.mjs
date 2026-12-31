@@ -1,4 +1,3 @@
-import { createWalkingAdapter } from "../../../tooling/geospatial/routing-ors-server.mjs";
 import { createJsonFileGovernanceStateStore } from "./provider-governance.mjs";
 import { createServerPaymentsPolicy } from "./payments-api.mjs";
 import { createReadStream } from "node:fs";
@@ -207,6 +206,8 @@ async function loadLocalEnvironment() {
 }
 
 const localEnvironment = await loadLocalEnvironment();
+const { createWalkingAdapter } =
+  await import("../../../tooling/geospatial/routing-ors-server.mjs");
 const portalAuth = await import("@touristic/auth");
 const getEnvironmentValue = createDatabaseEnvironmentResolver({
   processEnvironment: process.env,
