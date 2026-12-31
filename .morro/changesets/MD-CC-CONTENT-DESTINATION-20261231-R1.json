@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTENT-DESTINATION-20261231-R1",
   "objective": "restore-destination-scoped-content-navigation-and-listing-with-existing-read-permissions",
-  "baseSha": "f3bdf98996fdfd6bcefad73d68454b2ffd178162",
-  "branch": "fix/cc-content-destination-20261231-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "6bd65719e0b2da23ce7e309a238d089517c5d2d2",
+  "branch": "chore/retire-cc-content-destination-714",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
