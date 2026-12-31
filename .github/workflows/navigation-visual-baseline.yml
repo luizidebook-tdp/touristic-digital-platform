@@ -190,6 +190,16 @@ jobs:
                 return route.abort('blockedbyclient');
               return route.fulfill({ json: { source: 'destination-owner', destination: walkingOwner } });
             });
+            const editorialUrl = walkingOrigin + '/d/morro-de-sao-paulo/api/places/v1/map?' + new URLSearchParams({
+              destinationId: walkingOwner.id, projection: 'editorial', locale: 'pt-br',
+              bbox: '-39.05,-13.5,-38.89,-13.35', limit: '100',
+            });
+            await page.route(url => url.href === editorialUrl, route => {
+              const req = route.request();
+              if (req.method() !== 'GET' || req.frame() !== page.mainFrame() || page.url() !== walkingOrigin + '/')
+                return route.fallback();
+              return route.fulfill({ json: { items: [], nextCursor: null } });
+            });
             let walkingConsent = false;
             let walkingVerified = false;
             await page.route('**/api/routing/directions', async (route) => {
