@@ -4,7 +4,7 @@
   "objective": "preserve-selected-destination-when-opening-the-control-center-business-directory-with-existing-read-permissions",
   "baseSha": "68cf4422f2805b82d726a89a6049a6508fa955a5",
   "branch": "fix/cc-business-destination-20261231-r1",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
