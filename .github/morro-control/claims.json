@@ -1,29 +1,5 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {
-    "MD-NAVIGATION-WALKING-R3-20261231": {
-      "owner": "CHATGPT-PRO-CONTROL",
-      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
-      "branch": "feat/navigation-walking-r3-20261231",
-      "baseSha": "964a44761d83d8cef02e437a6393254490267142",
-      "paths": [
-        "apps/morro-digital-platform/src/development/leaflet-compatibility-sdk.ts",
-        "apps/morro-digital-platform/src/home/home-discover-navigation.test.ts",
-        "apps/morro-digital-platform/src/home/home-discover-navigation.ts",
-        "apps/morro-digital-platform/src/map/leaflet-fallback.test.ts",
-        "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.test.ts",
-        "apps/morro-digital-platform/src/navigation/browser-navigation-runtime-install.ts",
-        "apps/morro-digital-platform/tooling/destination-api-host-gate.mjs",
-        "apps/morro-digital-platform/tooling/destination-api-host-gate.test.mjs",
-        "apps/morro-digital-platform/tooling/dev-server.mjs",
-        "tooling/geospatial/routing-ors-server.mjs",
-        ".morro/changesets/MD-NAVIGATION-WALKING-R3-20261231.json"
-      ],
-      "domains": ["auth", "geospatial-routing", "map"],
-      "risk": "P0",
-      "status": "IMPLEMENTING",
-      "expiresAt": "2026-12-31T03:28:54.000Z"
-    }
-  }
+  "claims": {}
 }
