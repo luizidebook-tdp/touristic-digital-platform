@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "MD-CC-CONTENT-DESTINATION-20261231-R1",
   "objective": "restore-destination-scoped-content-navigation-and-listing-with-existing-read-permissions",
-  "baseSha": "74415a6047e02d39c5f19b48e4e3d79c15752320",
+  "baseSha": "f3bdf98996fdfd6bcefad73d68454b2ffd178162",
   "branch": "fix/cc-content-destination-20261231-r1",
   "state": "IMPLEMENTING",
   "risk": "critical",
