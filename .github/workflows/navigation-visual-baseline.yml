@@ -173,7 +173,44 @@ jobs:
                 }),
               }),
             );
+            // Only this local journey publishes synthetic walking authority.
+            const walkingOrigin = 'http://127.0.0.1:4173';
+            const walkingOwner = {
+              id: 'morro-de-sao-paulo', name: 'Morro de São Paulo', countryCode: 'BR',
+              timezone: 'America/Bahia', currency: 'BRL', routingRevision: 8,
+              center: { latitude: -13.3833, longitude: -38.9167 }, radiusMeters: 15000,
+              modules: {
+                marketplace: true, map: true, navigation: true, assistant: true, businessPortal: true,
+                adminCrm: true, booking: false, payments: false, affiliates: false,
+              },
+            };
+            await page.route(walkingOrigin + '/api/runtime/destination', route => {
+              const req = route.request();
+              if (req.method() !== 'GET' || req.frame() !== page.mainFrame() || page.url() !== walkingOrigin + '/')
+                return route.abort('blockedbyclient');
+              return route.fulfill({ json: { source: 'destination-owner', destination: walkingOwner } });
+            });
+            const editorialUrl = walkingOrigin + '/d/morro-de-sao-paulo/api/places/v1/map?' + new URLSearchParams({
+              destinationId: walkingOwner.id, projection: 'editorial', locale: 'pt-br',
+              bbox: '-39.05,-13.5,-38.89,-13.35', limit: '100',
+            });
+            await page.route(url => url.href === editorialUrl, route => {
+              const req = route.request();
+              if (req.method() !== 'GET' || req.frame() !== page.mainFrame() || page.url() !== walkingOrigin + '/')
+                return route.fallback();
+              return route.fulfill({ json: { items: [], nextCursor: null } });
+            });
+            let walkingConsent = false;
+            let walkingVerified = false;
             await page.route('**/api/routing/directions', async (route) => {
+              const walkingRequest = route.request();
+              const headers = walkingRequest.headers();
+              if (!walkingConsent || walkingRequest.url() !== walkingOrigin + '/api/routing/directions' ||
+                  walkingRequest.method() !== 'POST' || headers['x-destination-id'] !== walkingOwner.id ||
+                  headers['x-routing-revision'] !== String(walkingOwner.routingRevision) ||
+                  headers['x-routing-consent'] !== 'walking-gps-v1')
+                throw new Error('Unexpected walking request or missing consent');
+              walkingVerified = true;
               const request = route.request();
               const body = request.postDataJSON?.() ?? null;
               await page.evaluate((entry) => globalThis.__navigationEvidence.routing.push(entry), { method: request.method(), body });
@@ -205,11 +242,21 @@ jobs:
               };
             });
 
+            page.once('dialog', async dialog => {
+              const expected = [
+                'Permitir o uso do GPS e o envio da sua localização precisa e do destino pelo nosso servidor à HeiGIT (openrouteservice) para calcular e recalcular esta rota a pé até encerrar a navegação?',
+                'Allow GPS and let our server send your precise location and destination to HeiGIT (openrouteservice) to calculate and recalculate this walking route until navigation ends?',
+              ];
+              if (dialog.type() !== 'confirm' || !expected.includes(dialog.message())) return dialog.dismiss();
+              walkingConsent = true;
+              await dialog.accept();
+            });
             await page.evaluate((nextDestination) => {
               document.dispatchEvent(new CustomEvent('morro:navigation-requested', { detail: { destination: nextDestination } }));
             }, destination);
 
             await page.locator('#instruction-banner:not(.hidden)').waitFor({ state: 'visible', timeout: 15000 });
+            if (!walkingVerified) throw new Error('No verified walking POST before navigation UI');
             await page.locator('#voiceButton.is-navigation-stop').waitFor({ state: 'visible', timeout: 15000 });
             await poll(
               page,
