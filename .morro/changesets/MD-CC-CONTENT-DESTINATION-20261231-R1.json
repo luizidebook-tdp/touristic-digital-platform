@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 2,
+  "id": "MD-CC-CONTENT-DESTINATION-20261231-R1",
+  "objective": "restore-destination-scoped-content-navigation-and-listing-with-existing-read-permissions",
+  "baseSha": "74415a6047e02d39c5f19b48e4e3d79c15752320",
+  "branch": "fix/cc-content-destination-20261231-r1",
+  "state": "IMPLEMENTING",
+  "risk": "critical",
+  "scope": "PLATFORM",
+  "owns": {
+    "paths": [
+      "apps/control-center/public/control-center-shell-v1.js",
+      "apps/control-center/public/control-center.js",
+      "apps/morro-digital-platform/src/ux/control-center-shell-sidebar-v1-contract.test.ts",
+      "apps/morro-digital-platform/tooling/control-center-shell-v1-browser-contract.cjs",
+      ".morro/changesets/MD-CC-CONTENT-DESTINATION-20261231-R1.json"
+    ],
+    "contracts": ["platform-authz"]
+  },
+  "reads": {
+    "contracts": ["TDP-CONTROL-PLANE-V3.2"]
+  },
+  "produces": {
+    "events": [],
+    "routes": []
+  },
+  "database": {
+    "tables": []
+  },
+  "auth": {
+    "capabilities": ["content.read"]
+  },
+  "dependencies": [],
+  "requiredEvidence": [
+    "format",
+    "secrets",
+    "lint",
+    "typecheck",
+    "affected-tests",
+    "build",
+    "integration",
+    "automated-independent-proof",
+    "exact-head-identity",
+    "owner-scope-resolution",
+    "full-quality",
+    "domain-invariants",
+    "exact-head-release-gates"
+  ],
+  "requiredCapabilities": [
+    "github:read",
+    "workspace:write:claimed-paths",
+    "evidence:write:task-local"
+  ],
+  "contextPack": {
+    "maxBytes": 65536,
+    "include": [
+      "changeset",
+      "git-identity",
+      "ownership",
+      "contracts",
+      "dependencies",
+      "proof-plan"
+    ]
+  },
+  "proof": {
+    "budget": {
+      "maxCommands": 1,
+      "maxSeconds": 450
+    },
+    "commands": [
+      {
+        "id": "cc-content-destination-ownership-impact",
+        "argv": [
+          "node",
+          "--test",
+          "tooling/fabric/ownership-path.test.mjs",
+          "tooling/ci/impact-analyzer-exact-path.test.mjs"
+        ],
+        "timeoutSeconds": 450
+      }
+    ],
+    "requiredRemoteEvidence": [
+      "automated-independent-proof",
+      "exact-head-identity"
+    ]
+  },
+  "stopAt": "REMOTE_PROVEN"
+}
