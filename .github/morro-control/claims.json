@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "registryAuthority": "ORCHESTRATOR",
-  "claims": {}
+  "claims": {
+    "MD-CC-BUSINESS-DESTINATION-20261231-R1": {
+      "owner": "CHATGPT-PRO-CONTROL",
+      "reviewer": "AUTOMATED-INDEPENDENT-PROOF",
+      "branch": "fix/cc-business-destination-20261231-r1",
+      "baseSha": "554755caba150df681d9887a14b1445e6f4ff324",
+      "paths": [
+        "apps/control-center/public/control-center-business-cms.js",
+        "apps/control-center/public/control-center-shell-v1.js",
+        "apps/morro-digital-platform/tooling/control-center-accessibility-browser-contract.mjs",
+        ".morro/changesets/MD-CC-BUSINESS-DESTINATION-20261231-R1.json"
+      ],
+      "domains": ["auth"],
+      "risk": "P0",
+      "status": "IMPLEMENTING",
+      "expiresAt": "2026-12-31T10:29:10.251Z"
+    }
+  }
 }
