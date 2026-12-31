@@ -12,13 +12,25 @@ import {
   exploreScope,
   loadExplorePublishedPlaces,
 } from "../map/explore-canonical-identity.js";
-import type { ExploreSearchResult } from "../map/explore-locations-control.js";
+import { getV1ExploreUiCopy } from "../map/explore-v1-i18n.js";
+import { resolveAssistantContextualCategoryLabel } from "./assistant-contextual-state.js";
+import type {
+  DiscoveryMember,
+  ExploreSearchResult,
+} from "../map/explore-locations-control.js";
 import { createPublicPlaceMapClient } from "../map/public-place-map-client-v2.js";
 import { isValidDestination } from "../runtime/public-destination.js";
 import {
   photosCopy,
   type AssistantDomainLanguage,
 } from "./assistant-domain-copy.js";
+
+const detailLocale = {
+  pt: "pt-BR",
+  en: "en-US",
+  es: "es-ES",
+  he: "he-IL",
+} as const;
 
 export interface PublishedAssistantLookupOptions {
   readonly currentDestination?: AssistantContextManagerOptions["currentDestination"];
@@ -183,9 +195,7 @@ export function createPublishedAssistantLookup(
     try {
       if (!current() || row.destinationId !== id || !validPlaceId(row.placeId))
         return null;
-      const locale = { pt: "pt-BR", en: "en-US", es: "es-ES", he: "he-IL" }[
-        language
-      ];
+      const locale = detailLocale[language];
       const result = await client.getDetail(row.placeId, {
         locale,
         ...(options.signal ? { signal: options.signal } : {}),
@@ -210,6 +220,111 @@ export function createPublishedAssistantLookup(
 export type PublishedAssistantLookup = NonNullable<
   ReturnType<typeof createPublishedAssistantLookup>
 >;
+
+/** Only the live Explore selection owns ordering, coverage and OSM deduplication.
+ * Never publish map callbacks or turn an informational row into a Place. */
+export function publishedMapAnswer(
+  response: AssistantDialogResponse,
+  canonical: readonly ExploreSearchResult[],
+  members: readonly DiscoveryMember[],
+  destinationId: string,
+  language: AssistantDomainLanguage,
+  loading: boolean,
+): AssistantDialogResponse | null {
+  const metadata = response.metadata;
+  if (typeof metadata?.query !== "string" || metadata.language !== language)
+    return null;
+  const locale = detailLocale[language].toLowerCase();
+  if (members.length < canonical.length) return null;
+  const results = [];
+  const lines: string[] = [];
+  const plain = (value: string) =>
+    value.replace(/[<>]/gu, "").replace(/\s+/gu, " ").trim();
+  for (const [index, item] of members.entries()) {
+    if (!("destinationId" in item) || item.destinationId !== destinationId)
+      return null;
+    const { name, category } = item;
+    let label = name;
+    const published = canonical[index];
+    if ("action" in item) {
+      const { sourceReference, osmVersion } = item;
+      if (
+        published ||
+        !item.currentGeneration?.() ||
+        !sourceReference ||
+        !Number.isSafeInteger(osmVersion) ||
+        !osmVersion ||
+        osmVersion < 1 ||
+        (item.action === "editorial" && item.locale !== locale)
+      )
+        return null;
+      results.push({
+        name,
+        category,
+        destinationId,
+        source: item.action,
+        sourceReference,
+        osmVersion,
+        ...(item.action === "editorial" ? { locale } : {}),
+      });
+      label =
+        item.action === "source"
+          ? item.label + " · OpenStreetMap"
+          : name + " · Editorial";
+    } else {
+      if (
+        item.source !== "canonical" ||
+        !item.placeId ||
+        published?.placeId !== item.placeId ||
+        published.name !== name ||
+        published.category !== category
+      )
+        return null;
+      results.push({
+        name,
+        category,
+        destinationId,
+        source: item.source,
+        placeId: item.placeId,
+      });
+    }
+    if (lines.length < 8)
+      lines.push(
+        `${lines.length + 1}. ${plain(label)} · ${plain(resolveAssistantContextualCategoryLabel(category, language) ?? category)}`,
+      );
+  }
+  const count = results.length;
+  if (!count && loading)
+    return {
+      text: {
+        pt: "A lista do mapa ainda está carregando. Tente novamente em instantes.",
+        en: "The map list is still loading. Try again shortly.",
+        es: "La lista del mapa aún se está cargando. Inténtalo en un momento.",
+        he: "רשימת המפה עדיין נטענת. נסו שוב בעוד רגע.",
+      }[language],
+      metadata: {
+        ...metadata,
+        source: "map",
+        state: "loading",
+        count,
+        results,
+      },
+    };
+  if (count === canonical.length) return response;
+  return {
+    text: [
+      getV1ExploreUiCopy(language).searchResults(plain(metadata.query), count),
+      ...lines,
+    ].join(" "),
+    metadata: {
+      ...metadata,
+      source: "map",
+      state: count ? "resolved" : "empty",
+      count,
+      results,
+    },
+  };
+}
 
 export async function searchPublishedAssistantPlaces(
   lookup: PublishedAssistantLookup,

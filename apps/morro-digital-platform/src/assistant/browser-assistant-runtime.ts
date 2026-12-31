@@ -37,7 +37,10 @@ import {
   createAssistantBrowserDomainHandlers,
 } from "./assistant-domain-adapter.js";
 import { photosCopy } from "./assistant-domain-copy.js";
-import { createPublishedAssistantLookup } from "./assistant-published-destination-adapter.js";
+import {
+  createPublishedAssistantLookup,
+  publishedMapAnswer,
+} from "./assistant-published-destination-adapter.js";
 import { createAssistantMessageDom } from "./assistant-message-dom.js";
 import {
   installAssistantContextualMessaging,
@@ -94,7 +97,8 @@ export interface BrowserAssistantRuntimeOptions {
   readonly explore?: Pick<
     ExploreLocationsControl,
     "execute" | "getState" | "refreshSavedPlaceActions" | "canOpenTicketing"
-  >;
+  > &
+    Partial<Pick<ExploreLocationsControl, "getDiscoveryMembers">>;
   readonly storage?: Storage;
   readonly fetch?: typeof globalThis.fetch;
   readonly mapboxAccessToken?: string;
@@ -974,6 +978,8 @@ export function installBrowserAssistantRuntime(
       isCurrent: () => boolean = () => true,
       requestHandlers = domainHandlers,
       localOnly = false,
+      recordHistory: typeof context.addToHistory = (entry) =>
+        context.addToHistory(entry),
     ): Promise<AssistantDialogResponse> {
       const language = normalizeAssistantVoiceLanguage(
         options.document.documentElement.lang,
@@ -998,7 +1004,7 @@ export function installBrowserAssistantRuntime(
             if (isCurrent()) context.updateContext(updates);
           },
           addToHistory: (entry) => {
-            if (isCurrent()) context.addToHistory(entry);
+            if (isCurrent()) recordHistory(entry);
           },
         },
         profile,
@@ -2034,12 +2040,22 @@ export function installBrowserAssistantRuntime(
     };
     let response: AssistantDialogResponse;
     let retainObserver = false;
+    const discovery =
+      localOnly &&
+      turnDestination?.source === "destination-owner" &&
+      options.explore?.getDiscoveryMembers;
+    let pendingHistory: Parameters<typeof context.addToHistory>[0] | undefined;
     try {
       response = await controller.processUserInput(
         value,
         isCurrentResponse,
         localOnly ? createDomainHandlers(isCurrentResponse) : undefined,
         localOnly,
+        discovery
+          ? (entry) => {
+              pendingHistory = entry;
+            }
+          : undefined,
       );
       if (!isCurrentResponse()) return dropStaleResponse();
       retainObserver = localOnly;
@@ -2056,6 +2072,45 @@ export function installBrowserAssistantRuntime(
       return isCurrentTurn() && (!localOnly || !languageChanged);
     };
     try {
+      const deterministicCommands = readDeterministicExploreCommands(response);
+      const search = deterministicCommands[0];
+      let actionExecuted = false;
+      // A canonical search command renders its editorial and source matches synchronously.
+      // Commit one answer from that projection before writing history, UI or speech.
+      if (
+        discovery &&
+        deterministicCommands.length === 1 &&
+        search?.type === "show_search_results" &&
+        response.metadata?.source === "canonical"
+      ) {
+        const projection = executeExplore(search);
+        // Explore can publish its own contextual turn during render.
+        const projectedSequence = conversation.observability().asyncSequence;
+        actionExecuted = await projection;
+        if (
+          !actionExecuted ||
+          !scopedPresentationCurrent() ||
+          exploreSuperseded ||
+          !conversation.isCurrentSequence(projectedSequence) ||
+          turnDestination.destination.modules.map !== true ||
+          turnDestination.destination.modules.assistant !== true
+        )
+          return dropStaleResponse();
+        const state = options.document.getElementById("map")?.dataset;
+        const answer = publishedMapAnswer(
+          response,
+          search.results,
+          discovery(),
+          turnDestination.destination.id,
+          requestLanguage,
+          state?.editorialState === "loading" ||
+            state?.osmSourceState === "loading",
+        );
+        if (!answer) return dropStaleResponse();
+        response = answer;
+      }
+      if (pendingHistory)
+        context.addToHistory({ ...pendingHistory, response: response.text });
       appendStandardMessage("assistant", response.text, submittedValue);
       const suppressedValues = new Set([
         ...suppressOptionValues.map((value) => value.trim()).filter(Boolean),
@@ -2106,9 +2161,11 @@ export function installBrowserAssistantRuntime(
       }
 
       const runtimeAction = readRuntimeAction(response);
-      const deterministicCommands = readDeterministicExploreCommands(response);
-      let actionExecuted = false;
-      if (deterministicCommands.length > 0 && options.explore) {
+      if (
+        !actionExecuted &&
+        deterministicCommands.length > 0 &&
+        options.explore
+      ) {
         actionExecuted = true;
         for (const command of deterministicCommands) {
           const executed = await executeExplore(command);
@@ -2120,7 +2177,7 @@ export function installBrowserAssistantRuntime(
             break;
           }
         }
-      } else if (runtimeAction) {
+      } else if (!actionExecuted && runtimeAction) {
         if (options.explore) {
           const command = resolveAssistantRuntimeAction(runtimeAction);
           actionExecuted = command ? await executeExplore(command) : false;
