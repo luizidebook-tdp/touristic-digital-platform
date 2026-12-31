@@ -759,11 +759,9 @@ export function installHomeDiscoverNavigation({
       category?: string;
       placeId?: string;
       destinationId?: string;
+      focusId?: string | undefined;
     };
-    const select = async (
-      place: ManualPlace,
-      focusId = place.placeId,
-    ): Promise<void> => {
+    const select = async (place: ManualPlace): Promise<void> => {
       if (!panelIsCurrent()) return;
       const operation = ++manualOperationSequence;
       const origin = document.activeElement;
@@ -801,6 +799,7 @@ export function installHomeDiscoverNavigation({
       const inPanel = active.closest("#home-manual-panel");
       if (inPanel && active !== origin) return;
       closeManual();
+      const focusId = place.placeId ?? place.focusId;
       if (
         !focusId ||
         active !== origin ||
@@ -821,16 +820,13 @@ export function installHomeDiscoverNavigation({
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
     };
-    const addRow = (
-      place: ManualPlace,
-      focusId?: string,
-    ): HTMLButtonElement => {
+    const addRow = (place: ManualPlace): HTMLButtonElement => {
       const row = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = place.name;
       button.onclick = () => {
-        void select(place, focusId).catch(() => {
+        void select(place).catch(() => {
           if (panelIsCurrent()) showStatus(() => copy[14]);
         });
       };
@@ -1238,10 +1234,13 @@ export function installHomeDiscoverNavigation({
       const rows = displayed.map((place) => ({
         place,
         button: addRow(
-          place,
           place.source === "local"
-            ? resolveExplorePlaceIdentity(place, panelDestination).placeId
-            : place.placeId,
+            ? {
+                ...place,
+                focusId: resolveExplorePlaceIdentity(place, panelDestination)
+                  .placeId,
+              }
+            : place,
         ),
       }));
       refreshResultLabels = () => {

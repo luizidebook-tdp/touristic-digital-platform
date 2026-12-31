@@ -6880,7 +6880,6 @@ export function installExploreLocationsControl({
       presentationLocation.name,
       locale,
     );
-    // Manual search owns focus until it closes.
     if (!refreshingLocale && (!canonicalPlaceId || manualClosed())) {
       if (canonicalPlaceId && selectionMessage) {
         selectionMessage.tabIndex = -1;
@@ -7661,7 +7660,11 @@ export function installExploreLocationsControl({
       focused !== focusBeforeRefresh &&
       focused !== document.body &&
       focused.isConnected;
-    if (manualClosed()) focusPlaceList(first, returnId, !preserveFocus);
+    if (
+      first?.ownerDocument?.getElementById("home-manual-panel")?.hidden !==
+      false
+    )
+      focusPlaceList(first, returnId, !preserveFocus);
     if (status === "error") {
       updateMapState(
         Number(document.getElementById("map")?.dataset.mapMarkerCount ?? "0"),
