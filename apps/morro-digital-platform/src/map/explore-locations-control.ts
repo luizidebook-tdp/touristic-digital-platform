@@ -6663,6 +6663,8 @@ export function installExploreLocationsControl({
     return first;
   };
 
+  const manualClosed = () =>
+    document.getElementById("home-manual-panel")?.hidden !== false;
   let placeRailOffset = 0;
 
   const selectLocation = async (
@@ -6878,12 +6880,7 @@ export function installExploreLocationsControl({
       presentationLocation.name,
       locale,
     );
-    // Manual search owns focus until it closes.
-    if (
-      !refreshingLocale &&
-      (!canonicalPlaceId ||
-        document.getElementById("home-manual-panel")?.hidden !== false)
-    ) {
+    if (!refreshingLocale && (!canonicalPlaceId || manualClosed())) {
       if (canonicalPlaceId && selectionMessage) {
         selectionMessage.tabIndex = -1;
         selectionMessage.focus({ preventScroll: true });
@@ -8063,7 +8060,7 @@ export function installExploreLocationsControl({
     activeCategoryButton = trigger;
     trigger.setAttribute("aria-expanded", "true");
     trigger.setAttribute("aria-pressed", "true");
-    renderFilters();
+    renderFilters(manualClosed());
     const generation = interactionGeneration;
     const conversation = getAssistantConversationOrchestrator(document);
     const sequence = conversation.observability().asyncSequence;

@@ -2,6 +2,7 @@ import type {
   editorialPlaces,
   sourceReportedOsmPlaces,
 } from "../map/editorial-place-presentation.js";
+import { resolveExplorePlaceIdentity } from "../map/explore-canonical-identity.js";
 import { createFeatureStyleGate } from "../map/feature-styles.js";
 import {
   createManualPlaceSearch,
@@ -753,12 +754,14 @@ export function installHomeDiscoverNavigation({
       close.focus();
       return;
     }
-    const select = async (place: {
+    type ManualPlace = {
       name: string;
       category?: string;
       placeId?: string;
       destinationId?: string;
-    }): Promise<void> => {
+      focusId?: string | undefined;
+    };
+    const select = async (place: ManualPlace): Promise<void> => {
       if (!panelIsCurrent()) return;
       const operation = ++manualOperationSequence;
       const origin = document.activeElement;
@@ -796,8 +799,9 @@ export function installHomeDiscoverNavigation({
       const inPanel = active.closest("#home-manual-panel");
       if (inPanel && active !== origin) return;
       closeManual();
+      const focusId = place.placeId ?? place.focusId;
       if (
-        !place.placeId ||
+        !focusId ||
         active !== origin ||
         (!inPanel && active !== document.body)
       )
@@ -805,7 +809,7 @@ export function installHomeDiscoverNavigation({
       const detail = document.getElementById(
         "assistant-category-results-message",
       );
-      if (detail?.dataset.placeId !== place.placeId) return;
+      if (detail?.dataset.placeId !== focusId) return;
       const retry = detail.querySelector<HTMLButtonElement>(
         ".md-place-detail-retry",
       );
@@ -816,12 +820,7 @@ export function installHomeDiscoverNavigation({
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
     };
-    const addRow = (place: {
-      name: string;
-      category?: string;
-      placeId?: string;
-      destinationId?: string;
-    }): HTMLButtonElement => {
+    const addRow = (place: ManualPlace): HTMLButtonElement => {
       const row = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -1231,7 +1230,19 @@ export function installHomeDiscoverNavigation({
           ? `OpenStreetMap · ${editorialCount()}`
           : `${copy[{ canonical: 9, local: 10, map: 19 }[state.snapshot.source]]} · ${displayed.length ? start + 1 : 0}–${start + displayed.length} / ${valid.length}${editorialCount() && destination() !== "morro-de-sao-paulo" ? ` · OpenStreetMap · ${editorialCount()}` : ""}${displayed.length ? "" : ` · ${copy[11]}`}${ready ? "" : ` · ${copy[14]}`}`,
       );
-      const rows = displayed.map((place) => ({ place, button: addRow(place) }));
+      // Local search still selects by category/name. Only the mapped ID can own focus.
+      const rows = displayed.map((place) => ({
+        place,
+        button: addRow(
+          place.source === "local"
+            ? {
+                ...place,
+                focusId: resolveExplorePlaceIdentity(place, panelDestination)
+                  .placeId,
+              }
+            : place,
+        ),
+      }));
       refreshResultLabels = () => {
         for (const { place, button } of rows) {
           button.textContent = manualSearchResultLabel(
