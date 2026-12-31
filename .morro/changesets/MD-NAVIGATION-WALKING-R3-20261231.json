@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-NAVIGATION-WALKING-R3-20261231",
   "objective": "destination-scoped-walking-navigation-r3-default-off-no-provider-activation",
-  "baseSha": "964a44761d83d8cef02e437a6393254490267142",
-  "branch": "feat/navigation-walking-r3-20261231",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "61b884c8df271ac76163623eefbca993cf97996b",
+  "branch": "chore/retire-navigation-r3-server-707",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
