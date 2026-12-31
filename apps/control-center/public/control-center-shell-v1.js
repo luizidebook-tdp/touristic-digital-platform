@@ -93,6 +93,13 @@ const groups = [
         icon: "building",
       },
       {
+        key: "destination-businesses",
+        label: "Empresas do destino",
+        view: "businesses",
+        scope: "destination",
+        icon: "building",
+      },
+      {
         key: "businesses",
         label: "Empresas · diretório global",
         view: "businesses",
@@ -350,6 +357,15 @@ function selectedItem() {
   const route = routeFromHash();
   const stored = globalThis.sessionStorage.getItem(selectedNavKey);
   const scope = globalThis.sessionStorage.getItem(destinationScopeKey);
+  if (route === "businesses") {
+    const filters = businessListFilters();
+    if (filters) {
+      const key = filters.get("destinationId")
+        ? "destination-businesses"
+        : "businesses";
+      return allItems.find((item) => item.key === key);
+    }
+  }
   if (route === "content") {
     const { query } = parseControlCenterHash(globalThis.location.hash);
     return scope === "destination" &&
@@ -382,6 +398,8 @@ function navHref(item) {
   if (item.scope === "destination") {
     const id = readDestinationContext();
     if (!readableDestinations.has(id)) return null;
+    if (item.key === "destination-businesses")
+      return "#businesses?destinationId=" + encodeURIComponent(id);
     if (item.key === "destination-content")
       return activeContentDestinations.has(id)
         ? "#content?destinationId=" + encodeURIComponent(id)
@@ -546,22 +564,38 @@ function scrollOverviewSection() {
   }
 }
 
+function businessListFilters() {
+  if (routeFromHash() !== "businesses") return null;
+  const { detail, query } = parseControlCenterHash(globalThis.location.hash);
+  return detail === undefined ? new URLSearchParams(query) : null;
+}
+
 function readDestinationContext() {
+  // The directory filter also determines the destination links while on the list.
+  // Never persist a URL parameter as authorization for creating a record.
+  const ids = businessListFilters()?.getAll("destinationId");
+  if (ids?.length > 1) return "";
+  if (ids?.[0]) return ids[0];
   return globalThis.sessionStorage.getItem(destinationContextKey) || "";
 }
 
 function syncScopeControls() {
   if (!globalScope || !destinationSelector) return;
-  const scope =
-    globalThis.sessionStorage.getItem(destinationScopeKey) || "global";
+  const ids = businessListFilters()?.getAll("destinationId");
+  const all = ids && ids.length <= 1 && !ids[0];
+  const scope = ids
+    ? all
+      ? "global"
+      : "destination"
+    : globalThis.sessionStorage.getItem(destinationScopeKey) || "global";
   globalScope.setAttribute("aria-pressed", String(scope === "global"));
   destinationSelector.dataset.scope = scope;
-  const current = readDestinationContext();
+  const current = all ? "" : readDestinationContext();
   const available = readableDestinations.has(current);
   const state =
     destinationLoadState === "loading"
       ? "loading"
-      : available
+      : available || (all && readableDestinations.size)
         ? "ready"
         : "unavailable";
   destinationSelector.dataset.state = state;
@@ -573,7 +607,9 @@ function syncScopeControls() {
         ? "Carregando destinos"
         : scope === "destination" || current || !readableDestinations.size
           ? "Destino indisponível"
-          : "Selecione um destino";
+          : all
+            ? "Todos os destinos"
+            : "Selecione um destino";
   }
   const onDocument =
     state === "ready" &&
@@ -664,6 +700,28 @@ async function hydrateDestinationSelector() {
 function selectDestinationContext(destinationId) {
   if (!readableDestinations.has(destinationId)) {
     syncScopeControls();
+    return;
+  }
+  const filters = businessListFilters();
+  if (filters && !document.querySelector("#business-cms-wizard[open]")) {
+    const field = document.querySelector(
+      '#business-cms-filter-form select[name="destinationId"]',
+    );
+    if (field) {
+      if (
+        field.disabled ||
+        !Array.from(field.options).some((o) => o.value === destinationId)
+      ) {
+        syncScopeControls();
+        return;
+      }
+      field.value = destinationId;
+      field.form.requestSubmit();
+    } else {
+      // During a pending GET the form is absent. Keep the committed filters.
+      filters.set("destinationId", destinationId);
+      globalThis.location.hash = "#businesses?" + filters.toString();
+    }
     return;
   }
   // Show the committed context while the proposed value awaits consent.
