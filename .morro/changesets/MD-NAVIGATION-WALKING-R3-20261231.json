@@ -4,7 +4,7 @@
   "objective": "destination-scoped-walking-navigation-r3-default-off-no-provider-activation",
   "baseSha": "964a44761d83d8cef02e437a6393254490267142",
   "branch": "feat/navigation-walking-r3-20261231",
-  "state": "IMPLEMENTING",
+  "state": "LOCAL_PROVEN",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
