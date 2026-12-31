@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "id": "MD-CC-BUSINESS-DESTINATION-20261231-R1",
   "objective": "preserve-selected-destination-when-opening-the-control-center-business-directory-with-existing-read-permissions",
-  "baseSha": "68cf4422f2805b82d726a89a6049a6508fa955a5",
-  "branch": "fix/cc-business-destination-20261231-r1",
-  "state": "LOCAL_PROVEN",
+  "baseSha": "2027eb5f406122d939491fb967df1d605eb88590",
+  "branch": "chore/retire-cc-business-destination-717",
+  "state": "MERGED",
   "risk": "critical",
   "scope": "PLATFORM",
   "owns": {
