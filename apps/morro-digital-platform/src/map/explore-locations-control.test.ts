@@ -676,6 +676,7 @@ function actualPlaceDetailConsumer(
     "openCurrentOffers",
     "handlePlaceAction",
     "renderPlaceActionsRail",
+    "manualClosed",
     "selectLocation",
     "localeObserver",
     "replaceMarkersSerial",
@@ -5192,6 +5193,21 @@ describe("explicit details across actual runtime async boundaries", () => {
     expect(consumer.sheetCategory()).toBe(label);
     expect(consumer.detailTags()).toEqual([label]);
     expect(consumer.presenter().category).toBe("attractions");
+  });
+  it("keeps manual search focus through the intermediate category filters", () => {
+    const c = actualPlaceDetailConsumer("pt", () => null);
+    const panel = c.document.createElement("section");
+    panel.id = "home-manual-panel";
+    panel.hidden = false;
+    c.document.getElementById("assistant-messages")!.appendChild(panel);
+    const result = c.document.createElement("button");
+    panel.appendChild(result);
+    result.focus();
+    expect(c.openCategory("attractions")).toBe(true);
+    expect(c.document.activeElement).toBe(result);
+    panel.hidden = true;
+    expect(c.openCategory("nightlife")).toBe(true);
+    expect(c.document.activeElement).not.toBe(result);
   });
   it("keeps a mapped local search identity unique and restores its cluster", async () => {
     const consumer = actualPlaceDetailConsumer("pt", (id) =>

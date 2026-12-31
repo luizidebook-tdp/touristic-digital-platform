@@ -13,6 +13,7 @@ import {
 } from "../map/explore-locations-control.js";
 import { discoveryMatches } from "../map/explore-locations-v1-flow.js";
 import {
+  resolveExplorePlaceIdentity,
   exploreScope,
   osmEdition,
   publishedOsmIndex,
@@ -256,6 +257,8 @@ async function fixture(
               cancel: () => {},
             }),
           };
+        if (name === "../map/explore-canonical-identity.js")
+          return { resolveExplorePlaceIdentity };
         if (name === "./manual-place-search.js")
           return {
             createManualPlaceSearch: () => search,
@@ -662,6 +665,41 @@ describe("Home search return context", () => {
       await settle();
       expect(f.panel().hidden).toBe(target !== "input");
       expect(focus).toHaveBeenCalledTimes(target === "result" ? 1 : 0);
+      f.controller.destroy();
+    },
+  );
+  it.each(["place-toca-do-morcego", "other"])(
+    "hands local search focus only to its mapped detail (%s)",
+    async (placeId) => {
+      const f = await fixture();
+      const place = {
+        name: "Toca do Morcego",
+        category: "attractions",
+        source: "local",
+        latitude: -13.3766787,
+        longitude: -38.9172057,
+      };
+      f.open();
+      f.search.mockResolvedValueOnce({ source: "local", results: [place] });
+      await f.submit(place.name, "");
+      const row = f.rows()[0]!;
+      f.document.activeElement = row;
+      const detail = f.document.createElement("div");
+      detail.id = "assistant-category-results-message";
+      detail.dataset.placeId = placeId;
+      f.document.body.append(detail);
+      const focus = vi.spyOn(detail, "focus");
+      row.onclick!();
+      await settle();
+      expect(f.execute).toHaveBeenLastCalledWith({
+        type: "select_place",
+        place: place.name,
+        category: place.category,
+      });
+      expect(f.panel().hidden).toBe(true);
+      expect(focus).toHaveBeenCalledTimes(
+        placeId === "place-toca-do-morcego" ? 1 : 0,
+      );
       f.controller.destroy();
     },
   );
