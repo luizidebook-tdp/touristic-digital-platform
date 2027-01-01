@@ -11,6 +11,7 @@ import {
   type RoutingProvider,
 } from "@touristic/navigation";
 
+import { walkingDetail } from "../assistant/assistant-contextual-state.js";
 import { installAssistantVoiceSettings } from "../assistant/assistant-voice-settings.js";
 import {
   installBrowserAssistantRuntime,
@@ -48,6 +49,7 @@ import {
 import {
   createNavigationRequestPort,
   type NavigationRequestPort,
+  type NavigationRequestPortOptions,
 } from "./navigation-request-port.js";
 import {
   createNavigationSessionBootstrap,
@@ -188,6 +190,40 @@ function navigationFailureMessage(error: unknown): {
   };
 }
 
+// Bind feedback to the initiating render. The assistant can reuse the same
+// container for another place, replacing its children in the process.
+function createWalkingRequestPort({
+  document,
+  lifecycle,
+  onError,
+}: NavigationRequestPortOptions): NavigationRequestPort {
+  let generation = 0;
+  return createNavigationRequestPort({
+    document,
+    lifecycle: {
+      ...lifecycle,
+      async start(destination, options) {
+        const attempt = ++generation;
+        const detail = walkingDetail(document);
+        const content = detail?.firstElementChild;
+        const current = () =>
+          attempt === generation &&
+          detail === walkingDetail(document) &&
+          content === detail?.firstElementChild;
+        try {
+          return await lifecycle.start(destination, options, () => {
+            if (detail && !current())
+              throw new DOMException("Place changed", "AbortError");
+          });
+        } catch (error) {
+          if (current()) onError?.(error);
+          throw error;
+        }
+      },
+    },
+  });
+}
+
 export function installBrowserNavigationRuntime(
   options: BrowserNavigationRuntimeInstallOptions,
 ): BrowserNavigationRuntimeInstall {
@@ -196,7 +232,7 @@ export function installBrowserNavigationRuntime(
   const createLifecycle =
     options.createLifecycle ?? createNavigationDomLifecycle;
   const createRequestPort =
-    options.createRequestPort ?? createNavigationRequestPort;
+    options.createRequestPort ?? createWalkingRequestPort;
   const createEventBridge =
     options.createEventBridge ?? createNavigationDomEventBridge;
   const createGuidanceUi =
@@ -448,8 +484,47 @@ export function installBrowserNavigationRuntime(
     document: options.document,
     lifecycle: activeLifecycle,
     onError(error) {
-      if (error instanceof Error && error.message === "WALKING_DECLINED")
+      if (
+        destroyed ||
+        (error instanceof DOMException && error.name === "AbortError")
+      )
         return;
+      const detail = walkingDetail(options.document);
+      const declined =
+        error instanceof Error && error.message === "WALKING_DECLINED";
+      if (detail) {
+        let status =
+          detail.id === "home-walking-status"
+            ? detail
+            : detail.querySelector<HTMLElement>("[data-walking-notice]");
+        if (declined) {
+          if (status) status.textContent = "";
+          return;
+        }
+        // Use the card's existing contextual line, including when it
+        // already announced unavailable walking directions on selection.
+        status ??= detail.querySelector<HTMLElement>(
+          ":scope > .md-assistant-contextual-copy",
+        );
+        if (!status) {
+          status = options.document.createElement("p");
+          status.dataset.walkingNotice = "";
+          detail.prepend(status);
+        }
+        status.setAttribute("role", "status");
+        const turn = status.dataset?.walkingUnavailableTurn;
+        status.textContent =
+          turn &&
+          turn === detail.dataset.conversationTurnId &&
+          error instanceof Error &&
+          (error.message === "ROUTING_UNAVAILABLE" ||
+            error.message === "NAVIGATION_UNAVAILABLE") &&
+          detail.dataset.contextualVoiceCopy
+            ? detail.dataset.contextualVoiceCopy
+            : navigationFailureMessage(error).message;
+        return;
+      }
+      if (declined) return;
       const failure = navigationFailureMessage(error);
       guidanceUi.status?.(failure.message, failure.tone);
     },

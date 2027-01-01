@@ -529,9 +529,12 @@ export function installHomeDiscoverNavigation({
   let showingSource = false;
   let sourceReturnFocus: HTMLElement | null = null;
   let refreshEditorial: (() => void) | undefined;
+  let pendingWalk: AbortController | undefined;
   let releaseCamera: ((restore: boolean) => void) | undefined;
   let showingEditorial = false;
   const closeManual = (restoreFocus = false): void => {
+    pendingWalk?.abort();
+    pendingWalk = undefined;
     releaseEstimate?.();
     releaseEstimate = undefined;
     captureManualDraft?.();
@@ -555,6 +558,25 @@ export function installHomeDiscoverNavigation({
     const restore = returnFromSearch;
     returnFromSearch = undefined;
     manualPanel.hidden = true;
+    // Camera changes can remount the pin while the sheet owns focus.
+    // Focus the current instance before the return frame captures its ID.
+    const markerId = restoreFocus && sourceFocus?.dataset.markerId;
+    const pin =
+      markerId &&
+      searchDestination === destination() &&
+      document.documentElement.dataset.destinationState !== "unavailable"
+        ? Array.from(
+            document.querySelectorAll<HTMLButtonElement>("[data-marker-id]"),
+          ).find(
+            (node) =>
+              node.dataset.markerId === markerId &&
+              node.isConnected &&
+              !node.hidden &&
+              !node.disabled &&
+              node.getAttribute("aria-hidden") !== "true",
+          )
+        : undefined;
+    pin?.focus({ preventScroll: true });
     releaseCamera?.(restoreFocus);
     releaseCamera = undefined;
     if (manualAction === "promotions" || manualAction === "cart") {
@@ -563,6 +585,7 @@ export function installHomeDiscoverNavigation({
       manualPanel.style.bottom = "";
       manualPanel.style.maxBlockSize = "";
     }
+    if (pin) return;
     if (restoreFocus && manualAction === "tours") {
       profileButton?.focus();
       if (document.documentElement.dataset.destinationState !== "unavailable")
@@ -694,15 +717,41 @@ export function installHomeDiscoverNavigation({
           refresh();
           label();
         };
+        status.id = "home-walking-status";
         button.onclick = () => {
-          if (!panelIsCurrent() || !canRoute()) return;
-          closeManual();
+          const view = document.defaultView;
+          if (!view || pendingWalk || !panelIsCurrent() || !canRoute()) return;
+          // The request can still be declined or fail before a route exists.
+          const attempt = new AbortController();
+          pendingWalk = attempt;
+          status.textContent = "";
+          const options = { signal: attempt.signal };
+          view.addEventListener(
+            "navigationStarted",
+            () => {
+              if (panelIsCurrent()) closeManual();
+            },
+            options,
+          );
+          view.addEventListener(
+            "navigationStatusChanged",
+            (event) => {
+              if (
+                (event as CustomEvent<{ phase?: string }>).detail?.phase !==
+                "failed"
+              )
+                return;
+              attempt.abort();
+              pendingWalk = undefined;
+            },
+            options,
+          );
           dispatch(document, "morro:navigation-requested", {
             destination: { latitude: item.latitude, longitude: item.longitude },
             source: "discovery-point",
           });
         };
-        manualPanel.append(button);
+        manualPanel.append(button, status);
       }
       manualPanel.hidden = false;
       close.focus();

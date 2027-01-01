@@ -1324,6 +1324,7 @@ export function installExploreLocationsControl({
         ticketValue?: string;
         admission?: AdmissionState;
         pricedOffers?: boolean;
+        catalogClock?: () => Intl.DateTimeFormat | undefined;
         visitLines?: readonly string[];
         attraction?: {
           current(): boolean;
@@ -2884,8 +2885,7 @@ export function installExploreLocationsControl({
     return item;
   };
 
-  // Only an explicit offer detail or list gets a calculator. Its state lives in
-  // this card, never in the conversation, saved places or a checkout.
+  // A scheduled experience has no published billing unit.
   const appendCatalogEstimate = (
     item: HTMLElement,
     card: PublicCatalogCard,
@@ -2908,6 +2908,8 @@ export function installExploreLocationsControl({
     if (
       offers?.length !== 1 ||
       !offer ||
+      offer.experienceStartsAt != null ||
+      offer.experienceEndsAt != null ||
       offer.productId !== card.productId ||
       detail.commerce?.products?.filter((p) => p.id === card.productId)
         .length !== 1 ||
@@ -5729,7 +5731,13 @@ export function installExploreLocationsControl({
     const state = activePlaceDetail?.admission;
     const seen = new Set<string>();
     const cards: PublicCatalogCard[] = [];
-    for (const card of publicPlaceCatalogCards("offers", catalog, locale)) {
+    const catalogClock = activePlaceDetail?.catalogClock?.();
+    for (const card of publicPlaceCatalogCards(
+      "offers",
+      catalog,
+      locale,
+      catalogClock,
+    )) {
       const offer = catalog?.offers.find((row) => row.id === card.id);
       if (!offer?.admission) {
         const clock = activePlaceDetail?.tourOwner?.clock;
@@ -6098,7 +6106,7 @@ export function installExploreLocationsControl({
               ? admissionCards(catalog, detail.locale, !!scheduleTitle)
               : undefined;
           if (scheduleTitle && !offers?.length) return;
-          const sectionText =
+          const description =
             kind === "photos"
               ? photosCopy(
                   detail.locale,
@@ -6109,28 +6117,12 @@ export function installExploreLocationsControl({
               : kind === "menu" || kind === "products" || kind === "offers"
                 ? publicPlaceCatalogText(
                     kind,
-                    offers && catalog
-                      ? {
-                          ...catalog,
-                          offers: catalog.offers.filter((o) =>
-                            offers.some((c) => c.id === o.id),
-                          ),
-                        }
-                      : catalog,
+                    catalog,
                     detail.locale,
+                    offers,
+                    scheduleTitle,
                   )
                 : detail.description;
-          const description =
-            offers?.length && (detail.admission || detail.tourOwner)
-              ? [
-                  scheduleTitle ?? sectionText.split("\n")[0],
-                  ...offers.map((c) =>
-                    [c.name, c.priceLabel, c.scheduleLabel, c.description]
-                      .filter(Boolean)
-                      .join(" — "),
-                  ),
-                ].join("\n")
-              : sectionText;
           const turn = conversation.transition({
             cause: "place_details",
             messageKey: "place_details",
@@ -7174,6 +7166,12 @@ export function installExploreLocationsControl({
           } = catalog;
           activePlaceDetail = Object.freeze({
             ...catalog.inquiry,
+            catalogClock: () =>
+              requestEpoch === catalogEpoch &&
+              destinationCurrent() &&
+              stayOwner?.id === destinationId
+                ? stayOwner.clock
+                : undefined,
             ...(ticket && catalog.allowAdmission
               ? { ticketValue: ticket.value }
               : {}),
