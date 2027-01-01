@@ -962,25 +962,17 @@ export function installHomeDiscoverNavigation({
               page.destinationTheme === "morro"))
         ) {
           const key = "local-itinerary:v1:" + destination;
-          const eligible = new Map<string, string>();
+          const eligible = new Set<string>();
           const ambiguous = new Set<string>();
           for (const place of places) {
             const id = place.placeId;
             if (!id || id.trim() !== id || place.destinationId !== destination)
               continue;
             if (eligible.has(id)) ambiguous.add(id);
-            eligible.set(id, place.name);
+            eligible.add(id);
           }
           for (const id of ambiguous) eligible.delete(id);
           const editor = document.createElement("section");
-          const display = (id: string) => {
-            const name = eligible.get(id);
-            if (!name) return currentCopy().unavailable;
-            return [...eligible.values()].filter((value) => value === name)
-              .length > 1
-              ? name + " (" + id + ")"
-              : name;
-          };
           manualPanel.append(editor);
           const failed = () => showStatus(() => copy[25]);
           let raw: string | null;
@@ -1012,6 +1004,34 @@ export function installHomeDiscoverNavigation({
             editor.append(title, ordered);
             let focus: HTMLButtonElement | undefined;
             const version = stops;
+            const catalog = () =>
+              getMorroDigitalApplication(
+                document,
+              )?.exploreLocations.publishedPlaces();
+            const snapshotRows = catalog();
+            const published = new Map<string, string>();
+            for (const {
+              source,
+              destinationId,
+              placeId,
+              name,
+            } of snapshotRows ?? []) {
+              if (
+                source === "canonical" &&
+                destinationId === destination &&
+                placeId &&
+                (eligible.has(placeId) || stops.includes(placeId))
+              )
+                published.set(placeId, name);
+            }
+            const display = (id: string) => {
+              const name = published.get(id);
+              if (!name) return currentCopy().unavailable;
+              return [...published.values()].filter((value) => value === name)
+                .length > 1
+                ? name + " (" + id + ")"
+                : name;
+            };
             function control(
               row: HTMLElement,
               id: string,
@@ -1033,6 +1053,7 @@ export function installHomeDiscoverNavigation({
                     page.destinationSource !== source ||
                     page.destinationState === "unavailable" ||
                     !storage ||
+                    catalog() !== snapshotRows ||
                     storage.getItem(profileKey) !== snapshot ||
                     storage.getItem(key) !== raw
                   )
@@ -1056,14 +1077,22 @@ export function installHomeDiscoverNavigation({
               const row = document.createElement("li");
               row.textContent = display(id);
               ordered.append(row);
-              if (eligible.has(id) && index > 0)
+              if (
+                published.has(id) &&
+                index > 0 &&
+                published.has(stops[index - 1]!)
+              )
                 control(row, id, copy[22], index - 1);
-              if (eligible.has(id) && index + 1 < stops.length)
+              if (
+                published.has(id) &&
+                index + 1 < stops.length &&
+                published.has(stops[index + 1]!)
+              )
                 control(row, id, copy[23], index + 1);
               control(row, id, copy[24], null);
             });
-            for (const id of eligible.keys()) {
-              if (!stops.includes(id))
+            for (const id of eligible) {
+              if (published.has(id) && !stops.includes(id))
                 control(
                   editor,
                   id,
