@@ -635,6 +635,7 @@ function actualPlaceDetailConsumer(
   canonicalRuntime = false,
   destination?: Parameters<typeof canonicalIdentity.exploreScope>[0] & {
     modules: Record<string, boolean>;
+    timezone?: string;
   },
 ): PlaceDetailConsumer {
   const sourcePath = new URL("./explore-locations-control.ts", import.meta.url);
@@ -2497,6 +2498,27 @@ describe("tour inquiry on a published place", () => {
     click("return");
     await Promise.resolve();
     expect(c.document.activeElement).toBe(trigger);
+    expect(c.opened).toEqual([]);
+  });
+  it("keeps a group quote out of the WhatsApp draft for three people", async () => {
+    const { c, click, get, day } = await setup("ready", {
+      ...scheduled,
+      name: "Volta privativa",
+      description: "Preço para o grupo de até quatro pessoas",
+      price: { minorUnits: 42000, currency: "BRL" },
+    });
+    click("open");
+    day("2099-03-05");
+    click("more");
+    click("more");
+    get("option").value = get("offer").value;
+    get("option").listeners.get("change")!();
+    click("review");
+    const draft = get("draft").textContent ?? "";
+    expect(draft).toContain("3 pessoas");
+    expect(draft).toContain("Volta privativa");
+    expect(draft).not.toMatch(/420|1\.?260|R\$|por pessoa|total/iu);
+    expect(c.readLocalEstimate()).toBeUndefined();
     expect(c.opened).toEqual([]);
   });
   it("keeps a published overnight schedule in the destination zone, separate from sales and estimates", async () => {
@@ -7503,6 +7525,99 @@ describe("published catalog actions on the selected place", () => {
       expect(c.opened).toEqual([]);
     });
 
+    it.each([
+      ["pt", "America/Bahia", "01/01/2027", "00:30", "00:50"],
+      ["pt", "America/Manaus", "31/12/2026", "23:30", "23:50"],
+      ["en", "America/Manaus", "12/31/2026", "23:30", "23:50"],
+      ["es", "America/Manaus", "31/12/2026", "23:30", "23:50"],
+      ["he", "America/Manaus", "31.12.2026", "23:30", "23:50"],
+      ["pt", undefined, "", "", ""],
+      ["pt", "Invalid/Local", "", "", ""],
+    ] as const)(
+      "uses the event destination clock in the overview, section and conversation (%s, %s)",
+      async (locale, timezone, day, start, end) => {
+        const owner = {
+          ...destination,
+          id: timezone === "America/Bahia" ? "itacare" : "synthetic-manaus",
+          ...(timezone ? { timezone } : {}),
+        };
+        const detail = fixture();
+        detail.profile.destinationId = detail.actions.destinationId = owner.id;
+        const c = actualPlaceDetailConsumer(
+          locale,
+          () => ({
+            ...detail,
+            profile: { ...detail.profile, categoryId: "nightlife" },
+            commerce: {
+              ...detail.commerce,
+              offers: [
+                {
+                  ...detail.commerce.offers[0],
+                  name: "Evento local",
+                  price: null,
+                  experienceStartsAt: "2027-01-01T03:30:00Z",
+                  experienceEndsAt: "2027-01-01T03:50:00Z",
+                },
+              ],
+            },
+          }),
+          undefined,
+          false,
+          true,
+          owner,
+        );
+        await c.select({
+          ...location,
+          category: "nightlife",
+          destinationId: owner.id,
+        });
+        const overview = c.overviewCards()[0]?.text;
+        c.click(action);
+        for (const text of [
+          overview,
+          c.catalogCards()[0]?.text,
+          c.messages.at(-1)?.description,
+        ]) {
+          expect(text).toContain("Evento local");
+          if (day) {
+            expect(text).toContain(day);
+            expect(text).toContain(start);
+            expect(text).toContain(end);
+          } else expect(text).not.toMatch(/\d\d:\d\d|202[67]/u);
+        }
+        expect(c.opened).toEqual([]);
+      },
+    );
+    it("does not multiply a scheduled group offer without a billing unit", async () => {
+      const d = fixture();
+      const offer = d.commerce.offers[0]!;
+      Object.assign(offer, {
+        name: "Degustação",
+        description: "Preço para o grupo de até quatro pessoas",
+        experienceStartsAt: "2099-03-05T22:00:00Z",
+        experienceEndsAt: "2099-03-06T00:00:00Z",
+        price: { minorUnits: 42000, currency: "BRL" },
+      });
+      const c = actualPlaceDetailConsumer(
+        "pt",
+        () => d,
+        undefined,
+        false,
+        true,
+        { ...destination, timezone: "America/Bahia" },
+      );
+      await c.select(location);
+      c.click(action);
+      const form = control(c);
+      expect(form.copy).toContain(offer.description);
+      expect(form.copy).toContain("420,00");
+      expect(form.fields).toContain("md-place-catalog-schedule");
+      expect(form.input ? form.enter("3") : "").toBe("");
+      expect(form.input).toBeUndefined();
+      expect(form.output).toBeUndefined();
+      expect(c.readLocalEstimate()).toBeUndefined();
+      expect(c.opened).toEqual([]);
+    });
     it("keeps the published schedule and description without inventing a missing price", async () => {
       const d = fixture();
       const offer = d.commerce.offers[0]!;
@@ -7525,7 +7640,7 @@ describe("published catalog actions on the selected place", () => {
         undefined,
         false,
         true,
-        destination,
+        { ...destination, timezone: "America/Bahia" },
       );
       await c.select(location);
       c.click(action);
@@ -9698,7 +9813,10 @@ describe("published catalog empty states", () => {
       ],
       menu: null,
     };
-    const cards = publicPlaceCatalogCards("offers", projection, "pt");
+    const clock = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "America/Bahia",
+    });
+    const cards = publicPlaceCatalogCards("offers", projection, "pt", clock);
     expect(cards.map(({ id }) => id)).toEqual([
       "early",
       "late",
@@ -9715,11 +9833,32 @@ describe("published catalog empty states", () => {
     expect(
       cards.slice(3).every((card) => card.scheduleLabel === undefined),
     ).toBe(true);
-    expect(publicPlaceCatalogText("offers", projection, "pt")).toContain(
+    expect(publicPlaceCatalogText("offers", projection, "pt", cards)).toContain(
       "23:00",
     );
   });
 
+  it("keeps a mismatched event out of the conversation", () => {
+    const card = {
+      id: "event",
+      productId: "old",
+      name: "Foreign event",
+      description: "",
+      priceLabel: "",
+      scheduleLabel: "23:30",
+    };
+    const offer = {
+      ...card,
+      productId: "current",
+      price: null,
+      salesEndsAt: null,
+    };
+    expect(
+      publicPlaceCatalogText("offers", { ...empty, offers: [offer] }, "pt", [
+        card,
+      ]),
+    ).toBe("Não há ofertas publicadas.");
+  });
   it("does not invent prices or products when the projection has no price", () => {
     const projection = {
       products: [{ id: "product-a", name: "Sunset", description: "" }],

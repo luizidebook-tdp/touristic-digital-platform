@@ -191,10 +191,10 @@ async function fixture(
         },
       },
     },
-    defaultView: {
+    defaultView: Object.assign(new EventTarget(), {
       location: { href: "/" },
       localStorage: storage,
-    },
+    }),
     getElementById: (id: string) => body.querySelector("#" + id),
     querySelectorAll: (selector: string) => body.querySelectorAll(selector),
     createElement: (tag: string): ElementFixture =>
@@ -2129,6 +2129,57 @@ it("lists source OSM separately and never selects a source duplicate of verified
   }
 });
 
+it("returns focus to the remounted source pin on explicit close only", async () => {
+  const f = await fixture();
+  f.destination("itacare");
+  const controller =
+    f.controller as unknown as HomeDiscoverNavigationController;
+  const point = { destinationId: "itacare", sourceReference: "osm:node:94" };
+  const select = controller.setSourceReported({
+    select: () => point,
+    render: (node: ElementFixture) => {
+      node.append(f.document.createElement("h2"));
+      return true;
+    },
+    search: () => [],
+  } as unknown as Parameters<typeof controller.setSourceReported>[0]);
+  const pin = (id: string) => {
+    const button = f.document.createElement("button");
+    button.dataset.markerId = "explore:hotels:osm-source:" + id;
+    button.isConnected = true;
+    f.document.body.append(button);
+    return button;
+  };
+  const key = "itacare:osm:node:94";
+  const original = pin(key);
+  f.document.activeElement = original;
+  select(key);
+  original.remove();
+  original.isConnected = false;
+  const other = vi.spyOn(pin("ilheus:osm:node:94"), "focus");
+  const hidden = pin(key);
+  hidden.hidden = true;
+  const hiddenFocus = vi.spyOn(hidden, "focus");
+  const live = pin(key);
+  const focus = vi.spyOn(live, "focus");
+  const profile = vi.spyOn(
+    f.document.getElementById("home-profile-button")!,
+    "focus",
+  );
+  try {
+    f.close();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(profile).not.toHaveBeenCalled();
+    expect(hiddenFocus).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+    select(key);
+    controller.setSourceReported(null);
+    expect(focus).toHaveBeenCalledOnce();
+  } finally {
+    controller.destroy();
+  }
+});
+
 it.each(["source", "editorial"])(
   "requests walking only for the current %s detail by gesture",
   async (kind) => {
@@ -2202,7 +2253,28 @@ it.each(["source", "editorial"])(
           source: "discovery-point",
         },
       ]);
+      expect(f.panel().hidden).toBe(false);
+      const view = f.document.defaultView;
+      f.release.mockClear();
+      view.dispatchEvent(
+        new CustomEvent("navigationStatusChanged", {
+          detail: { phase: "failed" },
+        }),
+      );
+      expect(f.panel().hidden).toBe(false);
+      expect(action()).toBe(go);
+      expect(f.release).not.toHaveBeenCalled();
+      go.onclick!();
+      expect(events()).toHaveLength(2);
+      view.dispatchEvent(new Event("navigationStarted"));
       expect(f.panel().hidden).toBe(true);
+      expect(f.release).toHaveBeenCalledWith(false);
+      open();
+      action()!.onclick!();
+      f.close();
+      open();
+      view.dispatchEvent(new Event("navigationStarted"));
+      expect(f.panel().hidden).toBe(false);
       if (kind === "source") {
         catalog.availability = "stale";
         open();

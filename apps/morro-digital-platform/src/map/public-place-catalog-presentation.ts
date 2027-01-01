@@ -16,7 +16,6 @@ import type {
   PublicPlaceMediaImage,
 } from "@touristic/business";
 import type { AssistantLocale } from "@touristic/assistant";
-import { morroDeSaoPauloDestination } from "../config/destination.js";
 
 const copy = {
   pt: {
@@ -72,6 +71,7 @@ export function publicPlaceCatalogCards(
   kind: "products" | "offers",
   commerce: PublicPlaceCommerceProjection | null | undefined,
   locale: AssistantLocale,
+  clock?: Intl.DateTimeFormat,
 ): readonly PublicCatalogCard[] {
   if (kind === "products") {
     return (commerce?.products ?? []).map((product) => ({
@@ -85,15 +85,17 @@ export function publicPlaceCatalogCards(
   const localeTag = { pt: "pt-BR", en: "en-US", es: "es-ES", he: "he-IL" }[
     locale
   ];
-  const dateTime = new Intl.DateTimeFormat(localeTag, {
-    timeZone: morroDeSaoPauloDestination.timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const dateTime =
+    clock &&
+    new Intl.DateTimeFormat(localeTag, {
+      timeZone: clock.resolvedOptions().timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
   return (commerce?.offers ?? [])
     .map((offer, index) => ({
       offer,
@@ -112,7 +114,7 @@ export function publicPlaceCatalogCards(
     )
     .map(({ offer, start, end }) => {
       const scheduleLabel =
-        start === undefined
+        !dateTime || start === undefined
           ? ""
           : end !== undefined && end >= start
             ? dateTime.formatRange(start, end)
@@ -138,13 +140,24 @@ export function publicPlaceCatalogText(
   kind: "products" | "offers" | "menu",
   commerce: PublicPlaceCommerceProjection | null | undefined,
   locale: AssistantLocale,
+  offerCards?: readonly PublicCatalogCard[],
+  scheduleTitle?: string,
 ): string {
   const labels = copy[locale];
   if (kind === "products" || kind === "offers") {
-    const cards = publicPlaceCatalogCards(kind, commerce, locale);
+    // Keep the spoken and visible schedules identical, including grouped lots.
+    const cards =
+      kind === "offers" && offerCards
+        ? offerCards.filter((card) =>
+            commerce?.offers.some(
+              (offer) =>
+                offer.id === card.id && offer.productId === card.productId,
+            ),
+          )
+        : publicPlaceCatalogCards(kind, commerce, locale);
     return cards.length
       ? [
-          labels[kind],
+          scheduleTitle ?? labels[kind],
           ...cards.map((card) =>
             [card.name, card.priceLabel, card.scheduleLabel, card.description]
               .filter(Boolean)

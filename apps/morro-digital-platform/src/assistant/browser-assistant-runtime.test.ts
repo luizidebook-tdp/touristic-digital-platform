@@ -30,7 +30,16 @@ import { photosCopy } from "./assistant-domain-copy.js";
 import { createAssistantSearchHandler } from "./assistant-search-adapter.js";
 import { resolveAssistantMenuCommand } from "./assistant-menu-command-router.js";
 import ts from "typescript";
-import { resolveExploreLocationCount } from "./assistant-contextual-state.js";
+import {
+  normalizeAssistantContextualLanguage,
+  resolveAssistantContextualCategoryLabel,
+  resolveAssistantContextualCopy,
+  resolveExploreContextualState,
+  resolveExploreLocationCount,
+} from "./assistant-contextual-state.js";
+import { evaluateConversationPolicy } from "./assistant-conversation-policy.js";
+import { composeConversationResponse } from "./assistant-conversation-response-composer.js";
+import { composeConversationVoice } from "./assistant-conversation-voice-composer.js";
 import { assistantUiStateStatus } from "./assistant-ui-state.js";
 import {
   getAssistantConversationOrchestrator,
@@ -1581,6 +1590,111 @@ describe("actual browser runtime Explore context transitions", () => {
       lastIntent: "tour",
     });
   });
+});
+
+describe("place routing notice", () => {
+  it.each([
+    ["pt-BR", {}, "Rotas indisponíveis neste destino."],
+    [
+      "en",
+      { directionsOwner: "itacare" },
+      "Directions are unavailable at this destination.",
+    ],
+    [
+      "es",
+      {
+        directionsOwner: "morro-de-sao-paulo",
+        destinationState: "unavailable",
+      },
+      "No hay rutas disponibles en este destino.",
+    ],
+    [
+      "he",
+      {
+        directionsOwner: "morro-de-sao-paulo",
+        destinationSource: "static-fallback",
+      },
+      "אין מסלולים זמינים ביעד זה.",
+    ],
+    ["pt-BR", { directionsOwner: "morro-de-sao-paulo" }, null],
+  ] as const)(
+    "keeps the detail, turn and voice aligned for %s %j",
+    (lang, flags, notice) => {
+      const copy = { textContent: "", dataset: {} as Record<string, string> };
+      class Message {
+        dataset: Record<string, string> = { messageType: "place-detail" };
+        querySelector() {
+          return copy;
+        }
+      }
+      const message = new Message();
+      const document = {
+        documentElement: {
+          lang,
+          dataset: {
+            destinationId: "morro-de-sao-paulo",
+            destinationSource: "destination-owner",
+            ...flags,
+          },
+        },
+        getElementById: () => message,
+      };
+      const conversation = getAssistantConversationOrchestrator(
+        document as unknown as Document,
+      );
+      conversation.transition({
+        cause: "results_found",
+        messageKey: "results_found",
+        renderedText: "Resultados",
+        resultCount: 5,
+        source: "explore",
+      });
+      const deps = {
+        options: { document },
+        HTMLElement: Message,
+        conversation,
+        readExploreState: () => ({
+          stage: "detail",
+          category: "nightlife",
+          place: "Local QA",
+          locationCount: 5,
+        }),
+        resolveExploreLocationCount,
+        resolveExploreContextualState,
+        normalizeAssistantContextualLanguage,
+        resolveAssistantContextualCategoryLabel,
+        resolveAssistantContextualCopy,
+        evaluateConversationPolicy,
+        composeConversationResponse,
+        composeConversationVoice,
+      };
+      const code = ts.transpileModule(
+        `(${runtimeClosure("syncExploreContextualMessage")})();`,
+        {
+          compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        },
+      ).outputText;
+      const run = compileFunction(code, Object.keys(deps)) as (
+        ...values: unknown[]
+      ) => void;
+      run(...Object.values(deps));
+      const turn = conversation.recentTurns().at(-1);
+      expect(turn?.cause).toBe("place_selected");
+      expect(turn?.renderedText).toBe(copy.textContent);
+      expect(turn?.voiceText).toBe(message.dataset.contextualVoiceCopy);
+      expect(message.dataset.contextualCta).toBeTruthy();
+      expect(copy.dataset.walkingUnavailableTurn).toBe(
+        notice ? turn?.id : undefined,
+      );
+      if (notice) {
+        expect(copy.textContent).toBe(`Local QA. ${notice}`);
+        expect(turn?.voiceText).toBe(copy.textContent);
+      } else {
+        expect(copy.textContent).toContain("Posso te levar até lá");
+        expect(turn?.voiceText).toContain("preparar uma rota");
+      }
+    },
+  );
 });
 
 describe("actual runtime contextual copy uses canonical location counts", () => {

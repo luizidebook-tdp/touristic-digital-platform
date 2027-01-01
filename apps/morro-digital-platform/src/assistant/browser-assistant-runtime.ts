@@ -2474,8 +2474,23 @@ export function installBrowserAssistantRuntime(
     });
     if (!policy.present) return;
 
+    const page = options.document.documentElement.dataset;
+    const routeNotice =
+      contextualState === "place_selected" &&
+      (!page?.destinationId ||
+        page.directionsOwner !== page.destinationId ||
+        page.destinationSource !== "destination-owner" ||
+        page.destinationState === "unavailable")
+        ? {
+            pt: "Rotas indisponíveis neste destino.",
+            en: "Directions are unavailable at this destination.",
+            es: "No hay rutas disponibles en este destino.",
+            he: "אין מסלולים זמינים ביעד זה.",
+          }[language]
+        : undefined;
     const exactMessage =
       emptyCategory ||
+      (routeNotice && [place, routeNotice].filter(Boolean).join(". ")) ||
       (language === "pt" &&
       contextualState === "results_found" &&
       locationCount === 1
@@ -2553,6 +2568,9 @@ export function installBrowserAssistantRuntime(
       contextualCopy.className = "md-assistant-contextual-copy";
       canonicalMessage.appendChild(contextualCopy);
     }
+    // Only this selection turn owns the localized unavailable-route notice.
+    if (routeNotice) contextualCopy.dataset.walkingUnavailableTurn = turn.id;
+    else delete contextualCopy.dataset.walkingUnavailableTurn;
     contextualCopy.textContent = rendered.message;
   };
 

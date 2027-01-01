@@ -58,6 +58,7 @@ function navigationMessagingFixture() {
   });
   return {
     messaging,
+    nodes,
     messages,
     visible,
     status(detail: Record<string, unknown>) {
@@ -178,6 +179,21 @@ describe("assistant contextual state messaging", () => {
       "queueMicrotask(() => syncExplorePresentation(placeHint));",
     );
   });
+
+  it.each(["home-walking-status", "assistant-category-results-message"])(
+    "keeps the open detail %s on startup failure",
+    (id) => {
+      const f = navigationMessagingFixture();
+      f.nodes.set(id, { dataset: { messageType: "place-detail" } });
+      f.status({ phase: "failed", isActive: false });
+      expect(f.messages.append).not.toHaveBeenCalled();
+      expect(f.nodes.has(id)).toBe(true);
+      f.nodes.delete(id);
+      f.status({ phase: "failed", isActive: false });
+      expect(f.messages.append).toHaveBeenCalledOnce();
+      f.messaging.destroy();
+    },
+  );
 
   it.each([false, undefined])(
     "keeps terminal failure in the replaceable conversation when active is %s",

@@ -213,6 +213,53 @@ describe("browser navigation runtime install", () => {
     expect(requestPortOptions?.document).toBe(document);
     expect(requestPortOptions?.lifecycle).toBe(lifecycle);
     expect(typeof requestPortOptions?.onError).toBe("function");
+    const status = {
+      id: "home-walking-status",
+      textContent: "",
+      setAttribute: vi.fn(),
+    };
+    document.getElementById = vi.fn(() => status as unknown as HTMLElement);
+    requestPortOptions?.onError?.(new Error("PERMISSION_DENIED"));
+    expect(status.textContent).toContain("GPS");
+    requestPortOptions?.onError?.(new Error("WALKING_DECLINED"));
+    expect(status.textContent).toBe("");
+    requestPortOptions?.onError?.(new Error("ROUTING_UNAVAILABLE"));
+    expect(status.textContent).toBe("Rotas indisponíveis neste destino.");
+    requestPortOptions?.onError?.(new DOMException("stale", "AbortError"));
+    expect(status.textContent).toBe("Rotas indisponíveis neste destino.");
+    const line = { textContent: "Posso te levar", setAttribute: vi.fn() };
+    const card = {
+      dataset: { messageType: "place-detail" },
+      querySelector: (selector: string) =>
+        selector.includes("contextual-copy") ? line : null,
+    };
+    document.getElementById = (id) =>
+      id === "assistant-category-results-message"
+        ? (card as unknown as HTMLElement)
+        : null;
+    requestPortOptions?.onError?.(new Error("WALKING_DECLINED"));
+    expect(line.textContent).toBe("Posso te levar");
+    requestPortOptions?.onError?.(new Error("ROUTING_UNAVAILABLE"));
+    expect(line.textContent).toBe("Rotas indisponíveis neste destino.");
+    expect(line.setAttribute).toHaveBeenCalledWith("role", "status");
+    const notice = "Local QA. Directions are unavailable at this destination.";
+    Object.assign(card.dataset, {
+      conversationTurnId: "selection",
+      contextualVoiceCopy: notice,
+    });
+    Object.assign(line, {
+      dataset: { walkingUnavailableTurn: "selection" },
+      textContent: notice,
+    });
+    requestPortOptions?.onError?.(new Error("ROUTING_UNAVAILABLE"));
+    expect(line.textContent).toBe(notice);
+    requestPortOptions?.onError?.(new Error("PERMISSION_DENIED"));
+    expect(line.textContent).toContain("GPS");
+    requestPortOptions?.onError?.(new Error("NAVIGATION_UNAVAILABLE"));
+    expect(line.textContent).toBe(notice);
+    Object.assign(card.dataset, { conversationTurnId: "another" });
+    requestPortOptions?.onError?.(new Error("ROUTING_UNAVAILABLE"));
+    expect(line.textContent).toBe("Rotas indisponíveis neste destino.");
     const resolve = installAssistant.mock.calls[0]?.[0].currentDestination;
     expect(resolve?.()).toBe(snapshot);
     active = null;
@@ -672,6 +719,66 @@ it.each([
       runtime.destroy();
       clearRecentBrowserLocation();
       fetcher.mockRestore();
+    }
+  },
+);
+
+it.each(["manual", "canonical", "retry"])(
+  "binds delayed walking feedback to its own card and request (%s)",
+  async (kind) => {
+    const status = () => ({
+      id: "home-walking-status",
+      textContent: "",
+      setAttribute: vi.fn(),
+    });
+    const line = status();
+    const card = {
+      dataset: { messageType: "place-detail" },
+      firstElementChild: {},
+      querySelector: () => line,
+    };
+    let manual = kind === "canonical" ? null : status();
+    const document = Object.assign(new EventTarget(), {
+      getElementById: (id: string) =>
+        id === "home-walking-status" ? manual : card,
+    }) as unknown as Document;
+    const pending: Array<(reason: Error) => void> = [];
+    const lifecycle = lifecycleStub({
+      start: () => new Promise((_, reject) => pending.push(reject)),
+    });
+    const runtime = installBrowserNavigationRuntime({
+      document,
+      map: { setCenter: vi.fn(), remove: vi.fn() },
+      sdk: { accessToken: "", Map: vi.fn(), Marker: vi.fn() },
+      createBootstrap: () => bootstrapStub(),
+      createLifecycle: () => lifecycle,
+      createEventBridge: eventBridge,
+      createGuidanceUi: () => guidanceUiStub(),
+      createSpeech: () => speechStub(),
+    });
+    const request = () =>
+      document.dispatchEvent(
+        new CustomEvent("morro:navigation-requested", {
+          detail: { destination: { latitude: -14.28, longitude: -38.99 } },
+        }),
+      );
+    try {
+      request();
+      if (kind === "manual") manual = status();
+      if (kind === "canonical") card.firstElementChild = {};
+      if (kind === "retry") request();
+      const current = manual ?? line;
+      pending[0]!(new Error("PERMISSION_DENIED"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(current.textContent).toBe("");
+      expect(current.setAttribute).not.toHaveBeenCalled();
+      if (kind !== "retry") request();
+      pending[1]!(new Error("ROUTING_UNAVAILABLE"));
+      await vi.waitFor(() =>
+        expect(current.textContent).toBe("Rotas indisponíveis neste destino."),
+      );
+    } finally {
+      runtime.destroy();
     }
   },
 );

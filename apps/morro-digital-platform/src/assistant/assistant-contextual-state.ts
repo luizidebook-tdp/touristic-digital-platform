@@ -5,6 +5,14 @@ import { composeConversationResponse } from "./assistant-conversation-response-c
 import { composeConversationVoice } from "./assistant-conversation-voice-composer.js";
 import { evaluateConversationPolicy } from "./assistant-conversation-policy.js";
 
+// Keep startup feedback inside the selected place rather than replacing it.
+export function walkingDetail(document: Document): HTMLElement | null {
+  const manual = document.getElementById?.("home-walking-status");
+  if (manual) return manual;
+  const place = document.getElementById?.("assistant-category-results-message");
+  return place?.dataset.messageType === "place-detail" ? place : null;
+}
+
 export type AssistantContextualState =
   | "category_selected"
   | "results_found"
@@ -669,7 +677,7 @@ export function installAssistantContextualMessaging(
         publish("provider_error", {}, "navigation");
       } else {
         removeNavigationContext();
-        publish("provider_error");
+        if (!walkingDetail(options.document)) publish("provider_error");
       }
     } else if (
       detail?.phase === "ended" ||
