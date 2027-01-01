@@ -997,6 +997,89 @@ describe("Local itinerary", () => {
     expect(g.rows()).toHaveLength(3);
     g.controller.destroy();
   });
+  const changed = "morro:explore-state-changed";
+  async function cold() {
+    const itinerary = key("itacare");
+    const data = new Map([[itinerary, '["B","A"]']]);
+    const f = await fixture([], {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: vi.fn((k: string, v: string) => {
+        data.set(k, v);
+      }),
+    });
+    Object.assign(f.document.documentElement.dataset, {
+      destinationSource: "destination-owner",
+      destinationId: "itacare",
+    });
+    f.publishedPlaces.mockReturnValue([]);
+    f.open("saved");
+    const rows = () => f.field("ol").children;
+    const old = rows()[0]!.querySelector("button")!;
+    const signal = () => f.documentListeners.get(changed)?.(new Event(changed));
+    const publish = () => {
+      f.publishedPlaces.mockReturnValue([
+        ...catalog,
+        {
+          source: "canonical",
+          destinationId: "itacare",
+          placeId: "B",
+          name: "Lago",
+        },
+      ]);
+      signal();
+    };
+    return { ...f, data, itinerary, rows, old, signal, publish };
+  }
+  it("refreshes cold itinerary stops in place without writing or reviving detached controls", async () => {
+    const f = await cold();
+    expect(f.rows().map((r) => r.textContent)).toEqual([
+      "Indisponível no momento.",
+      "Indisponível no momento.",
+    ]);
+    f.publish();
+    expect(f.rows().map((r) => r.textContent)).toEqual(["Lago", "Rio"]);
+    const buttons = f.rows()[0]!.querySelectorAll("button");
+    expect(buttons.map((b) => b.attributes.get("aria-label"))).toEqual([
+      "Descer Lago",
+      "Remover Lago",
+    ]);
+    f.signal();
+    expect(f.rows()[0]!.querySelector("button")).toBe(buttons[0]);
+    f.old.onclick!();
+    expect(f.document.defaultView.localStorage.setItem).not.toHaveBeenCalled();
+    expect(f.field("p").textContent).not.toContain("Reabra");
+    buttons[1]!.onclick!();
+    expect([...f.data]).toEqual([[f.itinerary, '["A"]']]);
+    expect(f.document.defaultView.localStorage.setItem).toHaveBeenCalledTimes(
+      1,
+    );
+    f.close();
+    expect(f.documentListeners.has(changed)).toBe(false);
+    f.controller.destroy();
+  });
+  it.each(["destination", "storage", "closed"])(
+    "ignores cold itinerary completion after a %s change",
+    async (kind) => {
+      const f = await cold();
+      if (kind === "destination") {
+        f.destination(morro);
+        expect(f.panel().hidden).toBe(true);
+        f.destination("itacare");
+      }
+      if (kind === "storage") f.data.set(f.itinerary, '["A","B"]');
+      if (kind === "closed") f.close();
+      f.publish();
+      f.old.onclick!();
+      expect(
+        f.document.defaultView.localStorage.setItem,
+      ).not.toHaveBeenCalled();
+      expect([...f.data]).toEqual([
+        [f.itinerary, kind === "storage" ? '["A","B"]' : '["B","A"]'],
+      ]);
+      expect(f.rows().some((r) => r.textContent === "Lago")).toBe(false);
+      f.controller.destroy();
+    },
+  );
   it("keeps a published stop readable and movable after unfavoriting", async () => {
     const data = new Map([[key(morro), '["A","B"]']]);
     const f = await local(data, [saved[1]!]);

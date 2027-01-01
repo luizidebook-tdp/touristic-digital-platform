@@ -12,6 +12,7 @@ import {
 import { getMorroDigitalApplication } from "../main.js";
 import { readSavedPlaces } from "@touristic/assistant";
 const ASSISTANT_CLOSE_REQUEST_EVENT = "morro:assistant-close-request";
+const EXPLORE_CHANGED = "morro:explore-state-changed";
 const EXPLORE_RESET_REQUEST_EVENT = "morro:explore-reset-requested";
 
 type HomeLocale = "pt" | "en" | "es" | "he";
@@ -510,6 +511,7 @@ export function installHomeDiscoverNavigation({
   let manualAction = "tours";
   let manualPanelGeneration = 0;
   let manualOperationSequence = 0;
+  let refreshItinerary: (() => void) | undefined;
   let refreshManualLocale: (() => void) | undefined;
   let captureManualDraft: (() => void) | undefined;
   let manualSearchDraft = { query: "", category: "" };
@@ -554,6 +556,10 @@ export function installHomeDiscoverNavigation({
     featureStyles.cancel();
     manualPanelGeneration += 1;
     refreshManualLocale = undefined;
+    if (refreshItinerary) {
+      document.removeEventListener(EXPLORE_CHANGED, refreshItinerary);
+      refreshItinerary = undefined;
+    }
     searchAbort?.abort();
     const restore = returnFromSearch;
     returnFromSearch = undefined;
@@ -604,6 +610,7 @@ export function installHomeDiscoverNavigation({
     if (
       !manualPanel.hidden &&
       (manualAction === "tours" ||
+        manualAction === "saved" ||
         manualAction === "cart" ||
         manualAction === "promotions")
     ) {
@@ -996,19 +1003,32 @@ export function installHomeDiscoverNavigation({
             close.focus();
             return;
           }
-          function renderLocal(focusId?: string) {
+          const catalog = () =>
+            getMorroDigitalApplication(
+              document,
+            )?.exploreLocations.publishedPlaces();
+          let rendered: ReturnType<typeof catalog>;
+          let generation = 0;
+          const controls = new WeakMap<
+            Element,
+            { id: string; label: string }
+          >();
+          const current = () =>
+            page.destinationId === destination &&
+            page.destinationSource === source &&
+            page.destinationState !== "unavailable" &&
+            storage.getItem(profileKey) === snapshot &&
+            storage.getItem(key) === raw;
+          function renderLocal(focusId?: string, focusLabel?: string) {
             editor.replaceChildren();
             const ordered = document.createElement("ol");
             const title = document.createElement("h3");
             title.textContent = currentCopy().itineraries;
             editor.append(title, ordered);
             let focus: HTMLButtonElement | undefined;
-            const version = stops;
-            const catalog = () =>
-              getMorroDigitalApplication(
-                document,
-              )?.exploreLocations.publishedPlaces();
+            const version = ++generation;
             const snapshotRows = catalog();
+            rendered = snapshotRows;
             const published = new Map<string, string>();
             for (const {
               source,
@@ -1046,17 +1066,9 @@ export function installHomeDiscoverNavigation({
                 row === editor ? label : label + " " + display(id),
               );
               button.onclick = () => {
-                if (!panelIsCurrent() || version !== stops) return;
+                if (!panelIsCurrent() || version !== generation) return;
                 try {
-                  if (
-                    page.destinationId !== destination ||
-                    page.destinationSource !== source ||
-                    page.destinationState === "unavailable" ||
-                    !storage ||
-                    catalog() !== snapshotRows ||
-                    storage.getItem(profileKey) !== snapshot ||
-                    storage.getItem(key) !== raw
-                  )
+                  if (!storage || catalog() !== snapshotRows || !current())
                     return failed();
                   const next = stops.filter((stop) => stop !== id);
                   if (position !== null) next.splice(position, 0, id);
@@ -1071,7 +1083,13 @@ export function installHomeDiscoverNavigation({
                 }
               };
               row.append(button);
-              if (id === focusId && !focus) focus = button;
+              controls.set(button, { id, label });
+              if (
+                id === focusId &&
+                !focus &&
+                (!focusLabel || focusLabel === label)
+              )
+                focus = button;
             }
             stops.forEach((id, index) => {
               const row = document.createElement("li");
@@ -1108,6 +1126,18 @@ export function installHomeDiscoverNavigation({
             renderLocal();
           };
           renderLocal();
+          refreshItinerary = () => {
+            if (!panelIsCurrent() || catalog() === rendered) return;
+            try {
+              if (!current()) return;
+              const active =
+                document.activeElement && controls.get(document.activeElement);
+              renderLocal(active?.id, active?.label);
+            } catch {
+              failed();
+            }
+          };
+          document.addEventListener(EXPLORE_CHANGED, refreshItinerary);
         }
       } catch {
         showStatus(() => copy[15]);
