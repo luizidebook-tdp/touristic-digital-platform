@@ -220,6 +220,9 @@ async function fixture(
       signal: AbortSignal,
     ) => Promise<{ source: string; results: typeof places }>
   >(async () => ({ source: "map", results: places }));
+  const publishedPlaces = vi.fn<() => readonly (Saved & { source: string })[]>(
+    () => [],
+  );
   const release = vi.fn();
   const focusDiscoveryPoint = vi.fn(() => release);
   const openCurrentOffers = vi.fn(() => false);
@@ -269,6 +272,7 @@ async function fixture(
             getMorroDigitalApplication: () => ({
               exploreLocations: {
                 execute,
+                publishedPlaces,
                 openCurrentOffers,
                 focusDiscoveryPoint,
                 readLocalEstimate,
@@ -321,6 +325,7 @@ async function fixture(
     documentListeners,
     controller,
     execute,
+    publishedPlaces,
     openCurrentOffers,
     focusDiscoveryPoint,
     release,
@@ -935,6 +940,9 @@ describe("Local itinerary", () => {
     { name: "Rio", placeId: "A", destinationId: "itacare" },
     { name: "Legacy" },
   ];
+  const catalog = saved
+    .slice(0, 3)
+    .map((place) => ({ ...place, source: "canonical" }));
   async function local(
     data = new Map<string, string>(),
     favorites = saved,
@@ -948,6 +956,7 @@ describe("Local itinerary", () => {
       }),
     };
     const f = await fixture(favorites, storage);
+    f.publishedPlaces.mockReturnValue(catalog);
     const page = f.document.documentElement.dataset;
     Object.assign(page, {
       destinationSource: "destination-owner",
@@ -987,6 +996,53 @@ describe("Local itinerary", () => {
     expect(g.data.get(key(morro))).toBe("[]");
     expect(g.rows()).toHaveLength(3);
     g.controller.destroy();
+  });
+  it("keeps a published stop readable and movable after unfavoriting", async () => {
+    const data = new Map([[key(morro), '["A","B"]']]);
+    const f = await local(data, [saved[1]!]);
+    expect(f.rows().map((row) => row.textContent)).toEqual(["Praia"]);
+    expect(f.field("ol").children.map((row) => row.textContent)).toEqual([
+      "Praia (A)",
+      "Praia (B)",
+    ]);
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    f.click("Descer Praia (A)");
+    expect(data.get(key(morro))).toBe('["B","A"]');
+    f.controller.destroy();
+    const g = await local(data);
+    expect(g.field("ol").children.map((row) => row.textContent)).toEqual([
+      "Praia (B)",
+      "Praia (A)",
+    ]);
+    expect(g.storage.setItem).not.toHaveBeenCalled();
+    g.controller.destroy();
+  });
+  it("uses only the current destination publication even when the withdrawn stop remains saved", async () => {
+    const data = new Map([[key(morro), '["A","B"]']]);
+    const f = await local(data);
+    f.publishedPlaces.mockReturnValue([
+      { ...catalog[0]!, source: "local" },
+      { ...catalog[1]!, name: "Nome público" },
+      catalog[2]!,
+    ]);
+    f.click("Descer Praia (A)");
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    f.open("saved");
+    const rows = f.field("ol").children;
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Indisponível no momento.",
+      "Nome público",
+    ]);
+    expect(
+      rows[0]!.querySelectorAll("button").map((b) => b.textContent),
+    ).toEqual(["Remover"]);
+    expect(data.get(key(morro))).toBe('["A","B"]');
+    f.click("Remover Indisponível no momento.");
+    expect(data.get(key(morro))).toBe('["B"]');
+    expect(f.buttons().some((b) => b.textContent.startsWith("Adicionar"))).toBe(
+      false,
+    );
+    f.controller.destroy();
   });
   it("partitions the same ID by destination and refuses stale controls", async () => {
     const f = await local();
