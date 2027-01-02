@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createAppShellMarkup } from "./app-shell.js";
+import {
+  createAppShellMarkup,
+  resolvePublicDestinationPath,
+} from "./app-shell.js";
 
 const CANONICAL_CATEGORIES = [
   "beaches",
@@ -53,6 +56,91 @@ describe("app shell canonical UX contracts", () => {
       expect(markup).toContain('data-profile-action="tours"');
       expect(markup).toContain('id="home-profile-button"');
     }
+  });
+
+  it("offers a destination switch only after the alternate public destination is proven", () => {
+    const shell = (destinationId: string, destinationTheme: string) =>
+      createAppShellMarkup({
+        documentElement: {
+          dataset: {
+            destinationId,
+            destinationTheme,
+            destinationSource: "destination-owner",
+          },
+        },
+      } as unknown as Document);
+
+    const morro = createAppShellMarkup();
+    expect(morro).toContain(
+      'data-destination-switcher data-destination-id="itacare" hidden',
+    );
+
+    const itacare = shell("itacare", "itacare");
+    expect(itacare).toContain(
+      'data-destination-switcher data-destination-id="morro-de-sao-paulo" hidden',
+    );
+  });
+
+  it("resolves Itacaré navigation only from its same-destination owner endpoint", async () => {
+    const fetcher = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          json: async () => ({
+            destination: {
+              id: "itacare",
+              name: "Itacaré",
+              countryCode: "BR",
+              timezone: "America/Bahia",
+              currency: "BRL",
+              center: { latitude: -14.28, longitude: -39.0 },
+              radiusMeters: 10000,
+              modules: { map: true },
+            },
+            source: "destination-owner",
+          }),
+        }) as Response,
+    );
+
+    await expect(
+      resolvePublicDestinationPath(
+        fetcher as unknown as typeof fetch,
+        "itacare",
+      ),
+    ).resolves.toBe("/d/itacare");
+    expect(fetcher).toHaveBeenCalledWith(
+      "/d/itacare/api/runtime/destination",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+  });
+
+  it("keeps unavailable or mismatched destinations out of public navigation", async () => {
+    const fetcher = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          json: async () => ({
+            destination: {
+              id: "morro-de-sao-paulo",
+              name: "Morro de São Paulo",
+              countryCode: "BR",
+              timezone: "America/Bahia",
+              currency: "BRL",
+              center: { latitude: -13.38, longitude: -38.91 },
+              radiusMeters: 10000,
+              modules: { map: true },
+            },
+            source: "destination-owner",
+          }),
+        }) as Response,
+    );
+
+    await expect(
+      resolvePublicDestinationPath(
+        fetcher as unknown as typeof fetch,
+        "itacare",
+      ),
+    ).resolves.toBeNull();
   });
 
   it("keeps DOM and keyboard order of map controls canonical", () => {

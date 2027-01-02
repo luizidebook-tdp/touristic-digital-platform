@@ -24,6 +24,36 @@ const CATEGORY_ICONS = {
 
 const canonicalCategories = getAssistantMainMenu("pt");
 
+const MORRO_DESTINATION_ID = "morro-de-sao-paulo";
+const ITACARE_DESTINATION_ID = "itacare";
+
+function createDestinationSwitcherMarkup(destinationId: string): string {
+  if (
+    destinationId !== MORRO_DESTINATION_ID &&
+    destinationId !== ITACARE_DESTINATION_ID
+  )
+    return "";
+
+  const targetId =
+    destinationId === MORRO_DESTINATION_ID
+      ? ITACARE_DESTINATION_ID
+      : MORRO_DESTINATION_ID;
+  const targetLabel =
+    targetId === ITACARE_DESTINATION_ID ? "Itacaré Digital" : "Morro Digital";
+
+  return [
+    '<button type="button" class="md-icon-button" aria-label="Mudar para ' +
+      targetLabel +
+      '" title="Mudar para ' +
+      targetLabel +
+      '" data-destination-switcher data-destination-id="' +
+      targetId +
+      '" hidden>',
+    '  <i class="fas fa-globe" aria-hidden="true"></i>',
+    "</button>",
+  ].join("\n");
+}
+
 function createDiscoverCategoryMarkup(): string {
   return canonicalCategories
     .map(
@@ -65,11 +95,13 @@ export function createAppShellMarkup(document?: Document): string {
       .replaceAll('"', "&quot;");
   const brand = escape(destination?.brand ?? "Morro Digital");
   const place = escape(destination?.place ?? "Morro de São Paulo");
+  const destinationSwitcher = createDestinationSwitcherMarkup(id);
   const header =
     destination && id !== "itacare"
       ? `<header class="md-home-header" aria-label="${brand}">
         <div class="header-content md-home-header-inner md-card">
           <div class="md-home-title-block"><h1>${place}</h1></div>
+          ${destinationSwitcher}
         </div>
       </header>`
       : destination
@@ -80,6 +112,7 @@ export function createAppShellMarkup(document?: Document): string {
             <span class="md-home-eyebrow">Itacaré Digital</span>
             <h1>Itacaré</h1>
           </div>
+          ${destinationSwitcher}
         </div>
       </header>`
         : `<header class="md-home-header" aria-label="Morro Digital">
@@ -89,6 +122,7 @@ export function createAppShellMarkup(document?: Document): string {
             <span class="md-home-eyebrow">Morro Digital</span>
             <h1>Morro de São Paulo</h1>
           </div>
+          ${destinationSwitcher}
         </div>
       </header>`;
   return `
@@ -807,6 +841,54 @@ function synchronizeAssistantLayout(document: Document): void {
   void document.fonts.ready.then(update);
 }
 
+export async function resolvePublicDestinationPath(
+  fetcher: typeof fetch,
+  destinationId: string,
+): Promise<string | null> {
+  const paths =
+    destinationId === MORRO_DESTINATION_ID
+      ? ["/d/morro-de-sao-paulo", "/"]
+      : destinationId === ITACARE_DESTINATION_ID
+        ? ["/d/itacare"]
+        : [];
+
+  for (const path of paths) {
+    try {
+      const resolved = await loadPublicDestination(fetcher, path, {});
+      if (
+        resolved.destination.id === destinationId &&
+        resolved.destination.modules.map === true
+      )
+        return path;
+    } catch {
+      // Unavailable or unproven destinations stay out of public navigation.
+    }
+  }
+  return null;
+}
+
+function mountDestinationSwitcher(root: HTMLElement, view: Window | null) {
+  const button = root.querySelector<HTMLButtonElement>(
+    "[data-destination-switcher]",
+  );
+  const targetId = button?.dataset.destinationId;
+  if (!button || !targetId || !view?.fetch) return;
+
+  const currentPath = view.location.pathname;
+  button.addEventListener("click", () => {
+    const targetPath = button.dataset.destinationPath;
+    if (targetPath) view.location.assign(targetPath);
+  });
+
+  void resolvePublicDestinationPath(view.fetch.bind(view), targetId)
+    .then((targetPath) => {
+      if (!targetPath || view.location.pathname !== currentPath) return;
+      button.dataset.destinationPath = targetPath;
+      button.hidden = false;
+    })
+    .catch(() => {});
+}
+
 function revealBooking(root: HTMLElement, data: ResolvedPublicDestination) {
   const { destination, source } = data;
   if (
@@ -830,6 +912,7 @@ export function mountAppShell({ document }: AppShellMountOptions): HTMLElement {
 
   root.innerHTML = createAppShellMarkup(document);
   const view = document.defaultView;
+  mountDestinationSwitcher(root, view);
   if (view?.fetch && root.querySelector("template[data-booking-link]")) {
     const path = view.location.pathname;
     void loadPublicDestination(
